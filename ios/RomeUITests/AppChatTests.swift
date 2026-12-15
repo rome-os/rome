@@ -52,11 +52,11 @@ final class AppChatTests: XCTestCase {
         XCTAssertTrue(waitHittable(chatButton), "the edge swipe never returned to the app")
     }
 
-    /// An app chat's header opens its app beside Tasks: from the chat pushed
+    /// A tap on an app chat's avatar opens its app: from the chat pushed
     /// over the app, the app under it; from the drawer, the app's sheet over
     /// the chat, whose chat button closes onto the same chat again.
     @MainActor
-    func testTheAppButtonOpensTheChatsApp() {
+    func testTheAvatarOpensTheChatsApp() {
         let app = XCUIApplication.forUITests()
         app.launchEnvironment["ROME_DEMO"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -66,8 +66,6 @@ final class AppChatTests: XCTestCase {
         let menu = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
             .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 30))
-        // The main Chat is no app chat: no app button.
-        XCTAssertNil(hittable(app, "open-app", timeout: 2), "the main Chat has an app button")
         menu.tap()
         let apps = app.buttons["Apps"].firstMatch
         XCTAssertTrue(apps.waitForExistence(timeout: 10))
@@ -79,14 +77,14 @@ final class AppChatTests: XCTestCase {
         XCTAssertTrue(chatButton.waitForExistence(timeout: 15))
         chatButton.tap()
 
-        // Over its app: the button returns to the app, as Back does.
-        guard let fromPushed = hittable(app, "open-app", timeout: 15) else { return XCTFail("the pushed app chat has no app button") }
+        // Over its app: the avatar returns to the app, as Back does.
+        guard let fromPushed = identity(app, timeout: 15) else { return XCTFail("the pushed app chat has no avatar") }
         keep("app-chat-pushed")
         fromPushed.tap()
-        XCTAssertTrue(waitHittable(chatButton), "the app button never returned to the app")
+        XCTAssertTrue(waitHittable(chatButton), "the avatar never returned to the app")
 
         // From the drawer: the chat in front, then its app over it.
-        guard let close = hittable(app, "Close", timeout: 5) else { return XCTFail("the app sheet has no Close") }
+        guard let close = app.buttons.matching(identifier: "Close").allElementsBoundByIndex.first(where: { $0.isHittable }) else { return XCTFail("the app sheet has no Close") }
         close.tap()
         let drawerMenu = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
             .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
@@ -95,24 +93,24 @@ final class AppChatTests: XCTestCase {
         let row = app.buttons.matching(identifier: "topic-chat").matching(NSPredicate(format: "label BEGINSWITH 'Habit tracker'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the app main chat is not in the drawer")
         row.tap()
-        guard let fromDrawer = hittable(app, "open-app", timeout: 15) else { return XCTFail("the app chat from the drawer has no app button") }
+        guard let fromDrawer = identity(app, timeout: 15) else { return XCTFail("the app chat from the drawer has no avatar") }
         keep("app-chat-from-drawer")
         fromDrawer.tap()
-        XCTAssertTrue(waitHittable(chatButton), "the app button never opened the app")
+        XCTAssertTrue(waitHittable(chatButton), "the avatar never opened the app")
         keep("app-over-chat")
 
         // The app's chat button closes the sheet onto the same chat, nothing pushed.
         chatButton.tap()
-        XCTAssertNotNil(hittable(app, "open-app", timeout: 10), "the sheet never closed onto the chat")
+        XCTAssertNotNil(identity(app, timeout: 10), "the sheet never closed onto the chat")
         XCTAssertNil(backButton(app, timeout: 1), "the chat was pushed over the app instead")
     }
 
-    /// The first element with uid=999(rome) gid=996(rome) groups=996(rome),995(fuse),1001(user) (identifier or label) that can be tapped.
+    /// The avatar of the chat on screen, once it can be tapped.
     @MainActor
-    private func hittable(_ app: XCUIApplication, _ id: String, timeout: TimeInterval) -> XCUIElement? {
+    private func identity(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElement? {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
-            if let found = app.buttons.matching(identifier: id).allElementsBoundByIndex.first(where: { $0.isHittable }) { return found }
+            if let found = app.descendants(matching: .any).matching(identifier: "chat-identity").allElementsBoundByIndex.first(where: { $0.isHittable }) { return found }
             Thread.sleep(forTimeInterval: 0.2)
         } while Date() < deadline
         return nil

@@ -446,8 +446,7 @@ struct ConciergeRow: View, Equatable {
 }
 
 /// The floating header: the drawer button, the Agent's identity, and one
-/// glass capsule holding Tasks and "…" (`ChatHeaderButtons`), with an app
-/// chat's app before them.
+/// glass capsule holding Tasks and "…" (`ChatHeaderButtons`).
 struct ChatHeader: View {
     /// The Concierge's name, in the main chat and in topic chats alike.
     let name: String
@@ -488,13 +487,10 @@ struct ChatHeader: View {
     /// Pushed over a page, as an app's chat over its app: Back in place of
     /// the drawer button, and `onMenu` goes back.
     var backs = false
-    /// An app chat's app, opened from the button before Tasks; nil in any
-    /// other chat, which has no such button.
+    /// An app chat's app, opened by a tap on the avatar, in place of the
+    /// Agent page, which Tasks and "…" still open. Nil in any other chat, and
+    /// for an app with no page to open: the tap opens the Agent page.
     var onOpenApp: (() -> Void)? = nil
-
-    /// Each side as wide as the capsule on the right, so the identity stays
-    /// in the middle; a reply chain in focus keeps the width it had.
-    private var sideWidth: CGFloat { ChatHeaderButtons.width(opensApp: onOpenApp != nil) }
 
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
@@ -505,22 +501,27 @@ struct ChatHeader: View {
                 GlassCircleButton(accessibilityLabel: "Back", action: onMenu) {
                     Image(systemName: "chevron.left").romeFont(17, .semibold)
                 }
-                .frame(width: sideWidth, alignment: .leading)
+                // As wide as the capsule on the right, so the identity stays in the middle.
+                .frame(width: ChatHeaderButtons.width, alignment: .leading)
             } else {
                 DrawerButton(action: onMenu)
-                .frame(width: sideWidth, alignment: .leading)
+                // As wide as the capsule on the right, so the identity stays in the middle.
+                .frame(width: ChatHeaderButtons.width, alignment: .leading)
             }
-            ChatIdentity.Slot { ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile) }
+            ChatIdentity.Slot {
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile)
+            }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {
                     Image(systemName: "xmark").romeFont(15, .semibold)
                 }
                 .accessibilityIdentifier("close-reply-chain")
-                .frame(width: sideWidth, alignment: .trailing)
+                .frame(width: ChatHeaderButtons.width, alignment: .trailing)
             } else if blank {
-                Color.clear.frame(width: sideWidth, height: 44)
+                // As wide as the capsule, so the identity stays in the middle.
+                Color.clear.frame(width: ChatHeaderButtons.width, height: 44)
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete, onOpenApp: onOpenApp)
+            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -542,7 +543,7 @@ struct ChatIdentity: View {
 
     /// The avatar the Agent page zooms out of.
     var zoomSource: String? = nil
-    /// After the poke: the Agent page.
+    /// After the poke: the Agent page, or in an app chat its app.
     var onTap: (() -> Void)? = nil
     /// An app's icon, cut round inside the avatar in place of the mascot, as
     /// an app chat shows its app; the name tag stays under it.
@@ -678,6 +679,7 @@ struct ChatIdentity: View {
         .accessibilityLabel(Text(verbatim: status.map { "\(name), \($0)" } ?? name))
         .accessibilityAddTraits(onTap == nil ? .isHeader : [.isHeader, .isButton])
         .accessibilityAction { onTap?() }
+        .accessibilityIdentifier("chat-identity")
         .onChange(of: status) { _, line in
             // Read out politely, as the web's live region is.
             guard let line = Self.announcement(line, announces: announces) else { return }
@@ -781,8 +783,7 @@ enum MenuTitle {
     }
 }
 
-/// The right of a chat's header: one glass capsule holding Tasks and "…",
-/// and in an app chat, before Tasks, a button that opens the chat's app.
+/// The right of a chat's header: one glass capsule holding Tasks and "…".
 /// Tasks opens the Agent page on its Tasks tab, with a dot while a task needs
 /// the guardian; a blank topic chat shows neither (`ChatHeader.blank`). "…" holds what else the Agent page shows (Outputs),
 /// then what is done to the chat: a topic chat's Settings and Pin
@@ -793,9 +794,6 @@ enum MenuTitle {
 struct ChatHeaderButtons: View {
     /// Two 44 pt targets overlapping by 10.
     static let width: CGFloat = 78
-
-    /// With the app button, three such targets.
-    static func width(opensApp: Bool) -> CGFloat { opensApp ? width + 34 : width }
     /// A topic chat's title, atop the menu.
     let title: String
     let tasks: TaskListStore?
@@ -807,25 +805,11 @@ struct ChatHeaderButtons: View {
     var onArchive: (() -> Void)? = nil
     var onUnarchive: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
-    /// An app chat's app; nil for any other chat.
-    var onOpenApp: (() -> Void)? = nil
     @Environment(\.chatShare) private var share
 
     var body: some View {
         let needsYou = tasks?.needsYou ?? false
         HStack(spacing: -10) {
-            if let onOpenApp {
-                Button(action: onOpenApp) {
-                    Image(systemName: "arrow.up.forward.app")
-                        .romeFont(17, .regular)
-                        .foregroundStyle(Palette.fg)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressScaleStyle(scale: 0.9))
-                .accessibilityLabel("Open app")
-                .accessibilityIdentifier("open-app")
-            }
             if tasks != nil {
                 Button { onAgent(.tasks) } label: {
                     ChecklistGlyph()
@@ -884,7 +868,7 @@ struct ChatHeaderButtons: View {
         // header shows.
         .holdsTaskList(tasks)
         // As wide with "…" alone, so the identity stays in the middle.
-        .frame(width: Self.width(opensApp: onOpenApp != nil), alignment: .trailing)
+        .frame(width: Self.width, alignment: .trailing)
     }
 }
 

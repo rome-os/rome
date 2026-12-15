@@ -21,8 +21,8 @@ struct TopicChatScreen: View {
     /// Pushed over an app in its sheet: the header has Back in place of the
     /// drawer button, and `onMenu` goes back.
     var backs = false
-    /// An app chat's app, from the header's button before Tasks; nil leaves
-    /// the button out.
+    /// An app chat's app, from a tap on the header's avatar; nil leaves the
+    /// tap on the Agent page.
     var onOpenApp: ((InstalledApp) -> Void)? = nil
 
     @Environment(\.visibleChat) private var visibleChat
@@ -255,8 +255,8 @@ struct TopicChatScreen: View {
         }
     }
 
-    /// The header's app button, when the shell opens apps from here: the
-    /// keyboard goes down under the app.
+    /// The avatar's tap in an app chat, when the shell opens apps from here:
+    /// the keyboard goes down under the app.
     private var headerOpenApp: ((InstalledApp) -> Void)? {
         guard let onOpenApp else { return nil }
         return { app in
@@ -449,7 +449,7 @@ private struct TopicChatHeader: View {
         }
     }
 
-    /// The app button's action: nil, so no button, without an app or a way to open it.
+    /// The avatar's tap on the app: nil, so the Agent page, without an app or a way to open it.
     private static func openApp(_ app: InstalledApp?, _ open: ((InstalledApp) -> Void)?) -> (() -> Void)? {
         guard let app, let open else { return nil }
         return { open(app) }
