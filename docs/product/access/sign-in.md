@@ -1,5 +1,5 @@
 ---
-status: draft
+status: agreed
 ---
 
 # Sign-in
