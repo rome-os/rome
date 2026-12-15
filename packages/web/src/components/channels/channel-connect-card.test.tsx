@@ -2,7 +2,7 @@
 //
 // The single generic channel card is driven by CHANNEL_CONFIGS. Every Talk
 // channel connects through the generic setup surface
-// (`/api/connections/:id/grants/:name/setup` + `/api/setups/:cid/input`); the
+// (`/api/connections/:idOrKind/start` + `/api/setups/:cid/input`); the
 // bespoke `/api/channels/*` connect/verify-status routes are gone. These tests
 // cover the shared frame once (via Discord) plus the per-service config
 // variations, the generic chat settings link, and Feishu's registered
@@ -84,7 +84,7 @@ function stubFetch(overrides: (url: string, init?: RequestInit) => Response | nu
       const custom = overrides(url, init);
       if (custom) return Promise.resolve(custom);
       if (init?.method === "DELETE") return Promise.resolve(new Response("{}", { status: 200 }));
-      if (url.endsWith("/setup")) {
+      if (url.endsWith("/start")) {
         return Promise.resolve(new Response(JSON.stringify(AWAITING_INPUT), { status: 200 }));
       }
       if (url.includes("/api/setups/") && url.endsWith("/input")) {
@@ -110,7 +110,7 @@ it.each([
   renderCard(
     <ChannelConnectCard
       config={config}
-      slot={connected(config.defaultGrant, "Rome Bot")}
+      slot={connected("bot", "Rome Bot")}
       role="primary"
       onRefresh={() => {}}
     />,
@@ -139,9 +139,7 @@ it("renews a degraded account in place instead of only offering Disconnect", asy
 
   await waitFor(() => expect(screen.getByLabelText("Discord bot token")).toBeTruthy());
   expect(
-    fetchMock.mock.calls.some(([url]) =>
-      String(url).includes("/connections/conn-1/grants/bot/setup"),
-    ),
+    fetchMock.mock.calls.some(([url]) => String(url).includes("/connections/conn-1/start")),
   ).toBe(true);
 });
 
@@ -255,7 +253,7 @@ describe("ChannelConnectCard — shared frame", () => {
     // The generic start route was hit (never the bespoke /api/channels/connect).
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/connections/discord/grants/bot/setup",
+        "/api/connections/discord/start",
         expect.objectContaining({ method: "POST" }),
       ),
     );
@@ -329,7 +327,7 @@ describe("ChannelConnectCard — config variations", () => {
       const { unmount } = renderCard(
         <ChannelConnectCard
           config={cfg}
-          slot={unconnected(cfg.defaultGrant)}
+          slot={unconnected("bot")}
           role="primary"
           onRefresh={() => {}}
         />,
@@ -562,7 +560,7 @@ describe("ChannelConnectCard — custom components", () => {
 
   it("returns to Reconnect when cancelling a broken connection's reconnect setup", async () => {
     stubFetch((url) => {
-      if (url === "/api/connections/conn-1/grants/app/setup") {
+      if (url === "/api/connections/conn-1/start") {
         return new Response(
           JSON.stringify({
             cid: "reconnect-cid",
@@ -653,7 +651,7 @@ describe("Link Discord: one click connects and opens Discord's page", () => {
   function stubLink(starts: Array<"done" | "failed">, link: () => Response) {
     const queue = [...starts];
     return stubFetch((url) => {
-      if (url.endsWith("/setup")) return ended(queue.shift() ?? "done");
+      if (url.endsWith("/start")) return ended(queue.shift() ?? "done");
       if (url === "/api/connections/discord-app/install-link") return link();
       return null;
     });

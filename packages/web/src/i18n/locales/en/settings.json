@@ -808,8 +808,7 @@
     },
     "feishu": {
       "title": "Feishu",
-      "guardianLinked": "Your Feishu account is linked as guardian.",
-      "existingApp": "Use an existing app"
+      "guardianLinked": "Your Feishu account is linked as guardian."
     }
   },
   "favors": {
