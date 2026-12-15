@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
-import { headerOf, ingressAnswerOfStatus, type MailboxDelivery } from "../../mailbox.js";
+import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   Actor,
@@ -191,7 +191,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // after it forgot this instance (a disconnect, or its daily check),
           // which the grant then keeps. A failure keeps the stored key, which
           // still checks what the mailbox holds.
-          const refresh = async (deliver: Parameters<Talker["start"]>[0]) => {
+          const refresh = async () => {
             const depositUrl = await deps.depositUrl();
             if (!depositUrl) return;
             try {
@@ -205,9 +205,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               depositKey = connected.depositKey;
               botId = connected.botId;
               botUsername = connected.botUsername;
-              adapter.stop();
               adapter = makeAdapter();
-              adapter.start(deliver);
             } catch (error) {
               if (isDiscordAppCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
@@ -220,23 +218,21 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           };
 
           return {
-            start(deliver, onFault): void {
+            // Every message comes through the mailbox, read here and
+            // delivered by Connections (connections/mailbox.ts).
+            start(_deliver, onFault): void {
               fault = onFault;
-              adapter.start(deliver);
-              unregister = kit.registerIngress(async (input) => {
-                const frame = input as Partial<MailboxDelivery> | null;
-                const body = frame?.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
-                const signature = headerOf(frame?.headers ?? {}, DISCORD_SIGNATURE_HEADER) ?? "";
-                const { status } = await adapter.ingest(body, signature);
-                // 401: not signed for this connection.
-                return ingressAnswerOfStatus(status, [401]);
-              });
-              void refresh(deliver);
+              unregister = kit.registerMailboxReader(async (request) =>
+                adapter.read(
+                  request.body ?? new Uint8Array(0),
+                  headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
+                ),
+              );
+              void refresh();
             },
             stop() {
               unregister?.();
               unregister = null;
-              adapter.stop();
             },
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).

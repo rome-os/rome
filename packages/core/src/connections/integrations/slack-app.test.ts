@@ -111,6 +111,7 @@ function kit(overrides: Partial<RuntimeKit> = {}) {
     persist: async (material) => {
       persisted.push(material);
     },
+    registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;
       return () => {

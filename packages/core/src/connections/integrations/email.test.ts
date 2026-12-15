@@ -191,6 +191,7 @@ function buildTalker(
   const talker = desc.capabilities.talker!.build(validCred(material), {
     connectionId: "email-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;
       return () => {
@@ -280,6 +281,7 @@ describe("email Talker fault mapping", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "email-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: (handler) => {
         ingress = handler;
         return () => {};
@@ -333,6 +335,7 @@ function buildDeliveringTalker(provider: MailProvider): {
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "email-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;
       return () => {};
