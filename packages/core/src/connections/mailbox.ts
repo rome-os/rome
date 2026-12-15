@@ -1,0 +1,123 @@
+// Connections' receiver for the requests a kind of connection gets through
+// the instance's relay mailbox. A kind answers only for one connection at a
+// time; this finds the connection that takes the request, and holds the
+// request while a connection that may take it is starting or a setup that may
+// make one waits for approval (design issue #3322, D15).
+
+import { createLogger } from "../logger.js";
+import { IngressUnavailable, type ConnectionRegistry } from "./registry.js";
+import type { Connection } from "./types.js";
+
+const log = createLogger("connections-mailbox");
+
+/** What the mailbox does with a request: taken, refused for good, or sent
+ *  again later. Matches the relay's own answers (relay/router.ts). */
+export type MailboxAnswer = "taken" | "rejected" | "not_yet";
+
+/** One connection's answer to a request. `not_mine` when the request is for
+ *  another account of the kind, so the next connection is asked. A failure
+ *  throws. */
+export type IngressAnswer = MailboxAnswer | "not_mine";
+
+/** A request from the mailbox, as a connection's ingress gets it. */
+export interface MailboxDelivery {
+  headers: Record<string, string>;
+  body: Uint8Array | null;
+}
+
+/** A header of a request, whatever its case. */
+export function headerOf(headers: Record<string, string>, name: string): string | undefined {
+  const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name);
+  return key === undefined ? undefined : headers[key];
+}
+
+/** A kind's HTTP status for a request, as an ingress answer: 2xx taken, a
+ *  status in `notMine` not_mine, any other 4xx rejected, and anything else a
+ *  failure, so the mailbox sends the request again. */
+export function ingressAnswerOfStatus(status: number, notMine: readonly number[]): IngressAnswer {
+  if (status >= 200 && status < 300) return "taken";
+  if (notMine.includes(status)) return "not_mine";
+  if (status >= 400 && status < 500) return "rejected";
+  throw new Error(`ingress failed with status ${status}`);
+}
+
+/** The setups of one kind waiting for approval. A platform can send an
+ *  account's requests once it is approved, before the setup's grant makes the
+ *  connection, so those requests are held while a setup is open. */
+export class SetupHolds {
+  private open = 0;
+
+  get any(): boolean {
+    return this.open > 0;
+  }
+
+  /** A hold for one setup, released once by the function it returns. */
+  hold(): () => void {
+    let done = false;
+    this.open++;
+    return () => {
+      if (done) return;
+      done = true;
+      this.open--;
+    };
+  }
+}
+
+/** Whether `conn` has no ingress yet only because it is starting: its chat is
+ *  unlocked and not waiting on the guardian, so it opens ingress on its own. */
+function isStarting(conn: Pick<Connection, "status">): boolean {
+  const chat = conn.status().chat;
+  return chat.state === "unlocked" && !chat.degradation;
+}
+
+/**
+ * Hands a request to each connection of `kind` until one takes it. Answers
+ * `not_yet` when none did and one is starting or a setup in `setups` is open,
+ * and null when no connection of the kind takes it or may yet. A connection
+ * whose ingress fails makes the whole request fail.
+ */
+export async function receiveForKind(
+  registry: Pick<ConnectionRegistry, "find" | "ingest">,
+  kind: string,
+  request: MailboxDelivery,
+  setups?: Pick<SetupHolds, "any">,
+): Promise<MailboxAnswer | null> {
+  let starting = false;
+  const notRunning: string[] = [];
+  for (const conn of registry.find(kind)) {
+    let answer: IngressAnswer;
+    try {
+      answer = (await registry.ingest(conn.id, request)) as IngressAnswer;
+    } catch (error) {
+      if (!(error instanceof IngressUnavailable)) throw error;
+      if (isStarting(conn)) starting = true;
+      else notRunning.push(conn.id);
+      continue;
+    }
+    if (answer !== "not_mine") return answer;
+  }
+  if (starting || setups?.any) return "not_yet";
+  if (notRunning.length > 0) {
+    log.warn("mailbox request passed over connections that are not running", {
+      kind,
+      connectionIds: notRunning,
+    });
+  }
+  return null;
+}
+
+/** {@link receiveForKind}, rejecting a request no connection of `kind` takes. */
+export function kindReceiver(
+  registry: Pick<ConnectionRegistry, "find" | "ingest">,
+  kind: string,
+  setups?: Pick<SetupHolds, "any">,
+): { receive(request: MailboxDelivery): Promise<MailboxAnswer> } {
+  return {
+    async receive(request) {
+      const answer = await receiveForKind(registry, kind, request, setups);
+      if (answer) return answer;
+      log.warn("mailbox request rejected: no connection takes it", { kind });
+      return "rejected";
+    },
+  };
+}

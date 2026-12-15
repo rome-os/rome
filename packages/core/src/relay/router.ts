@@ -139,6 +139,12 @@ export interface MailboxRoutes {
 // within the drain's budget.
 const STATUS_OF_ANSWER: Record<Answer, number> = { taken: 200, rejected: 400, not_yet: 503 };
 
+/** The status the drain acts on for an answer, until Rome answers the mailbox
+ *  per request. */
+export function statusOfAnswer(answer: Answer): { status: number } {
+  return { status: STATUS_OF_ANSWER[answer] };
+}
+
 /** Delivers each drained request to the owner its URL names. A URL that names
  *  no owner here, or a name that is not plain, is rejected. */
 export function routeByUrl(routes: MailboxRoutes): DeliverFn {
@@ -155,8 +161,7 @@ export function routeByUrl(routes: MailboxRoutes): DeliverFn {
       });
       return { status: STATUS_OF_ANSWER.rejected };
     }
-    const answer = await receiver.receive(mailboxRequest(event, destination.path), signal);
-    return { status: STATUS_OF_ANSWER[answer] };
+    return statusOfAnswer(await receiver.receive(mailboxRequest(event, destination.path), signal));
   };
 }
 
