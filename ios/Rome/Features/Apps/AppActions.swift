@@ -27,7 +27,7 @@ enum AppAction: Hashable, Sendable {
         if canRemix(app) { groups.append([.remix]) }
         if let upgrade = fresh(upgrade, for: app) { groups.append([.upgrade(version: upgrade.availableVersion)]) }
         var general: [AppAction] = [.details]
-        if app.hasFrontend == true, app.href != nil { general.append(pinned ? .unpin : .pin) }
+        if canPin(app) { general.append(pinned ? .unpin : .pin) }
         groups.append(general)
         var distribution: [AppAction] = []
         if app.canManagePublicAccess == true { distribution.append(.access) }
@@ -40,9 +40,16 @@ enum AppAction: Hashable, Sendable {
         return groups
     }
 
-    /// As the web's `canRemixApp`: a Store app, installed, that ships its source.
+    /// The server's `canRemix`. An older server leaves it out, and the app
+    /// keeps that server's rule: a Store app, installed, that ships its source.
     static func canRemix(_ app: InstalledApp) -> Bool {
-        app.origin == "appstore" && app.phase == "installed" && app.includeSource == true
+        app.canRemix ?? (app.origin == "appstore" && app.phase == "installed" && app.includeSource == true)
+    }
+
+    /// The server's `canPin`. An older server leaves it out, and the app
+    /// keeps that server's rule: a running app with a page.
+    static func canPin(_ app: InstalledApp) -> Bool {
+        app.canPin ?? (app.hasFrontend == true && app.href != nil)
     }
 
     /// The upgrade, only while it was worked out against the installed
@@ -109,10 +116,10 @@ enum AppAction: Hashable, Sendable {
     }
 }
 
-/// The app menu's state on one instance: the upgrades on offer, the
-/// dashboard sidebar's pins, and the write under way. Writes go to the same
-/// routes the web's app menu uses, and the apps list is read again after
-/// each, so every screen shows what the server now says.
+/// The app menu's state on one instance: the upgrades on offer, the apps
+/// pinned to the dashboard sidebar, and the write under way. Writes go to the same routes
+/// the web's app menu uses, and the apps list is read again after each, so
+/// every screen shows what the server now says.
 @MainActor
 @Observable
 final class AppActionsStore {
@@ -123,9 +130,11 @@ final class AppActionsStore {
 
     /// The upgrade of each app that has one, by app id.
     private(set) var upgrades: [String: AppUpgrade] = [:]
-    /// The sidebar's pins as last read; nil before a read, or when none
-    /// were ever saved.
-    private(set) var pins: [JSONValue]?
+    /// The ids of the apps pinned to the dashboard sidebar, as last read or written.
+    private(set) var pinned: Set<String> = []
+    /// Whether the server lists and writes pins one app at a time; nil
+    /// until the pins are read.
+    @ObservationIgnored private var pinsOneApp: Bool?
     /// The write under way; one at a time.
     private(set) var acting: Acting?
     /// A brief notice after a write failed; cleared after a few seconds.
@@ -143,22 +152,16 @@ final class AppActionsStore {
     @ObservationIgnored private var failureClear: Task<Void, Never>?
     @ObservationIgnored private let backend: RomeBackend
 
-    /// The dashboard's first three rail entries, which every saved list
-    /// starts with; a first pin starts from them.
-    nonisolated static let requiredPins: [JSONValue] = ["apps", "chat", "projects"].map {
-        .object(["type": .string("builtin"), "id": .string($0)])
-    }
-
     init(backend: RomeBackend) {
         self.backend = backend
     }
 
     func menu(for app: InstalledApp) -> [[AppAction]] {
-        AppAction.menu(for: app, upgrade: upgrades[app.id], pinned: isPinned(app.id))
+        AppAction.menu(for: app, upgrade: upgrades[app.id], pinned: isPinned(app))
     }
 
-    func isPinned(_ appId: String) -> Bool {
-        pins?.contains { Self.isAppPin($0, appId) } ?? false
+    func isPinned(_ app: InstalledApp) -> Bool {
+        pinned.contains(app.id)
     }
 
     /// Whether the entry's write runs now, for its words.
@@ -170,8 +173,23 @@ final class AppActionsStore {
     /// `upgradesSpan`; with `apps`, the apps list too.
     func refresh(apps: Bool = false) async {
         if apps { _ = await reloadApps() }
-        if let read = try? await backend.sidebarPins() { pins = read }
+        await readPins()
         await readUpgrades()
+    }
+
+    /// The server's list of pinned apps. An older server has none (a 404),
+    /// and the app reads them from the dashboard's stored pins there.
+    private func readPins() async {
+        do {
+            pinned = Set(try await backend.appPins())
+            pinsOneApp = true
+        } catch APIError.notFound {
+            pinsOneApp = false
+            guard let stored = try? await backend.sidebarPins() else { return }
+            pinned = Self.pinnedIds(stored)
+        } catch {
+            // A failed read says nothing about the server: the next one decides.
+        }
     }
 
     private func readUpgrades() async {
@@ -246,19 +264,34 @@ final class AppActionsStore {
         return wrote
     }
 
-    /// Pins or unpins the app on the dashboard's sidebar. The list is read
-    /// again first, so a pin made elsewhere since is kept.
-    private func setPinned(_ pinned: Bool, app: InstalledApp) async -> Bool {
+    /// Pins or unpins the app on the dashboard's sidebar. The server keeps
+    /// every other pin and answers the new list. An older server has no such
+    /// write, so the app writes the whole list there, read again first so a
+    /// pin made elsewhere since is kept.
+    private func setPinned(_ pin: Bool, app: InstalledApp) async -> Bool {
+        if pinsOneApp == nil { await readPins() }
         do {
-            let current = try await backend.sidebarPins() ?? Self.requiredPins
-            let next = Self.pins(current, setting: app.id, pinned: pinned)
-            try await backend.saveSidebarPins(next)
-            pins = next
+            switch pinsOneApp {
+            case true?:
+                pinned = Set(try await backend.setAppPinned(id: app.id, pinned: pin))
+            case nil:
+                // The pins could not be read, so which write the server takes is unknown.
+                throw APIError.network
+            case false?:
+                let next = Self.pins(try await backend.sidebarPins() ?? [], setting: app.id, pinned: pin)
+                try await backend.saveSidebarPins(next)
+                pinned = Self.pinnedIds(next)
+            }
             return true
         } catch {
-            fail(pinned ? String(localized: "Failed to pin \(app.name)") : String(localized: "Failed to unpin \(app.name)"))
+            fail(pin ? String(localized: "Failed to pin \(app.name)") : String(localized: "Failed to unpin \(app.name)"))
             return false
         }
+    }
+
+    /// The ids of the apps in the dashboard's stored pins.
+    nonisolated static func pinnedIds(_ pins: [JSONValue]) -> Set<String> {
+        Set(pins.compactMap { $0["type"]?.string == "app" ? $0["id"]?.string : nil })
     }
 
     /// `pins` with the app's pin added at the end or removed; the rest stays as it is.

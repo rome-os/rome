@@ -212,6 +212,13 @@ protocol RomeBackend: AnyObject, Sendable {
     func sidebarPins() async throws -> [JSONValue]?
     /// Saves the dashboard sidebar's pins, in full.
     func saveSidebarPins(_ pins: [JSONValue]) async throws
+    /// The ids of the apps pinned to the dashboard sidebar, in order. An
+    /// instance that predates it throws.
+    func appPins() async throws -> [String]
+    /// Pins the app to the dashboard sidebar, or unpins it, and keeps every
+    /// other pin; answers the new list of pinned apps. An instance that
+    /// predates it throws.
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String]
     /// The session cookie for a web view on the instance; nil without one.
     func webSessionCookie() -> HTTPCookie?
     /// The language the server writes in for the guardian: "en" or "zh-CN".
@@ -796,6 +803,19 @@ final class LiveBackend: RomeBackend {
         try await client.put("/settings", json: .object(["sidebarPins": .array(pins)]))
     }
 
+    func appPins() async throws -> [String] {
+        let reply: AppPins = try await client.get("/app-pins")
+        return reply.appIds
+    }
+
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
+        let reply = try await client.exchange(method: pinned ? "PUT" : "DELETE", apiPath: "/api/app-pins/\(escape(id))", json: nil)
+        guard reply.ok, let ids = reply.body["appIds"]?.array else {
+            throw APIError.server(status: 0, message: reply.body["error"]?.string)
+        }
+        return ids.compactMap(\.string)
+    }
+
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
 
     func sendFeedback(_ text: String) async throws {
@@ -1009,6 +1029,8 @@ extension RomeBackend {
     func uninstallApp(id: String, purge: Bool) async throws { throw APIError.notFound }
     func sidebarPins() async throws -> [JSONValue]? { nil }
     func saveSidebarPins(_ pins: [JSONValue]) async throws { throw APIError.notFound }
+    func appPins() async throws -> [String] { throw APIError.notFound }
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String] { throw APIError.notFound }
     func webSessionCookie() -> HTTPCookie? { nil }
     func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
     func startChatGPTDeviceLogin() async throws -> DeviceLoginCode { throw APIError.notFound }

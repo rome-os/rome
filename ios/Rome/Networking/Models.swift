@@ -964,6 +964,9 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     /// `local` (made here), `appstore` (installed) or `builtin` (ships with Rome).
     var origin: String?
     var hideInLauncher: Bool?
+    /// The app shows on the launcher. An older server leaves it out, and the
+    /// app works it out from `hideInLauncher` (`AppLinks.isInLauncher`).
+    var isInLauncher: Bool?
     var status: String?
     /// The rest is what the app's menu reads (`AppAction.menu`), as the web's
     /// app menu does. An older server may leave any of it out: the entry it
@@ -980,6 +983,10 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     var hasFrontend: Bool?
     /// `/apps/<id>`, the app's page inside the dashboard.
     var href: String?
+    /// Whether the menu offers Remix and Pin. An older server leaves them
+    /// out, and the app works them out itself (`AppAction`).
+    var canRemix: Bool?
+    var canPin: Bool?
 
     var name: String { displayName ?? id }
 }
@@ -993,6 +1000,11 @@ struct AppUpgrade: Codable, Hashable, Sendable {
     var availableVersion: String
     /// What `POST /apps` takes back to upgrade, as the server wrote it.
     var targetSource: JSONValue
+}
+
+/// `GET /app-pins`: the apps pinned to the dashboard sidebar, in order.
+struct AppPins: Codable, Sendable {
+    var appIds: [String]
 }
 
 struct AppUpgrades: Codable, Sendable {
