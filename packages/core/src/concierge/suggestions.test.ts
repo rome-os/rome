@@ -111,7 +111,8 @@ function setup(
     },
     stillConnected: async () => connected.now,
     sleep: options.waits
-      ? (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, options.waits!.poll)))
+      ? (ms: number) =>
+          new Promise((resolve) => setTimeout(resolve, Math.min(ms, options.waits!.poll)))
       : async () => {},
     readyWaitMs: options.waits?.ready ?? 0,
     ...(options.waits ? { tellWaitMs: options.waits.tell } : {}),
