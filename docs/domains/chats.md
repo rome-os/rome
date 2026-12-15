@@ -446,7 +446,7 @@ The Mac app's menu bar icon: a way into a [Concierge chat](#concierge-chat), and
 - Choosing a row opens that chat in the main window.
 - Before a Rome is open, or while its dashboard has not said which chats it holds, the menu offers **Open Rome** in place of the chats, and the main window says why.
 - The dashboard sends the chats once they load and each time its list of Concierge chats changes, whatever the window shows. It recounts when a turn of one of them ends, when a turn ends in a chat it does not know yet, such as a topic chat just started, and when its live events reconnect. A hidden window marks no chat read, so a message that arrives meanwhile stays counted.
-- The Rome menu, Settings and the Computer Use Log are in the app menu, and the quick start key, the Point and Chat key and the share shortcut are in Settings → General → Shortcuts.
+- Settings, Updates, Logs (with the Computer Use Logs), Instances and Log Out are in the app menu, and the quick start key, the Point and Chat key and the share shortcut are in Settings → General → Shortcuts.
 
 ## App icon badge
 
