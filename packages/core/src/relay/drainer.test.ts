@@ -653,6 +653,32 @@ describe("RelayDrainer answering each request", () => {
     expect(status?.lastDeliveryFailure?.error).toBe("handler threw");
   });
 
+  it("counts the requests it answered rejected or failed for each owner", async () => {
+    const statuses: Record<number, { path: string; status: number }> = {
+      1: { path: "/h/mailbox/slack_app", status: 400 },
+      2: { path: "/h/mailbox/slack_app/events", status: 500 },
+      3: { path: "/h/mailbox/line", status: 503 },
+      4: { path: "/h/mailbox/line", status: 200 },
+      5: { path: "/h/mailbox/apps/connector/webhook", status: 404 },
+    };
+    relay = startAnsweringRelay(
+      Object.entries(statuses).map(([id, { path }]) => ({ id: Number(id), path })),
+    );
+    drainer = new RelayDrainer([relay.drain()], async (_drain, event) => ({
+      status: statuses[event.seq]?.status ?? 200,
+    }));
+    drainer.start();
+
+    await waitFor(() => relay!.answers.size === 5);
+    const owners = [...drainer.getStatus()[0]!.ownerFailures].sort((x, y) =>
+      String(x.owner).localeCompare(String(y.owner)),
+    );
+    expect(owners).toMatchObject([
+      { owner: "apps/connector", rejected: 0, failed: 1, last: { seq: 5, status: 404 } },
+      { owner: "slack_app", rejected: 1, failed: 1 },
+    ]);
+  });
+
   it("answers a request on one path while a request on another is still with its handler", async () => {
     relay = startAnsweringRelay([
       { id: 1, path: "/h/mailbox/slow" },
@@ -712,6 +738,10 @@ describe("RelayDrainer answering on the bare URL", () => {
     // Past its budget the bare URL's request is dropped without another try.
     expect(Object.fromEntries(relay.answers)).toEqual({ 1: "rejected", 2: "not_yet" });
     expect(sends).toBe(3);
+    // Only the drop counts against the bare URL; the tries it answered not yet do not.
+    expect(drainer.getStatus()[0]?.ownerFailures).toMatchObject([
+      { owner: null, rejected: 1, failed: 0, last: { seq: 1 } },
+    ]);
   });
 
   it("tries a failure on the bare URL again, and drops an attempt still running at the deadline", async () => {

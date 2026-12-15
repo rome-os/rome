@@ -162,6 +162,18 @@ export interface RelayFailure {
   error: string | null;
 }
 
+/** The requests Rome answered rejected or failed for one owner (#3322 D12).
+ *  `owner` is the name the request's URL gave, such as `slack_app` or
+ *  `apps/connector`, or null for the mailbox's URL with no name and for a URL
+ *  whose name Rome cannot read. */
+export interface RelayOwnerFailures {
+  owner: string | null;
+  rejected: number;
+  failed: number;
+  /** The latest of them, with when Rome answered it. */
+  last: RelayFailure & { at: number };
+}
+
 /** Live health of one drain connection, surfaced to the dashboard. */
 export interface RelayDrainStatus {
   targetAppId: string;
@@ -188,6 +200,9 @@ export interface RelayDrainStatus {
   } | null;
   /** Latest non-2xx or thrown delivery, including terminal drops. */
   lastDeliveryFailure: RelayFailure | null;
+  /** Each owner Rome answered a request rejected or failed for, since this
+   *  connection started. */
+  ownerFailures: RelayOwnerFailures[];
 }
 
 /**
@@ -277,6 +292,7 @@ class DrainConnection {
     deadline: number;
   } | null = null;
   private lastDeliveryFailure: RelayDrainStatus["lastDeliveryFailure"] = null;
+  private readonly ownerFailures = new Map<string | null, RelayOwnerFailures>();
   // Requests with their handler, so stop() lets each answer before it closes.
   private readonly answering = new Set<Promise<void>>();
   // When each request on the bare URL first arrived, by its id.
@@ -335,6 +351,7 @@ class DrainConnection {
           ? { seq: this.delivery.seq, nextAttemptAt: this.delivery.retryAt }
           : null,
       lastDeliveryFailure: this.lastDeliveryFailure,
+      ownerFailures: [...this.ownerFailures.values()],
     };
   }
 
@@ -517,7 +534,28 @@ class DrainConnection {
         error,
       });
     }
+    if (outcome === "rejected" || outcome === "failed") {
+      this.countOwnerFailure(frame.path, outcome, { seq: frame.id, status, error });
+    }
     this.send({ type: "answer", id: frame.id, outcome }, source);
+  }
+
+  private countOwnerFailure(
+    path: string,
+    outcome: "rejected" | "failed",
+    failure: RelayFailure,
+  ): void {
+    const destination = destinationOf(path);
+    const owner = destination.to === "owner" ? destination.owner : null;
+    const counts = this.ownerFailures.get(owner) ?? {
+      owner,
+      rejected: 0,
+      failed: 0,
+      last: { ...failure, at: 0 },
+    };
+    counts[outcome] += 1;
+    counts.last = { ...failure, at: Date.now() };
+    this.ownerFailures.set(owner, counts);
   }
 
   /** When a request on the bare URL is dropped: its budget after it first

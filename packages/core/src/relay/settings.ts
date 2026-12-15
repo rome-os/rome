@@ -1,7 +1,7 @@
 import type { AppCatalog } from "../apps/catalog.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
-import type { RelayDrain, RelayDrainer, RelayFailure } from "./drainer.js";
+import type { RelayDrain, RelayDrainer, RelayFailure, RelayOwnerFailures } from "./drainer.js";
 
 const log = createLogger("relay-settings");
 
@@ -201,6 +201,9 @@ export interface RelayStatus {
   nextAttemptAt: number | null;
   /** The active/most recent failure; seq is null for transport failures. */
   failure: RelayFailure | null;
+  /** Each owner Rome answered a request rejected or failed for, since the
+   *  connection started. */
+  ownerFailures: RelayOwnerFailures[];
 }
 
 export async function buildRelayStatus(
@@ -244,5 +247,6 @@ export async function buildRelayStatus(
     backlog: conn?.backlog ?? null,
     nextAttemptAt,
     failure,
+    ownerFailures: conn?.ownerFailures ?? [],
   };
 }
