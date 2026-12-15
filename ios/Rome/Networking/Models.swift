@@ -379,10 +379,13 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// The chat is its owner's main chat with an app, which is never archived
     /// or deleted. Absent for every other chat and on older instances.
     var appMain: Bool? = nil
+    /// The topic chat is in the drawer's Older group, as the instance
+    /// decides it. Absent for every other chat and on older instances.
+    var older: Bool? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain, older }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil, older: Bool? = nil) {
         self.id = id
         self.name = name
         self.main = main
@@ -392,6 +395,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         self.pinnedAt = pinnedAt
         self.appId = appId
         self.appMain = appMain
+        self.older = older
     }
 
     init(from decoder: Decoder) throws {
@@ -405,6 +409,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         pinnedAt = try? container.decodeIfPresent(String.self, forKey: .pinnedAt)
         appId = try? container.decodeIfPresent(String.self, forKey: .appId)
         appMain = try? container.decodeIfPresent(Bool.self, forKey: .appMain)
+        older = try? container.decodeIfPresent(Bool.self, forKey: .older)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -418,6 +423,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
         try container.encodeIfPresent(appId, forKey: .appId)
         try container.encodeIfPresent(appMain, forKey: .appMain)
+        try container.encodeIfPresent(older, forKey: .older)
     }
 }
 
@@ -540,7 +546,8 @@ enum ConciergeActivity: Hashable, Sendable {
     }
 }
 
-/// `GET /concierge/chats`: the main chat first, then the topic chats, oldest first.
+/// `GET /concierge/chats`: the main chat first, then the topic chats in the
+/// drawer's order, each marked when it is in Older.
 struct ConciergeChatsResponse: Codable, Sendable {
     var chats: [ConciergeChat]
     /// The guardian's unread messages across these chats, the app icon's

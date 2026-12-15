@@ -386,31 +386,24 @@ import Testing
         #expect(!fold.loadOlderExpanded())
     }
 
-    @Test func olderTopicsUseSevenDaysNotCalendarWeeks() {
-        let now = Date(timeIntervalSince1970: 2_000_000)
-        let cutoff = now.addingTimeInterval(-7 * 86400)
-        let chats = ["new", "boundary", "old", "unknown"].map { ConciergeChat(id: $0, name: $0, main: false) }
-        let groups = TopicChatsStore.groups(chats, lastActive: ["new": cutoff.addingTimeInterval(0.001), "boundary": cutoff, "old": cutoff.addingTimeInterval(-1)], pinnedAt: [:], now: now)
-        #expect(groups.current.map(\.id) == ["new", "unknown"])
-        #expect(groups.older.map(\.id) == ["boundary", "old"])
-    }
-
-    /// Pins and unread chats stay outside Older; an open older chat stays
-    /// in it, with only its selected state.
-    @Test func pinsAndUnreadStayOutsideAndTheOpenOldTopicStaysInOlder() {
-        let now = Date.now
-        let chats = ["pin", "unread", "open", "old"].map { ConciergeChat(id: $0, name: $0, main: false, unread: $0 == "unread" ? 2 : 0) }
-        let times = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, now.addingTimeInterval(-30 * 86400)) })
-        let groups = TopicChatsStore.groups(chats, lastActive: times, pinnedAt: ["pin": now], now: now)
+    /// The instance decides Older; the drawer groups by its mark and keeps
+    /// the order. An open older chat stays in Older, with only its selected state.
+    @Test func olderHoldsTheChatsTheInstanceMarksOlder() {
+        let chats = [
+            ConciergeChat(id: "pin", name: "pin", main: false),
+            ConciergeChat(id: "open", name: "open", main: false, older: true),
+            ConciergeChat(id: "unread", name: "unread", main: false, unread: 2),
+            ConciergeChat(id: "old", name: "old", main: false, older: true),
+        ]
+        let groups = TopicChatsStore.groups(chats)
         #expect(groups.current.map(\.id) == ["pin", "unread"])
         #expect(groups.older.map(\.id) == ["open", "old"])
+        #expect(TopicChatsStore.groups(chats, held: "old").current.map(\.id) == ["pin", "unread", "old"])
     }
 
     @Test func olderCountsComeBeforePaging() {
-        let now = Date.now
-        let chats = (0..<130).map { ConciergeChat(id: "old-\($0)", name: "Old", main: false) }
-        let times = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, now.addingTimeInterval(-8 * 86400)) })
-        let groups = TopicChatsStore.groups(chats, lastActive: times, pinnedAt: [:], now: now)
+        let chats = (0..<130).map { ConciergeChat(id: "old-\($0)", name: "Old", main: false, older: true) }
+        let groups = TopicChatsStore.groups(chats)
         #expect(groups.current.isEmpty)
         #expect(groups.older.count == 130)
         #expect(groups.older.prefix(TopicChatsStore.pageSize).count == 30)
@@ -421,7 +414,8 @@ import Testing
 
     /// An unread chat quiet for a week opens outside Older, and reading it
     /// leaves it there while it is open: the list keeps its shape. Once
-    /// another chat opens, it goes to Older. An older chat opened stays in Older.
+    /// another chat opens, the next list puts it in Older. An older chat
+    /// opened stays in Older.
     @Test func theOpenChatKeepsTheGroupItOpenedIn() async {
         let backend = FakeBackend()
         let now = Date.now
@@ -434,18 +428,22 @@ import Testing
         store.start()
         await settle()
         func groups() -> (current: [String], older: [String]) {
-            let groups = TopicChatsStore.groups(store.chats, lastActive: store.lastActive, pinnedAt: store.pinnedAt, held: store.heldCurrent, now: now)
+            let groups = TopicChatsStore.groups(store.chats, held: store.heldCurrent)
             return (groups.current.map(\.id), groups.older.map(\.id))
         }
         #expect(groups().current == ["quiet"])
-        store.noteOpen("quiet", now: now)
+        store.noteOpen("quiet")
         store.markRead("quiet")
         #expect(groups().current == ["quiet"])
         // The same chat noted again, as the list changes, keeps its place.
-        store.noteOpen("quiet", now: now)
+        store.noteOpen("quiet")
         #expect(groups().current == ["quiet"])
-        store.noteOpen("old", now: now)
+        store.noteOpen("old")
         #expect(store.heldCurrent == nil)
+        // The next read of the list has the read chat in Older.
+        backend.topicChats[0].unread = 0
+        store.refresh()
+        await settle()
         #expect(groups().current.isEmpty)
         #expect(groups().older.sorted() == ["old", "quiet"])
         store.noteOpen(nil)
@@ -467,7 +465,7 @@ import Testing
         await settle()
         #expect(store.heldCurrent == "quiet")
         store.markRead("quiet")
-        let groups = TopicChatsStore.groups(store.chats, lastActive: store.lastActive, pinnedAt: store.pinnedAt, held: store.heldCurrent)
+        let groups = TopicChatsStore.groups(store.chats, held: store.heldCurrent)
         #expect(groups.current.map(\.id) == ["quiet"])
         #expect(groups.older.isEmpty)
     }
@@ -494,7 +492,7 @@ import Testing
         store.start()
         await settle()
         func groups() -> (current: [ConciergeChat], older: [ConciergeChat]) {
-            TopicChatsStore.groups(store.chats, lastActive: store.lastActive, pinnedAt: store.pinnedAt, now: now)
+            TopicChatsStore.groups(store.chats)
         }
         #expect(groups().older.count == 1)
         backend.sessionRows.append(ChatSession(id: "task", name: "Background task", activityAt: RomeDate.string(now)))
@@ -571,13 +569,6 @@ import Testing
         #expect(await !workspace.pinTopic("b", pinned: true))
         #expect(workspace.topics.chats.map(\.id) == ["a", "b"])
         #expect(!workspace.topics.isPinned("b"))
-    }
-
-    @Test func theOrderWithoutTimesIsNewestStartedFirst() {
-        let chats = ["a", "b", "c"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
-        #expect(TopicChatsStore.ordered(chats, lastActive: [:]).map(\.id) == ["c", "b", "a"])
-        let early = Date(timeIntervalSince1970: 0)
-        #expect(TopicChatsStore.ordered(chats, lastActive: ["c": early]).map(\.id) == ["b", "a", "c"])
     }
 }
 

@@ -161,13 +161,16 @@ final class FakeBackend: RomeBackend {
 
     func conciergeChats() async throws -> [ConciergeChat] {
         conciergeChatsFetches += 1
-        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: mainUnread)] + topicChats
-        // Each chat's times, from its row of the chat list.
-        for index in answer.indices {
-            let row = sessionRows.first { $0.id == answer[index].id }
-            answer[index].activityAt = row?.activityAt
-            answer[index].pinnedAt = row?.pinnedAt
+        // Each chat's times, from its row of the chat list, in the
+        // instance's order.
+        let topics = topicChats.map { chat in
+            var chat = chat
+            let row = sessionRows.first { $0.id == chat.id }
+            chat.activityAt = row?.activityAt
+            chat.pinnedAt = row?.pinnedAt
+            return chat
         }
+        let answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: mainUnread)] + DemoBackend.listedAsInstance(topics)
         await duringChatsFetch?()
         return answer
     }
