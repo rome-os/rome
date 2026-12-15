@@ -57,6 +57,11 @@ describe("a kind's receiver", () => {
     await expect(receiveForKind(r, "k", request)).rejects.toThrow("not recorded");
   });
 
+  it("fails the request when an ingress answers outside its contract", async () => {
+    const r = registry({ c1: { status: 200 } as never });
+    await expect(receiveForKind(r, "k", request)).rejects.toThrow("not an ingress answer");
+  });
+
   it("finds no taker when no connection of the kind claims it", async () => {
     expect(await receiveForKind(registry({}), "k", request)).toBeNull();
     expect(await receiveForKind(registry({ c1: "not_mine" }), "k", request)).toBeNull();

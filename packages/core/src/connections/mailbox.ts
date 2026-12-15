@@ -41,6 +41,15 @@ export function ingressAnswerOfStatus(status: number, notMine: readonly number[]
   throw new Error(`ingress failed with status ${status}`);
 }
 
+const INGRESS_ANSWERS: ReadonlySet<unknown> = new Set(["taken", "rejected", "not_yet", "not_mine"]);
+
+/** An ingress's answer, checked: a kind whose ingress answers anything else
+ *  breaks its contract, and the request fails. */
+function ingressAnswerOf(value: unknown): IngressAnswer {
+  if (INGRESS_ANSWERS.has(value)) return value as IngressAnswer;
+  throw new Error(`ingress answered ${JSON.stringify(value)}, not an ingress answer`);
+}
+
 /** The setups of one kind waiting for approval. A platform can send an
  *  account's requests once it is approved, before the setup's grant makes the
  *  connection, so those requests are held while a setup is open. */
@@ -87,7 +96,7 @@ export async function receiveForKind(
   for (const conn of registry.find(kind)) {
     let answer: IngressAnswer;
     try {
-      answer = (await registry.ingest(conn.id, request)) as IngressAnswer;
+      answer = ingressAnswerOf(await registry.ingest(conn.id, request));
     } catch (error) {
       if (!(error instanceof IngressUnavailable)) throw error;
       if (isStarting(conn)) starting = true;
