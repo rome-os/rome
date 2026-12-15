@@ -12,6 +12,8 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 **Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. Today only a device connection can be disabled, through Live access. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
+Once the guardian connects a new account, Rome posts what its kind declares, by one rule wherever it was connected from: the kind's **suggestion** as a card when it can be turned on, else its **intro** as a message, else nothing. Each goes to the Concierge chat Connect was pressed in, else the main chat of the person who pressed it, and only once per person and account.
+
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
 A **device connection** is the same idea for one **capability** of one of the guardian's devices. The guardian turns on **Live access** on the device, which enables the device connection, and an agent can ask the device while it is online. Turning Live access off disables it. It needs setup when the device's own permission is denied.
@@ -38,8 +40,10 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
 | Command | What someone ran from a platform's own command menu, such as a Discord slash command: who ran it, in which chat, the command and its options. It comes with one way to answer. |
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
-| Watch | What a connection lets Rome hear from an external system without asking, such as a review requested of the guardian on GitHub, or a new mail from a person. |
-| Source | One place that can be watched through a connection, such as a GitHub repository or a mailbox. |
+| Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
+| Source | One place that can be watched through a connection, such as a mailbox. |
+| Suggestion | The one thing a kind suggests turning on once an account of it is connected: following it, such as Gmail's inbox, or a task that runs each day, such as a health summary. Rome shows it once, as a card in the Concierge chat, and a press turns it on without asking the model. A device declares its capabilities' suggestions in its report. |
+| Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. A suggestion's card shows them; with no card to show, Rome sends them as a message of its own, once per account. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
 | Follower | Whoever in Rome follows a source and gets its events. |
 | Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |

@@ -25,6 +25,7 @@
 // terminal outcomes reach `fault`. DisconnectReason.loggedOut (device unlinked)
 // → CredentialRejected{ grant: "session" }; any other terminal → Disconnected.
 
+import { KIND_SUGGESTIONS } from "../kind-suggestions.js";
 import { z } from "zod";
 import type { TalkFeatures } from "../types.js";
 import { WhatsAppAdapter, type WhatsAppAuthProvider } from "../kinds/whatsapp/whatsapp.js";
@@ -300,6 +301,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
   return {
     connectionKind: "whatsapp",
     label: "WhatsApp",
+    ...KIND_SUGGESTIONS.whatsapp,
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",

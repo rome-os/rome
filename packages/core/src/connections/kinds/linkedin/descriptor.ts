@@ -18,6 +18,7 @@
 // The inbox poller mirrors history without delivering inbound agent turns.
 // Replies use the same browser session and the shared send to an account.
 
+import { KIND_SUGGESTIONS } from "../../kind-suggestions.js";
 import { z } from "zod";
 import type { ChatId } from "@rome-os/app-runtime";
 import type { TalkFeatures } from "../../types.js";
@@ -276,6 +277,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   return {
     connectionKind: "linkedin",
     label: "LinkedIn",
+    ...KIND_SUGGESTIONS.linkedin,
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
     grant: "session",

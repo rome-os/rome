@@ -13,6 +13,7 @@
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
 
+import { KIND_SUGGESTIONS } from "../kind-suggestions.js";
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
 import type { TalkFeatures } from "../types.js";
@@ -209,6 +210,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
   return {
     connectionKind: "telegram",
     label: "Telegram bot",
+    ...KIND_SUGGESTIONS.telegram,
     severalAccounts: true,
     reviveProfile: (record) => reviveTelegramProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,

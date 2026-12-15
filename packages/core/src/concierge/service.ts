@@ -66,7 +66,7 @@ import type { ConciergeFollowing } from "./following.js";
 import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
-import type { TaskSchedules } from "./task-schedule.js";
+import type { TaskSchedule, TaskSchedules } from "./task-schedule.js";
 import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
 import {
   ChatInstructionsError,
@@ -767,12 +767,14 @@ export class ConciergeService {
   }
 
   /**
-   * The guardian connected `service` from a connect card in `chatId`: tells the
-   * Concierge there, quietly, so it goes on without the guardian typing. Not
-   * awaited; a failure is logged.
+   * `service` was connected from Concierge chat `chatId`: tells the Concierge
+   * there, quietly, so it goes on without the guardian typing. `shown` says
+   * what Rome posted for it there: its suggestion's card, its intro, or
+   * nothing. Not awaited; a failure is logged.
    */
-  serviceConnected(chatId: string, service: string): void {
-    this.runSystemTurn(chatId, `<service_connected service="${attr(service)}"/>`, {
+  serviceConnected(chatId: string, service: string, shown?: "card" | "intro" | "none"): void {
+    const said = shown ? ` shown="${shown}"` : "";
+    this.runSystemTurn(chatId, `<service_connected service="${attr(service)}"${said}/>`, {
       quiet: true,
       inputLabel: "Service connected",
     }).catch((error: unknown) =>
@@ -781,6 +783,56 @@ export class ConciergeService {
         error: error instanceof Error ? error.message : String(error),
       }),
     );
+  }
+
+  /** The guardian's language setting, which Rome's own words read in; null when unset. */
+  async language(): Promise<string | null> {
+    const stored = await this.deps.settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
+    return typeof stored === "string" ? stored : null;
+  }
+
+  /**
+   * Writes Rome's own words into a chat as a message of its own, outside any
+   * turn: no model reads them first, and nothing pushes. Answers the message's id.
+   */
+  async sayAsRome(
+    chatId: string,
+    part: Parameters<WebChatRepository["addBackendMessage"]>[2][number],
+  ): Promise<string> {
+    const { id } = await this.deps.webchatRepo.addBackendMessage(chatId, uuidv7(), [part]);
+    return id;
+  }
+
+  /**
+   * Starts a task chat that runs on `schedule` from Concierge chat
+   * `conciergeChatId`, for `owner`: the chat, named `title`, with no first
+   * turn, since a scheduled task runs first at its time. What `chat_start`
+   * does with a schedule, for a start no turn asked for, such as a
+   * connection's suggestion. Answers the task chat's id.
+   */
+  async startScheduledTask(input: {
+    conciergeChatId: string;
+    owner: ConciergeOwner;
+    title: string;
+    schedule: TaskSchedule;
+  }): Promise<string> {
+    const { schedules, tasks, webchatRepo } = this.deps;
+    if (!schedules) throw new Error("Rome cannot schedule tasks here");
+    const chatId = await this.dashboard.chats.startChat({}, input.owner);
+    try {
+      await webchatRepo.setSessionTrigger(chatId, {
+        triggerKind: TASK_CHAT_TRIGGER_KIND,
+        triggerName: input.title,
+      });
+      await webchatRepo.updateSessionName(chatId, input.title);
+      await tasks.repo.create(chatId, { chatId: input.conciergeChatId });
+    } catch (error) {
+      // No task was made: no chat is left behind.
+      await webchatRepo.deleteSession(chatId).catch(() => undefined);
+      throw error;
+    }
+    await schedules.set({ id: chatId, title: input.title, owner: input.owner }, input.schedule);
+    return chatId;
   }
 
   /** Who each owner is. */

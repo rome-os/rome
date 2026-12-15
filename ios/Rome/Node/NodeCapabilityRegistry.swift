@@ -74,10 +74,37 @@ struct NodeCapabilityRegistry: Sendable {
                         summary: Self.words(capability.summary, in: language.locale)
                     ))
                 }),
-                icon: capability.cardIcon
+                icon: capability.cardIcon,
+                suggestion: capability.suggestion.map(Self.reported),
+                intro: capability.introExamples.isEmpty
+                    ? nil
+                    : .object(["examples": .array(capability.introExamples.map(Self.texts))])
             ))
         }
         return list
+    }
+
+    /// Words in every language the app has, by the Rome's code for each.
+    static func texts(_ resource: LocalizedStringResource) -> JSONValue {
+        .object(Dictionary(uniqueKeysWithValues: languages.map { language in
+            (language.code, JSONValue.string(words(resource, in: language.locale)))
+        }))
+    }
+
+    /// A suggestion as the report carries it.
+    static func reported(_ suggestion: CapabilitySuggestion) -> JSONValue {
+        .object([
+            "id": .string(suggestion.id),
+            "title": texts(suggestion.title),
+            "note": texts(suggestion.note),
+            "examples": .array(suggestion.examples.map(texts)),
+            "schedule": .object([
+                "name": texts(suggestion.name),
+                "brief": .string(suggestion.brief),
+                "at": .string(suggestion.at),
+                "report": .string(suggestion.report),
+            ]),
+        ])
     }
 
     /// The languages the app has, by the Rome's code for each, as

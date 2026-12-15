@@ -18,6 +18,7 @@ import {
   CONCIERGE_FOLLOW_PREFERENCE_MAX_LENGTH,
   type ConciergeChatRef,
   type ConciergeFollowChange,
+  type ConciergeFollowDelivery,
   type ConciergeFollowDto,
   type ConciergeConnectorsResponse,
   type ConciergeFollowKindDto,
@@ -53,7 +54,6 @@ import {
 import {
   agentViewOf,
   mergeConnectors,
-  watchSourceOf,
   type ProviderService,
   type ProviderWatchSection,
 } from "./connectors.js";
@@ -160,6 +160,18 @@ export function watchProvidersOf(
 export interface ProviderSources {
   services: ProviderService[];
   watch: ProviderWatchSectionWithTriggers[];
+  /**
+   * Sources it no longer lets anyone follow, each with its name as people
+   * read it. Their follows end, once, with a notice (`retireFollows`). Only a
+   * provider shipped with Rome may retire a source.
+   */
+  retires?: RetiredSource[];
+}
+
+/** A source a provider retired. */
+export interface RetiredSource {
+  source: string;
+  label: string;
 }
 
 /** A provider's watch section, with the raw events behind each kind. */
@@ -209,6 +221,11 @@ interface FollowRecord {
   owner?: ConciergeOwner;
   /** When it was made, epoch milliseconds. Absent on follows made before it was kept. */
   createdAt?: number;
+  /**
+   * Where its items go. Absent, both are on: important items are told at
+   * once and every kept item goes into the digest, as before it was kept.
+   */
+  delivery?: ConciergeFollowDelivery;
   /**
    * The topic chat whose archive moved it to the main chat, while it is still
    * there: restoring that chat can move it back. Dropped once it moves again.
@@ -312,6 +329,14 @@ export interface ConciergeFollowing {
    */
   unfollow(source: string, target: string, owner?: ConciergeOwner): Promise<{ removed: boolean }>;
   rules(owner?: ConciergeOwner): Promise<ConciergeFollowRules>;
+  /**
+   * Whether `source` can be followed now, read fresh: `ready`, `waiting`
+   * while a provider lists it but it is not ready yet, or `none` when no
+   * provider lists it.
+   */
+  sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
+  /** Whether `owner` follows anything at `source`. */
+  isFollowing(source: string, owner: ConciergeOwner): Promise<boolean>;
   /** When `owner`'s quiet window `at` falls in ends, in their time zone, or null outside quiet hours. */
   quietUntil(at: number, owner: ConciergeOwner): Promise<number | null>;
   /** Changes the fields given and answers the rules as stored. */
@@ -419,10 +444,25 @@ function parseFollows(value: unknown): FollowRecord[] {
           ? { createdAt: f.createdAt }
           : {}),
         ...(typeof f.movedFrom === "string" && f.movedFrom ? { movedFrom: f.movedFrom } : {}),
+        ...(parseDelivery(f.delivery) ? { delivery: parseDelivery(f.delivery) } : {}),
       },
     ];
   });
 }
+
+/** A stored delivery, or undefined for none or one that turns both off. */
+function parseDelivery(value: unknown): ConciergeFollowDelivery | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { now, digest } = value as Record<string, unknown>;
+  if (typeof now !== "boolean" || typeof digest !== "boolean" || (!now && !digest)) {
+    return undefined;
+  }
+  return { now, digest };
+}
+
+/** Where a follow's items go: both on unless it says otherwise. */
+export const deliveryOf = (follow: { delivery?: ConciergeFollowDelivery }) =>
+  follow.delivery ?? { now: true, digest: true };
 
 /** Checks a change of the rules. Throws with what is wrong. */
 export function validateRulesChange(input: Record<string, unknown>): Partial<ConciergeFollowRules> {
@@ -484,6 +524,22 @@ export function validateOptions(
   return out;
 }
 
+/** Checks a change of where a follow's items go. Throws with what is wrong. */
+export function validateDelivery(input: unknown): Partial<ConciergeFollowDelivery> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("delivery must be an object such as { now: false, digest: true }");
+  }
+  const out: Partial<ConciergeFollowDelivery> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (key !== "now" && key !== "digest") {
+      throw new Error(`delivery has no "${key}": it takes now and digest`);
+    }
+    if (typeof value !== "boolean") throw new Error(`delivery.${key} must be true or false`);
+    out[key] = value;
+  }
+  return out;
+}
+
 /** How long after boot the follows are subscribed again, and how often after. */
 const RECONCILE_DELAY_MS = 60_000;
 const RECONCILE_INTERVAL_MS = 6 * 60 * 60_000;
@@ -503,6 +559,37 @@ const chunks = <T>(items: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
     items.slice(i * size, i * size + size),
   );
+
+/**
+ * What an owner reads once the follows of retired sources end: what is no
+ * longer followed, that owed items still come in the next digest, and for
+ * GitHub, what to ask for instead. Rome's own words, in the guardian's language.
+ */
+export function retiredNotice(
+  ended: readonly string[],
+  sources: ReadonlySet<string>,
+  language: string | null,
+): string {
+  const zh = language?.startsWith("zh") === true;
+  const lines = zh
+    ? [
+        `Rome 不再关注这些了：${ended.join("、")}。还没汇总的条目会在下一次汇总里照常给你。`,
+        ...(sources.has("github")
+          ? [
+              "想继续知道 GitHub 的动静，可以跟我说「每天早上汇总我的 PR 和 issue」，或者「这个 PR 的 CI 跑完告诉我」。",
+            ]
+          : []),
+      ]
+    : [
+        `Rome no longer follows these: ${ended.join(", ")}. Anything not yet in a digest still comes in the next one.`,
+        ...(sources.has("github")
+          ? [
+              'To keep up with GitHub, ask me "Every morning, sum up my PRs and issues", or "Tell me when this PR\'s CI finishes".',
+            ]
+          : []),
+      ];
+  return lines.join("\n");
+}
 
 /** Starts delivery of followed events and registers the follow actions. Returns the stop. */
 export function startConciergeFollowing(
@@ -579,13 +666,19 @@ export function startConciergeFollowing(
     return owner;
   };
 
-  type SourcesRead = { at: number; services: ProviderService[]; watch: WatchSource[] };
+  type SourcesRead = {
+    at: number;
+    services: ProviderService[];
+    watch: WatchSource[];
+    retired: RetiredSource[];
+  };
   let sourcesCache: SourcesRead | null = null;
   /** Every provider's services and watch sections, the first provider winning a shared service. */
   const readProviders = async (fresh = false) => {
     if (!fresh && sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS) return sourcesCache;
     const services: ProviderService[] = [];
     const watch: WatchSource[] = [];
+    const retired: RetiredSource[] = [];
     for (const provider of deps.providers()) {
       const outcome = await run(provider, "sources", {}).catch((error: unknown) => ({
         status: "error",
@@ -606,9 +699,19 @@ export function startConciergeFollowing(
         if (watch.some((s) => s.source === section.service)) continue;
         watch.push({ ...section, source: section.service, provider });
       }
+      // Only a provider shipped with Rome may end the guardian's follows.
+      for (const entry of provider.firstParty && Array.isArray(data.retires) ? data.retires : []) {
+        if (typeof entry?.source !== "string" || retired.some((r) => r.source === entry.source)) {
+          continue;
+        }
+        retired.push({
+          source: entry.source,
+          label: typeof entry.label === "string" && entry.label ? entry.label : entry.source,
+        });
+      }
     }
     const previous = sourcesCache;
-    sourcesCache = { at: now(), services, watch };
+    sourcesCache = { at: now(), services, watch, retired };
     void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
       log.warn("follow change check failed", { error: messageOf(error) }),
     );
@@ -667,11 +770,9 @@ export function startConciergeFollowing(
 
   const sourceOf = async (name: string, fresh = false) => {
     const sources = await readSources(fresh);
-    // A service the list names under another source (`github_app`) follows through it,
-    // and a source that is gone (`gmail`) through the one that replaced it.
+    // A source that is gone (`gmail`) follows through the one that replaced it.
     const found =
-      sources.find((s) => s.source === watchSourceOf(name)) ??
-      sources.find((s) => replacedBy(s).includes(name));
+      sources.find((s) => s.source === name) ?? sources.find((s) => replacedBy(s).includes(name));
     if (!found) {
       const names = sources.map((s) => s.source).join(", ") || "none";
       throw new Error(
@@ -732,6 +833,35 @@ export function startConciergeFollowing(
     return storedChatId(mainChatIdOf(owner));
   };
 
+  /** The follow an item came through, by its source, target and owner. */
+  const followOfItem = (
+    follows: FollowRecord[],
+    item: { source: string; target: string; ownerKey: string },
+  ) =>
+    follows.find(
+      (f) =>
+        f.source === item.source && f.target === item.target && ownerOfFollow(f) === item.ownerKey,
+    );
+
+  /**
+   * The items to tell now: those whose follow is told only in the digest
+   * are marked offered instead, so they wait for it.
+   */
+  const withoutDigestOnly = async (items: ConciergeFollowItemRow[]) => {
+    const { follows } = await readStored();
+    const digestOnly = items.filter((item) => {
+      const follow = followOfItem(follows, item);
+      return follow !== undefined && !deliveryOf(follow).now;
+    });
+    if (digestOnly.length === 0) return items;
+    await deps.items.markOffered(
+      digestOnly.map((item) => item.id),
+      new Date(now()),
+    );
+    log.info("following important kept for the digest", { items: digestOnly.length });
+    return items.filter((item) => !digestOnly.includes(item));
+  };
+
   const delivery = new ImportantDelivery({
     now,
     quietUntil,
@@ -744,7 +874,11 @@ export function startConciergeFollowing(
         items.map((item) => item.id),
         new Date(now()),
       ),
-    send: async (items, held) => {
+    send: async (queued, held) => {
+      // A follow told only in the digest keeps its items there: offered, so
+      // no turn starts for them, and still owed to the digest.
+      const items = await withoutDigestOnly(queued);
+      if (items.length === 0) return;
       // A chat that is gone or archived hands its items to their owner's main chat.
       const owner = items[0]?.ownerKey ?? GUARDIAN_OWNER;
       const chatId = await service.deliveryChat(items[0]?.chatId, owner);
@@ -863,6 +997,16 @@ export function startConciergeFollowing(
         });
         continue;
       }
+      // A follow with no digest has nowhere to put what is not important.
+      const follow = followOfItem(follows, { ...event, ownerKey: owner });
+      if (decision.decision === "digest" && follow && !deliveryOf(follow).digest) {
+        log.info("follow event ignored", {
+          source: event.source,
+          kind: event.kind,
+          reason: "delivery",
+        });
+        continue;
+      }
       kept.push({
         eventId: event.id,
         source: event.source,
@@ -881,6 +1025,19 @@ export function startConciergeFollowing(
       });
     }
     const added = await deps.items.add(kept, new Date(now()));
+    // Important items of a follow told only in the digest wait for it, and
+    // those of a follow with no digest leave it out.
+    const settle = (test: (delivery: ConciergeFollowDelivery) => boolean) =>
+      added
+        .filter((item) => {
+          const follow = followOfItem(follows, item);
+          return item.decision === "important" && follow !== undefined && test(deliveryOf(follow));
+        })
+        .map((item) => item.id);
+    const digestOnly = settle((d) => !d.now);
+    if (digestOnly.length > 0) await deps.items.markOffered(digestOnly, new Date(now()));
+    const nowOnly = settle((d) => !d.digest);
+    if (nowOnly.length > 0) await deps.items.markDigested(nowOnly, new Date(now()));
     log.info("follow batch triaged", {
       events: fresh.length,
       important: added.filter((i) => i.decision === "important").length,
@@ -901,7 +1058,20 @@ export function startConciergeFollowing(
    * its end, so one chat's failure leaves only its own owed.
    */
   const deliverDigest = async (owner: ConciergeOwner): Promise<{ items: number }> => {
-    const owed = await deps.items.owedToDigest(owner);
+    const allOwed = await deps.items.owedToDigest(owner);
+    // A follow with no digest leaves its items out, whenever they were kept.
+    const { follows: stored } = await readStored();
+    const noDigest = allOwed.filter((item) => {
+      const follow = followOfItem(stored, item);
+      return follow !== undefined && !deliveryOf(follow).digest;
+    });
+    if (noDigest.length > 0) {
+      await deps.items.markDigested(
+        noDigest.map((item) => item.id),
+        new Date(now()),
+      );
+    }
+    const owed = allOwed.filter((item) => !noDigest.includes(item));
     const at = guardianNow(now(), await timezoneOf(owner));
     const kindLabel = kindLabelsOf(await readSources().catch(() => [] as WatchSource[]));
     // A chat that is gone or archived hands its items to the main chat.
@@ -1208,6 +1378,73 @@ export function startConciergeFollowing(
     }
   };
 
+  /**
+   * Ends the follows of each source a provider retired, with their routines,
+   * and tells each owner once per chat they reported to. A source only
+   * missing from the list is never retired: a provider that failed to answer
+   * lists none. One a provider lists again is followed as before.
+   */
+  const retireFollows = async (read: SourcesRead) => {
+    const retiredOf = (follow: FollowRecord) =>
+      read.watch.some((s) => s.source === follow.source)
+        ? undefined
+        : read.retired.find((r) => r.source === follow.source);
+    const stored = await readStored();
+    const ending = stored.follows.filter((follow) => retiredOf(follow));
+    if (ending.length === 0) return;
+    // Stored first: a routine left behind finds no follow and does nothing.
+    await writeStored({ ...stored, follows: stored.follows.filter((f) => !ending.includes(f)) });
+    for (const follow of ending) {
+      const prefix = `${FOLLOW_KEY_PREFIX}${follow.source}:${follow.target}:`;
+      for (const routine of await deps.routines.listRoutines()) {
+        if (!routine.key?.startsWith(prefix)) continue;
+        await removeRoutine(routine.id).catch((error: unknown) =>
+          log.warn("retired follow routine not removed", {
+            key: routine.key,
+            error: messageOf(error),
+          }),
+        );
+      }
+    }
+    await syncDigest();
+    // One notice per owner and chat the follows reported to.
+    const notices = new Map<
+      string,
+      { owner: ConciergeOwner; chat: string | null; ended: string[]; sources: Set<string> }
+    >();
+    for (const follow of ending) {
+      const owner = ownerOfFollow(follow);
+      const key = `${owner}\u0000${follow.chat ?? ""}`;
+      const notice = notices.get(key) ?? {
+        owner,
+        chat: follow.chat,
+        ended: [],
+        sources: new Set(),
+      };
+      const label = retiredOf(follow)?.label ?? follow.source;
+      // A source that follows the connected account names no target of its own.
+      notice.ended.push(
+        follow.target && follow.target !== follow.account ? `${label} ${follow.target}` : label,
+      );
+      notice.sources.add(follow.source);
+      notices.set(key, notice);
+    }
+    const language = await service.language().catch(() => null);
+    for (const notice of notices.values()) {
+      const chatId = await service.deliveryChat(notice.chat, notice.owner).catch(() => null);
+      if (!chatId) continue;
+      await service
+        .sayAsRome(chatId, {
+          type: "text",
+          content: retiredNotice([...new Set(notice.ended)], notice.sources, language),
+        })
+        .catch((error: unknown) =>
+          log.warn("retired follows notice not written", { chatId, error: messageOf(error) }),
+        );
+    }
+    log.info("retired follows ended", { follows: ending.length, notices: notices.size });
+  };
+
   const toDto = (
     source: WatchSource,
     follow: FollowRecord,
@@ -1234,6 +1471,7 @@ export function startConciergeFollowing(
       kinds,
       options,
       preference: follow.preference,
+      delivery: deliveryOf(follow),
       chat,
     };
   };
@@ -1306,6 +1544,15 @@ export function startConciergeFollowing(
         );
       }
       next.preference = preference || null;
+    }
+    if (change.delivery !== undefined) {
+      const delivery = { ...deliveryOf(follow), ...validateDelivery(change.delivery) };
+      if (!delivery.now && !delivery.digest) {
+        throw new Error(
+          "delivery needs now or digest on: with both off nothing is told. To stop following, unfollow it.",
+        );
+      }
+      next.delivery = delivery;
     }
     // A kind that needs an option value the follow does not have is off.
     next.kinds = next.kinds.filter((kind) => {
@@ -1482,8 +1729,7 @@ export function startConciergeFollowing(
       );
     },
 
-    async unfollow(listedSource, rawTarget, owner = GUARDIAN_OWNER) {
-      const sourceName = watchSourceOf(listedSource);
+    async unfollow(sourceName, rawTarget, owner = GUARDIAN_OWNER) {
       const stored = await readStored();
       const target = rawTarget.trim();
       const existing = findFollow(
@@ -1527,6 +1773,16 @@ export function startConciergeFollowing(
     },
 
     rules: async (owner = GUARDIAN_OWNER) => rulesOf(await readStored(), owner),
+
+    async sourceStatus(name) {
+      const source = (await readSources(true)).find((s) => s.source === name);
+      if (!source) return "none";
+      return source.status === "ready" ? "ready" : "waiting";
+    },
+
+    async isFollowing(source, owner) {
+      return followsOf(await readStored(), owner).some((f) => f.source === source);
+    },
 
     quietUntil,
 
@@ -1625,7 +1881,11 @@ export function startConciergeFollowing(
       await syncDigest();
       await keepNoPayloads();
       if ((await readStored()).follows.length === 0) return;
-      const sources = await readSources(true);
+      const read = await readProviders(true);
+      const sources = read.watch;
+      await exclusive(() => retireFollows(read)).catch((error: unknown) =>
+        log.warn("retired follows not ended", { error: messageOf(error) }),
+      );
       // A failed move leaves the follows where they were; the rest still runs.
       await exclusive(() => moveReplacedFollows(sources)).catch((error: unknown) =>
         log.warn("follows not moved to the source that replaced theirs", {
@@ -1850,6 +2110,7 @@ export function changeOf(args: Record<string, unknown>): ConciergeFollowChange {
       : undefined;
   const kinds = record(args.kinds);
   const options = record(args.options);
+  const delivery = record(args.delivery);
   return {
     source: typeof args.source === "string" ? args.source.trim() : "",
     ...(typeof args.target === "string" && args.target.trim()
@@ -1857,6 +2118,7 @@ export function changeOf(args: Record<string, unknown>): ConciergeFollowChange {
       : {}),
     ...(kinds ? { kinds: kinds as Record<string, boolean> } : {}),
     ...(options ? { options } : {}),
+    ...(delivery ? { delivery: delivery as Partial<ConciergeFollowDelivery> } : {}),
     ...(args.preference === null || typeof args.preference === "string"
       ? { preference: args.preference as string | null }
       : {}),
@@ -1885,6 +2147,13 @@ const CHANGE_SCHEMA_PROPERTIES = {
   preference: {
     type: ["string", "null"],
     description: "The guardian's own words on what matters for this follow. Null clears it.",
+  },
+  delivery: {
+    type: "object",
+    description:
+      "Where its items go: now (an important one is told at once) and digest (every one kept goes into the digest). A switch left out keeps its value; both off is refused.",
+    properties: { now: { type: "boolean" }, digest: { type: "boolean" } },
+    additionalProperties: false,
   },
   chatId: {
     type: "string",
@@ -1993,7 +2262,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.configure,
-      "Change what the Concierge follows when the guardian asks. With source (and target), change that follow's kinds, options or preference, by the names the following list gives, or move its alerts to another Concierge chat with chatId. The rules hold for every source: digestTimes (when the digest comes each day, HH:mm in the guardian's timezone) and quietHours (a daily window in which nothing urgent is told, null for off).",
+      "Change what the Concierge follows when the guardian asks. With source (and target), change that follow's kinds, options, preference or delivery (now: important items told at once; digest: items in the digest; one stays on), by the names the following list gives, or move its alerts to another Concierge chat with chatId. The rules hold for every source: digestTimes (when the digest comes each day, HH:mm in the guardian's timezone) and quietHours (a daily window in which nothing urgent is told, null for off).",
       "write",
     ),
     inputSchema: {

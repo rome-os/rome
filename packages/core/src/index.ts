@@ -322,6 +322,10 @@ import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
+import { ConnectionSuggestions } from "./concierge/suggestions.js";
+import { ConnectOrigins } from "./connections/connect-origins.js";
+import type { GrantAccount } from "./connections/grant.js";
+import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
@@ -751,6 +755,43 @@ async function main() {
   const talks = (connectionKind: string) =>
     connectionRegistry.getDescriptor(connectionKind)?.capabilities.talker !== undefined;
   const connectionsRepository = new DrizzleConnectionsRepository(db);
+  // Where each connect started, and what Rome posts once its account is
+  // connected; the posting starts once the Concierge runs, below.
+  const connectOrigins = new ConnectOrigins();
+  let connectionSuggestions: ConnectionSuggestions | null = null;
+  // Read after the transaction that saved the connection commits.
+  const announceConnected = (
+    connectionKind: string,
+    connectionId: string,
+    profile: ProfileRecord | undefined,
+    account: GrantAccount | undefined,
+  ) => {
+    const origin = connectOrigins.take(connectionKind);
+    setImmediate(() => {
+      const descriptor = connectionRegistry.getDescriptor(connectionKind);
+      if (!connectionSuggestions || !descriptor) return;
+      if (!descriptor.suggestion && !descriptor.intro && !origin?.chatId) return;
+      let display: ProfileDisplay | undefined;
+      try {
+        display = profile ? descriptor.reviveProfile?.(profile) : undefined;
+      } catch {
+        display = undefined;
+      }
+      const shownAccount = display?.handle ?? display?.email ?? display?.displayName;
+      void connectionSuggestions.connected({
+        kind: connectionKind,
+        label: descriptor.label ?? connectionKind,
+        accountKey: account
+          ? `${account.platform}:${account.accountId}`
+          : `${connectionKind}:${connectionId}`,
+        ...(shownAccount ? { account: shownAccount } : {}),
+        ...(descriptor.suggestion ? { suggestion: descriptor.suggestion } : {}),
+        ...(descriptor.intro ? { intro: descriptor.intro } : {}),
+        ...(origin?.owner ? { owner: origin.owner } : {}),
+        ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
+      });
+    });
+  };
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   const accounts = romeAccounts(connectionsRepository);
@@ -761,6 +802,9 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
+          if (event.granted) {
+            announceConnected(record.connectionKind, record.id, event.profile, event.account);
+          }
           if (!talks(record.connectionKind)) return;
           const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
           channelRecords.claim(tx, claimed, record.createdAt);
@@ -2081,6 +2125,26 @@ async function main() {
         { final: true },
       ),
   });
+  // What Rome posts once an account is connected: a device's capabilities
+  // as its report turns them on, Rome's own kinds as their grants land.
+  connectionSuggestions = new ConnectionSuggestions({
+    service: concierge,
+    following: () => {
+      try {
+        return concierge.following;
+      } catch {
+        return null;
+      }
+    },
+    settings: settingsRepo,
+    webchatRepo,
+    stillConnected: async (offer) =>
+      offer.accountKey === offer.kind
+        ? deviceConnectionsRepo
+            .list()
+            .some((row) => row.capability === offer.kind && row.state === "working")
+        : connectionRegistry.find(offer.kind).some((conn) => conn.state() === "working"),
+  });
   // The Concierge reaches the connector's watch actions as itself.
   startConciergeFollowing(concierge, {
     timezoneMoved: (owner, timezone) => taskSchedules.rezone(owner, timezone),
@@ -3108,6 +3172,8 @@ async function main() {
       deviceConnections: deviceConnectionsRepo,
       appConnectionAccessRepo,
       concierge,
+      connectOrigins,
+      ...(connectionSuggestions ? { connectionSuggestions } : {}),
       feedback: feedbackClient,
       provisionAfterLink: () => provisionAfterLink(),
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),

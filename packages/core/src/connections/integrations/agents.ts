@@ -14,6 +14,7 @@
 // addressed by its agent id, so a rename or a reused name never moves a
 // conversation or an account. Cloud refuses a send to an agent no link allows as `not_reachable`.
 
+import { KIND_SUGGESTIONS } from "../kind-suggestions.js";
 import { type ChannelInboundMedia, type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../inbound/attachment-files.js";
 import type * as connections from "../message.js";
@@ -322,6 +323,7 @@ export function makeAgentsDescriptor(
     connectionKind: AGENTS_KIND,
     needsRomeCloud: true,
     label: "Agents",
+    ...KIND_SUGGESTIONS.agents,
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,

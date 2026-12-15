@@ -97,7 +97,7 @@ extension DeviceStatus {
         #expect(health.reads == 0)
     }
 
-    @Test func eachCapabilityDeclaresItsConnection() async {
+    @Test func eachCapabilityDeclaresItsConnection() async throws {
         let health = FakeHealth()
         let registry = NodeCapabilityRegistry.testing(HealthFixtures.actions(health), health: NodeFlag(true), device: NodeFlag(false))
         let list = await registry.connections()
@@ -108,8 +108,18 @@ extension DeviceStatus {
             capability: "apple_health", title: "Apple Health", prefix: "health", personal: true,
             operations: healthActions.map(\.reportedOperation),
             feeds: "apple_health", permission: "unknown", live: true,
-            summary: list[0].summary, labels: list[0].labels, icon: "heart"
+            summary: list[0].summary, labels: list[0].labels, icon: "heart",
+            suggestion: list[0].suggestion, intro: list[0].intro
         ), "HealthKit hides read access: always unknown")
+        // What Rome posts once it is connected: a daily summary to turn on, in each language.
+        let suggestion = try #require(list[0].suggestion)
+        #expect(suggestion["id"]?.string == "apple_health.daily_summary")
+        #expect(suggestion["title"]?["zh-CN"]?.string == "每日健康总结")
+        #expect(suggestion["examples"]?.array?.first?["zh-CN"]?.string == "改成每天 8 点")
+        #expect(suggestion["schedule"]?["at"]?.string == "09:00")
+        #expect(suggestion["schedule"]?["report"]?.string == "every_run")
+        #expect(list[0].intro?["examples"]?.array?.first?["en"]?.string == "Summarize my health daily.", "the page's own chats")
+        #expect(list[1].suggestion == nil && list[1].intro == nil, "the device's battery suggests nothing")
         #expect(list[0].summary == "Your Rome reads the Health data you allow.")
         #expect(list[0].labels?["zh-CN"]?.title == "Apple 健康", "the card's words in each language")
         #expect(list[0].operations.map(\.name) == ["health.stats", "health.samples"])

@@ -1,6 +1,7 @@
 // Rome's own Discord bot connection. Channel contract:
 // docs/architecture/channels.md.
 
+import { KIND_SUGGESTIONS } from "../../kind-suggestions.js";
 import { z } from "zod";
 import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
@@ -145,6 +146,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
     label: "Discord",
+    ...KIND_SUGGESTIONS.discord_app,
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,

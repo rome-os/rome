@@ -20,6 +20,7 @@
 // `channel.connect()` at start rejects out of `adapter.start()`, routed the same
 // way; ongoing `error` events route through the adapter's `onFault` seam.
 
+import { KIND_SUGGESTIONS } from "../../kind-suggestions.js";
 import type {
   CardActionEvent,
   Domain,
@@ -564,6 +565,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   return {
     connectionKind: "feishu",
     label: "Feishu",
+    ...KIND_SUGGESTIONS.feishu,
     severalAccounts: true,
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.

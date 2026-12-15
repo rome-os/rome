@@ -13,6 +13,7 @@
 // instance's relay mailbox (`kinds/slack-app/slack-app.ts`), and replies and
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
+import { KIND_SUGGESTIONS } from "../kind-suggestions.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { z } from "zod";
 import { createLogger } from "../../logger.js";
@@ -289,6 +290,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     connectionKind: SLACK_APP_KIND,
     needsRomeCloud: true,
     label: "Slack",
+    ...KIND_SUGGESTIONS.slack_app,
     // Phase 1 connects one workspace. Adding another goes through a setup
     // that waits for whichever workspace is approved next.
     reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),

@@ -308,9 +308,14 @@ export function conciergeRoutes(
     }
   });
 
-  // A member connected a service from a connect card in a Concierge chat: the Concierge hears of it there, quietly, and goes on. The
-  // service must be connected as the list reads it now, so a call cannot make
-  // the Concierge believe something that is not so.
+  // A member connected a service from a connect card in a Concierge chat: the
+  // Concierge hears of it there, quietly, and goes on. The service must be
+  // connected as the list reads it now, so a call cannot make the Concierge
+  // believe something that is not so. A connect the card started on Rome's
+  // own start link names the chat, and Rome tells it itself
+  // (concierge/suggestions.ts); the card calls this only for one Rome cannot
+  // tie to the chat: a Composio service, one finished in Settings, or one
+  // that was connected already.
   app.post("/concierge/chats/:chatId/service-connected", async (c) => {
     const { concierge, following, error } = await followingOf(c);
     if (error) return error;
