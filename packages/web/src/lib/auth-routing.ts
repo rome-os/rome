@@ -65,22 +65,23 @@ export function getRoutedAppId(pathname: string): string | null {
 
 /**
  * The app's own route in a routed app path, after `/apps/<id>/` or
- * `/full/apps/<id>/`, decoded segment by segment as the router decodes its
- * splat. Empty for the app's first page and for any other path.
+ * `/full/apps/<id>/`, as react-router hands the route's splat to the page:
+ * each segment decoded, then every `%2F` left in it read as `/`. Empty for
+ * the app's first page and for any other path.
  */
 export function getRoutedAppPath(pathname: string): string {
-  const match = pathname.match(/^\/(?:full\/)?apps\/[^/]+\/(.*)$/);
-  if (!match) return "";
-  return match[1]
-    .split("/")
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment).replaceAll("/", "%2F");
-      } catch {
-        return segment;
-      }
-    })
-    .join("/");
+  let decoded: string;
+  try {
+    decoded = pathname
+      .split("/")
+      .map((segment) => decodeURIComponent(segment).replaceAll("/", "%2F"))
+      .join("/");
+  } catch {
+    // A malformed segment: the router leaves the whole path as it is.
+    decoded = pathname;
+  }
+  const match = decoded.match(/^\/(?:full\/)?apps\/[^/]+\/(.*)$/);
+  return match ? match[1].replaceAll("%2F", "/") : "";
 }
 
 export function getApiAppId(pathname: string): string | null {

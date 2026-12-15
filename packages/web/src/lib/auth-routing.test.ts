@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@rstest/core";
-import { getRoutedAppId, isPublicAppPath, resolveAuthRouting } from "@/lib/auth-routing";
+import {
+  getRoutedAppId,
+  getRoutedAppPath,
+  isPublicAppPath,
+  resolveAuthRouting,
+} from "@/lib/auth-routing";
 
 describe("resolveAuthRouting", () => {
   describe("unenrolled", () => {
@@ -182,5 +187,18 @@ describe("resolveAuthRouting", () => {
       expect(isPublicAppPath("/api/apps/weather/today", ["weather"])).toBe(true);
       expect(isPublicAppPath("/apps/private-app", ["weather"])).toBe(false);
     });
+  });
+});
+
+describe("getRoutedAppPath", () => {
+  it("is the app's route, decoded as the router decodes its splat", () => {
+    expect(getRoutedAppPath("/full/apps/notes")).toBe("");
+    expect(getRoutedAppPath("/full/apps/notes/")).toBe("");
+    expect(getRoutedAppPath("/apps/notes/trips/2026")).toBe("trips/2026");
+    expect(getRoutedAppPath("/full/apps/notes/caf%C3%A9")).toBe("café");
+    expect(getRoutedAppPath("/full/apps/notes/a%2Fb")).toBe("a/b");
+    expect(getRoutedAppPath("/full/apps/notes/a%252Fb")).toBe("a/b");
+    expect(getRoutedAppPath("/full/apps/notes/a%E0%A4%A")).toBe("a%E0%A4%A");
+    expect(getRoutedAppPath("/chat/notes")).toBe("");
   });
 });

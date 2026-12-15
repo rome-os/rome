@@ -129,6 +129,16 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
+/** A link within the app, as the app's own navigation moves. */
+function Go({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      Go
+    </button>
+  );
+}
+
 /** The browser's Back button. */
 function Back() {
   const navigate = useNavigate();
@@ -202,12 +212,11 @@ describe("a shared app's page", () => {
 });
 
 describe("opening an app's page", () => {
-  it("asks for the app's manifest once, sharing AuthGate's read", async () => {
-    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+  function renderGated(path: string) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/full/apps/notes/trips"]}>
+        <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route
               path="/full/apps/:appId/*"
@@ -218,12 +227,44 @@ describe("opening an app's page", () => {
               }
             />
           </Routes>
+          <Go to="/full/apps/notes/b" />
+          <Back />
         </MemoryRouter>
       </QueryClientProvider>,
     );
+  }
+  const manifestReads = () =>
+    calls.filter((call) => call === "GET /api/apps/notes/manifest").length;
+
+  it("asks for the app's manifest once, sharing AuthGate's read", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/trips");
 
     await waitFor(() => expect(host.mounts).toHaveLength(1));
-    expect(calls.filter((call) => call === "GET /api/apps/notes/manifest")).toHaveLength(1);
+    expect(manifestReads()).toBe(1);
+  });
+
+  it("shares the read for a route with an encoded slash", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/a%2Fb");
+
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+    expect(manifestReads()).toBe(1);
+  });
+
+  it("keeps the app mounted as Back and Forward move between its routes", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/a");
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(manifestReads()).toBe(2));
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(manifestReads()).toBe(3));
+
+    // Let the reads settle before checking the app was never mounted again.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.mounts).toHaveLength(1);
   });
 });
 

@@ -29,6 +29,12 @@ export function appManifestReadQuery(appId: string, mode: AppPageMode, path: str
       });
       return { ok: response.ok, body: await response.json().catch(() => null) };
     },
+    // Another route of the same app keeps its last answer while the new one
+    // is read, so the page keeps the app mounted through Back and Forward.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === appId && previousQuery.queryKey[2] === mode
+        ? previous
+        : undefined,
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
     retry: false,
