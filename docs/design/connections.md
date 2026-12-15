@@ -30,6 +30,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Working | Rome can do everything the connection's kind offers, such as hear, speak, act and watch. |
 | Needs setup | The platform accepts the access, but a setting on the platform stops some or all of what the connection does. The connection names each setting and where it is changed. Changing it there makes the connection working again. |
 | Setting | One choice on the platform or the device that a connection needs, such as LINE's Use webhook, the repositories a GitHub App is installed on, or the iOS permission for Health. |
+| Setting to check | A setting the connection needs that Rome cannot read on the platform, such as LINE's greeting message. The connection names it and where it is changed, for the guardian to make sure of, and it never changes the state. |
+| Chat link | A link that opens a chat with the account on its platform, with its QR code, such as a LINE account's add-friend link. |
 | Broken | Only reconnecting fixes the connection, as when the platform stops accepting the access after someone changes a Feishu app's secret, or Rome cannot tell which account the access reaches. Rome can neither hear nor speak. |
 | Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. Only device connections can be disabled, through Live access. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |

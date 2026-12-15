@@ -158,6 +158,21 @@ describe("kindEntries", () => {
     expect(settled!.accounts[0]).not.toHaveProperty("checking");
   });
 
+  it("passes on an account's settings to check and its chat link, and leaves out an empty list", () => {
+    const toCheck = { id: "line.groups", params: {}, text: "In X, make sure Y", url: null };
+    const chatLink = { url: "https://line.me/R/ti/p/@rome", qr: "data:image/png;base64,AA" };
+    const [line] = kindEntries(
+      [account("line", "l1", working, { settingsToCheck: [toCheck], chatLink })],
+      noExcludes,
+    );
+    expect(line!.accounts[0]).toMatchObject({ settingsToCheck: [toCheck], chatLink });
+    const [bare] = kindEntries(
+      [account("line", "l1", working, { settingsToCheck: [] })],
+      noExcludes,
+    );
+    expect(bare!.accounts[0]).not.toHaveProperty("settingsToCheck");
+  });
+
   describe("a kind this Rome does not offer, such as a deprecated one", () => {
     const notOffered = { excludesOf: () => [], offers: (kind: string) => kind !== "discord" };
 

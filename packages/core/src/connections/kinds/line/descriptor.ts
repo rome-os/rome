@@ -10,6 +10,7 @@ import { CredentialRejected } from "../../errors.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
+import type { ChatLink } from "@rome/api-types/connection-kinds";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -108,6 +109,45 @@ export function managerPage(basicId: string | null, page: "response" | "account"
   if (!basicId || !BASIC_ID.test(basicId)) return "https://manager.line.biz/";
   const base = `https://manager.line.biz/account/${basicId}/setting`;
   return page === "response" ? `${base}/response` : base;
+}
+
+/** The link that adds the account as a friend in LINE, which opens a chat
+ *  with it; null for an id LINE would not write into a link. */
+export function addFriendUrl(basicId: string): string | null {
+  return BASIC_ID.test(basicId) ? `https://line.me/R/ti/p/${basicId}` : null;
+}
+
+/** The settings Rome cannot read through the Messaging API, each with the
+ *  page of the Manager where the guardian makes sure of it. */
+export function lineSettingsToCheck(basicId: string | null): NeededSetting[] {
+  return [
+    {
+      id: "line.replies",
+      params: {},
+      text: "In Response settings, make sure Greeting message and Auto-response are off",
+      page: "Response settings",
+      url: managerPage(basicId, "response"),
+    },
+    {
+      id: "line.groups",
+      params: {},
+      text: "In Account settings, make sure the account can join group chats",
+      page: "Account settings",
+      url: managerPage(basicId, "account"),
+    },
+  ];
+}
+
+async function chatLinkOf(basicId: string): Promise<ChatLink | null> {
+  const url = addFriendUrl(basicId);
+  if (!url) return null;
+  try {
+    const QRCode = await import("qrcode");
+    return { url, qr: await QRCode.default.toDataURL(url, { margin: 1, width: 320 }) };
+  } catch (error) {
+    log.warn("line add-friend QR could not be drawn", { error: describe(error) });
+    return null;
+  }
 }
 
 /** What the account still needs, checked once it is connected: the steps
@@ -250,6 +290,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
 
           let webhookOff = false;
           let basicId: string | null = null;
+          let chatLink: ChatLink | null = null;
           let rereading: ReturnType<typeof setInterval> | null = null;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
@@ -270,7 +311,13 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 current = await api.webhookEndpoint();
               }
               webhookOff = current?.active === false;
-              if (webhookOff && basicId === null) basicId = (await api.botInfo()).basicId;
+              if (basicId === null) {
+                basicId = (await api.botInfo()).basicId;
+                // Drawn apart from the read, which a slow QR code must not hold up.
+                void chatLinkOf(basicId).then((link) => {
+                  chatLink = link;
+                });
+              }
             } catch (error) {
               if (isLineCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
@@ -316,11 +363,14 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 {
                   id: "line.webhook",
                   params: {},
-                  text: "Turn on Webhook in LINE's response settings",
+                  text: "In Response settings, turn on Webhook",
+                  page: "Response settings",
                   url: managerPage(basicId, "response"),
                 },
               ];
             },
+            settingsToCheck: () => lineSettingsToCheck(basicId),
+            chatLink: () => chatLink,
             typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
             inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
             directMessaging: { chatFor: async (userId) => directChatOf(userId) },

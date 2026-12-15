@@ -213,6 +213,44 @@ describe("GET /connections", () => {
     });
   });
 
+  it("lists the settings Rome cannot read and the chat link the talker gives, apart from the status", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    const talker = fixture.descriptor.capabilities.talker;
+    const toCheck = {
+      id: "fake.replies",
+      params: {},
+      text: "In Settings, make sure auto-replies are off",
+      page: "Settings",
+      url: "https://platform.test/settings",
+    };
+    const chatLink = { url: "https://platform.test/chat", qr: "data:image/png;base64,AA" };
+    registry.register({
+      ...fixture.descriptor,
+      capabilities: {
+        ...fixture.descriptor.capabilities,
+        talker: talker && {
+          ...talker,
+          build: (cred, kit) => ({
+            ...talker.build(cred, kit),
+            settingsToCheck: () => [toCheck],
+            chatLink: () => chatLink,
+          }),
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+      login: "rome_bot",
+    });
+    const [listed] = (await (await makeApp(registry).request("/connections")).json()).connections;
+
+    expect(listed.status).toEqual({ state: "working" });
+    expect(listed.settingsToCheck).toEqual([toCheck]);
+    expect(listed.chatLink).toEqual(chatLink);
+  });
+
   it("shows a degraded grant as broken, with every capability locked", async () => {
     const ledger = makeLedger();
     {

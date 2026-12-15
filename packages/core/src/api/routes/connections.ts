@@ -37,6 +37,7 @@ import {
   type ConnectionStatus,
   type NeededSetting,
 } from "../../connections/status.js";
+import type { ChatLink } from "@rome/api-types/connection-kinds";
 import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -46,6 +47,7 @@ import type {
   ConnectionState,
   GrantName,
   GrantState,
+  Talker,
 } from "../../connections/types.js";
 import type { SetupManager } from "../../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
@@ -181,11 +183,19 @@ export interface ConnectionView
    *  stands: a working GitHub App connection whose installations GitHub has
    *  not told yet. Its status may change within seconds. */
   checking?: true;
+  /** Settings Rome cannot read on the platform, for the guardian to make
+   *  sure of. They never change `status`. */
+  settingsToCheck?: NeededSetting[];
+  /** How to open a chat with the account on its platform. */
+  chatLink?: ChatLink;
 }
 
 /** A connection's view before the facts read from outside Rome join it, and
  *  its status with them. */
-type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking">;
+type ConnectionViewBase = Omit<
+  ConnectionView,
+  "status" | "install" | "checking" | "settingsToCheck" | "chatLink"
+>;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
@@ -471,27 +481,36 @@ async function finishConnectionViews(
   views: ConnectionViewBase[],
   install: ApiDeps["githubAppInstall"],
 ): Promise<ConnectionView[]> {
-  const talkerSettings = (id: string | null): NeededSetting[] =>
-    (id &&
-      registry
-        .all()
-        .find((conn) => conn.id === id)
-        ?.withTalker((t) => t.neededSettings?.())) ||
-    [];
-  return (await withGithubAppInstall(views, install)).map((view) => ({
-    ...view,
-    ...(view.state === "working" && view.install?.installations === null
-      ? { checking: true as const }
-      : {}),
-    status: connectionStatus({
-      grant: view.state,
-      accountUnknown: view.accountUnknown === true,
-      settings: [
-        ...(view.install ? githubAppSettings(view.install) : []),
-        ...talkerSettings(view.id),
-      ],
-    }),
-  }));
+  const talkerOf = <T>(
+    id: string | null,
+    read: (talker: Omit<Talker, "start" | "stop">) => T | undefined,
+  ) =>
+    id
+      ? registry
+          .all()
+          .find((conn) => conn.id === id)
+          ?.withTalker(read)
+      : undefined;
+  return (await withGithubAppInstall(views, install)).map((view) => {
+    const settingsToCheck = talkerOf(view.id, (t) => t.settingsToCheck?.()) ?? [];
+    const chatLink = talkerOf(view.id, (t) => t.chatLink?.()) ?? null;
+    return {
+      ...view,
+      ...(view.state === "working" && view.install?.installations === null
+        ? { checking: true as const }
+        : {}),
+      ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
+      ...(chatLink ? { chatLink } : {}),
+      status: connectionStatus({
+        grant: view.state,
+        accountUnknown: view.accountUnknown === true,
+        settings: [
+          ...(view.install ? githubAppSettings(view.install) : []),
+          ...(talkerOf(view.id, (t) => t.neededSettings?.()) ?? []),
+        ],
+      }),
+    };
+  });
 }
 
 export function connectionsRoutes(deps: ApiDeps): Hono {
