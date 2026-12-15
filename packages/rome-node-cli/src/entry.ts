@@ -456,11 +456,9 @@ async function main(): Promise<void> {
   }
   if (computer) {
     if (!isRecord(args)) return refuse("invalid_request", "Pass a JSON object to --args.");
-    const capture =
-      action === "computer.observe" ? args : action === "computer.act" ? args.observe : undefined;
     if (
-      isRecord(capture) &&
-      capture.screenshot === true &&
+      (action === "computer.get" || action === "computer.act") &&
+      args.screenshot === true &&
       (!values.output || values.output === "-")
     ) {
       return refuse("screenshot_requires_binary", undefined, process.stdout);
@@ -486,7 +484,7 @@ async function main(): Promise<void> {
       if (output === "-") await write(process.stdout, body);
       else if (
         response.ok &&
-        (action === "computer.observe" || action === "computer.act") &&
+        (action === "computer.get" || action === "computer.act") &&
         isRecord(response.result) &&
         response.result.screenshot
       )

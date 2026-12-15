@@ -722,7 +722,7 @@ connection, and both persist across restarts.
 
 - **Let Rome use this Mac** (on by default), the device switch, decides whether Rome may
   run programs, read files and operate windows on this computer. Turning it off ends
-  active window sessions, signals active remote command process groups, and switches the
+  active app sessions, signals active remote command process groups, and switches the
   connection to a limited one. That connection is built without the executor, so no
   program, file or window control code is reachable from it. It answers `system.info` with
   `computerUse: false` and an empty `actions` list. Every other request gets the error
@@ -1178,32 +1178,32 @@ browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
 2. Run `rome-node device describe <id>` to check its Window Control capability. The reply's `usage` gives each `computer.*` action's arguments, and the capability's `guide` gives the workflow and how to handle refusals.
-3. Choose an eligible window by ID. If `sessionScopes` includes `app`, pass `scope: "app"` to reserve that running instance.
+3. On a Mac with `sessionApi: 6`, run `computer.windows` to find a window by app and title. Pass only its ID to `computer.bind`. The Mac identifies the running app and returns the chosen window's tree in the bind reply.
 4. Use the returned session ID and name the target window on each read and act. Use element numbers from the latest tree. Read again when you switch windows or the numbers expire after 15 seconds.
 5. Unbind when done. The session also ends after three minutes idle, app exit or helper shutdown.
 
-For example, a click in window 9 reports a new document in window 12. Read the document, then return to window 9 with the same session.
+For example, the list shows document A as window 9. Its bind reply includes element 3. Clicking that element reports document B as window 12 alongside the updated tree for A. Read B, then return to A with the same session.
 
 ```sh
 rome-node device run <id> computer.windows
-rome-node device run <id> computer.bind --args '{"window":9,"scope":"app"}'
+rome-node device run <id> computer.bind --args '{"window":9}'
 rome-node device run <id> computer.act --args '{"session":"s1","window":9,"steps":[{"type":"click","element":3}]}'
-rome-node device run <id> computer.observe --args '{"session":"s1","window":12,"screenshot":true}' --output window.png
-rome-node device run <id> computer.observe --args '{"session":"s1","window":9}'
+rome-node device run <id> computer.get --args '{"session":"s1","window":12,"screenshot":true}' --output window.png
+rome-node device run <id> computer.get --args '{"session":"s1","window":9}'
 rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 ```
 
 | Operation | Arguments and reply |
 | --- | --- |
 | `computer.windows` | An optional `application` filters the list. |
-| `computer.bind` | `{window, scope: "app"}` returns the session, window and initial state. A second bind through any window of that instance gives `app_in_use`. |
-| `computer.observe` | `{session, window, element?, screenshot?}` refreshes state. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
-| `computer.act` | `{session, window, steps, observe?}` runs 1–32 steps and returns state. Pass `observe: {element?, screenshot?}` to customize the read. The `settled` flag tells whether the window settled within the wait limit of up to five seconds. |
+| `computer.bind` | `{window}` returns the session, window and initial state. A second bind through any window of that instance gives `app_in_use`. |
+| `computer.get` | `{session, window, element?, screenshot?}` refreshes state. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
+| `computer.act` | `{session, window, steps, element?, screenshot?}` runs 1–32 steps and reads the result. The reply also reports `dispatched`, `completedSteps` and `settled`. The helper waits up to five seconds for stability. |
 | `computer.unbind` | `{session}` releases the reservation and returns `released: true`. |
 
-App state includes the target tree and a bounded `windows` list with IDs, titles and focus when known. To find late arrivals, read the same window again. When it closes, choose another window from the list or run `computer.windows` to find a reopened document.
+Bind, get and act return `session`, the target's `window` record, its accessibility `tree`, `truncated` and up to 64 `windows` with IDs, short titles and focus when known. Only the target supplies content. On get and act, `element` selects a subtree for the read and `screenshot: true` requires `--output FILE`. An element inside a step selects the input target.
 
-For the legacy window contract, omit `scope` at bind and omit `window` on observe and act. Bind returns only the session and window. Repeating a legacy bind returns the same session. Act reads state only when you pass `observe`.
+A get reads once. Window discovery has a time limit, so a missing entry does not prove a window closed. Read the same window again to check for late arrivals. If it closed, choose a sibling or run `computer.windows` to find a reopened document. A change of focus never redirects a call.
 
 Each step has a `type` and the fields for that type.
 
@@ -1236,9 +1236,9 @@ A refusal carries `error.kind`, a message and a specific code in `error.details.
 | Kind | What to do |
 | --- | --- |
 | `interrupted` | The helper exited or timed out during this call, and the session is gone. Bind again or continue in chat. Check which steps ran before sending more input. |
-| `stale` | Observe again for a current element. For a lost window or session, list the windows and bind again. |
+| `stale` | Call `computer.get` for fresh element numbers. Choose a sibling if the target closed. Bind again if the session expired. |
 | `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
-| `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |
+| `unavailable` | Follow the message about the device switch, connection, permissions, occupied app or required update. For an unknown action outcome, call `computer.get` before deciding what to do next. |
 
 For `needs_system_permission`, `details.missing` lists the missing permissions
 when the Mac knows them. Ask the person at the Mac to open Rome's account menu

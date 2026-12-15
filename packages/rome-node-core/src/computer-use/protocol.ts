@@ -113,13 +113,9 @@ export type Step =
       | Point
       | { element: number }
     ));
-export type Observation = { element?: number; screenshot?: boolean };
-export type ActParams = {
-  binding: string;
-  window?: number;
-  steps: Step[];
-  observe?: true | Observation;
-};
+export const SESSION_API = 6;
+export type GetParams = { binding: string; window: number; element?: number; screenshot?: boolean };
+export type ActParams = GetParams & { steps: Step[] };
 
 type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
 
@@ -167,15 +163,19 @@ export interface RequestParams {
   access_status: { afterRevision: number } | undefined;
   recheck_access: undefined;
   windows: { application?: string } | undefined;
-  bind: { window: number; scope?: "app" };
+  bind: { window: number };
   unbind: { binding: string };
-  observe: { binding: string; window?: number; element?: number; screenshot?: boolean };
+  get: GetParams;
   act: ActParams;
 }
 
 type AppWindow = Pick<WindowRecord, "window" | "title" | "focused">;
 interface AppState {
-  windows?: AppWindow[];
+  binding: string;
+  window: WindowRecord;
+  windows: AppWindow[];
+  tree: string;
+  truncated: boolean;
 }
 
 export interface Results {
@@ -186,21 +186,13 @@ export interface Results {
     appBindings?: string[];
     windows: (WindowRecord & { ownership?: "free" | "mine" | "other"; binding?: string })[];
   };
-  bind: AppState & { binding: string; window: WindowRecord; tree?: string; truncated?: boolean };
+  bind: AppState;
   unbind: { binding: string; released: true };
-  observe: AppState & {
-    binding: string;
-    tree: string;
-    truncated: boolean;
-    screenshot?: ScreenshotDescriptor;
-  };
+  get: AppState & { screenshot?: ScreenshotDescriptor };
   act: AppState & {
-    binding: string;
     dispatched: true;
     completedSteps: number;
-    tree?: string;
-    truncated?: boolean;
-    settled?: boolean;
+    settled: boolean;
     screenshot?: ScreenshotDescriptor;
   };
 }
@@ -359,25 +351,18 @@ function isStep(value: unknown): boolean {
         (steps === undefined || isPositiveInteger(steps, 60));
 }
 
-function isObservation(value: unknown): boolean {
+function isTarget(value: unknown, act = false): boolean {
   return (
     isObject(value) &&
-    hasOnlyKeys(value, "element", "screenshot") &&
+    hasOnlyKeys(value, "binding", "window", "element", "screenshot", ...(act ? ["steps"] : [])) &&
+    isWindowId(value.window) &&
     (value.element === undefined || isPositiveInteger(value.element)) &&
-    (value.screenshot === undefined || typeof value.screenshot === "boolean")
-  );
-}
-
-function isAct(value: unknown): boolean {
-  return (
-    isObject(value) &&
-    hasOnlyKeys(value, "binding", "window", "steps", "observe") &&
-    (value.window === undefined || isWindowId(value.window)) &&
-    Array.isArray(value.steps) &&
-    value.steps.length > 0 &&
-    value.steps.length <= 32 &&
-    value.steps.every(isStep) &&
-    (value.observe === undefined || value.observe === true || isObservation(value.observe))
+    (value.screenshot === undefined || typeof value.screenshot === "boolean") &&
+    (!act ||
+      (Array.isArray(value.steps) &&
+        value.steps.length > 0 &&
+        value.steps.length <= 32 &&
+        value.steps.every(isStep)))
   );
 }
 
@@ -456,6 +441,17 @@ function isAppWindows(windows: unknown): boolean {
   );
 }
 
+function isState({ binding, window, tree, truncated, windows, screenshot }: JsonObject): boolean {
+  return (
+    isUuid(binding) &&
+    isWindow(window) &&
+    isTree(tree) &&
+    typeof truncated === "boolean" &&
+    isAppWindows(windows) &&
+    (screenshot === undefined || isScreenshot(screenshot))
+  );
+}
+
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   hello: (result) =>
     hasOnlyKeys(result, "instance", "helperPid", "locale", "access", "sessionApi") &&
@@ -478,42 +474,21 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
           : (w.ownership === undefined || w.ownership === "free" || w.ownership === "other") &&
             w.binding === undefined),
     ),
-  bind: ({ binding, window, windows, tree, truncated }) =>
-    isUuid(binding) &&
-    isWindow(window) &&
-    (windows === undefined
-      ? tree === undefined && truncated === undefined
-      : isAppWindows(windows) && isTree(tree) && typeof truncated === "boolean"),
+  bind: isState,
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
-  observe: ({ binding, tree, truncated, screenshot, windows }) =>
-    (windows === undefined || isAppWindows(windows)) &&
-    isUuid(binding) &&
-    isTree(tree) &&
-    typeof truncated === "boolean" &&
-    (screenshot === undefined || isScreenshot(screenshot)),
-  act: ({ binding, dispatched, completedSteps, tree, truncated, settled, screenshot, windows }) =>
-    (windows === undefined || isAppWindows(windows)) &&
-    isUuid(binding) &&
-    dispatched === true &&
-    isPositiveInteger(completedSteps, 32) &&
-    (tree === undefined
-      ? truncated === undefined && settled === undefined && screenshot === undefined
-      : isTree(tree) &&
-        typeof truncated === "boolean" &&
-        typeof settled === "boolean" &&
-        (screenshot === undefined || isScreenshot(screenshot))),
+  get: isState,
+  act: (result) =>
+    isState(result) &&
+    result.dispatched === true &&
+    isPositiveInteger(result.completedSteps, 32) &&
+    typeof result.settled === "boolean",
 };
 
-type WindowMethod = "unbind" | "observe" | "act";
+type WindowMethod = "unbind" | "get" | "act";
 const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
   unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding"),
-  observe: (params) =>
-    isObject(params) &&
-    hasOnlyKeys(params, "binding", "window", "element", "screenshot") &&
-    (params.window === undefined || isWindowId(params.window)) &&
-    (params.element === undefined || isPositiveInteger(params.element)) &&
-    (params.screenshot === undefined || typeof params.screenshot === "boolean"),
-  act: isAct,
+  get: (params) => isTarget(params),
+  act: (params) => isTarget(params, true),
 };
 
 export function sessionParams<M extends WindowMethod>(method: M, input: unknown): RequestParams[M] {
@@ -544,13 +519,9 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
     (isObject(params) &&
       hasOnlyKeys(params, "application") &&
       (params.application === undefined || isString(params.application))),
-  bind: (params) =>
-    isObject(params) &&
-    hasOnlyKeys(params, "window", "scope") &&
-    (params.scope === undefined || params.scope === "app") &&
-    isWindowId(params.window),
+  bind: (params) => isObject(params) && hasOnlyKeys(params, "window") && isWindowId(params.window),
   unbind: (p) => isObject(p) && isUuid(p.binding) && windowShapes.unbind(p),
-  observe: (p) => isObject(p) && isUuid(p.binding) && windowShapes.observe(p),
+  get: (p) => isObject(p) && isUuid(p.binding) && windowShapes.get(p),
   act: (p) => isObject(p) && isUuid(p.binding) && windowShapes.act(p),
 };
 
@@ -601,7 +572,7 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     method &&
     hasOnlyKeys(message, "v", "id", "ok", "result") &&
     isObject(result) &&
-    (method === "observe" || method === "act" || !Object.hasOwn(result, "screenshot")) &&
+    (method === "get" || method === "act" || !Object.hasOwn(result, "screenshot")) &&
     resultValidators[method](result)
   ) {
     return message as Response<M>;

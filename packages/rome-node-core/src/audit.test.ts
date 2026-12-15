@@ -54,14 +54,25 @@ async function request(audit: AuditStore, n: number) {
 }
 
 describe("opening the audit log", () => {
+  it.each([
+    "computer.get",
+    "computer.observe",
+  ])("recognizes a successful %s in the grant history", async (action) => {
+    const audit = await store();
+    const seq = await audit.start(action, { requestId: "read" });
+    if (seq === null) throw new Error("start failed");
+    audit.end(seq, action, "ok", {});
+    expect(audit.hasComputerUseGrant()).toBe(true);
+  });
+
   it("uses a covering partial index to check for Computer Use grants in an existing log", async () => {
     const first = await store();
     first.close();
     const db = raw(first.path);
-    db.exec("DROP INDEX IF EXISTS idx_events_cu_grant");
+    db.exec("DROP INDEX IF EXISTS idx_events_cu_grant_v6");
     await store({ path: first.path, readOnly: true });
     expect(
-      db.prepare("SELECT name FROM sqlite_schema WHERE name = 'idx_events_cu_grant'").get(),
+      db.prepare("SELECT name FROM sqlite_schema WHERE name = 'idx_events_cu_grant_v6'").get(),
     ).toBeUndefined();
     const audit = await store({ path: first.path });
     const prepare = rs.spyOn(DatabaseSync.prototype, "prepare");
@@ -77,7 +88,7 @@ describe("opening the audit log", () => {
       .prepare(`EXPLAIN QUERY PLAN ${sql}`)
       .all()
       .map((row) => row.detail);
-    expect(plan).toEqual([expect.stringContaining("USING COVERING INDEX idx_events_cu_grant")]);
+    expect(plan).toEqual([expect.stringContaining("USING COVERING INDEX idx_events_cu_grant_v6")]);
   });
 
   it("creates a private folder and file, and refuses a newer schema without changing it", async () => {

@@ -187,9 +187,9 @@ describe("caller client boundaries", () => {
       },
     };
     expect(await f.client.run(target, "computer.windows")).toMatchObject(refusal);
-    expect(
-      await f.client.runBinary(target, "computer.observe", {}, new Uint8Array()),
-    ).toMatchObject({ response: refusal });
+    expect(await f.client.runBinary(target, "computer.get", {}, new Uint8Array())).toMatchObject({
+      response: refusal,
+    });
   });
 
   it("restores subscriptions without replaying an action whose local response was lost", async () => {

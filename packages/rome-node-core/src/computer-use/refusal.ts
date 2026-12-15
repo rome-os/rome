@@ -9,11 +9,10 @@ const unavailable: Record<string, string> = {
   computer_use_unsupported_platform: "Choose a Mac with Computer Use enabled.",
   computer_use_helper_missing: "Ask the person to update the Rome app on the Mac.",
   unsupported_version:
-    "Ask the person to update the Rome app on the Mac before using window sessions.",
-  method_unavailable:
-    "Ask the person to update the Rome app on the Mac before using window sessions.",
+    "Ask the person to update the Rome app on the Mac before using app sessions.",
+  method_unavailable: "Ask the person to update the Rome app on the Mac before using app sessions.",
   unsupported_action:
-    "Check the available actions and update the device host if window sessions are missing.",
+    "Check the available actions and update the device host if app sessions are missing.",
   daemon_version_mismatch: "Restart the caller daemon with the updated Rome CLI.",
   app_in_use: "This running app already has a session. Wait for its release or choose another app.",
   window_in_use: "Choose another window or wait for its current session to end.",
@@ -21,23 +20,24 @@ const unavailable: Record<string, string> = {
   window_focus_unavailable:
     "Focus that window within its app before sending keys, or use an element action such as click or set_value.",
   action_outcome_unknown: "Observe again to determine which steps ran before continuing.",
-  unknown_outcome: "Observe the window to check what the Mac did before sending further input.",
+  unknown_outcome: "Call computer.get to check what the Mac did before sending further input.",
   target_unavailable:
     "Ask the person to reconnect the Mac and continue in chat while it is offline.",
   gateway_unavailable: "Check the device connection and continue in chat while it is offline.",
-  connection_closed: "Reconnect the Mac and observe its current window state before continuing.",
+  connection_closed: "Reconnect the Mac and read its current window state before continuing.",
   console_unavailable: "Ask the person to unlock the Mac and return to their desktop.",
   queue_timeout:
     "The Mac could not start this request in time. Try again when the other window calls finish.",
   too_many_sessions:
-    "This host has 8 open sessions. Unbind a window you opened and no longer need, or continue in chat and try again later.",
+    "This host has 8 open sessions. Release a session you opened and no longer need, or continue in chat and try again later.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
-  output_too_large: "Observe a smaller part of the window or omit the screenshot.",
-  capture_limit: "Observe a smaller part of the window or omit the screenshot.",
+  output_too_large: "Use computer.get on a subtree or omit the screenshot.",
+  capture_limit: "Use computer.get on a subtree or omit the screenshot.",
   message_too_large: "Reduce the request size before sending it again.",
-  window_coordinate_out_of_bounds: "Observe the window and choose a point inside the target.",
-  action_rejected: "Observe the window again and choose another action the target supports.",
-  action_unavailable: "Observe the element and choose an action it currently supports.",
+  window_coordinate_out_of_bounds: "Call computer.get and choose a point inside the target.",
+  action_rejected: "Call computer.get again and choose another action the target supports.",
+  action_unavailable:
+    "Read the element with computer.get and choose an action it currently supports.",
   key_unavailable: "Choose a key supported by the Mac's keyboard layout.",
   invalid_value: "Check the value accepted by this element before sending it again.",
   invalid_request:
@@ -58,7 +58,7 @@ function guidance(
   switch (code) {
     case "device_sessions_full": {
       const advice = details.hasOpenSessions
-        ? "Unbind a window you opened and no longer need, or continue in chat and try again later."
+        ? "Release a session you opened and no longer need, or continue in chat and try again later."
         : "Continue in chat and try again later.";
       return ["unavailable", `All 32 session slots on this Mac are in use. ${advice}`];
     }
@@ -74,14 +74,14 @@ function guidance(
       return interrupted
         ? [
             "interrupted",
-            "The helper timed out and released this connection's windows. Input may already have run. Check the window before sending more input.",
+            "The helper timed out and released this connection's sessions. Input may already have run. Check the window before sending more input.",
           ]
         : [
             "unavailable",
             "Check the window state before deciding whether another request is needed.",
           ];
     case "element_unavailable":
-      return ["stale", "Observe the window again and select a current element."];
+      return ["stale", "Call computer.get again and select a current element."];
     case "binding_not_found":
     case "binding_unavailable":
     case "process_identity_changed":
@@ -90,7 +90,7 @@ function guidance(
     case "window_unavailable":
       return [
         "stale",
-        "Observe the window again if you have a session. If it closed, choose another window in the app session or bind a new window for a legacy session.",
+        "Call computer.get again. If the window closed, choose another window in the same app session.",
       ];
     case "security_prompt_active":
       return [
@@ -112,13 +112,13 @@ function guidance(
         return [
           "blocked",
           alert
-            ? "Ask the person to resolve the macOS permission alert covering the window, then observe the target again."
-            : `Ask the person to move the covering window from ${JSON.stringify(blocker.app)}, then observe the target again.`,
+            ? "Ask the person to resolve the macOS permission alert covering the window, then call computer.get again."
+            : `Ask the person to move the covering window from ${JSON.stringify(blocker.app)}, then call computer.get again.`,
         ];
       }
       return [
         "blocked",
-        "Ask the person to clear the covering window, then observe the target again.",
+        "Ask the person to clear the covering window, then call computer.get again.",
       ];
     }
     case "accessibility_permission_required":
@@ -166,7 +166,7 @@ export function computerRefusal(
     const n = details[key];
     if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) safe[key] = n;
   }
-  if (details.failedPhase === "observe") safe.failedPhase = "observe";
+  if (details.failedPhase === "get") safe.failedPhase = "get";
   const [kind, message] = guidance(
     safe.code === "daemon_version_mismatch" ? safe.code : code,
     safe,

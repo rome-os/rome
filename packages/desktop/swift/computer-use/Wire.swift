@@ -56,19 +56,19 @@ struct Request: Decodable {
     }
 
     func validateWindowFields() throws {
-        let fields: Set<String>
+        var fields: Set<String>
         switch method {
         case "windows": fields = ["application"]
-        case "bind":
-            fields = ["window", "scope"]
-            if let scope = params?.scope, scope != "app" { throw Failure("invalid_request") }
+        case "bind": fields = ["window"]
         case "unbind": fields = ["binding"]
-        case "observe":
+        case "get", "act":
             fields = ["binding", "window", "element", "screenshot"]
+            guard let window = params?.window, window != 0 else { throw Failure("invalid_request") }
             if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
-        case "act":
-            fields = ["binding", "window", "steps", "observe"]
-            guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
+            if method == "act" {
+                fields.insert("steps")
+                guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
+            }
         default: return
         }
         if budgetMs != nil, windowBudgetMs == nil { throw Failure("invalid_request") }
@@ -97,33 +97,11 @@ struct Request: Decodable {
     struct Parameters: Decodable {
         let afterRevision: Int?
         let application: String?
-        let scope: String?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?
         let element: Int?
         let steps: [ActionStep]?
-        let observe: ObserveOptions?
-    }
-
-    struct ObserveOptions: Decodable {
-        let element: Int?
-        let screenshot: Bool
-
-        init(from decoder: Decoder) throws {
-            if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
-                guard flag else { throw Failure("invalid_request") }
-                element = nil
-                screenshot = false
-                return
-            }
-            let fields = try decoder.container(keyedBy: Field.self)
-            guard fields.allKeys.allSatisfy({ ["element", "screenshot"].contains($0.stringValue) }) else { throw Failure("invalid_request") }
-            guard try !fields.allKeys.contains(where: { try fields.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
-            element = try fields.decodeIfPresent(Int.self, forKey: Field(stringValue: "element")!)
-            screenshot = try fields.decodeIfPresent(Bool.self, forKey: Field(stringValue: "screenshot")!) ?? false
-            if let element, element < 1 { throw Failure("invalid_request") }
-        }
     }
 
     enum Value: Decodable {
@@ -164,7 +142,7 @@ struct Hello {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 6 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
         promptCode = options.promptCode ?? false

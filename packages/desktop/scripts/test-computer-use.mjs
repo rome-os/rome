@@ -35,7 +35,7 @@ async function nodeHandshake(executable) {
   const timeout = setTimeout(() => helper.kill("SIGKILL"), 8_000);
   try {
     const body = Buffer.from(
-      JSON.stringify({ v: 1, id: "node-host", method: "hello", params: { sessionApi: 5 } }),
+      JSON.stringify({ v: 1, id: "node-host", method: "hello", params: { sessionApi: 6 } }),
     );
     const header = Buffer.alloc(8);
     header.writeUInt32BE(body.length);
@@ -50,7 +50,7 @@ async function nodeHandshake(executable) {
     const reply = JSON.parse(frame.subarray(8));
     assert.equal(reply.id, "node-host");
     assert.equal(reply.ok, true);
-    assert.equal(reply.result.sessionApi, 5);
+    assert.equal(reply.result.sessionApi, 6);
     assert.equal(reply.result.helperPid, helper.pid);
     socket.end();
     assert.deepEqual(await exited, [0, null]);

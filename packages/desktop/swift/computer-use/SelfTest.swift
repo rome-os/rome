@@ -341,17 +341,17 @@ final class SelfTest {
     }
 
     private func actObservationDeadline() throws {
-        // The host gives the act 44.5 seconds. Another host holds the worker for the first 40.
+        // The host gives the act 44.5 seconds. The queue leaves only a few seconds for settling and reading the result.
         let deadline = 44.5
         for screenshot in [false, true] {
-            var time = 40.0
+            var time = screenshot ? 34.0 : 40.0
             var samples = 0
             let settled = waitForWindow(beforeObservationBy: deadline, screenshot: screenshot, now: { time },
                                         sleep: { time += $0 }) { _ -> Int in
                 samples += 1
                 return samples
             }
-            time += screenshot ? 3.2 : 0.8
+            time += (screenshot ? 6.8 : 0.8) + Windows.appLookupSeconds
             try expect(!settled && time <= deadline,
                        "a moving window leaves time for the trailing observation (screenshot: \(screenshot), reply at \(time))")
         }
@@ -400,7 +400,7 @@ final class SelfTest {
     }
 
     private func appSessionTargets() throws {
-        let numbers = ElementNumbers(appScope: true)
+        let numbers = ElementNumbers()
         let saveA = numbers.allocate()
         let saveB = numbers.allocate()
         let menuB = [saveB: "Save"]
@@ -412,13 +412,23 @@ final class SelfTest {
         try expect(!Windows.menuTargets("A", focused: nil), "unknown focus must block Save")
         let binding = UUID().uuidString
         for (method, params) in [
-            ("bind", ["scope": "app", "window": 1] as [String: Any]),
-            ("observe", ["binding": binding, "window": 2]),
-            ("act", ["binding": binding, "window": 1, "observe": true,
+            ("bind", ["window": 1] as [String: Any]),
+            ("get", ["binding": binding, "window": 2]),
+            ("act", ["binding": binding, "window": 1, "screenshot": true,
                      "steps": [["type": "key_press", "key": "cmd+s"]]])
         ] {
             let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "app", "method": method, "params": params])
             try Wire.request(data).validateWindowFields()
+        }
+        for (method, params) in [
+            ("bind", ["window": 1, "scope": "app"] as [String: Any]),
+            ("get", ["binding": binding]),
+            ("act", ["binding": binding, "steps": [["type": "key_press", "key": "cmd+s"]]]),
+            ("act", ["binding": binding, "window": 1, "observe": true,
+                     "steps": [["type": "key_press", "key": "cmd+s"]]])
+        ] {
+            let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "invalid", "method": method, "params": params])
+            try rejects("invalid_request") { try Wire.request(data).validateWindowFields() }
         }
     }
 
@@ -795,7 +805,7 @@ final class SelfTest {
         try expect(sampled == 1 && submissions == 1, "a capture end does not stop a screenshot")
 
         func steps(_ json: String) throws -> [ActionStep] {
-            let data = Data(("{\"v\":1,\"id\":\"s\",\"method\":\"act\",\"params\":{\"binding\":\"b\",\"steps\":" + json + "}}").utf8)
+            let data = Data(("{\"v\":1,\"id\":\"s\",\"method\":\"act\",\"params\":{\"binding\":\"b\",\"window\":1,\"steps\":" + json + "}}").utf8)
             let request = try Wire.request(data)
             try request.validateWindowFields()
             return request.params!.steps!
@@ -1251,8 +1261,9 @@ final class SelfTest {
         let first = try bind(1)
         for window in 2...32 { _ = try bind(window) }
         try rejects("busy") { _ = try bind(33) }
-        try expect(try bind(1) == first && windows.bindingCount == 32 && windows.captureStarts == 32,
-                   "at the shared limit a bind request from the same owner reuses the binding and capture")
+        try rejects("app_in_use") { _ = try bind(1) }
+        try expect(windows.bindingCount == 32 && windows.captureStarts == 32,
+                   "a refused bind leaves every reservation and capture intact")
         _ = try request("unbind", ["binding": first], owner: "host-1")
         _ = try bind(33)
         try expect(windows.bindingCount == 32, "a released capture frees a slot for any host")
@@ -3439,7 +3450,7 @@ final class SelfTest {
         }
 
         func hello(_ fd: Int32, _ options: [String: Any], method: String = "hello") throws -> [String: Any] {
-            let reply = try rpc(fd, method, options.merging(["sessionApi": 5]) { _, required in required })
+            let reply = try rpc(fd, method, options.merging(["sessionApi": 6]) { _, required in required })
             if let result = reply["result"] as? [String: Any] {
                 try expect(result["helperPid"] as? pid_t == getpid() && result["instance"] is String &&
                            result["helperProof"] == nil, "hello needs no launch secret")
@@ -3478,7 +3489,7 @@ final class SelfTest {
             try expect(first["status"] as? String == "needs_system_permission" && first["revision"] as? Int == 1 &&
                        first["missing"] as? [String] == ["accessibility", "screen_recording"] && first["guideOpened"] == nil,
                        "the snapshot names both missing grants and opens no guide")
-            for method in ["windows", "bind", "observe", "act", "unbind"] {
+            for method in ["windows", "bind", "get", "act", "unbind"] {
                 try failed(rpc(fd, method), "needs_system_permission")
             }
             let second = try result(rpc(fd, "recheck_access"))
@@ -3711,18 +3722,14 @@ final class SelfTest {
             case "bind":
                 lastBindBudget = request.budgetMs
                 let window = try params?.window ?? { throw Failure("invalid_request") }()
-                return try bindings.bind(window, owner: request.owner, stillMatches: { _ in true }, reuse: { held in
-                    _ = try resume(held.id)
-                    return try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]])
-                }, create: {
-                    // A host can leave while its bind runs, after its last check.
-                    if bindDelay > 0 { usleep(bindDelay) }
-                    let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
-                                               makeCapture: makeCapture, onEnd: captureEnded, check: {})
-                    record(id)
-                    windowOf[id] = window
-                    return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
-                })
+                guard bindings.bound(window, stillMatches: { _ in true }) == nil else { throw Failure("app_in_use") }
+                // A host can leave while its bind runs, after its last check.
+                if bindDelay > 0 { usleep(bindDelay) }
+                let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
+                                           makeCapture: makeCapture, onEnd: captureEnded, check: {})
+                record(id)
+                windowOf[id] = window
+                return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
             case "unbind", "act":
                 guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
                     throw Failure("binding_not_found")
@@ -3738,16 +3745,14 @@ final class SelfTest {
                     }
                     streams.withLock { inputs += 1 }
                     var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": 1]
-                    if params?.observe != nil {
-                        let budget = Double(request.budgetMs ?? 9_500) / 1000
-                        var time = 3.0
-                        result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
-                                                          sleep: { time += $0 }, sample: { _ in time })
-                        time += 0.8
-                        result["tree"] = "window"
-                        result["truncated"] = false
-                        observationElapsedMs = Int((time * 1000).rounded())
-                    }
+                    let budget = Double(request.budgetMs ?? 9_500) / 1000
+                    var time = 3.0
+                    result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
+                                                      sleep: { time += $0 }, sample: { _ in time })
+                    time += 0.8
+                    result["tree"] = "window"
+                    result["truncated"] = false
+                    observationElapsedMs = Int((time * 1000).rounded())
                     return try Wire.reply(request.id, result: result)
                 }
                 whileReleasing?()
@@ -3808,15 +3813,17 @@ final class SelfTest {
             return condition()
         }
         let press = [["type": "key_press", "key": "a"]]
-        func act(_ session: String) throws -> Bool { try rpc("act", ["binding": session, "steps": press])["ok"] as? Bool == true }
+        func act(_ session: String, window: Int = 1) throws -> Bool {
+            try rpc("act", ["binding": session, "window": window, "steps": press])["ok"] as? Bool == true
+        }
 
-        try expect(rpc("hello", ["sessionApi": 5, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
+        try expect(rpc("hello", ["sessionApi": 6, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
                    "the app's connection says hello")
         let windows = try require(fake, "fake windows")
         let first = try binding(rpc("bind", ["window": 1]))
         let second = try binding(rpc("bind", ["window": 2]))
-        try expect(try binding(rpc("bind", ["window": 1])) == first, "binding the same window again returns its session")
-        try expect(try act(first) && act(second), "each session acts on its window")
+        try expect(try code(rpc("bind", ["window": 1])) == "app_in_use", "a duplicate bind is refused")
+        try expect(try act(first) && act(second, window: 2), "each session acts on its window")
 
         let inputsBeforePrompt = windows.inputCount
         try worker.sync {
@@ -3828,7 +3835,7 @@ final class SelfTest {
             }
             try expect(checked && keptRunning != nil, "a password prompt keeps the watchdog running with a window bound")
         }
-        try expect(code(rpc("act", ["binding": first, "steps": press])) == "security_prompt_active" &&
+        try expect(code(rpc("act", ["binding": first, "window": 1, "steps": press])) == "security_prompt_active" &&
                    windows.inputCount == inputsBeforePrompt, "the prompt refuses input on the bound window")
         worker.sync { windows.consoleFailure = nil }
         try expect(try act(first) && windows.inputCount == inputsBeforePrompt + 1,
@@ -3847,7 +3854,7 @@ final class SelfTest {
         let held = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = held }
         try sendBytes(fd, Wire.frame(["v": 1, "id": "running", "method": "act",
-                                      "params": ["binding": second, "steps": press], "queueWaitMs": 2_000]))
+                                      "params": ["binding": second, "window": 2, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply()["event"] as? String == "started", "the act runs on the worker")
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the act holds its running capture")
         windows.endCapture(first)
@@ -3861,11 +3868,11 @@ final class SelfTest {
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hold", "method": "act",
-                                      "params": ["binding": first, "steps": press], "queueWaitMs": 2_000]))
+                                      "params": ["binding": first, "window": 1, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply()["event"] as? String == "started", "an act holds the worker")
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the held act waits")
         try sendBytes(fd, Wire.frame(["v": 1, "id": "queued", "method": "act", "queueWaitMs": 50,
-                                      "params": ["binding": second, "steps": press]]))
+                                      "params": ["binding": second, "window": 2, "steps": press]]))
         let expired = try reply()
         try expect(expired["id"] as? String == "queued" && code(expired) == "queue_timeout",
                    "a queued request expires while the worker is occupied")
@@ -3900,7 +3907,7 @@ final class SelfTest {
             foreignAdmission.terminate()
             _ = foreign.done.wait(timeout: .now() + .seconds(3))
         }
-        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 5]]))
+        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 6]]))
         var event = pollfd(fd: foreign.client, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
         try expect(poll(&event, 1, 2_000) > 0 && recv(foreign.client, &byte, 1, 0) <= 0, "a foreign uid gets no reply")
@@ -3958,11 +3965,11 @@ final class SelfTest {
             try expect((reply["error"] as? [String: String])?["code"] == "invalid_request", "the first request must be hello")
             try closed("a connection that skips hello closes")
         } else {
-            let reply = try rpc("hello", params: ["sessionApi": 5])
+            let reply = try rpc("hello", params: ["sessionApi": 6])
             let result = try require(reply["result"] as? [String: Any], "hello result")
             try expect(result["helperPid"] as? Int32 == pid && result["build"] == nil && result["helperProof"] == nil,
                        "hello needs no secret and reports the helper process")
-            for method in ["windows", "bind", "unbind", "observe", "act"] {
+            for method in ["windows", "bind", "unbind", "get", "act"] {
                 let refused = try rpc(method)
                 try expect((refused["error"] as? [String: String])?["code"] == "desktop_disabled",
                            "test helper refuses \(method) (\(mode))")

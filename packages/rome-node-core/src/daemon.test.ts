@@ -521,7 +521,7 @@ describe("caller daemon observation", () => {
     await f.client.runBinary(
       device,
       "computer.act",
-      { session: caller, steps: [{ type: "type_text", text: "private words" }] },
+      { session: caller, window: 1, steps: [{ type: "type_text", text: "private words" }] },
       new Uint8Array(),
     );
     const log = await raw.call({

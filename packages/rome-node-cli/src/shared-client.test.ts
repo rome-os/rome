@@ -216,7 +216,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     const f = await fixture(false, (action) => {
       if (action === "computer.windows") return windows;
       if (action === "computer.bind") return refusal;
-      if (action === "computer.observe")
+      if (action === "computer.get")
         return {
           type: "response",
           ok: false,
@@ -234,7 +234,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       "--args",
       JSON.stringify({ window: 1 }),
     );
-    const older = await f.cli("device", "run", "target", "computer.observe");
+    const older = await f.cli("device", "run", "target", "computer.get");
     expect(older.code).toBe(1);
     expect(JSON.parse(older.stdout).error).toMatchObject({
       code: "unsupported_version",
