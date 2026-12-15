@@ -221,6 +221,17 @@ describe("Older topic chats", () => {
     // 130 rows take seconds to draw on a busy machine.
   }, 15_000);
 
+  it("lists archived chats after the Older group under all", async () => {
+    const user = userEvent.setup();
+    topic("recent");
+    topic("old", { older: true });
+    topic("archived", { archived: true });
+    mount(null, "all");
+    expect(ids()).toEqual(["recent", "archived"]);
+    await user.click(screen.getByRole("button", { name: "Older · 1" }));
+    expect(ids()).toEqual(["recent", "old", "archived"]);
+  });
+
   it("shows archived chats with no main chat and no pin", async () => {
     const user = userEvent.setup();
     topic("archived", { archived: true });

@@ -160,12 +160,18 @@ export function ConciergeChats({
       index < limit || chat.id === activeSessionId || chat.unread > 0 || Boolean(chat.pinnedAt),
   );
   const hasMore = current.length > visible.length;
+  // Under "all" the archived chats come last, after the Older group too.
+  const visibleActive = visible.filter((chat) => !chat.archived);
+  const visibleArchived = visible.filter((chat) => chat.archived);
   const end = useListEnd({
     enabled: hasMore,
     page: limit,
     onReached: () => setLimit(limit + TOPIC_CHATS_PAGE),
     rootMargin: "0px 0px 160px 0px",
   });
+  const endMarker = hasMore ? (
+    <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end />
+  ) : null;
   const olderEnd = useListEnd({
     enabled: olderOpen && older.length > olderLimit,
     page: olderLimit,
@@ -188,8 +194,8 @@ export function ConciergeChats({
       {statusFilter === "archived" ? null : (
         <ConciergeEntry chatId={mainChatId} active={activeSessionId === mainChatId} />
       )}
-      {visible.map((chat) => renderTopic(chat))}
-      {hasMore ? <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end /> : null}
+      {visibleActive.map((chat) => renderTopic(chat))}
+      {visibleArchived.length === 0 ? endMarker : null}
       {older.length > 0 ? (
         <>
           <Button
@@ -211,6 +217,8 @@ export function ConciergeChats({
           </div>
         </>
       ) : null}
+      {visibleArchived.map((chat) => renderTopic(chat))}
+      {visibleArchived.length > 0 ? endMarker : null}
     </section>
   );
 }

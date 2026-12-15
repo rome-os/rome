@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { orderTopicChats } from "./topic-chat-order.js";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 
 const NOW = Date.parse("2029-01-30T00:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -11,8 +11,8 @@ function chat(
 ) {
   return {
     id,
-    activityAt: new Date(NOW - daysAgo * DAY),
-    pinnedAt: extra.pinnedDaysAgo === undefined ? null : new Date(NOW - extra.pinnedDaysAgo * DAY),
+    activityAt: NOW - daysAgo * DAY,
+    pinnedAt: extra.pinnedDaysAgo === undefined ? null : NOW - extra.pinnedDaysAgo * DAY,
     unread: extra.unread ?? 0,
   };
 }
@@ -26,6 +26,7 @@ describe("orderTopicChats", () => {
         chat("new-pin", 30, { pinnedDaysAgo: 2 }),
         chat("busy", 0),
       ],
+      (c) => c,
       NOW,
     );
     expect(listed.map((c) => c.id)).toEqual(["new-pin", "old-pin", "busy", "quiet"]);
@@ -39,6 +40,7 @@ describe("orderTopicChats", () => {
         chat("pinned", 30, { pinnedDaysAgo: 1 }),
         chat("unread", 30, { unread: 2 }),
       ],
+      (c) => c,
       NOW,
     );
     expect(Object.fromEntries(listed.map((c) => [c.id, c.older]))).toEqual({
@@ -47,13 +49,5 @@ describe("orderTopicChats", () => {
       pinned: false,
       unread: false,
     });
-  });
-
-  it("reads an activity time in unix seconds", () => {
-    const [listed] = orderTopicChats(
-      [{ id: "a", activityAt: (NOW - 8 * DAY) / 1000, pinnedAt: null, unread: 0 }],
-      NOW,
-    );
-    expect(listed?.older).toBe(true);
   });
 });

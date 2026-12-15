@@ -1,17 +1,14 @@
-import { timestampToMillis } from "../lib/timestamp.js";
-
 // The order lists show topic chats in, and which are in Older
 // (docs/domains/chats.md#topic-chat). Rome decides both, so the dashboard and
-// the iOS app draw the same list.
+// the iOS app draw the same list; mock mode imports the same rule.
 
 /** How long a topic chat goes with no new message before it is in Older. */
 export const OLDER_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** A topic chat as its place in a list depends on it. */
+/** What a topic chat's place in a list depends on, times in milliseconds. */
 export interface TopicChatPlace {
-  /** When it last moved: a Date, or unix seconds or milliseconds. */
-  activityAt: Date | number;
-  pinnedAt: Date | null;
+  activityAt: number;
+  pinnedAt: number | null;
   unread: number;
 }
 
@@ -21,22 +18,22 @@ export interface TopicChatPlace {
  * Each is marked `older` when it has had no new message for seven days, is not
  * pinned and has nothing unread.
  */
-export function orderTopicChats<T extends TopicChatPlace>(
+export function orderTopicChats<T>(
   chats: readonly T[],
+  placeOf: (chat: T) => TopicChatPlace,
   now: number,
 ): Array<T & { older: boolean }> {
-  const pin = (chat: T) => (chat.pinnedAt ? chat.pinnedAt.getTime() : Number.NEGATIVE_INFINITY);
-  return [...chats]
+  const placed = chats.map((chat) => ({ chat, place: placeOf(chat) }));
+  const pin = (place: TopicChatPlace) => place.pinnedAt ?? Number.NEGATIVE_INFINITY;
+  return placed
     .sort((a, b) =>
-      pin(a) !== pin(b)
-        ? pin(b) - pin(a)
-        : timestampToMillis(b.activityAt) - timestampToMillis(a.activityAt),
+      pin(a.place) !== pin(b.place)
+        ? pin(b.place) - pin(a.place)
+        : b.place.activityAt - a.place.activityAt,
     )
-    .map((chat) => ({
+    .map(({ chat, place }) => ({
       ...chat,
       older:
-        chat.pinnedAt === null &&
-        chat.unread === 0 &&
-        timestampToMillis(chat.activityAt) <= now - OLDER_AFTER_MS,
+        place.pinnedAt === null && place.unread === 0 && place.activityAt <= now - OLDER_AFTER_MS,
     }));
 }

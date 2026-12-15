@@ -1,4 +1,5 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { appConnectionAccessHandlers } from "./app-connection-access";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -1843,19 +1844,22 @@ export const handlers = [
         (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
     );
     const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
-    const topics = listed
-      .filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt)
-      .sort(
-        (a, b) => time(b.pinnedAt) - time(a.pinnedAt) || time(b.activityAt) - time(a.activityAt),
-      );
+    const topics = orderTopicChats(
+      listed.filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt),
+      (s) => ({
+        activityAt: time(s.activityAt),
+        pinnedAt: s.pinnedAt ? time(s.pinnedAt) : null,
+        unread: topicChatUnread[s.id] ?? 0,
+      }),
+      Date.now(),
+    );
     // Archived ones after the rest, the latest archived first, never pinned or older.
     const archived = listed
       .filter((s) => s.archivedAt)
-      .map((s) => ({ ...s, pinnedAt: null }))
+      .map((s) => ({ ...s, pinnedAt: null, older: false }))
       .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
-    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     return HttpResponse.json({
-      chats: [...main, ...topics, ...archived].map((s) => {
+      chats: [...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
         const unread = topicChatUnread[s.id] ?? 0;
         const main = s.id === CONCIERGE_CHAT_ID;
         return {
@@ -1868,9 +1872,7 @@ export const handlers = [
           activityAt: s.activityAt,
           pinnedAt: s.pinnedAt ?? null,
           ...(s.archivedAt ? { archived: true as const } : {}),
-          ...(!main && !s.archivedAt && !s.pinnedAt && unread === 0 && time(s.activityAt) <= weekAgo
-            ? { older: true as const }
-            : {}),
+          ...(s.older ? { older: true as const } : {}),
         };
       }),
     } satisfies ConciergeChatsResponse);

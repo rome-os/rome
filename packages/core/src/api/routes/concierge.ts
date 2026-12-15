@@ -10,10 +10,11 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { enteredOwnerKey } from "../../access/require-entry.js";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { timestampToMillis } from "../../lib/timestamp.js";
 import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { appHasPage } from "./apps.js";
-import { orderTopicChats } from "../../concierge/topic-chat-order.js";
 
 const CHATS_STATUSES = ["active", "archived", "all"] as const;
 
@@ -107,6 +108,11 @@ export function conciergeRoutes(
             ...active.filter((chat) => chat.main),
             ...orderTopicChats(
               active.filter((chat) => !chat.main),
+              (chat) => ({
+                activityAt: timestampToMillis(chat.activityAt),
+                pinnedAt: chat.pinnedAt ? chat.pinnedAt.getTime() : null,
+                unread: chat.unread,
+              }),
               Date.now(),
             ),
           ]),
