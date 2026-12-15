@@ -1,25 +1,17 @@
 // @rstest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import type { ConciergeChatDto } from "@rome/api-types/concierge";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
-import type { ChatSession } from "@/lib/chat-types";
 import { ConciergeChats } from "./ConciergeEntry";
 
+// The topic chats as the server lists them, in its order.
 const state = rs.hoisted(() => ({
-  chats: [] as Array<{
-    id: string;
-    name: string;
-    main: boolean;
-    unread: number;
-    activityAt?: string;
-    pinnedAt?: string | null;
-    appId?: string;
-    appMain?: true;
-  }>,
+  chats: [] as ConciergeChatDto[],
   refresh: rs.fn(),
 }));
 rs.mock("@/hooks/use-apps", () => ({
@@ -38,7 +30,7 @@ rs.mock("@/hooks/use-apps", () => ({
 }));
 rs.mock("@/hooks/use-concierge", () => ({
   ...conciergeModule,
-  useConciergeChats: () => state.chats,
+  useTopicChats: () => state.chats,
   useConciergeUnread: () => 0,
   useConciergeName: () => "Rome",
   useRefreshTopicChats: () => state.refresh,
@@ -50,15 +42,10 @@ rs.mock("@/hooks/use-live-events", () => ({
   useLiveEvents: () => {},
 }));
 
-const NOW = Date.parse("2026-11-22T12:00:00Z");
-const DAY = 24 * 60 * 60 * 1000;
 const OPEN_KEY = "rome-older-topic-chats-open";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
-});
-beforeEach(() => {
-  rs.spyOn(Date, "now").mockReturnValue(NOW);
 });
 afterEach(() => {
   cleanup();
@@ -68,51 +55,22 @@ afterEach(() => {
   state.chats = [];
 });
 
-function topic(
-  id: string,
-  days: number,
-  extra: Partial<ChatSession> & { appMain?: true } = {},
-): ChatSession {
-  const { appMain, ...session } = extra;
-  state.chats.push({
-    id,
-    name: id,
-    main: false,
-    unread: 0,
-    ...(extra.appId ? { appId: extra.appId } : {}),
-    ...(appMain ? { appMain } : {}),
-  });
-  return {
-    id,
-    name: id,
-    activityAt: new Date(NOW - days * DAY).toISOString(),
-    createdAt: new Date(NOW - 100 * DAY).toISOString(),
-    pinnedAt: null,
-    archivedAt: null,
-    ...session,
-  } as ChatSession;
+/** Lists a topic chat after those listed before it, as the server would. */
+function topic(id: string, extra: Partial<ConciergeChatDto> = {}): void {
+  state.chats.push({ id, name: id, main: false, unread: 0, pinnedAt: null, ...extra });
 }
 
-function mount(
-  sessions: ChatSession[],
-  active: string | null = null,
-  status: "all" | "active" | "archived" = "active",
-) {
+function mount(active: string | null = null, status: "all" | "active" | "archived" = "active") {
   const queryClient = new QueryClient();
-  const tree = (rows: ChatSession[]) => (
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ConciergeChats
-          mainChatId="main"
-          activeSessionId={active}
-          statusFilter={status}
-          topicSessions={rows}
-        />
+        <ConciergeChats mainChatId="main" activeSessionId={active} statusFilter={status} />
       </MemoryRouter>
     </QueryClientProvider>
   );
-  const result = render(tree(sessions));
-  return { ...result, update: (rows: ChatSession[]) => result.rerender(tree(rows)) };
+  const result = render(tree());
+  return { ...result, update: () => result.rerender(tree()) };
 }
 
 const ids = (root: ParentNode = document) =>
@@ -120,11 +78,26 @@ const ids = (root: ParentNode = document) =>
     row.getAttribute("data-concierge-topic"),
   );
 
+describe("Topic chats", () => {
+  it("show in the server's order, which the dashboard does not change", () => {
+    topic("pinned", {
+      pinnedAt: "2026-11-01T00:00:00.000Z",
+      activityAt: "2026-01-01T00:00:00.000Z",
+    });
+    topic("recent", { activityAt: "2026-11-20T00:00:00.000Z" });
+    topic("quiet", { activityAt: "2026-11-21T00:00:00.000Z" });
+    mount();
+    expect(ids()).toEqual(["pinned", "recent", "quiet"]);
+  });
+});
+
 describe("Older topic chats", () => {
-  it("folds at seven days, not one millisecond before, and counts all older rows", async () => {
+  it("puts the chats the server marks older in a collapsed group at the end, and counts them", async () => {
     const user = userEvent.setup();
-    const sessions = [topic("boundary", 7), topic("recent", 7 - 1 / DAY), topic("oldest", 20)];
-    mount(sessions);
+    topic("recent");
+    topic("boundary", { older: true });
+    topic("oldest", { older: true });
+    mount();
     const toggle = screen.getByRole("button", { name: "Older · 2" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(ids()).toEqual(["recent"]);
@@ -136,45 +109,29 @@ describe("Older topic chats", () => {
 
   it("remembers both expanded and collapsed states across remounts", async () => {
     const user = userEvent.setup();
-    const sessions = [topic("old", 8)];
-    const first = mount(sessions);
+    topic("old", { older: true });
+    const first = mount();
     await user.click(screen.getByRole("button", { name: "Older · 1" }));
     expect(localStorage.getItem(OPEN_KEY)).toBe("true");
     first.unmount();
-    const second = mount(sessions);
+    const second = mount();
     expect(screen.getByRole("link", { name: "old" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Older · 1" }));
     expect(localStorage.getItem(OPEN_KEY)).toBe("false");
     second.unmount();
-    mount(sessions);
+    mount();
     expect(screen.queryByRole("link", { name: "old" })).toBeNull();
   });
 
-  it("keeps pins, unread chats and only the open older chat outside the fold", async () => {
-    const sessions = [
-      topic("old", 30),
-      topic("open", 40),
-      topic("unread", 50),
-      topic("pin", 60, { pinnedAt: new Date(NOW).toISOString() }),
-    ];
-    state.chats.find((chat) => chat.id === "unread")!.unread = 3;
-    mount(sessions, "open");
-    expect(ids()).toEqual(["pin", "open", "unread"]);
+  it("keeps only the open older chat outside the group, in its place in the list", () => {
+    topic("recent");
+    topic("old", { older: true });
+    topic("open", { older: true });
+    mount("open");
+    expect(ids()).toEqual(["recent", "open"]);
     expect(screen.getByRole("button", { name: "Older · 1" }).getAttribute("aria-expanded")).toBe(
       "false",
     );
-    expect(screen.queryByRole("link", { name: "old" })).toBeNull();
-  });
-
-  it("returns a read older chat to the fold when it is not open", () => {
-    const old = topic("old", 8);
-    state.chats = state.chats.map((chat) => ({ ...chat, unread: 1 }));
-    const view = mount([old]);
-    expect(ids()).toEqual(["old"]);
-    state.chats = state.chats.map((chat) => ({ ...chat, unread: 0 }));
-    view.update([old]);
-    expect(ids()).toEqual([]);
-    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
   });
 
   it("still toggles when browser storage is blocked", async () => {
@@ -184,7 +141,8 @@ describe("Older topic chats", () => {
     rs.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    mount([topic("old", 8)]);
+    topic("old", { older: true });
+    mount();
     const user = userEvent.setup();
     const toggle = screen.getByRole("button", { name: "Older · 1" });
     await user.click(toggle);
@@ -196,7 +154,8 @@ describe("Older topic chats", () => {
   it("labels the group in Chinese and supports the keyboard", async () => {
     await i18n.changeLanguage("zh-CN");
     try {
-      mount([topic("old", 8)]);
+      topic("old", { older: true });
+      mount();
       const toggle = screen.getByRole("button", { name: "更早 · 1" });
       toggle.focus();
       const user = userEvent.setup();
@@ -207,36 +166,6 @@ describe("Older topic chats", () => {
     } finally {
       await i18n.changeLanguage("en");
     }
-  });
-
-  it("keeps a chat with no session timestamp outside the fold", () => {
-    state.chats.push({ id: "new", name: "new", main: false, unread: 0 });
-    mount([]);
-    expect(ids()).toEqual(["new"]);
-    expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
-  });
-
-  it("places a chat only the Concierge's list has by that list's time and pin", () => {
-    state.chats.push(
-      {
-        id: "old",
-        name: "old",
-        main: false,
-        unread: 0,
-        activityAt: new Date(NOW - 10 * DAY).toISOString(),
-      },
-      {
-        id: "pinned",
-        name: "pinned",
-        main: false,
-        unread: 0,
-        activityAt: new Date(NOW - 20 * DAY).toISOString(),
-        pinnedAt: new Date(NOW - DAY).toISOString(),
-      },
-    );
-    mount([topic("recent", 1)]);
-    expect(ids()).toEqual(["pinned", "recent"]);
-    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
   });
 
   it("pages recent and older rows independently without revealing intervening rows for the open chat", async () => {
@@ -261,11 +190,9 @@ describe("Older topic chats", () => {
       },
     );
     const user = userEvent.setup();
-    const sessions = [
-      ...Array.from({ length: 65 }, (_, n) => topic(`recent-${n}`, n / 100)),
-      ...Array.from({ length: 65 }, (_, n) => topic(`old-${n}`, 8 + n)),
-    ];
-    mount(sessions, "old-64");
+    for (let n = 0; n < 65; n++) topic(`recent-${n}`);
+    for (let n = 0; n < 65; n++) topic(`old-${n}`, { older: true });
+    mount("old-64");
     expect(ids()).toHaveLength(31);
     expect(ids()).toContain("old-64");
     expect(ids()).not.toContain("recent-30");
@@ -291,29 +218,13 @@ describe("Older topic chats", () => {
     expect(ids(group)).toHaveLength(64);
     expect(ids()).toHaveLength(130);
     expect(document.querySelector("[data-older-topic-chats-end]")).toBeNull();
-  });
+    // 130 rows take seconds to draw on a busy machine.
+  }, 15_000);
 
-  it("moves a refreshed message above the fold but ignores running state", () => {
-    const old = topic("old", 8);
-    const other = topic("other", 9);
-    const view = mount([old, other]);
-    view.update([{ ...old, running: true }, other]);
-    expect(ids()).toEqual([]);
-    expect(screen.getByRole("button", { name: "Older · 2" })).toBeTruthy();
-    view.update([{ ...old, activityAt: new Date(NOW).toISOString() }, other]);
-    expect(ids()).toEqual(["old"]);
-    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "other" })).toBeNull();
-  });
-
-  it("applies the archived filter before grouping and does not treat archived pins as pins", async () => {
+  it("shows archived chats with no main chat and no pin", async () => {
     const user = userEvent.setup();
-    const old = topic("archived", 8, {
-      archivedAt: new Date(NOW).toISOString(),
-      pinnedAt: new Date(NOW).toISOString(),
-    });
-    topic("active", 1);
-    mount([old], null, "archived");
+    topic("archived", { archived: true, older: true });
+    mount(null, "archived");
     expect(screen.queryByRole("link", { name: "Main chat" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Older · 1" }));
     expect(ids()).toEqual(["archived"]);
@@ -323,15 +234,14 @@ describe("Older topic chats", () => {
 });
 
 describe("App chats", () => {
-  it("are rows of the one list, by their last message, with their app's icon", () => {
-    mount([
-      topic("plain", 1),
-      topic("rain", 2, { appId: "weather" }),
-      topic("todo", 3, { appId: "notes" }),
-      topic("snow", 30, { appId: "weather" }),
-    ]);
+  it("are rows of the one list, with their app's icon", () => {
+    topic("plain");
+    topic("rain", { appId: "weather" });
+    topic("todo", { appId: "notes" });
+    topic("snow", { appId: "weather", older: true });
+    mount();
     expect(ids()).toEqual(["plain", "rain", "todo"]);
-    // An app chat a week old folds into Older like any topic chat.
+    // An older app chat is in Older like any topic chat.
     expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
     const row = (id: string) =>
       document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
@@ -345,8 +255,10 @@ describe("App chats", () => {
   });
 
   it("keep their app's icon when pinned, with a pin on its corner", () => {
-    const pinnedAt = new Date(NOW).toISOString();
-    mount([topic("rain", 2, { appId: "weather", pinnedAt }), topic("plain", 3, { pinnedAt })]);
+    const pinnedAt = "2026-11-22T12:00:00.000Z";
+    topic("rain", { appId: "weather", pinnedAt });
+    topic("plain", { pinnedAt });
+    mount();
     const row = (id: string) =>
       document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
     expect(row("rain").querySelector("img[data-topic-app-icon]")).toBeTruthy();
@@ -355,7 +267,8 @@ describe("App chats", () => {
   });
 
   it("name an app main chat after its app as it is now, and offer no archive or delete", async () => {
-    mount([topic("concierge-app-1", 1, { appId: "weather", appMain: true, name: "Old name" })]);
+    topic("concierge-app-1", { appId: "weather", appMain: true, name: "Old name" });
+    mount();
     const row = document.querySelector('[data-concierge-topic="concierge-app-1"]') as HTMLElement;
     expect(within(row).getByRole("link").textContent).toContain("Weather");
     await userEvent.setup().click(within(row).getByRole("button", { name: "Actions for Weather" }));

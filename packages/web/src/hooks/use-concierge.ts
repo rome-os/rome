@@ -6,7 +6,7 @@ import type {
   WorkingFolderInput,
 } from "@rome/api-types/concierge";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { invalidateChatSessions } from "@/hooks/use-chat-sessions";
 import { fetchJson } from "@/lib/fetch-json";
 import { LIVE_QUERY_OPTIONS, patchQueries } from "@/lib/query-client";
@@ -158,6 +158,30 @@ export function useConciergeChatsQuery() {
 }
 
 /**
+ * The topic chats under the chat list's status filter, as the server lists
+ * them: in list order, each marked when it is in Older
+ * (docs/domains/chats.md#topic-chat). Empty while the list is loading.
+ * `active` reads the list {@link useConciergeChats} reads; `archived` and
+ * `all` read one of their own, which the same invalidations refetch.
+ */
+export function useTopicChats(status: "active" | "archived" | "all"): ConciergeChatDto[] {
+  const active = useConciergeChatsQuery();
+  const other = useQuery({
+    queryKey: [...CONCIERGE_CHATS_QUERY_KEY, status],
+    queryFn: ({ signal }) =>
+      fetchJson<ConciergeChatsResponse>(`/api/concierge/chats?status=${status}`, {
+        signal,
+        fallback: "",
+      }),
+    enabled: status !== "active",
+    ...LIVE_QUERY_OPTIONS,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+  const chats = (status === "active" ? active.data : other.data)?.chats;
+  return useMemo(() => (chats ?? []).filter((chat) => !chat.main), [chats]);
+}
+
+/**
  * Clears chat `id`'s unread count wherever this tab holds it: the main chat's
  * badge and the Concierge's chat list, whose unread total drops by the same
  * count until the server says the next one (docs/domains/chats.md#app-icon-badge).
@@ -189,18 +213,21 @@ export async function markConciergeChatReadInCache(
  * again. A chat the list already holds stays as it is.
  */
 export function listConciergeChatInCache(queryClient: QueryClient, chat: ConciergeChatDto): void {
-  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) =>
-    data?.chats.some((listed) => listed.id === chat.id)
-      ? data
-      : { ...data, chats: [...(data?.chats ?? []), chat] },
-  );
+  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) => {
+    const chats = data?.chats ?? [];
+    if (chats.some((listed) => listed.id === chat.id)) return data;
+    // Until the list is read again, where the newest unpinned chat goes:
+    // after the main chat and the pinned ones.
+    const at = chats.findIndex((listed) => !listed.main && !listed.pinnedAt);
+    const index = at === -1 ? chats.length : at;
+    return { ...data, chats: [...chats.slice(0, index), chat, ...chats.slice(index)] };
+  });
 }
 
 /**
- * Refetches both lists a topic chat's row reads: the Concierge's own list,
- * which carries names and unread counts, and the chat list, which carries
- * activity times and the archived topic chats. Call it after anything that
- * changes a topic chat, so the two never disagree about one.
+ * Refetches the Concierge's lists, which the topic chats' rows read, and the
+ * chat list, which other views read a topic chat from. Call it after
+ * anything that changes a topic chat.
  */
 export function refreshTopicChats(queryClient: QueryClient): Promise<void> {
   return Promise.all([

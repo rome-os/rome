@@ -1832,25 +1832,45 @@ export const handlers = [
   // The Concierge: the guardian's main chat, and the topic chats started here.
   http.get("/api/concierge/session", () => HttpResponse.json({ id: CONCIERGE_CHAT_ID, unread: 0 })),
   http.put("/api/concierge/timezone", () => new HttpResponse(null, { status: 204 })),
-  http.get("/api/concierge/chats", () =>
-    HttpResponse.json({
-      chats: chatSessions
-        .filter((s) => s.agentName === CONCIERGE_AGENT_ID && !s.archivedAt)
-        .sort(
-          (a, b) =>
-            Number(b.id === CONCIERGE_CHAT_ID) - Number(a.id === CONCIERGE_CHAT_ID) ||
-            a.createdAt.localeCompare(b.createdAt),
-        )
-        // Mock mode runs no turns, so every chat is idle.
-        .map((s) => ({
+  // As the server lists them: the main chat, then the topic chats, pinned
+  // first, then latest activity first, each marked when it is in Older.
+  http.get("/api/concierge/chats", ({ request }) => {
+    const status = new URL(request.url).searchParams.get("status") ?? "active";
+    const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+    const listed = chatSessions.filter(
+      (s) =>
+        s.agentName === CONCIERGE_AGENT_ID &&
+        (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
+    );
+    const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
+    const topics = listed
+      .filter((s) => s.id !== CONCIERGE_CHAT_ID)
+      .map((s) => ({ ...s, pinnedAt: s.archivedAt ? null : (s.pinnedAt ?? null) }))
+      .sort(
+        (a, b) => time(b.pinnedAt) - time(a.pinnedAt) || time(b.activityAt) - time(a.activityAt),
+      );
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    return HttpResponse.json({
+      chats: [...main, ...topics].map((s) => {
+        const unread = topicChatUnread[s.id] ?? 0;
+        const main = s.id === CONCIERGE_CHAT_ID;
+        return {
           id: s.id,
           name: s.name,
-          main: s.id === CONCIERGE_CHAT_ID,
-          unread: topicChatUnread[s.id] ?? 0,
+          main,
+          unread,
+          // Mock mode runs no turns, so every chat is idle.
           activity: { kind: "idle" as const },
-        })),
-    } satisfies ConciergeChatsResponse),
-  ),
+          activityAt: s.activityAt,
+          pinnedAt: s.pinnedAt ?? null,
+          ...(s.archivedAt ? { archived: true as const } : {}),
+          ...(!main && !s.pinnedAt && unread === 0 && time(s.activityAt) <= weekAgo
+            ? { older: true as const }
+            : {}),
+        };
+      }),
+    } satisfies ConciergeChatsResponse);
+  }),
   http.post("/api/concierge/chats", async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as ConciergeChatStartRequest;
     const id = `mock-topic-${chatSessions.length + 1}`;

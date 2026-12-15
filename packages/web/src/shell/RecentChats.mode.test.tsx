@@ -30,6 +30,11 @@ rs.mock("@/hooks/use-concierge", () => ({
   }),
   useConciergeChats: () =>
     concierge.fromServer ? conciergeModule.useConciergeChats() : concierge.chats,
+  // The topic chats as the server lists them: in `concierge.chats` order.
+  useTopicChats: (status: "active" | "archived" | "all") =>
+    concierge.fromServer
+      ? conciergeModule.useTopicChats(status)
+      : concierge.chats.filter((chat) => !chat.main),
 }));
 
 beforeAll(async () => {

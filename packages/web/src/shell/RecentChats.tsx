@@ -459,8 +459,8 @@ export function RecentChats({
   const hasConcierge = conciergeChatId !== null;
   // Refetches the chat list and the Concierge's list together.
   const refreshTopicChats = useRefreshTopicChats();
-  // The Concierge section draws its topic chats from these: an archived one
-  // is only here, and an active one takes its place in the order from here.
+  // The chat list's topic chats, archived ones included, for whether a
+  // remembered Concierge chat still exists.
   const conciergeTopicSessions = useMemo(
     () => (cachedSessions ?? []).filter((s) => chatKind(s, conciergeChatId) === "topic"),
     [cachedSessions, conciergeChatId],
@@ -1202,7 +1202,6 @@ export function RecentChats({
                   mainChatId={conciergeChatId}
                   activeSessionId={markedConciergeChatId}
                   statusFilter={statusFilter}
-                  topicSessions={conciergeTopicSessions}
                 />
               ) : null
             ) : (

@@ -37,13 +37,12 @@ import { Badge } from "@/components/ui/badge";
 import {
   CONCIERGE_SESSION_QUERY_KEY,
   CONCIERGE_UNREAD_CAP,
-  useConciergeChats,
   useConciergeUnread,
   useRefreshTopicChats,
+  useTopicChats,
 } from "@/hooks/use-concierge";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
-import { MAIN_CHAT_PATH, sessionActivityTime } from "@/lib/chat-session";
-import type { ChatSession } from "@/lib/chat-types";
+import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged, useSessionsChanged } from "@/lib/session-events";
 import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
 import { useListEnd } from "@/hooks/use-list-end";
@@ -56,76 +55,6 @@ const anyEvent = z.unknown();
 export const TOPIC_CHATS_PAGE = 30;
 
 const OLDER_TOPICS_OPEN_KEY = "rome-older-topic-chats-open";
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** A topic chat as the sidebar lists it, its times from the chat list. */
-export interface TopicChatRow
-  extends Omit<ConciergeChatDto, "activityAt" | "pinnedAt" | "archived" | "older"> {
-  archived: boolean;
-  /** Milliseconds since epoch, or infinity while the chat list has not caught up. */
-  activityAt: number;
-  /** When its owner pinned it; null when it is not pinned. An archived chat is never shown pinned. */
-  pinnedAt: string | null;
-}
-
-/**
- * The topic chats the Concierge section lists under a status filter: the
- * pinned ones first, the latest pinned on top, then the rest, latest first.
- * Active ones come from the Concierge's own list, which carries their unread
- * counts; their pins and times come from the chat list, else from the
- * Concierge's list. Archived ones are only in the chat list and are never
- * shown pinned. A topic chat neither list has a time for counts as the newest.
- */
-export function topicChatRows(
-  statusFilter: "all" | "active" | "archived",
-  activeTopics: readonly ConciergeChatDto[],
-  topicSessions: readonly ChatSession[],
-): TopicChatRow[] {
-  const listed = new Map(topicSessions.map((session) => [session.id, session]));
-  const rows: Array<TopicChatRow & { pin: number }> = [];
-  if (statusFilter !== "archived") {
-    // The Concierge lists them oldest first. Walking it backwards leaves the
-    // newest first among those the chat list has no time for, as the sort
-    // below keeps ties in place.
-    for (const chat of [...activeTopics].reverse()) {
-      const session = listed.get(chat.id);
-      // A chat the chat list has not caught up with, such as one the main
-      // chat's turn started, takes its times from the Concierge's list.
-      const pinnedAt = session ? (session.pinnedAt ?? null) : (chat.pinnedAt ?? null);
-      const listedAt = chat.activityAt ? Date.parse(chat.activityAt) : Number.NaN;
-      rows.push({
-        ...chat,
-        archived: false,
-        pinnedAt,
-        activityAt: session
-          ? sessionActivityTime(session)
-          : Number.isNaN(listedAt)
-            ? Number.POSITIVE_INFINITY
-            : listedAt,
-        pin: pinnedAt ? new Date(pinnedAt).getTime() : Number.NEGATIVE_INFINITY,
-      });
-    }
-  }
-  if (statusFilter !== "active") {
-    for (const session of topicSessions) {
-      if (!session.archivedAt) continue;
-      rows.push({
-        id: session.id,
-        name: session.name,
-        main: false,
-        ...(session.appId ? { appId: session.appId } : {}),
-        unread: 0,
-        archived: true,
-        pinnedAt: null,
-        activityAt: sessionActivityTime(session),
-        pin: Number.NEGATIVE_INFINITY,
-      });
-    }
-  }
-  return rows
-    .sort((a, b) => (a.pin !== b.pin ? b.pin - a.pin : b.activityAt - a.activityAt))
-    .map(({ pin: _pin, ...row }) => row);
-}
 
 /**
  * A row's unread count, on the bottom right corner of its icon, so the icon
@@ -190,31 +119,23 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
   );
 }
 
-/** The dashboard's topic list. Grouping rules: docs/domains/chats.md#topic-chat. */
+/**
+ * The dashboard's topic list, in the order the server lists it, with the
+ * chats it marks as older in the Older group. Grouping rules:
+ * docs/domains/chats.md#topic-chat.
+ */
 export function ConciergeChats({
   mainChatId,
   activeSessionId,
   statusFilter,
-  topicSessions,
 }: {
   mainChatId: string;
   activeSessionId: string | null | undefined;
   statusFilter: "all" | "active" | "archived";
-  /** The chat list's Concierge chats other than the main chat, under the same filter. */
-  topicSessions: readonly ChatSession[];
 }) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
-  const conciergeChats = useConciergeChats();
-  const topics = useMemo(
-    () =>
-      topicChatRows(
-        statusFilter,
-        conciergeChats.filter((chat) => !chat.main),
-        topicSessions,
-      ),
-    [conciergeChats, statusFilter, topicSessions],
-  );
+  const topics = useTopicChats(statusFilter);
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
   const [olderLimit, setOlderLimit] = useState(TOPIC_CHATS_PAGE);
   const [olderOpen, setOlderOpen] = useState(() => readStored(OLDER_TOPICS_OPEN_KEY) === "true");
@@ -222,30 +143,21 @@ export function ConciergeChats({
   useEffect(() => {
     writeStored(OLDER_TOPICS_OPEN_KEY, String(olderOpen));
   }, [olderOpen]);
-  // A topic chat's rows read two lists, so every change refetches both. A
-  // reply in any topic chat, shown or not yet scrolled to, refetches them from
-  // the chat list's status stream, so no row subscribes on its own.
+  // A reply in any topic chat, shown or not yet scrolled to, refetches the
+  // list from the chat list's status stream, so no row subscribes on its own.
   const refresh = useRefreshTopicChats();
   useSessionsChanged(refresh);
-  const cutoff = Date.now() - WEEK_MS;
-  const older: TopicChatRow[] = [];
-  const current: TopicChatRow[] = [];
+  // The open chat stays outside Older.
+  const older: ConciergeChatDto[] = [];
+  const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
-    if (
-      chat.activityAt <= cutoff &&
-      chat.pinnedAt === null &&
-      chat.unread === 0 &&
-      chat.id !== activeSessionId
-    ) {
-      older.push(chat);
-    } else {
-      current.push(chat);
-    }
+    if (chat.older && chat.id !== activeSessionId) older.push(chat);
+    else current.push(chat);
   }
   // Exceptions stay visible without revealing the rows between them and the page.
   const visible = current.filter(
     (chat, index) =>
-      index < limit || chat.id === activeSessionId || chat.unread > 0 || chat.pinnedAt !== null,
+      index < limit || chat.id === activeSessionId || chat.unread > 0 || Boolean(chat.pinnedAt),
   );
   const hasMore = current.length > visible.length;
   const end = useListEnd({
@@ -260,7 +172,7 @@ export function ConciergeChats({
     onReached: () => setOlderLimit(olderLimit + TOPIC_CHATS_PAGE),
     rootMargin: "0px 0px 160px 0px",
   });
-  const renderTopic = (chat: TopicChatRow) => (
+  const renderTopic = (chat: ConciergeChatDto) => (
     <ConciergeTopicEntry
       key={chat.id}
       chat={chat}
@@ -309,7 +221,7 @@ function ConciergeTopicEntry({
   onChanged,
   onGone,
 }: {
-  chat: TopicChatRow;
+  chat: ConciergeChatDto;
   active: boolean;
   onChanged: () => void;
   onGone: () => void;
@@ -326,7 +238,8 @@ function ConciergeTopicEntry({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
-  const pinned = chat.pinnedAt !== null;
+  // An archived chat is never shown pinned.
+  const pinned = Boolean(chat.pinnedAt) && !chat.archived;
   const togglePin = async () => {
     try {
       await pinSession(chat.id, !pinned);
@@ -473,7 +386,7 @@ function ConciergeTopicEntry({
         open={confirmDelete}
         chatId={chat.id}
         name={name}
-        archived={chat.archived}
+        archived={chat.archived === true}
         onCancel={() => setConfirmDelete(false)}
         onConfirm={(stopWork) => {
           setConfirmDelete(false);
