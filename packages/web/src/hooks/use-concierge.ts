@@ -185,7 +185,8 @@ export function useTopicChats(status: "active" | "archived" | "all"): ConciergeC
  * Clears chat `id`'s unread count wherever this tab holds it: the main chat's
  * badge and the Concierge's chat list, whose unread total drops by the same
  * count until the server says the next one (docs/domains/chats.md#app-icon-badge).
- * A read mark changes nothing else, so nothing is fetched again for it.
+ * A topic chat that was outside Older can belong in it once read, and only the
+ * server decides that, so the chat lists are read again for such a chat alone.
  */
 export async function markConciergeChatReadInCache(
   queryClient: QueryClient,
@@ -194,9 +195,11 @@ export async function markConciergeChatReadInCache(
   await patchQueries<ConciergeSession>(queryClient, CONCIERGE_SESSION_QUERY_KEY, (session) =>
     session?.id === id && session.unread !== 0 ? { ...session, unread: 0 } : session,
   );
+  let mayTurnOlder = false;
   await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) => {
     const read = data?.chats.find((chat) => chat.id === id && chat.unread !== 0);
     if (!data || !read) return data;
+    if (!read.main && !read.pinnedAt && !read.older && !read.archived) mayTurnOlder = true;
     return {
       ...data,
       chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
@@ -205,6 +208,7 @@ export async function markConciergeChatReadInCache(
         : { unreadTotal: Math.max(0, data.unreadTotal - read.unread) }),
     };
   });
+  if (mayTurnOlder) void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
 }
 
 /**

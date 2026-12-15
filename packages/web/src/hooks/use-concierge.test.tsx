@@ -2,7 +2,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { CONCIERGE_SESSION_QUERY_KEY, useConciergeChat, useConciergeName } from "./use-concierge";
+import {
+  CONCIERGE_SESSION_QUERY_KEY,
+  markConciergeChatReadInCache,
+  useConciergeChat,
+  useConciergeName,
+  useTopicChats,
+} from "./use-concierge";
 
 function Name() {
   return <output>{useConciergeName()}</output>;
@@ -64,6 +70,52 @@ describe("useConciergeChat", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText("none failed")).toBeTruthy();
+  });
+});
+
+describe("markConciergeChatReadInCache", () => {
+  function Topics() {
+    const chats = useTopicChats("active");
+    return (
+      <output>
+        {chats
+          .map((chat) => `${chat.id}:${chat.unread}:${chat.older ? "older" : "current"}`)
+          .join(" ")}
+      </output>
+    );
+  }
+
+  it("reads the list again after a topic chat outside Older is read, and only then", async () => {
+    let reads = 0;
+    const listed = [
+      { id: "main", name: "", main: true, unread: 0 },
+      { id: "pinned", name: "", unread: 1, pinnedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "stale", name: "", unread: 3 },
+      { id: "old", name: "", unread: 0, older: true },
+    ];
+    rs.spyOn(globalThis, "fetch").mockImplementation((async () => {
+      reads += 1;
+      return Response.json({ chats: listed });
+    }) as typeof fetch);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Topics />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("pinned:1:current stale:3:current old:0:older")).toBeTruthy();
+
+    // A pinned chat never goes into Older, so its read is kept in this tab.
+    await act(() => markConciergeChatReadInCache(client, "pinned"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads).toBe(1);
+
+    // The server now puts the read week-old chat into Older.
+    listed[1] = { ...listed[1], unread: 0 };
+    listed[2] = { id: "stale", name: "", unread: 0, older: true };
+    await act(() => markConciergeChatReadInCache(client, "stale"));
+    expect(await screen.findByText("pinned:0:current stale:0:older old:0:older")).toBeTruthy();
+    expect(reads).toBe(2);
   });
 });
 

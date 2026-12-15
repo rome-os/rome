@@ -874,7 +874,7 @@ describe("Chat trace in the tool pane", () => {
 });
 
 describe("Chat read marking", () => {
-  it("clears the chat's unread mark in the cached lists, and refetches none of them", async () => {
+  it("clears the chat's unread mark in the cached lists, and refetches none of them for a pinned chat", async () => {
     const { markSessionRead } = await import("@/lib/chat-api");
     const client = queries();
     const row = (id: string) => ({ id, unread: true }) as unknown as ChatSession;
@@ -882,7 +882,8 @@ describe("Chat read marking", () => {
     client.setQueryData(["chat-sessions", "all", "all"], [row("session-1")]);
     client.setQueryData(["concierge-chats"], {
       chats: [
-        { id: "session-1", unread: 3 },
+        // A pinned chat never goes into Older, so a read leaves it where it is.
+        { id: "session-1", unread: 3, pinnedAt: "2026-12-01T00:00:00.000Z" },
         { id: "session-2", unread: 1 },
       ],
     });
