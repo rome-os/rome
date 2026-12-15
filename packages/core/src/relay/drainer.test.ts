@@ -653,7 +653,7 @@ describe("RelayDrainer answering each request", () => {
     expect(status?.lastDeliveryFailure?.error).toBe("handler threw");
   });
 
-  it("counts the requests it answered rejected or failed for each owner", async () => {
+  it("counts the rejections and failures it answered for each owner", async () => {
     const statuses: Record<number, { path: string; status: number }> = {
       1: { path: "/h/mailbox/slack_app", status: 400 },
       2: { path: "/h/mailbox/slack_app/events", status: 500 },
@@ -677,6 +677,26 @@ describe("RelayDrainer answering each request", () => {
       { owner: "apps/connector", rejected: 0, failed: 1, last: { seq: 5, status: 404 } },
       { owner: "slack_app", rejected: 1, failed: 1 },
     ]);
+  });
+
+  it("counts each failed try, and counts owners past the first 32 as no name", async () => {
+    relay = startAnsweringRelay([
+      { id: 1, path: "/h/mailbox/slack_app" },
+      { id: 1, path: "/h/mailbox/slack_app" },
+      ...Array.from({ length: 40 }, (_, i) => ({ id: 100 + i, path: `/h/mailbox/unknown${i}` })),
+    ]);
+    drainer = new RelayDrainer([relay.drain()], async (_drain, event) => ({
+      status: event.seq === 1 ? 500 : 400,
+    }));
+    drainer.start();
+
+    const counted = () =>
+      drainer!.getStatus()[0]!.ownerFailures.reduce((sum, o) => sum + o.rejected + o.failed, 0);
+    await waitFor(() => counted() === 42);
+    const owners = drainer.getStatus()[0]!.ownerFailures;
+    expect(owners).toHaveLength(33);
+    expect(owners.find((o) => o.owner === "slack_app")).toMatchObject({ failed: 2 });
+    expect(owners.find((o) => o.owner === null)).toMatchObject({ rejected: 9 });
   });
 
   it("answers a request on one path while a request on another is still with its handler", async () => {

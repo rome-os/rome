@@ -201,7 +201,7 @@ export interface RelayStatus {
   nextAttemptAt: number | null;
   /** The active/most recent failure; seq is null for transport failures. */
   failure: RelayFailure | null;
-  /** Each owner Rome answered a request rejected or failed for, since the
+  /** The rejections and failures Rome answered, per owner, since the
    *  connection started. */
   ownerFailures: RelayOwnerFailures[];
 }

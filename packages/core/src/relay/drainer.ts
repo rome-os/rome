@@ -162,13 +162,20 @@ export interface RelayFailure {
   error: string | null;
 }
 
-/** The requests Rome answered rejected or failed for one owner (#3322 D12).
+/** How many owners `ownerFailures` names before it counts the rest as one. */
+const OWNERS_COUNTED = 32;
+
+/** The rejections and failures Rome answered for one owner (#3322 D12).
  *  `owner` is the name the request's URL gave, such as `slack_app` or
- *  `apps/connector`, or null for the mailbox's URL with no name and for a URL
- *  whose name Rome cannot read. */
+ *  `apps/connector`. It is null for the mailbox's URL with no name, for a URL
+ *  whose name Rome cannot read, and for every owner past the first
+ *  `OWNERS_COUNTED`. */
 export interface RelayOwnerFailures {
   owner: string | null;
+  /** Requests Rome refused: the mailbox deletes each. */
   rejected: number;
+  /** Failed tries: the mailbox sends the request again, up to its limit, so
+   *  one request can count several times. */
   failed: number;
   /** The latest of them, with when Rome answered it. */
   last: RelayFailure & { at: number };
@@ -200,7 +207,7 @@ export interface RelayDrainStatus {
   } | null;
   /** Latest non-2xx or thrown delivery, including terminal drops. */
   lastDeliveryFailure: RelayFailure | null;
-  /** Each owner Rome answered a request rejected or failed for, since this
+  /** The rejections and failures Rome answered, per owner, since this
    *  connection started. */
   ownerFailures: RelayOwnerFailures[];
 }
@@ -546,7 +553,11 @@ class DrainConnection {
     failure: RelayFailure,
   ): void {
     const destination = destinationOf(path);
-    const owner = destination.to === "owner" ? destination.owner : null;
+    const named = destination.to === "owner" ? destination.owner : null;
+    // The name comes from whoever posted, so past the first few owners every
+    // new name counts as no name.
+    const owner =
+      this.ownerFailures.has(named) || this.ownerFailures.size < OWNERS_COUNTED ? named : null;
     const counts = this.ownerFailures.get(owner) ?? {
       owner,
       rejected: 0,
