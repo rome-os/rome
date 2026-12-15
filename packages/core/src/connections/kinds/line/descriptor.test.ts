@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
+import type { MailboxDelivery, MailboxRead } from "../../types.js";
 import { LineApi, LineApiError, type LineCredentials } from "./api.js";
 import {
   WEBHOOK_RECHECK_MS,
@@ -138,29 +139,25 @@ describe("the LINE kind", () => {
 });
 
 describe("the LINE talker", () => {
-  it("asks the mailbox to send a message again until Chats accepts it", async () => {
+  it("reads its account's calls from the mailbox while it runs", async () => {
     const material = { channelId: "123", channelSecret: "right", botUserId: "Ubot" };
-    let ingress: ((input: unknown) => Promise<unknown>) | null = null;
+    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
     const talker = createLineDescriptor({
       depositUrl: async () => null,
       apiOf: (credentials) => new FakeApi(credentials),
     }).capabilities.talker?.build({ material, expiresAt: "never" }, {
       connectionId: "c1",
       persist: async () => {},
-      registerMailboxReader: () => () => {},
-      registerIngress: (handler: (input: unknown) => Promise<unknown>) => {
-        ingress = handler;
-        return () => {};
+      registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+        reader = read;
+        return () => {
+          reader = null;
+        };
       },
+      registerIngress: () => () => {},
     } as never);
-    // The registry hands `deliver`'s acceptance only to a talker that waits for it.
-    expect(talker?.awaitsAcceptance).toBe(true);
-
-    let accepts = false;
     talker?.start(
-      async () => {
-        if (!accepts) throw new Error("not recorded");
-      },
+      () => {},
       () => {},
     );
     const body = new TextEncoder().encode(
@@ -176,15 +173,17 @@ describe("the LINE talker", () => {
         ],
       }),
     );
-    const signature = createHmac("sha256", "right").update(body).digest("base64");
-    const call = () =>
-      (ingress as (input: unknown) => Promise<unknown>)({
+    const sign = (secret: string) => createHmac("sha256", secret).update(body).digest("base64");
+    const call = (secret: string) =>
+      (reader as unknown as (request: MailboxDelivery) => Promise<MailboxRead>)({
         body,
-        headers: { "x-line-signature": signature },
+        headers: { "x-line-signature": sign(secret) },
       });
-    await expect(call()).rejects.toThrow();
-    accepts = true;
-    expect(await call()).toBe("taken");
+    const read = await call("right");
+    expect(typeof read === "object" && read.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(await call("another-secret")).toBe("not_mine");
+    await talker?.stop();
+    expect(reader).toBeNull();
   });
 });
 
@@ -205,7 +204,12 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        { connectionId: "c1", persist: async () => {}, registerIngress: () => () => {} } as never,
+        {
+          connectionId: "c1",
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
       );
       talker?.start(
         () => {},
@@ -246,7 +250,12 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        { connectionId: "c1", persist: async () => {}, registerIngress: () => () => {} } as never,
+        {
+          connectionId: "c1",
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
       );
       talker?.start(
         () => {},
@@ -282,7 +291,12 @@ describe("a running LINE connection", () => {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
         },
-        { connectionId: "c1", persist: async () => {}, registerIngress: () => () => {} } as never,
+        {
+          connectionId: "c1",
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
       );
       talker?.start(
         () => {},

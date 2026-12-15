@@ -21,6 +21,7 @@ import {
 } from "../../inbound/attachment-files.js";
 import type { Message } from "../../message.js";
 import { refuseAttachments, textToSend } from "../../outbound/send-refusals.js";
+import type { MailboxRead } from "../../types.js";
 import { type LineApi, LineApiError, type LineOutgoing, type LineSent } from "./api.js";
 import {
   isMessageEvent,
@@ -40,9 +41,6 @@ export const TEXT_LIMIT = 5000;
 const MESSAGES_PER_CALL = 5;
 /** How many messages' quote tokens are kept, newest last. */
 const QUOTE_TOKENS_KEPT = 500;
-/** How many delivered messages are remembered, so a call LINE or the relay
- *  sends again delivers none of them twice. */
-const DELIVERED_KEPT = 5000;
 /** How many senders' names are kept, so a busy chat asks LINE once each. */
 const NAMES_KEPT = 500;
 
@@ -77,65 +75,36 @@ export class LineAdapter {
    *  with when LINE sent the message that left them. */
   private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
-  private readonly delivered = new Set<string>();
   private readonly names = new Map<string, string>();
-  private ingesting: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
   constructor(private readonly config: LineAdapterConfig) {
     this.now = config.now ?? Date.now;
   }
 
-  /** Takes one webhook call: checks LINE signed it, then delivers its
-   *  messages in the order LINE gave them, each once. Calls are taken one at
-   *  a time, so a call sent again while the first is still delivering waits
-   *  for it. Answers 500 when a message failed to deliver, and holds back the
-   *  rest of that chat's messages, so the call comes again and delivers what
-   *  is still missing in order. Later calls cannot overtake it: the relay
-   *  sends nothing after a call until that call succeeds or is dropped. */
-  async ingest(
-    body: Uint8Array,
-    signature: string,
-    deliver: (message: Message) => void | Promise<void>,
-  ): Promise<{ status: number }> {
-    if (!signedByLine(this.config.channelSecret, body, signature)) return { status: 401 };
+  /** What one webhook call holds: its messages, in the order LINE gave
+   *  them. `not_mine` when the call is not signed with this account's secret
+   *  or is for another account, and `rejected` when it is no webhook call.
+   *  Connections delivers the messages; a call sent again is recorded once. */
+  async read(body: Uint8Array, signature: string): Promise<MailboxRead> {
+    if (!signedByLine(this.config.channelSecret, body, signature)) return "not_mine";
     const call = parseWebhookBody(body);
-    if (!call) return { status: 400 };
-    if (call.destination !== this.config.botUserId) return { status: 401 };
-    const turn = this.ingesting.then(() => this.deliverAll(call.events, deliver));
-    this.ingesting = turn.catch(() => undefined);
-    return turn;
-  }
-
-  private async deliverAll(
-    events: LineWebhookBody["events"],
-    deliver: (message: Message) => void | Promise<void>,
-  ): Promise<{ status: number }> {
+    if (!call) return "rejected";
+    if (call.destination !== this.config.botUserId) return "not_mine";
     this.dropLapsedReplyTokens();
-    const heldBack = new Set<ChatId>();
-    for (const event of events) {
-      if (!isMessageEvent(event) || this.delivered.has(event.message.id)) continue;
+    const messages: Message[] = [];
+    for (const event of call.events) {
+      if (!isMessageEvent(event)) continue;
       const chatId = messageOf(event, this.config.botUserId).where.chatId;
-      if (heldBack.has(chatId)) continue;
       // An answer sent while the message is being delivered can spend these.
       if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp);
       if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
       const senderName = event.source.userId
         ? await this.nameOf(chatId, event.source.userId)
         : undefined;
-      try {
-        await deliver(messageOf(event, this.config.botUserId, senderName));
-      } catch (error) {
-        log.warn("line message not delivered", {
-          messageId: event.message.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        heldBack.add(chatId);
-        continue;
-      }
-      this.remember(this.delivered, event.message.id, DELIVERED_KEPT);
+      messages.push(messageOf(event, this.config.botUserId, senderName));
     }
-    return { status: heldBack.size > 0 ? 500 : 200 };
+    return { messages };
   }
 
   async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
