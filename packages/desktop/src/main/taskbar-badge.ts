@@ -3,17 +3,21 @@ import { nativeImage, type NativeImage } from "electron";
 /** The dashboard's unread color (`--unread`, red-400) in sRGB. */
 const UNREAD = { r: 0xe8, g: 0x00, b: 0x10 };
 
+/** The dot's share of the overlay's width: a full-size overlay covers a third of the icon. */
+const DOT_SCALE = 0.625;
+
 /**
- * A filled dot `size` pixels across, in the premultiplied BGRA layout
- * `nativeImage.createFromBitmap` takes. Its edge is antialiased by how much of
- * each pixel the circle covers.
+ * A `size`-pixel square with a filled dot in its middle, in the premultiplied
+ * BGRA layout `nativeImage.createFromBitmap` takes. Its edge is antialiased by
+ * how much of each pixel the circle covers.
  */
 export function dotBitmap(size: number): Buffer {
   const pixels = Buffer.alloc(size * size * 4);
-  const radius = size / 2;
+  const center = size / 2;
+  const radius = (size * DOT_SCALE) / 2;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const distance = Math.hypot(x + 0.5 - radius, y + 0.5 - radius);
+      const distance = Math.hypot(x + 0.5 - center, y + 0.5 - center);
       const alpha = Math.min(1, Math.max(0, radius - distance + 0.5));
       const at = (y * size + x) * 4;
       pixels[at] = Math.round(UNREAD.b * alpha);

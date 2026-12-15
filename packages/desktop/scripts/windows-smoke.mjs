@@ -1,9 +1,9 @@
 // Opens the development build on a Windows runner against the static mock
 // dashboard (`pnpm build:web:mock`) and saves what it shows: the welcome
 // guide's This PC step, then the dashboard in light and in dark mode, then with
-// a message unread. Each
-// screen is saved twice, the page alone and the whole screen, since the window
-// buttons the system draws over the title bar are not part of the page.
+// a message unread. Each screen is saved twice, the page alone and the whole
+// screen, since the window buttons the system draws over the title bar and the
+// taskbar are not part of the page.
 //
 //   node packages/desktop/scripts/windows-smoke.mjs <dist-mock dir> <output dir>
 //
