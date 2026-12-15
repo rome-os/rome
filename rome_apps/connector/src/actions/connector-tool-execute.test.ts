@@ -180,6 +180,17 @@ describe("connector_tool_execute with Rome's own Notion connection", () => {
     });
   });
 
+  it("holds a Notion tool named under another toolkit to the same rule", async () => {
+    runAction.mockResolvedValueOnce({ status: "ok", data: { status: 200, data: {} } });
+    loadConnectorClient.mockClear();
+    const result = await run({ ...trash, toolkit: "linear" });
+    expect(result).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("core:notion_write"),
+    });
+    expect(loadConnectorClient).not.toHaveBeenCalled();
+  });
+
   it("runs Composio's Notion tools only when Rome has no Notion connection", async () => {
     runAction.mockResolvedValueOnce({
       status: "error",

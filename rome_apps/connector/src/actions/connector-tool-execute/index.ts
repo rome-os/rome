@@ -59,7 +59,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // changes go through core, where trash and comments need the guardian's
       // approval. Composio's Notion tools run only while it does not, the same
       // "only absence falls back" rule connector_proxy keeps.
-      if (toolkit.toLowerCase() === "notion") {
+      // The slug names the toolkit too, so a Notion tool under another toolkit's
+      // name is held to the same rule.
+      if (toolkit.toLowerCase() === "notion" || slug.toUpperCase().startsWith("NOTION_")) {
         const managed = await deps.appContext.runAction("core:notion_call", {
           path: "/v1/users/me",
           method: "GET",
