@@ -21,7 +21,7 @@ const gmail: ConnectionSuggestion = {
   follow: {
     choices: [
       { delivery: "now", label: { en: "At once", "zh-CN": "马上" }, preselected: true },
-      { delivery: "digest", label: { en: "In the digest", "zh-CN": "汇总" }, preselected: true },
+      { delivery: "digest", label: { en: "In the digest", "zh-CN": "汇总" }, preselected: false },
     ],
   },
 };
@@ -161,7 +161,8 @@ describe("a connected account", () => {
     expect(checkWidgetUi(part.ui, {}, { waits: false })).toEqual([]);
     // What to say later waits until it is turned on.
     expect(texts(part)).toEqual(["Gmail 已连接", "其余的 09:00 和 18:00 汇总。", "不用了", "开启"]);
-    expect((part.ui as { data: unknown }).data).toEqual({ picked: ["now", "digest"] });
+    // Only what is preselected starts picked.
+    expect((part.ui as { data: unknown }).data).toEqual({ picked: ["now"] });
     // The Concierge in that chat hears of it, with what Rome showed.
     expect(s.told).toEqual([["topic", "google", "card"]]);
   });

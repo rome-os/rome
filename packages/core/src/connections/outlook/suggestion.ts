@@ -5,14 +5,13 @@
 
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
 
-/** Outlook: the Concierge watches the inbox, told at once and in the digest. */
+/** Outlook: the Concierge watches the inbox and tells what is important at once; the digest is opt-in. */
 export const OUTLOOK_SUGGESTION: ConnectionSuggestion = {
   id: "outlook.inbox",
   title: { en: "Watch my inbox", "zh-CN": "帮我看收件箱" },
   note: {
-    en: "I'll watch your Outlook inbox: important new mail I tell you at once, the rest in a summary at {digestTimes} each day. Later you can also say \"only my boss's emails\".",
-    "zh-CN":
-      "开启后我会帮你看 Outlook 收件箱：重要的新邮件马上告诉你，其余的每天 {digestTimes} 汇总一次。之后也可以跟我说「只要老板的邮件」。",
+    en: 'I\'ll watch your Outlook inbox and tell you about important new mail at once. If you like, I can also sum up the rest at {digestTimes} each day. Later you can also say "only my boss\'s emails".',
+    "zh-CN": "开启后我会帮你看 Outlook 收件箱，重要的新邮件马上告诉你；需要的话，也可以勾上每天 {digestTimes} 把其余的汇总一次。之后也可以跟我说「只要老板的邮件」。",
   },
   follow: {
     choices: [
@@ -24,7 +23,8 @@ export const OUTLOOK_SUGGESTION: ConnectionSuggestion = {
       {
         delivery: "digest",
         label: { en: "Sum up the rest morning and evening", "zh-CN": "每天早晚汇总一次" },
-        preselected: true,
+        // Off until picked: the note offers it, it does not promise it.
+        preselected: false,
       },
     ],
   },

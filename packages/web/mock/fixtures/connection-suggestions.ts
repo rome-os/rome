@@ -15,17 +15,17 @@ const card = (toolUseId: string, view: SuggestionCardView, text: string) =>
 
 const BUTTONS = { skip: "不用了", accept: "开启", pickOne: "至少选一项" };
 
-/** Gmail's card as it shows once connected: both deliveries picked. */
+/** Gmail's card as it shows once connected: only telling at once picked. */
 export const SUGGESTION_GMAIL_OPEN = card(
   "connection-suggestion:mock-gmail",
   {
     title: "Gmail 已连接",
-    note: "开启后我会帮你看收件箱：重要的新邮件马上告诉你，其余的每天 09:00 和 18:00 汇总一次。之后也可以跟我说「只要老板的邮件」。",
+    note: "开启后我会帮你看收件箱，重要的新邮件马上告诉你；需要的话，也可以勾上每天 09:00 和 18:00 把其余的汇总一次。之后也可以跟我说「只要老板的邮件」。",
     choices: [
       { value: "now", label: "重要邮件马上告诉我" },
       { value: "digest", label: "每天早晚汇总一次" },
     ],
-    picked: ["now", "digest"],
+    picked: ["now"],
     buttons: BUTTONS,
   },
   "Gmail 已连接",
@@ -58,12 +58,12 @@ export const SUGGESTION_OUTLOOK_OPEN = card(
   "connection-suggestion:mock-outlook",
   {
     title: "Outlook 已连接",
-    note: "开启后我会帮你看 Outlook 收件箱：重要的新邮件马上告诉你，其余的每天 09:00 和 18:00 汇总一次。之后也可以跟我说「只要老板的邮件」。",
+    note: "开启后我会帮你看 Outlook 收件箱，重要的新邮件马上告诉你；需要的话，也可以勾上每天 09:00 和 18:00 把其余的汇总一次。之后也可以跟我说「只要老板的邮件」。",
     choices: [
       { value: "now", label: "重要邮件马上告诉我" },
       { value: "digest", label: "每天早晚汇总一次" },
     ],
-    picked: ["now", "digest"],
+    picked: ["now"],
     buttons: BUTTONS,
   },
   "Outlook 已连接",
