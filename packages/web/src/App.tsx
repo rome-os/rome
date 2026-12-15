@@ -14,11 +14,16 @@ import { useAppRemixResume } from "./hooks/use-app-remix-resume";
 import { useCloudLoginReturn } from "./hooks/use-cloud-login-return";
 import { useSettingsBackdrop } from "./hooks/use-settings-backdrop";
 import FreePage, { HomeRedirect, MainChatRedirect } from "./pages/free/FreePage";
+import AppEmbeddedPage from "./pages/AppEmbeddedPage";
+import AppFullPage from "./pages/AppFullPage";
 import { DEV_ROUTES } from "./pages/dev/dev-routes";
 
 // /chat is the home route and what the first-load trace targets, so FreePage +
-// the shell stay eager. Every other route is split into its own chunk so the
-// initial bundle for /chat doesn't ship Settings, Memory, Apps, etc.
+// the shell stay eager. So do the two app pages: a page in its own chunk is
+// shown at least 300 ms after its Suspense fallback (React's reveal throttle),
+// and the phone opens every app straight at its page. Every other route is
+// split into its own chunk so the initial bundle for /chat doesn't ship
+// Settings, Memory, etc.
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const ConnectPage = lazy(() => import("./pages/ConnectPage"));
 const OnboardPage = lazy(() => import("./pages/OnboardPage"));
@@ -35,8 +40,6 @@ const AppsIndexPage = lazy(() => import("./pages/AppsIndexPage"));
 const AppDetailPage = lazy(() => import("./pages/AppDetailPage"));
 const AppInstallConfirmPage = lazy(() => import("./pages/AppInstallConfirmPage"));
 const AppRemixConfirmPage = lazy(() => import("./pages/AppRemixConfirmPage"));
-const AppEmbeddedPage = lazy(() => import("./pages/AppEmbeddedPage"));
-const AppFullPage = lazy(() => import("./pages/AppFullPage"));
 const DesktopPage = lazy(() => import("./pages/DesktopPage"));
 const DeviceConnectPage = lazy(() => import("./pages/DeviceConnectPage"));
 const ConnectAccountPage = lazy(() => import("./pages/ConnectAccountPage"));

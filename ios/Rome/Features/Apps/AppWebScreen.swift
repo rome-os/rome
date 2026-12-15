@@ -25,6 +25,9 @@ struct AppWebScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var progress: Double = 0
+    /// An app's page shows the app itself, not only the page that mounts it
+    /// (`AppShownScript`).
+    @State private var appShown = false
     @State private var failed = false
     @State private var reloads = 0
     /// The page the web view shows now, followed as the app moves within it.
@@ -48,6 +51,13 @@ struct AppWebScreen: View {
     /// The instance's origin; nil for demo data, which shows a sample page.
     private var origin: URL? { workspace.backend.origin }
 
+    /// An app's page, which shows once the app itself does; a page of the
+    /// instance, or demo data, shows once it has loaded.
+    private var waitsForApp: Bool { pageURL == nil && origin != nil }
+
+    /// Whether the page is still on its way, by the bar.
+    private var loading: Bool { progress < 1 || (waitsForApp && !appShown) }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -56,23 +66,27 @@ struct AppWebScreen: View {
                     url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },
                     demoHTML: pageURL == nil ? DemoApp.html : DemoApp.dashboardHTML,
                     origin: origin,
+                    dataStore: { AppWebStore.store(origin: origin, account: workspace.backend.account) },
+                    waitsForApp: waitsForApp,
                     cookie: workspace.backend.webSessionCookie(),
                     theme: AppWebView.themeValue(model.appearance.current),
                     style: model.appearance.current.style,
                     language: LanguageSync.code(Bundle.main.preferredLocalizations.first),
                     reloads: reloads,
                     progress: $progress,
+                    appShown: $appShown,
                     failed: $failed,
                     shownURL: $shownURL,
                     onAskRome: askRome
                 )
                 .opacity(failed ? 0 : 1)
-                if !failed && progress < 1 {
-                    // A thin bar while it loads.
+                if !failed && loading {
+                    // A thin bar while it loads, held short of the end until
+                    // the app itself shows.
                     GeometryReader { geometry in
                         Rectangle()
                             .fill(Palette.primary)
-                            .frame(width: geometry.size.width * max(0.05, progress), height: 2)
+                            .frame(width: geometry.size.width * max(0.05, min(progress, 0.9)), height: 2)
                     }
                     .frame(height: 2)
                     .animation(.easeOut(duration: 0.2), value: progress)
@@ -329,14 +343,19 @@ struct SheetStandIn<Content: View>: View {
 }
 #endif
 
-/// The web view itself. Its store is its own and kept in memory only, with
-/// the instance's session cookie and nothing else; a link to any other site
-/// opens in Safari.
+/// The web view itself. Its store is the instance's (`AppWebStore`), with the
+/// instance's session cookie, held in memory only, and nothing of another
+/// site's; a link to any other site opens in Safari.
 struct AppWebView: UIViewRepresentable {
     /// Nil for demo data, which shows `demoHTML` instead.
     let url: URL?
     var demoHTML = DemoApp.html
     let origin: URL?
+    /// The store the view keeps its data in, read once, as the view is made.
+    var dataStore: @MainActor () -> WKWebsiteDataStore = { .nonPersistent() }
+    /// An app's page: `appShown` waits for the app itself. Any other page
+    /// shows once it has loaded.
+    var waitsForApp = false
     let cookie: HTTPCookie?
     /// `light`, `dark` or `system`, as the dashboard stores it.
     let theme: String
@@ -345,6 +364,7 @@ struct AppWebView: UIViewRepresentable {
     let language: String
     let reloads: Int
     @Binding var progress: Double
+    var appShown: Binding<Bool> = .constant(true)
     @Binding var failed: Bool
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
@@ -374,7 +394,7 @@ struct AppWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> AskRomeWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = dataStore()
         configuration.applicationNameForUserAgent = InstancePages.applicationName(
             webKitDefault: configuration.applicationNameForUserAgent,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -386,6 +406,10 @@ struct AppWebView: UIViewRepresentable {
         ))
         // Only a sheet that offers Ask Rome reads the selection at all.
         let selection = onAskRome == nil ? nil : AppSelectionScript.install(in: configuration.userContentController)
+        if waitsForApp {
+            let coordinator = context.coordinator
+            AppShownScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.appShown() }
+        }
         let view = AskRomeWebView(frame: .zero, configuration: configuration)
         selection?.view = view
         view.readsSelection = selection != nil
@@ -416,6 +440,8 @@ struct AppWebView: UIViewRepresentable {
     static func dismantleUIView(_ view: AskRomeWebView, coordinator: Coordinator) {
         view.onAskRome = nil
         if view.readsSelection { AppSelectionScript.remove(from: view.configuration.userContentController) }
+        if coordinator.parent.waitsForApp { AppShownScript.remove(from: view.configuration.userContentController) }
+        coordinator.stopWaiting()
     }
 
     private func load(_ view: WKWebView) {
@@ -438,8 +464,21 @@ struct AppWebView: UIViewRepresentable {
         var reloads = 0
         private var progressWatch: NSKeyValueObservation?
         private var urlWatch: NSKeyValueObservation?
+        /// Ends the wait for an app that never says it shows.
+        private var waitEnd: Task<Void, Never>?
 
         init(_ parent: AppWebView) { self.parent = parent }
+
+        /// The page says its app shows.
+        @MainActor func appShown() {
+            stopWaiting()
+            parent.appShown.wrappedValue = true
+        }
+
+        func stopWaiting() {
+            waitEnd?.cancel()
+            waitEnd = nil
+        }
 
         func observe(_ view: WKWebView) {
             progressWatch = view.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
@@ -483,10 +522,21 @@ struct AppWebView: UIViewRepresentable {
                 view.selectedText = ""
                 view.scriptTold = false
             }
+            // Nor has it shown its app yet.
+            if parent.waitsForApp {
+                stopWaiting()
+                parent.appShown.wrappedValue = false
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.progress = 1
+            guard parent.waitsForApp, !parent.appShown.wrappedValue, waitEnd == nil else { return }
+            waitEnd = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: AppShownScript.longestWait)
+                guard !Task.isCancelled else { return }
+                self?.appShown()
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
