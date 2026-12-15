@@ -490,6 +490,7 @@ import { createOgImageStore } from "./apps/og/store.js";
 import { isResolvedApp, type ResolvedApp } from "./apps/state.js";
 import type { RomeAppRuntimeServices } from "./apps/context.js";
 import { AppApiDispatcher } from "./app-host/api.js";
+import { appMailboxReceiver } from "./app-host/mailbox-receiver.js";
 import {
   DELIVERY_ATTEMPTS,
   RelayDrainer,
@@ -497,7 +498,6 @@ import {
   type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
-import { RELAY_DRAINED_HEADER } from "./relay/protocol.js";
 import { type Receiver, routeByUrl, statusReceiver } from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
@@ -2369,45 +2369,31 @@ async function main() {
   // A request to a named URL goes to the owner the name gives
   // (relay/router.ts). Nobody hands out named URLs yet but LINE, which keeps
   // its routing by headers until it moves to its endpoint.
-  const mailboxReceivers: Record<string, Receiver> = {
-    [SLACK_APP_KIND]: statusReceiver((request) =>
-      deliverSlackFrame(
-        connectionRegistry,
-        { headers: request.headers, body: request.body },
-        slackSetupHolds,
+  const mailboxReceivers = new Map<string, Receiver>([
+    [
+      SLACK_APP_KIND,
+      statusReceiver((request) =>
+        deliverSlackFrame(
+          connectionRegistry,
+          { headers: request.headers, body: request.body },
+          slackSetupHolds,
+        ),
       ),
-    ),
-    [DISCORD_APP_KIND]: statusReceiver((request) =>
-      deliverDiscordFrame(connectionRegistry, { headers: request.headers, body: request.body }),
-    ),
-  };
-  const appMailboxReceiver = (appId: string): Receiver | null => {
-    const route = appCatalog
-      .listResolved()
-      .find((app) => app.appId === appId)
-      ?.api?.relayWebhook?.split("/")
-      .filter(Boolean);
-    if (!route) return null;
-    return statusReceiver((request) =>
-      relayDispatcher.dispatch(appId, {
-        method: request.method,
-        path: [...route, ...request.path],
-        headers: { ...request.headers, [RELAY_DRAINED_HEADER]: "1" },
-        query: request.query,
-        body: request.body ?? undefined,
-        caller: { kind: "anonymous" },
-      }),
-    );
-  };
+    ],
+    [
+      DISCORD_APP_KIND,
+      statusReceiver((request) =>
+        deliverDiscordFrame(connectionRegistry, { headers: request.headers, body: request.body }),
+      ),
+    ],
+  ]);
   const relayDrainer = new RelayDrainer(
     relayDrains,
     routeByUrl({
       byHeaders: routeByHeaders,
       stillByHeaders: new Set([LINE_KIND]),
-      receiverOf: (owner) =>
-        owner.startsWith("apps/")
-          ? appMailboxReceiver(owner.slice("apps/".length))
-          : (mailboxReceivers[owner] ?? null),
+      kinds: mailboxReceivers,
+      app: (appId) => appMailboxReceiver(appCatalog, relayDispatcher, appId),
     }),
   );
 

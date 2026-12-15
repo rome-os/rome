@@ -5,9 +5,10 @@
 // URL. A request to the mailbox's URL with no name is routed by today's
 // headers until no outside service posts there.
 
+import { isValidAppId } from "../apps/packaging/app-id.js";
 import { createLogger } from "../logger.js";
-import type { DeliverFn } from "./drainer.js";
-import { stripInternalHeaders } from "./protocol.js";
+import type { DeliverFn, RelayReplayRequest } from "./drainer.js";
+import { RELAY_DRAINED_HEADER, stripInternalHeaders } from "./protocol.js";
 
 const log = createLogger("mailbox-router");
 
@@ -47,13 +48,24 @@ export function destinationOf(rawPath: string): Destination {
   const segments = pathname.split("/").slice(1);
   if (segments[0] !== "h" || !segments[1]) return { to: "nowhere" };
   const below = segments.slice(2);
+  // A trailing slash adds no name.
+  if (below.at(-1) === "") below.pop();
   if (below.length === 0) return { to: "bare" };
+  if (below[0] === "apps") return appDestination(below.slice(1));
   if (!below.every((segment) => PLAIN.test(segment))) return { to: "nowhere" };
-  if (below[0] === "apps") {
-    if (below.length < 2) return { to: "nowhere" };
-    return { to: "owner", owner: `apps/${below[1]}`, path: below.slice(2) };
-  }
   return { to: "owner", owner: below[0], path: below.slice(1) };
+}
+
+/** An app's id is one plain name, or two segments for an App Store app's
+ *  scoped id, `@handle/slug`. */
+function appDestination(segments: string[]): Destination {
+  const first = segments[0]?.replace(/^%40/i, "@");
+  const idLength = first?.startsWith("@") ? 2 : 1;
+  const appId = [first, ...segments.slice(1, idLength)].join("/");
+  const path = segments.slice(idLength);
+  if (segments.length < idLength || !isValidAppId(appId)) return { to: "nowhere" };
+  if (!path.every((segment) => PLAIN.test(segment))) return { to: "nowhere" };
+  return { to: "owner", owner: `apps/${appId}`, path };
 }
 
 /** The request a receiver gets for the drained `event` bound for `path`. */
@@ -70,6 +82,21 @@ export function mailboxRequest(
     query: new URLSearchParams(queryStart >= 0 ? event.path.slice(queryStart + 1) : ""),
     headers,
     body: event.body,
+  };
+}
+
+/** The anonymous call to an app's API that carries `request`, at the app's
+ *  declared `route` followed by the request's path. */
+export function appApiRequestOf(request: MailboxRequest, route: string[]): RelayReplayRequest {
+  return {
+    method: request.method,
+    path: [...route, ...request.path],
+    headers: { ...request.headers, [RELAY_DRAINED_HEADER]: "1" },
+    query: request.query,
+    body: request.body ?? undefined,
+    // The sender is an outside service, never a session-bearing browser, so
+    // the call is anonymous whatever identity headers it sent.
+    caller: { kind: "anonymous" },
   };
 }
 
@@ -102,8 +129,10 @@ export interface MailboxRoutes {
   byHeaders: DeliverFn;
   /** Owners whose requests still go by headers, though they post to a name. */
   stillByHeaders: ReadonlySet<string>;
-  /** The owner's receiver; null when no such owner is here. */
-  receiverOf(owner: string): Receiver | null;
+  /** The receiver of each kind of connection that has one. */
+  kinds: ReadonlyMap<string, Receiver>;
+  /** An installed app's receiver; null when no such app takes requests. */
+  app(appId: string): Receiver | null;
 }
 
 // What the drain does with each answer: acknowledge it, or send it again
@@ -119,7 +148,7 @@ export function routeByUrl(routes: MailboxRoutes): DeliverFn {
     if (destination.to === "owner" && routes.stillByHeaders.has(destination.owner)) {
       return routes.byHeaders(drain, event, signal);
     }
-    const receiver = destination.to === "owner" ? routes.receiverOf(destination.owner) : null;
+    const receiver = destination.to === "owner" ? receiverOf(routes, destination.owner) : null;
     if (!receiver || destination.to !== "owner") {
       log.warn("mailbox request rejected: its URL names no owner here", {
         owner: destination.to === "owner" ? destination.owner : null,
@@ -129,4 +158,9 @@ export function routeByUrl(routes: MailboxRoutes): DeliverFn {
     const answer = await receiver.receive(mailboxRequest(event, destination.path), signal);
     return { status: STATUS_OF_ANSWER[answer] };
   };
+}
+
+function receiverOf(routes: MailboxRoutes, owner: string): Receiver | null {
+  if (owner.startsWith("apps/")) return routes.app(owner.slice("apps/".length));
+  return routes.kinds.get(owner) ?? null;
 }

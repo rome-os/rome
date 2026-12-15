@@ -33,18 +33,18 @@ function routes() {
       return answer;
     },
   });
-  const receivers: Record<string, Receiver> = {
-    slack_app: receiver("slack_app"),
-    discord_app: receiver("discord_app", "not_yet"),
-    "apps/connector": receiver("apps/connector"),
-  };
+  const kinds = new Map<string, Receiver>([
+    ["slack_app", receiver("slack_app")],
+    ["discord_app", receiver("discord_app", "not_yet")],
+  ]);
   const deliver = routeByUrl({
     byHeaders: (async (_drain, e) => {
       byHeaders.push(e);
       return { status: 200 };
     }) satisfies DeliverFn,
     stillByHeaders: new Set(["line"]),
-    receiverOf: (owner) => receivers[owner] ?? null,
+    kinds,
+    app: (appId) => (appId === "connector" ? receiver("apps/connector") : null),
   });
   const send = (e: DrainEvent) => deliver(drain, e, new AbortController().signal);
   return { send, byHeaders, received };
@@ -65,13 +65,32 @@ describe("destinationOf", () => {
     expect(destinationOf("/h/abc.sig")).toEqual({ to: "bare" });
   });
 
+  it("reads past a trailing slash, as a URL pasted with one", () => {
+    expect(destinationOf("/h/abc.sig/")).toEqual({ to: "bare" });
+    expect(destinationOf("/h/abc.sig/line/?x=1")).toEqual({ to: "owner", owner: "line", path: [] });
+  });
+
+  it("reads an App Store app's scoped id as two segments", () => {
+    for (const path of [
+      "/h/abc.sig/apps/@alice/notes/github",
+      "/h/abc.sig/apps/%40alice/notes/github",
+    ]) {
+      expect(destinationOf(path), path).toEqual({
+        to: "owner",
+        owner: "apps/@alice/notes",
+        path: ["github"],
+      });
+    }
+  });
+
   it("points nowhere for a name that is not plain or an app with no name", () => {
     for (const path of [
       "/h/abc.sig/slack_app%2FT111",
       "/h/abc.sig/slack_app/..",
       "/h/abc.sig/slack_app//T1",
-      "/h/abc.sig/slack_app/",
       "/h/abc.sig/apps",
+      "/h/abc.sig/apps/@alice",
+      "/h/abc.sig/apps/core",
       "/c/abc.sig/slack_app",
     ]) {
       expect(destinationOf(path), path).toEqual({ to: "nowhere" });
@@ -93,7 +112,12 @@ describe("routeByUrl", () => {
     const r = routes();
     await r.send(event("/h/abc.sig", { "x-rome-slack": "1" }));
     await r.send(event("/h/abc.sig/line"));
-    expect(r.byHeaders.map((e) => e.path)).toEqual(["/h/abc.sig", "/h/abc.sig/line"]);
+    await r.send(event("/h/abc.sig/line/?x=1"));
+    expect(r.byHeaders.map((e) => e.path)).toEqual([
+      "/h/abc.sig",
+      "/h/abc.sig/line",
+      "/h/abc.sig/line/?x=1",
+    ]);
     expect(r.received).toEqual([]);
   });
 
@@ -114,11 +138,13 @@ describe("routeByUrl", () => {
     expect(request.headers).toEqual({ "x-rome-discord": "1" });
   });
 
-  it("sends a not yet again and acknowledges a rejection", async () => {
+  it("sends a not yet again, and rejects an owner that is not here, whatever its name", async () => {
     const r = routes();
     expect((await r.send(event("/h/abc.sig/discord_app/G1"))).status).toBe(503);
     expect((await r.send(event("/h/abc.sig/apps/notes"))).status).toBe(400);
     expect((await r.send(event("/h/abc.sig/sl%2Fack"))).status).toBe(400);
+    expect((await r.send(event("/h/abc.sig/toString"))).status).toBe(400);
+    expect((await r.send(event("/h/abc.sig/__proto__"))).status).toBe(400);
     expect(r.byHeaders).toEqual([]);
   });
 });
