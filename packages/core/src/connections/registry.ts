@@ -1240,17 +1240,17 @@ class ConnectionImpl implements Connection {
       if (chat) chat.push(msg);
       else chats.set(msg.where.chatId, [msg]);
     }
-    try {
-      await Promise.all(
-        [...chats.values()].map(async (messages) => {
-          for (const msg of messages) await this.accept(slot, epoch, msg);
-        }),
-      );
-    } catch (err) {
-      if (err instanceof DeliveryRefused) return "not_yet";
-      throw err;
-    }
-    return "taken";
+    // Every chat settles before the mailbox is answered, so nothing of this
+    // request is still being delivered when the next one arrives.
+    const settled = await Promise.allSettled(
+      [...chats.values()].map(async (messages) => {
+        for (const msg of messages) await this.accept(slot, epoch, msg);
+      }),
+    );
+    const failures = settled.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
+    const failure = failures.find((err) => !(err instanceof DeliveryRefused));
+    if (failure !== undefined) throw failure;
+    return failures.length > 0 ? "not_yet" : "taken";
   }
 
   /** Start a long-lived instance (Talker/Watcher), wiring deliver/emit into the

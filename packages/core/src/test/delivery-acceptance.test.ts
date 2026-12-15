@@ -318,6 +318,27 @@ describe("a delivery settles once Chats has the message on record", () => {
     expect(recorded.filter((text) => text !== "elsewhere")).toEqual(["first", "second"]);
   });
 
+  it("answers a mailbox request only once every chat in it has settled", async () => {
+    const { reads, receive, hear } = await connect({ awaitsAcceptance: false });
+    const held = gate();
+    hear(async (message) => {
+      if (message.id === "m1") throw new RecordingStopped();
+      if (message.id === "g1") await held.opened;
+    });
+    reads(async () => ({
+      messages: [said("m1", "refused"), said("g1", "slow", "group-1")],
+    }));
+    let answer: string | null | undefined;
+    const answered = receive().then((a) => {
+      answer = a;
+    });
+    await settle();
+    expect(answer).toBeUndefined();
+    held.open();
+    await answered;
+    expect(answer).toBe("not_yet");
+  });
+
   it("gives a Talker that does not wait nothing to wait on, while its message is still recording", async () => {
     const { forward, events, recorded } = await connect({ awaitsAcceptance: false });
     let release!: () => void;
