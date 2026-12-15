@@ -143,7 +143,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
         unlinked: async () => false,
       },
     }),
-    line({ depositUrl: async () => null }),
+    line({ webhookUrl: async () => null }),
     linkedin({
       syncSink: deps.linkedInStoreRepo,
       minIntervalMs: 60_000,
