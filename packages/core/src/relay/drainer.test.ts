@@ -687,7 +687,7 @@ describe("RelayDrainer answering on the bare URL", () => {
     relay = null;
   });
 
-  it("answers failed once a request on the bare URL has waited past its time, so it holds no other service", async () => {
+  it("drops a request on the bare URL once its budget has passed, so it holds no other service", async () => {
     relay = startAnsweringRelay([
       { id: 1, path: "/h/mailbox" },
       { id: 2, path: "/h/mailbox/slack_app" },
@@ -699,7 +699,7 @@ describe("RelayDrainer answering on the bare URL", () => {
         sends += 1;
         return { status: 503 };
       },
-      { ...DEFAULT_DRAIN_TIMING, bareNotYetMs: 50 },
+      { ...DEFAULT_DRAIN_TIMING, bareBudgetMs: 50 },
     );
     drainer.start();
     await waitFor(() => relay!.answers.size === 2);
@@ -709,8 +709,9 @@ describe("RelayDrainer answering on the bare URL", () => {
     relay.answers.clear();
     for (const ws of relay.wss.clients) ws.close();
     await waitFor(() => relay!.answers.size === 2, 5_000);
-    expect(Object.fromEntries(relay.answers)).toEqual({ 1: "failed", 2: "not_yet" });
-    expect(sends).toBe(4);
+    // Past its budget the bare URL's request is dropped without another try.
+    expect(Object.fromEntries(relay.answers)).toEqual({ 1: "rejected", 2: "not_yet" });
+    expect(sends).toBe(3);
   });
 
   it("lets a request with its handler answer before it stops", async () => {

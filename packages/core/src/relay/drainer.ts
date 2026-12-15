@@ -17,8 +17,9 @@ import { answerOfStatus, appApiRequestOf, destinationOf, mailboxRequest } from "
 // answered not yet or failed, so requests of different paths are answered side
 // by side (design issue #3322, D10). Every service that has no URL of its own
 // yet posts to the mailbox's bare URL, which is one path, so a request there
-// is answered not yet for at most DELIVERY_BUDGET_MS and failed after that, as
-// the old contract dropped it.
+// keeps the old contract's bounds: each attempt gets
+// DELIVERY_ATTEMPT_TIMEOUT_MS, and a request first sent DELIVERY_BUDGET_MS ago
+// is answered rejected, which drops it.
 //
 // A relay that predates requests sends events instead. For those the contract
 // is the old one: it acknowledges
@@ -72,9 +73,9 @@ export interface DrainTiming {
    * from one mailbox). A connection only proves itself by staying up.
    */
   stableResetMs: number;
-  /** How long a request on the mailbox's bare URL may be answered not yet
-   *  before it is answered failed. DELIVERY_BUDGET_MS when left out. */
-  bareNotYetMs?: number;
+  /** How long after a request on the mailbox's bare URL first arrives it is
+   *  answered rejected. DELIVERY_BUDGET_MS when left out. */
+  bareBudgetMs?: number;
 }
 
 export const DEFAULT_DRAIN_TIMING: DrainTiming = {
@@ -279,8 +280,8 @@ class DrainConnection {
   private lastDeliveryFailure: RelayDrainStatus["lastDeliveryFailure"] = null;
   // Requests with their handler, so stop() lets each answer before it closes.
   private readonly answering = new Set<Promise<void>>();
-  // When each request on the bare URL was first answered not yet, by its id.
-  private readonly bareNotYetSince = new Map<number, number>();
+  // When each request on the bare URL first arrived, by its id.
+  private readonly bareFirstSeen = new Map<number, number>();
 
   constructor(
     private readonly drain: RelayDrain,
@@ -300,7 +301,15 @@ class DrainConnection {
     // Let a delivery that is already in flight finish and ack on the still-open
     // socket. Retry waits are cancelled above, so shutdown never waits through
     // a retry budget.
-    await Promise.all([this.queue.catch(() => {}), ...this.answering]);
+    // A request still with its handler after one attempt's time is left
+    // unanswered: the relay sends it again.
+    await Promise.all([
+      this.queue.catch(() => {}),
+      Promise.race([
+        Promise.all(this.answering),
+        new Promise((resolve) => setTimeout(resolve, DELIVERY_ATTEMPT_TIMEOUT_MS).unref()),
+      ]),
+    ]);
     this.connected = false;
     this.connectedSince = null;
     try {
@@ -457,19 +466,30 @@ class DrainConnection {
       body: frame.body != null ? Buffer.from(frame.body, "base64") : null,
       path: frame.path,
     };
+    const bare = destinationOf(frame.path).to === "bare";
     let status: number | null = null;
     let error: string | null = null;
     let outcome: RequestOutcome;
-    try {
-      status = (
-        await withTimeout((signal) => this.deliver(this.drain, event, signal), REQUEST_TIMEOUT_MS)
-      ).status;
-      outcome = answerOfStatus(status);
-    } catch (err) {
-      if (status === null) error = err instanceof Error ? err.message : String(err);
-      outcome = "failed";
+    if (bare && this.pastBareBudget(frame.id)) {
+      error = "dropped: delivery budget exhausted";
+      outcome = "rejected";
+    } else {
+      try {
+        status = (
+          await withTimeout(
+            (signal) => this.deliver(this.drain, event, signal),
+            bare ? DELIVERY_ATTEMPT_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
+          )
+        ).status;
+        outcome = answerOfStatus(status);
+      } catch (err) {
+        if (status === null) error = err instanceof Error ? err.message : String(err);
+        outcome = "failed";
+      }
+      if (bare && (outcome === "taken" || outcome === "rejected")) {
+        this.bareFirstSeen.delete(frame.id);
+      }
     }
-    outcome = this.boundOnBareUrl(frame, outcome);
     if (outcome === "taken") {
       this.deliveredCount += 1;
       this.lastEventAt = Date.now();
@@ -486,26 +506,19 @@ class DrainConnection {
     this.send({ type: "answer", id: frame.id, outcome }, source);
   }
 
-  /** Turns not yet into failed for a request that has waited on the bare URL
-   *  past its time, so it cannot hold every service behind it. */
-  private boundOnBareUrl(
-    frame: Extract<ServerFrame, { type: "request" }>,
-    outcome: RequestOutcome,
-  ): RequestOutcome {
-    if (destinationOf(frame.path).to !== "bare") return outcome;
+  /** Whether a request on the bare URL arrived first more than its budget
+   *  ago, so it may no longer hold every service behind it. */
+  private pastBareBudget(id: number): boolean {
     const now = Date.now();
-    const limit = this.timing.bareNotYetMs ?? DELIVERY_BUDGET_MS;
-    for (const [id, since] of this.bareNotYetSince) {
+    for (const [seen, at] of this.bareFirstSeen) {
       // The relay drops a request a day after it first sent it.
-      if (now - since > 24 * 60 * 60_000) this.bareNotYetSince.delete(id);
+      if (now - at > 24 * 60 * 60_000) this.bareFirstSeen.delete(seen);
     }
-    if (outcome !== "not_yet") {
-      this.bareNotYetSince.delete(frame.id);
-      return outcome;
-    }
-    const since = this.bareNotYetSince.get(frame.id) ?? now;
-    this.bareNotYetSince.set(frame.id, since);
-    return now - since >= limit ? "failed" : outcome;
+    const firstSeen = this.bareFirstSeen.get(id) ?? now;
+    this.bareFirstSeen.set(id, firstSeen);
+    if (now - firstSeen < (this.timing.bareBudgetMs ?? DELIVERY_BUDGET_MS)) return false;
+    this.bareFirstSeen.delete(id);
+    return true;
   }
 
   private enqueue(raw: string, source: WebSocket): void {
