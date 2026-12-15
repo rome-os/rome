@@ -285,8 +285,9 @@ const RESTART_REACH_MS = 24 * 60 * 60_000;
 
 /**
  * Start a new round: Graph forgot the state token, or Outlook was connected
- * again. It reads from where the last ended round left off (at most a day
- * back), so mail that arrived in between is still told; without one, from now.
+ * again. It reads from where the last ended round left off, or where the watch
+ * began when none has, at most a day back, so mail that arrived in between is
+ * still told.
  */
 async function restart(
   ctx: SyncContext,
@@ -301,11 +302,12 @@ async function restart(
   if (typeof reply.data.id !== "string" || mailboxKey(reply.data.id) !== key)
     return { kind: "not_watched" };
   const now = Date.now();
-  const floor = cursor.floor ? Date.parse(cursor.floor) : Number.NaN;
+  // Where reading had got to: the last ended round, or else where the watch began.
+  const from = Date.parse(cursor.floor ?? cursor.since);
   await writeCursor(ctx, key, {
     link: null,
     since: new Date(
-      Number.isFinite(floor) ? Math.max(floor, now - RESTART_REACH_MS) : now - BASELINE_SLACK_MS,
+      Number.isFinite(from) ? Math.max(from, now - RESTART_REACH_MS) : now - BASELINE_SLACK_MS,
     ).toISOString(),
     connectionId: reply.connectionId || cursor.connectionId,
     emailAddress: cursor.emailAddress,

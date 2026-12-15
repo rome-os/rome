@@ -242,6 +242,17 @@ describe("syncMailbox", () => {
     await expect(syncMailbox(ctx(), MAILBOX_ID)).rejects.toThrow(/could not be read/);
   });
 
+  it("restarts from where the watch began when no round has ended yet", async () => {
+    await start();
+    const { since } = (await cursor())[MAILBOX_ID];
+    handlers[DELTA] = () => page([message("m1")], { next: "p1" });
+    await syncMailbox(ctx(), MAILBOX_ID);
+    handlers[DELTA] = () => ({ status: "error", error: "Microsoft Graph returned HTTP 410." });
+    handlers["core:outlook_read /v1.0/me"] = () => read({ id: MAILBOX_ID, mail: ME });
+    expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "restarted" });
+    expect((await cursor())[MAILBOX_ID].since).toBe(since);
+  });
+
   it("reaches back at most a day when it restarts after a long gap", async () => {
     await start();
     const cursors = await cursor();
