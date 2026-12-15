@@ -63,14 +63,16 @@ export async function normalizeOutlookMail(
   account: string,
 ): Promise<Normalized> {
   const messageId = str(payload.messageId);
-  if (!messageId || !/^[A-Za-z0-9_=-]+$/.test(messageId)) return drop("no message id");
+  // Graph's ids are base64. A `+` or `/` is sent percent-encoded, as one path
+  // segment; no `.` is let through, so no id can climb out of the path.
+  if (!messageId || !/^[A-Za-z0-9_=+/-]+$/.test(messageId)) return drop("no message id");
   const me = account.toLowerCase();
   // A follow of the mailbox Outlook connected before reads only that mailbox's mail: the
   // connection may read another one now.
   const mailbox = str(payload.emailAddress);
   if (mailbox && mailbox.toLowerCase() !== me) return drop("mail of another mailbox");
   const result = (await ctx.runAction(OUTLOOK_READ_ACTION, {
-    path: `/v1.0/me/messages/${messageId}`,
+    path: `/v1.0/me/messages/${encodeURIComponent(messageId)}`,
     query: { $select: SELECT },
   })) as { status: string; data?: unknown; error?: string };
   if (result.status !== "ok") {

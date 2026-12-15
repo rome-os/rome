@@ -29,6 +29,13 @@ export const MAX_PAGES = 50;
  * arrived between them would otherwise be missed.
  */
 const BASELINE_SLACK_MS = 60_000;
+/**
+ * Once a read ends a round, every message received before it began has been
+ * read. Later reads skip mail received over an hour before that, which covers
+ * clocks that disagree and mail Graph lists late, and keeps out messages only
+ * marked read, whose events the event store may have dropped by then.
+ */
+const FLOOR_SLACK_MS = 60 * 60_000;
 
 export type SyncContext = Pick<RomeAppContext, "db" | "log" | "runAction">;
 
@@ -44,12 +51,14 @@ interface DeltaLink {
 
 /**
  * Where one mailbox's inbox was last read: the last delta link, or none yet.
- * `since` keeps changes to older mail out: a delta may report a message that
- * was only marked read.
+ * `since` (the watch's start) and `floor` (an hour before the last read that
+ * ended a round began) keep changes to older mail out: a delta also reports a
+ * message that was only marked read.
  */
 interface Cursor {
   link: DeltaLink | null;
   since: string;
+  floor?: string;
   connectionId: string;
   emailAddress: string;
 }
@@ -176,8 +185,10 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
   const cursor = (await readCursors(ctx))[key];
   if (!cursor) return { kind: "not_watched" };
   const events = new EventsRepo(ctx.db);
-  const since = Date.parse(cursor.since);
+  const startedAt = Date.now();
+  const since = Math.max(Date.parse(cursor.since), Date.parse(cursor.floor ?? cursor.since));
   let link = cursor.link;
+  let ended = false;
   let stored = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const result = (await ctx.runAction(OUTLOOK_READ_ACTION, {
@@ -201,7 +212,7 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
     const receivedAt = new Date();
     for (const item of Array.isArray(reply.data.value) ? reply.data.value : []) {
       const message = (item ?? {}) as Record<string, unknown>;
-      // Gone from the inbox, or a change to a message received before the watch.
+      // Gone from the inbox, or a change to a message read before.
       if (message["@removed"] !== undefined || typeof message.id !== "string") continue;
       const received = Date.parse(String(message.receivedDateTime ?? ""));
       if (!Number.isFinite(received) || received < since) continue;
@@ -226,8 +237,10 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
       continue;
     }
     const delta = stateOf(reply.data["@odata.deltaLink"]);
-    if (delta) link = { round: "delta", state: delta };
-    else ctx.log.warn("outlook delta page named neither a next nor a delta link", {});
+    if (delta) {
+      link = { round: "delta", state: delta };
+      ended = true;
+    } else ctx.log.warn("outlook delta page named neither a next nor a delta link", {});
     break;
   }
   if (stored > 0) await events.pruneRingBuffer();
@@ -237,9 +250,14 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
   if (
     latest?.connectionId === cursor.connectionId &&
     latest.since === cursor.since &&
+    latest.floor === cursor.floor &&
     JSON.stringify(latest.link) === JSON.stringify(cursor.link)
   )
-    await writeCursor(ctx, key, { ...latest, link });
+    await writeCursor(ctx, key, {
+      ...latest,
+      link,
+      ...(ended ? { floor: new Date(startedAt - FLOOR_SLACK_MS).toISOString() } : {}),
+    });
   // Every read also publishes what an earlier publish left owed, as GitHub's
   // and Composio's deliveries do: a notification that adds nothing is still a
   // chance to retry.
@@ -252,7 +270,14 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
   return { kind: "read", stored };
 }
 
-/** Start again from now: Graph forgot the state token, or Outlook was connected again. */
+/** How far back a restarted round reads: mail a missed day may hold, no more. */
+const RESTART_REACH_MS = 24 * 60 * 60_000;
+
+/**
+ * Start a new round: Graph forgot the state token, or Outlook was connected
+ * again. It reads from where the last ended round left off (at most a day
+ * back), so mail that arrived in between is still told; without one, from now.
+ */
 async function restart(
   ctx: SyncContext,
   key: string,
@@ -265,11 +290,15 @@ async function restart(
   // Another mailbox is not watched until a follow watches it.
   if (typeof reply.data.id !== "string" || mailboxKey(reply.data.id) !== key)
     return { kind: "not_watched" };
+  const now = Date.now();
+  const floor = cursor.floor ? Date.parse(cursor.floor) : Number.NaN;
   await writeCursor(ctx, key, {
-    ...cursor,
     link: null,
-    since: new Date().toISOString(),
+    since: new Date(
+      Number.isFinite(floor) ? Math.max(floor, now - RESTART_REACH_MS) : now - BASELINE_SLACK_MS,
+    ).toISOString(),
     connectionId: reply.connectionId || cursor.connectionId,
+    emailAddress: cursor.emailAddress,
   });
   return { kind: "restarted" };
 }

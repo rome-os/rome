@@ -94,6 +94,7 @@ const cursor = async () =>
     {
       link: { round: string; state: Record<string, string> } | null;
       since: string;
+      floor?: string;
       connectionId: string;
     }
   >;
@@ -206,16 +207,65 @@ describe("syncMailbox", () => {
     expect(calls).toEqual([]);
   });
 
-  it("starts again from now when Graph no longer knows the delta token", async () => {
+  it("starts a new round from where the last one ended when Graph no longer knows the delta token", async () => {
     await start();
     handlers[DELTA] = () => page([], { delta: "d1" });
     await syncMailbox(ctx(), MAILBOX_ID);
+    const { floor } = (await cursor())[MAILBOX_ID];
     handlers[DELTA] = () => ({ status: "error", error: "Microsoft Graph returned HTTP 410." });
     handlers["core:outlook_read /v1.0/me"] = () => read({ id: MAILBOX_ID, mail: ME });
     expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "restarted" });
     const restarted = (await cursor())[MAILBOX_ID];
     expect(restarted.link).toBeNull();
-    expect(Date.parse(restarted.since)).toBeGreaterThan(NOW.getTime());
+    expect(restarted.since).toBe(floor);
+  });
+
+  it("reaches back at most a day when it restarts after a long gap", async () => {
+    await start();
+    const cursors = await cursor();
+    cursors[MAILBOX_ID].floor = "2026-11-01T00:00:00.000Z";
+    await new SettingsStore(db).set("microsoftDelta", JSON.stringify(cursors));
+    handlers[DELTA] = () => ({ status: "error", error: "Microsoft Graph returned HTTP 410." });
+    handlers["core:outlook_read /v1.0/me"] = () => read({ id: MAILBOX_ID, mail: ME });
+    await syncMailbox(ctx(), MAILBOX_ID);
+    const since = Date.parse((await cursor())[MAILBOX_ID].since);
+    expect(Date.now() - since).toBeLessThanOrEqual(24 * 60 * 60_000 + 1000);
+  });
+
+  it("tells an old message only marked read from new mail once a round has ended, even after its event is gone", async () => {
+    await start();
+    const recent = new Date(Date.now() - 5 * 60_000).toISOString();
+    // After the watch began, but over an hour before the last read.
+    const earlier = new Date(Date.now() - 75 * 60_000).toISOString();
+    handlers[DELTA] = () => page([message("m1", recent)], { delta: "d1" });
+    expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "read", stored: 1 });
+    // The event store dropped m1's event, as a busy Rome's does; then both are marked read.
+    await db.connection.delete(emittedEvents);
+    handlers[DELTA] = () =>
+      page(
+        [message("m1", recent), message("old", earlier), message("m2", new Date().toISOString())],
+        { delta: "d2" },
+      );
+    // m1 was received within the hour before the last read began, so it counts once more.
+    expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "read", stored: 2 });
+    expect((await stored()).map((row) => row.eventId).sort()).toEqual([
+      `microsoft:${MAILBOX_ID}:m1`,
+      `microsoft:${MAILBOX_ID}:m2`,
+    ]);
+  });
+
+  it("keeps an id with + or /, and reads it as one path segment", async () => {
+    await start();
+    handlers[DELTA] = () => page([message("AAMk+a/b=")]);
+    await syncMailbox(ctx(), MAILBOX_ID);
+    const [event] = await stored();
+    expect(event.payload.messageId).toBe("AAMk+a/b=");
+    handlers["core:outlook_read /v1.0/me/messages/AAMk%2Ba%2Fb%3D"] = () =>
+      read({ id: "AAMk+a/b=", subject: "Hi", from: { emailAddress: { address: "a@b.example" } } });
+    expect(await normalizeOutlookMail(ctx(), event.payload, ME)).toMatchObject({
+      keep: true,
+      event: { id: `microsoft:${ME}:AAMk+a/b=`, subject: "Hi" },
+    });
   });
 
   it("carries on from now when Outlook was connected again to the same mailbox, and drops another's", async () => {
@@ -397,7 +447,7 @@ describe("normalizeOutlookMail", () => {
   });
 
   it("reads no path a payload could smuggle in", async () => {
-    for (const messageId of ["../me", "m1/attachments", "m1?$expand=x"]) {
+    for (const messageId of ["../me", "a.b", "m1?$expand=x", "m1%2F..%2Fme"]) {
       expect(await normalizeOutlookMail(ctx(), { messageId }, ME)).toEqual({
         keep: false,
         reason: "no message id",

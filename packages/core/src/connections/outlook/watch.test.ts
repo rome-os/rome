@@ -13,6 +13,7 @@ const WATCHED = {
   emailAddress: "mei@contoso.com",
   subscriptionId: "sub-1",
   clientState: `v1.${MAILBOX_ID}.mac`,
+  notificationUrl: "https://microsoft.gateway.test/microsoft/notify?key=k1",
   expirationDateTime: "2026-12-18T21:00:00.000Z",
 };
 const KEPT: OutlookWatch = {
@@ -22,6 +23,7 @@ const KEPT: OutlookWatch = {
   depositSecret: SECRET,
   subscriptionId: "sub-1",
   clientState: `v1.${MAILBOX_ID}.mac`,
+  notificationUrl: "https://microsoft.gateway.test/microsoft/notify?key=k1",
 };
 
 function setup(
@@ -39,7 +41,13 @@ function setup(
   const invoke = rs.fn(async (call: { operation: string; input: Record<string, unknown> }) => {
     if (options.answer instanceof Error) throw options.answer;
     if (options.answer !== undefined) return options.answer;
-    const { subscriptionId: _s, clientState: _c, expirationDateTime: _e, ...checked } = WATCHED;
+    const {
+      subscriptionId: _s,
+      clientState: _c,
+      notificationUrl: _n,
+      expirationDateTime: _e,
+      ...checked
+    } = WATCHED;
     return call.input.dryRun ? checked : WATCHED;
   });
   const fetchImpl = rs.fn(async (_url: URL, _init?: RequestInit) =>
@@ -103,6 +111,7 @@ describe(OUTLOOK_WATCH_ACTION, () => {
     expect(invoke.mock.calls[0][0].input).toMatchObject({
       subscriptionId: "sub-1",
       clientState: `v1.${MAILBOX_ID}.mac`,
+      notificationUrl: "https://microsoft.gateway.test/microsoft/notify?key=k1",
     });
   });
 

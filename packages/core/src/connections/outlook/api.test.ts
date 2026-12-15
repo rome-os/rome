@@ -20,6 +20,23 @@ afterEach(() => {
 });
 
 describe("Outlook API boundary", () => {
+  it("reads a message whose id has + or /, percent-encoded as one path segment", async () => {
+    const fetch = rs.fn(async (_url: URL, _init?: RequestInit) => Response.json({ id: "x" }));
+    rs.stubGlobal("fetch", fetch);
+    await actor().invoke({
+      operation: "read",
+      input: { path: `/v1.0/me/messages/${encodeURIComponent("AAMk+a/b=")}` },
+    });
+    expect(fetch.mock.calls[0][0].pathname).toBe("/v1.0/me/messages/AAMk%2Ba%2Fb%3D");
+    for (const path of [
+      "/v1.0/me/messages/..%2Fdrive",
+      "/v1.0/me/messages/%2e%2e",
+      "/v1.0/me/messages/a%2Gb",
+    ]) {
+      await expect(actor().invoke({ operation: "read", input: { path } })).rejects.toThrow();
+    }
+  });
+
   it("allows only enumerated Graph reads and safely encodes query values", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({ value: [] }));
     rs.stubGlobal("fetch", fetch);
@@ -268,7 +285,7 @@ describe("Outlook watch", () => {
       "POST gateway/v1/watch": gateway,
       "PATCH /v1.0/subscriptions/sub-1": () => Response.json({ id: "sub-1" }),
     });
-    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: STATE };
+    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: STATE, notificationUrl: NOTIFY };
     expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
       subscriptionId: "sub-1",
     });
@@ -288,21 +305,27 @@ describe("Outlook watch", () => {
     });
   });
 
-  it("makes the subscription again when the gateway's clientState changed", async () => {
-    const { calls } = stub({
-      "POST gateway/v1/watch": gateway,
-      "DELETE /v1.0/subscriptions/sub-1": () => new Response(null, { status: 204 }),
-      "POST /v1.0/subscriptions": created,
-    });
-    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: "v1.old.mac" };
-    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
-      subscriptionId: "sub-new",
-    });
-    expect(calls().map((c) => c.key)).toEqual([
-      "POST /v1/watch",
-      "DELETE /v1.0/subscriptions/sub-1",
-      "POST /v1.0/subscriptions",
-    ]);
+  it("makes the subscription again when the gateway's clientState or URL changed", async () => {
+    for (const changed of [
+      { clientState: "v1.old.mac", notificationUrl: NOTIFY },
+      { clientState: STATE, notificationUrl: `${NOTIFY}?key=old` },
+    ]) {
+      const { calls } = stub({
+        "POST gateway/v1/watch": gateway,
+        "DELETE /v1.0/subscriptions/sub-1": () => new Response(null, { status: 204 }),
+        "POST /v1.0/subscriptions": created,
+      });
+      const kept = { ...WATCH, subscriptionId: "sub-1", ...changed };
+      expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+        subscriptionId: "sub-new",
+        notificationUrl: NOTIFY,
+      });
+      expect(calls().map((c) => c.key)).toEqual([
+        "POST /v1/watch",
+        "DELETE /v1.0/subscriptions/sub-1",
+        "POST /v1.0/subscriptions",
+      ]);
+    }
   });
 
   it("renews the subscription another Rome on the mailbox made, which Graph answers with 409", async () => {
@@ -334,7 +357,7 @@ describe("Outlook watch", () => {
     ).toBe("PATCH /v1.0/subscriptions/shared");
   });
 
-  it("replaces a subscription on the inbox that posts elsewhere", async () => {
+  it("replaces a subscription on the inbox that posts elsewhere, such as to a URL of the gateway's former key", async () => {
     const { calls } = stub({
       "POST gateway/v1/watch": gateway,
       "POST /v1.0/subscriptions": [() => Response.json({}, { status: 409 }), created],
@@ -345,7 +368,8 @@ describe("Outlook watch", () => {
               id: "stale",
               resource: OUTLOOK_SUBSCRIPTION_RESOURCE,
               changeType: "created",
-              notificationUrl: "https://elsewhere.test/notify",
+              notificationUrl: `${NOTIFY}?key=former`,
+              clientState: null,
             },
           ],
         }),

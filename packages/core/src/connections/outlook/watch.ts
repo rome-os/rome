@@ -58,9 +58,10 @@ export interface OutlookWatch {
   emailAddress: string;
   depositUrl: string;
   depositSecret: string;
-  /** The Graph subscription renewed last, and the clientState it was made with. */
+  /** The Graph subscription renewed last, the clientState it was made with, and where it posts. */
   subscriptionId?: string;
   clientState?: string;
+  notificationUrl?: string;
 }
 
 /** Where the watches are kept, so they can be renewed. */
@@ -150,7 +151,7 @@ export function registerOutlookWatchAction(
     | { kind: "check" }
     | ({ kind: "watch" } & Pick<
         OutlookWatch,
-        "depositUrl" | "depositSecret" | "subscriptionId" | "clientState"
+        "depositUrl" | "depositSecret" | "subscriptionId" | "clientState" | "notificationUrl"
       >);
 
   type Mailbox =
@@ -190,6 +191,7 @@ export function registerOutlookWatchAction(
                 depositSecret: input.depositSecret,
                 ...(input.subscriptionId ? { subscriptionId: input.subscriptionId } : {}),
                 ...(input.clientState ? { clientState: input.clientState } : {}),
+                ...(input.notificationUrl ? { notificationUrl: input.notificationUrl } : {}),
               }),
         },
       })) as OutlookWatchResult;
@@ -258,6 +260,7 @@ export function registerOutlookWatchAction(
       depositSecret,
       subscriptionId: kept?.subscriptionId,
       clientState: kept?.clientState,
+      notificationUrl: kept?.notificationUrl,
     });
     if (result.status === "ok") {
       const data = result.data as Record<string, unknown>;
@@ -268,6 +271,9 @@ export function registerOutlookWatchAction(
         depositSecret,
         ...(typeof data.subscriptionId === "string" ? { subscriptionId: data.subscriptionId } : {}),
         ...(typeof data.clientState === "string" ? { clientState: data.clientState } : {}),
+        ...(typeof data.notificationUrl === "string"
+          ? { notificationUrl: data.notificationUrl }
+          : {}),
       });
     }
     return result;

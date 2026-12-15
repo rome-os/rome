@@ -2,8 +2,10 @@ import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
 
-// Graph ids are URL-safe base64; well-known folder names (inbox, sentitems) match too.
-const id = "[A-Za-z0-9_=-]+";
+// Graph ids are base64; well-known folder names (inbox, sentitems) match too.
+// An id's `+`, `/` or `=` may come percent-encoded, so it stays one path
+// segment. No `.`, so no segment can climb out of the path.
+const id = "(?:[A-Za-z0-9_=-]|%(?:2[BbFf]|3[Dd]))+";
 // `$deltatoken`, `$skiptoken` and `changeType` read a folder's message delta
 // (`/mailFolders/{id}/messages/delta`), which is how new mail is caught up.
 const queryKeys = [
@@ -70,6 +72,8 @@ export const outlookWatchSchema = z
     subscriptionId: z.string().min(1).max(200).optional(),
     /** The clientState it was made with: a subscription keeps its clientState for life. */
     clientState: z.string().min(1).max(128).optional(),
+    /** Where it posts: the gateway's URL names the key its clientState was made with. */
+    notificationUrl: z.url().optional(),
   })
   .strict();
 export type OutlookWatchInput = z.infer<typeof outlookWatchSchema>;
@@ -85,6 +89,7 @@ export type OutlookWatchResult =
       /** Absent on a dry run. */
       subscriptionId?: string;
       clientState?: string;
+      notificationUrl?: string;
       expirationDateTime?: string;
     };
 
@@ -173,12 +178,14 @@ export function createOutlookActor(credential: Credential): Actor {
    * Make the inbox's subscription, or renew it. Graph keeps one subscription
    * per app, resource and change type, so every Rome on this mailbox shares
    * one: a create that answers 409 renews the one that is there, unless it
-   * posts elsewhere or with another clientState, which is replaced.
+   * posts to another URL, which is replaced. Graph never shows a subscription's
+   * clientState, so the URL tells: the gateway's names the key of its
+   * clientState (rome-cloud docs/microsoft-gateway.md).
    * https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions
    */
   const subscribe = async (
     target: { notificationUrl: string; lifecycleNotificationUrl: string; clientState: string },
-    kept: { subscriptionId?: string; clientState?: string },
+    kept: { subscriptionId?: string; clientState?: string; notificationUrl?: string },
   ): Promise<{ id: string; expirationDateTime: string } | OutlookResponse> => {
     const expirationDateTime = new Date(
       Date.now() + OUTLOOK_SUBSCRIPTION_LIFETIME_MS,
@@ -204,12 +211,17 @@ export function createOutlookActor(credential: Credential): Actor {
       });
     const remove = (id: string) =>
       request(`/v1.0/subscriptions/${encodeURIComponent(id)}`, undefined, undefined, "DELETE");
-    if (kept.subscriptionId && kept.clientState === target.clientState) {
+    if (
+      kept.subscriptionId &&
+      kept.clientState === target.clientState &&
+      kept.notificationUrl === target.notificationUrl
+    ) {
       const renewed = await renew(kept.subscriptionId);
       if (!("status" in renewed) || renewed.status !== 404) return renewed;
     } else if (kept.subscriptionId) {
-      // The gateway's clientState changed, and a subscription keeps its own for
-      // life: the gateway drops what it sends now, so it is made again.
+      // The gateway's clientState or URL changed, and a subscription keeps its
+      // clientState for life: the gateway drops what it posts now, so it is
+      // made again.
       await remove(kept.subscriptionId);
     }
     let created = await create();
@@ -225,10 +237,7 @@ export function createOutlookActor(credential: Credential): Actor {
           entry.changeType === "created",
       );
       if (!existing || typeof existing.id !== "string") return created;
-      const foreign =
-        existing.notificationUrl !== target.notificationUrl ||
-        (typeof existing.clientState === "string" && existing.clientState !== target.clientState);
-      if (!foreign) return renew(existing.id);
+      if (existing.notificationUrl === target.notificationUrl) return renew(existing.id);
       await remove(existing.id);
       created = await create();
     }
@@ -294,6 +303,7 @@ export function createOutlookActor(credential: Credential): Actor {
       emailAddress,
       subscriptionId: subscription.id,
       clientState,
+      notificationUrl,
       expirationDateTime: subscription.expirationDateTime,
     };
   };
