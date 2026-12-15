@@ -47,7 +47,7 @@ class FakeApi extends LineApi {
 
 function run(
   answers: Record<string, string>[],
-  depositUrl: string | null = "https://relay.test/h/a.b",
+  webhookUrl: string | null = "https://relay.test/h/a.b/line",
   options: { hangs?: boolean } = {},
 ) {
   const cancel = new AbortController();
@@ -66,7 +66,7 @@ function run(
     step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) => fn(cancel.signal),
   } as unknown as SetupContext;
   const setup = makeLineSetup({
-    depositUrl: async () => depositUrl,
+    webhookUrl: async () => webhookUrl,
     apiOf: (credentials) => {
       const api = new FakeApi(credentials);
       api.hangs = options.hangs === true;
@@ -154,7 +154,7 @@ describe("directChatOf", () => {
 
 describe("the LINE kind", () => {
   it("holds one account per Rome, so it offers no other account", () => {
-    expect(createLineDescriptor({ depositUrl: async () => null }).severalAccounts).toBeFalsy();
+    expect(createLineDescriptor({ webhookUrl: async () => null }).severalAccounts).toBeFalsy();
   });
 });
 
@@ -163,7 +163,7 @@ describe("the LINE talker", () => {
     const material = { channelId: "123", channelSecret: "right", botUserId: "Ubot" };
     let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
     const talker = createLineDescriptor({
-      depositUrl: async () => null,
+      webhookUrl: async () => null,
       apiOf: (credentials) => new FakeApi(credentials),
     }).capabilities.talker?.build({ material, expiresAt: "never" }, {
       connectionId: "c1",
@@ -208,7 +208,7 @@ describe("the LINE talker", () => {
 });
 
 describe("what a LINE account's page shows besides its status", () => {
-  const descriptor = createLineDescriptor({ depositUrl: async () => null });
+  const descriptor = createLineDescriptor({ webhookUrl: async () => null });
   const profile = { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
   it("names the settings Rome cannot read, each with its page of the Manager", () => {
@@ -254,7 +254,7 @@ describe("a running LINE connection", () => {
     try {
       const apis: FakeApi[] = [];
       const talker = createLineDescriptor({
-        depositUrl: async () => "https://relay.test/h/a.b",
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
           const api = new FakeApi(credentials);
           apis.push(api);
@@ -301,7 +301,7 @@ describe("a running LINE connection", () => {
     try {
       const apis: FakeApi[] = [];
       const talker = createLineDescriptor({
-        depositUrl: async () => "https://relay.test/h/a.b",
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
           const api = new FakeApi(credentials);
           apis.push(api);
@@ -343,7 +343,7 @@ describe("a running LINE connection", () => {
     try {
       let reads = 0;
       const talker = createLineDescriptor({
-        depositUrl: async () => {
+        webhookUrl: async () => {
           reads++;
           throw new Error("settings store unavailable");
         },

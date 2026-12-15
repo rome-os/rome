@@ -23,7 +23,7 @@ import type {
 } from "../../types.js";
 import { LineAdapter } from "./adapter.js";
 import { type LineCredentials, LineApi, isLineCredentialError } from "./api.js";
-import { LINE_KIND, LINE_SIGNATURE_HEADER, LINE_WEBHOOK_PATH } from "./webhook.js";
+import { LINE_KIND, LINE_SIGNATURE_HEADER } from "./webhook.js";
 
 const log = createLogger("line");
 
@@ -88,19 +88,15 @@ function materialOf(material: unknown): LineMaterial {
 }
 
 export interface LineDescriptorDeps {
-  /** The public address of this instance's relay mailbox, or null while Rome
-   *  Cloud has not given one. */
-  depositUrl: () => Promise<string | null>;
+  /** Where LINE posts this kind's calls: its endpoint in this instance's relay
+   *  mailbox, or null while Rome Cloud has not given one. */
+  webhookUrl: () => Promise<string | null>;
   /** Keeps the mailbox drained while a LINE connection runs. */
   claimMailbox?: () => () => void;
   /** Makes the API client; tests pass a fake. */
   apiOf?: (credentials: LineCredentials) => LineApi;
   /** LINE's Messaging API, or a fake LINE in a test environment. */
   apiUrl?: string;
-}
-
-function webhookOf(depositUrl: string): string {
-  return `${depositUrl.replace(/\/+$/, "")}${LINE_WEBHOOK_PATH}`;
 }
 
 function describe(error: unknown): string {
@@ -214,8 +210,8 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
   const apiOf =
     deps.apiOf ?? ((credentials) => new LineApi(credentials, fetch, Date.now, deps.apiUrl));
   return async (interact, ctx) => {
-    const depositUrl = await deps.depositUrl();
-    if (!depositUrl)
+    const webhookUrl = await deps.webhookUrl();
+    if (!webhookUrl)
       throw new Error("Rome can't receive LINE messages yet. Try again in a minute.");
     let error: string | undefined;
     for (;;) {
@@ -241,9 +237,7 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
       const api = apiOf(credentials);
       try {
         const bot = await ctx.step("line-bot-info", (signal) => api.botInfo(signal));
-        await ctx.step("line-webhook", (signal) =>
-          api.setWebhookEndpoint(webhookOf(depositUrl), signal),
-        );
+        await ctx.step("line-webhook", (signal) => api.setWebhookEndpoint(webhookUrl, signal));
         return {
           credential: {
             material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
@@ -333,11 +327,11 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
             reading = true;
             lastRead = Date.now();
             try {
-              const depositUrl = await deps.depositUrl();
-              if (!depositUrl) return;
+              const webhookUrl = await deps.webhookUrl();
+              if (!webhookUrl) return;
               let current = await api.webhookEndpoint();
-              if (point && current?.endpoint !== webhookOf(depositUrl)) {
-                await api.setWebhookEndpoint(webhookOf(depositUrl));
+              if (point && current?.endpoint !== webhookUrl) {
+                await api.setWebhookEndpoint(webhookUrl);
                 current = await api.webhookEndpoint();
               }
               webhookOff = current?.active === false;

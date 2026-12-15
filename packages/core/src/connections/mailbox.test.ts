@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
 import { isDiscordFrame } from "./kinds/discord-app/adapter.js";
-import { isLineFrame } from "./kinds/line/webhook.js";
 import {
   ingressAnswerOfStatus,
   kindReceiver,
@@ -112,20 +111,6 @@ describe("ingressAnswerOfStatus", () => {
 });
 
 describe("requests still routed by their headers", () => {
-  const signed = { "X-Line-Signature": "c2ln" };
-
-  it("takes a signed call to the address a LINE connection set", () => {
-    expect(isLineFrame({ headers: signed, path: "/h/mailbox/line" })).toBe(true);
-    expect(isLineFrame({ headers: signed, path: "/h/mailbox/line/?x=1" })).toBe(true);
-  });
-
-  it("leaves a call to another address, or one LINE did not sign, to the mailbox's app", () => {
-    expect(isLineFrame({ headers: signed, path: "/h/mailbox/webhooks/line" })).toBe(false);
-    expect(isLineFrame({ headers: signed, path: "/h/mailbox/line-app" })).toBe(false);
-    expect(isLineFrame({ headers: signed, path: "/h/mailbox" })).toBe(false);
-    expect(isLineFrame({ headers: {}, path: "/h/mailbox/line" })).toBe(false);
-  });
-
   it("picks out what the Discord gateway Worker deposited, whatever the header's case", () => {
     expect(isDiscordFrame({ "X-Rome-Discord": "1" })).toBe(true);
     expect(isDiscordFrame({ "x-rome-slack": "1" })).toBe(false);

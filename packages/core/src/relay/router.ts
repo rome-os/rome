@@ -133,8 +133,6 @@ export function statusReceiver(
 export interface MailboxRoutes {
   /** Today's routing by headers, for the mailbox's URL with no name. */
   byHeaders: DeliverFn;
-  /** Owners whose requests still go by headers, though they post to a name. */
-  stillByHeaders: ReadonlySet<string>;
   /** The receiver of each kind of connection that has one. */
   kinds: ReadonlyMap<string, Receiver>;
   /** An installed app's receiver; null when no such app takes requests. */
@@ -157,9 +155,6 @@ export function routeByUrl(routes: MailboxRoutes): DeliverFn {
   return async (drain, event, signal) => {
     const destination = destinationOf(event.path);
     if (destination.to === "bare") return routes.byHeaders(drain, event, signal);
-    if (destination.to === "owner" && routes.stillByHeaders.has(destination.owner)) {
-      return routes.byHeaders(drain, event, signal);
-    }
     const receiver = destination.to === "owner" ? receiverOf(routes, destination.owner) : null;
     if (!receiver || destination.to !== "owner") {
       log.warn("mailbox request rejected: its URL names no owner here", {
