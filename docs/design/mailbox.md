@@ -96,8 +96,9 @@ The mailbox hands each request over at least once. A request comes again with th
 
 - **Rome pays for a forged request.** It travels the whole way, and only the receiver rejects it.
 - **A flood on one path loses that path's newest requests.** What already waits there stays, and other paths are not touched.
+- **A flood across many made-up paths, while Rome is stopped, fills the whole mailbox.** Every path then refuses new requests until Rome runs again and rejects the made-up ones. The outside services try what was refused again later. It needs the mailbox's URL, and it costs nothing once Rome runs.
 - **Rome does not see what the internet side deletes or refuses.** Only rejections and failures that Rome itself answered show in `status`, and the guardian gets no notice.
-- **The internet side pays to hold waiting requests for up to 24 hours.**
+- **The internet side pays to hold waiting requests for up to 24 hours after Rome first gets each, and for as long as Rome stays stopped,** within the mailbox's 10,000 requests.
 - **A request can be old when its receiver takes it.** The receiver decides from the request's time whether to still act on it.
 - **A new mailbox means new URLs.** After the guardian replaces the mailbox, an outside service posts to the old URL until it is given the new one.
 - **During the move, a request to the mailbox's URL with no name is routed by the headers outside services send today.** Rome Cloud keeps those headers while it moves to named URLs. The rule goes once no outside service posts to the URL with no name.
