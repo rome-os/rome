@@ -119,19 +119,6 @@ export function resolveAppToOpen(appId: string): string {
   return CARRIER_REDIRECTS[appId] ?? appId;
 }
 
-/** Carriers stay installed (their skills must reach the catalog) but get no
- * launcher tile or search result: the app they redirect to is the way in. */
-export function isCarrierApp(appId: string): boolean {
-  return Object.hasOwn(CARRIER_REDIRECTS, appId);
-}
-
-/** Whether `app` stays off the launcher surfaces: the Apps page, the sidebar,
- * search, and the app picker. A carrier is always hidden. Any other app opts
- * out with `hideInLauncher: true` in its app.yaml, and still opens by URL. */
-export function isHiddenInLauncher(app: { id: string; hideInLauncher?: boolean }): boolean {
-  return isCarrierApp(app.id) || app.hideInLauncher === true;
-}
-
 export function sameApproval(a: ApprovalRecord | null, b: ApprovalRecord): boolean {
   if (!a) return false;
   return (

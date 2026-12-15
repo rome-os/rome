@@ -29,6 +29,9 @@ function makeApp(overrides: Partial<InstalledAppCard> = {}): InstalledAppCard {
     isPublic: false,
     cloudAllowedEmails: [],
     canManagePublicAccess: true,
+    isInLauncher: true,
+    canRemix: false,
+    canPin: true,
     source: { mode: "source", path: "projects/apps/demo" },
     projectPath: "projects/apps/demo",
     origin: "local",
@@ -96,6 +99,7 @@ describe("getAppActionMenuEntries", () => {
         canUninstall: false,
         canPublish: false,
         canManagePublicAccess: false,
+        canPin: false,
       }),
       lifecycle: makeLifecycle(),
       t,
@@ -124,8 +128,8 @@ describe("getAppActionMenuEntries", () => {
     expect(keysOf(entries).slice(0, 3)).toEqual(["upgrade", "upgrade-separator", "details"]);
   });
 
-  it("shows Remix only for a remixable app", () => {
-    const remixable = makeApp({ origin: "appstore", includeSource: true });
+  it("shows Remix only when the app can be remixed", () => {
+    const remixable = makeApp({ canRemix: true });
     const remixableEntries = getAppActionMenuEntries({
       app: remixable,
       lifecycle: makeLifecycle(),
@@ -137,7 +141,7 @@ describe("getAppActionMenuEntries", () => {
     expect(keysOf(remixableEntries).slice(0, 2)).toEqual(["remix", "remix-separator"]);
 
     const notRemixable = getAppActionMenuEntries({
-      app: makeApp({ origin: "local" }),
+      app: makeApp({ canRemix: false }),
       lifecycle: makeLifecycle(),
       t,
       disabled: false,
@@ -147,9 +151,9 @@ describe("getAppActionMenuEntries", () => {
     expect(keysOf(notRemixable)).not.toContain("remix");
   });
 
-  it("hides Pin without an embedded frontend", () => {
+  it("hides Pin when the app cannot be pinned", () => {
     const noFrontend = getAppActionMenuEntries({
-      app: makeApp({ hasFrontend: false, href: null }),
+      app: makeApp({ hasFrontend: false, href: null, canPin: false }),
       lifecycle: makeLifecycle(),
       t,
       disabled: false,

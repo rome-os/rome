@@ -109,6 +109,9 @@ function installedCard(
     isPublic: false,
     cloudAllowedEmails: [],
     canManagePublicAccess: false,
+    isInLauncher: true,
+    canRemix: false,
+    canPin: true,
     source: SOURCE,
     projectPath: null,
     origin: "local",
@@ -299,38 +302,12 @@ describe("AppsIndexPage reactivity", () => {
     expect(screen.queryByRole("menuitem", { name: "Chat with app" })).toBeNull();
   });
 
-  it("offers Remix only for an installed Store app whose local manifest includes source", async () => {
+  it("offers Remix only for an app core says can be remixed", async () => {
     const user = userEvent.setup();
     mockBackend({
       installed: [
-        installedCard({
-          id: "remixable",
-          displayName: "Remixable",
-          origin: "appstore",
-          source: { mode: "appstore", listingId: "@alice/remixable", version: "1.2.3" },
-          includeSource: true,
-        }),
-        installedCard({
-          id: "runtime-only",
-          displayName: "Runtime Only",
-          origin: "appstore",
-          source: { mode: "appstore", listingId: "@alice/runtime-only", version: "1.2.3" },
-          includeSource: false,
-        }),
-        installedCard({
-          id: "local-source",
-          displayName: "Local Source",
-          origin: "local",
-          includeSource: true,
-        }),
-        installedCard({
-          id: "still-installing",
-          displayName: "Still Installing",
-          origin: "appstore",
-          phase: "installing",
-          source: { mode: "appstore", listingId: "@alice/still-installing", version: "1.2.3" },
-          includeSource: true,
-        }),
+        installedCard({ id: "remixable", displayName: "Remixable", canRemix: true }),
+        installedCard({ id: "runtime-only", displayName: "Runtime Only", canRemix: false }),
       ],
     });
 
@@ -340,11 +317,9 @@ describe("AppsIndexPage reactivity", () => {
     await user.click(screen.getByLabelText("More actions for Remixable"));
     expect(screen.getByRole("menuitem", { name: "Remix…" })).toBeTruthy();
 
-    for (const name of ["Runtime Only", "Local Source", "Still Installing"]) {
-      await user.keyboard("{Escape}");
-      await user.click(screen.getByLabelText(`More actions for ${name}`));
-      expect(screen.queryByRole("menuitem", { name: "Remix…" })).toBeNull();
-    }
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByLabelText("More actions for Runtime Only"));
+    expect(screen.queryByRole("menuitem", { name: "Remix…" })).toBeNull();
   });
 
   it("validates the scoped name and opens Chat with a remix draft plus skill", async () => {
@@ -356,7 +331,7 @@ describe("AppsIndexPage reactivity", () => {
           displayName: "Calendar",
           origin: "appstore",
           source: { mode: "appstore", listingId: "@alice/calendar", version: "1.2.3" },
-          includeSource: true,
+          canRemix: true,
         }),
       ],
     });
@@ -518,27 +493,7 @@ describe("AppsIndexPage reactivity", () => {
     ).toBe(true);
   });
 
-  it("hides the user-skills carrier: no tile, not counted, not searchable", async () => {
-    const user = userEvent.setup();
-    mockBackend({
-      installed: [
-        installedCard({ id: "weather", displayName: "Weather", origin: "local" }),
-        installedCard({ id: "user-skills", displayName: "User Skills", origin: "local" }),
-      ],
-    });
-
-    renderPage();
-
-    await screen.findByText("Weather");
-    const mySection = screen.getByRole("region", { name: "My apps" });
-    expect(within(mySection).getByText("1")).toBeTruthy();
-    expect(screen.queryByText("User Skills")).toBeNull();
-
-    await user.type(screen.getByLabelText("Search apps"), "skills");
-    expect(screen.queryByText("User Skills")).toBeNull();
-  });
-
-  it("hides an app that sets hideInLauncher: no tile, not counted, not searchable", async () => {
+  it("hides an app off the launcher: no tile, not counted, not searchable", async () => {
     const user = userEvent.setup();
     mockBackend({
       installed: [
@@ -547,7 +502,7 @@ describe("AppsIndexPage reactivity", () => {
           id: "quiet",
           displayName: "Quiet App",
           origin: "local",
-          hideInLauncher: true,
+          isInLauncher: false,
         }),
       ],
     });
@@ -836,6 +791,7 @@ describe("AppsIndexPage reactivity", () => {
           canToggle: false,
           canUninstall: false,
           canManagePublicAccess: false,
+          canPin: false,
         }),
       ],
     });
@@ -907,6 +863,29 @@ describe("AppsIndexPage tile interactions", () => {
     const stored = JSON.parse(localStorage.getItem("rome-sidebar-pins") ?? "[]");
     expect(stored.at(-1)).toEqual({ type: "builtin", id: "memory" });
     expect(stored).toContainEqual({ type: "builtin", id: "projects" });
+  });
+
+  it("pins an app with one write to core, not the whole sidebar list", async () => {
+    const user = userEvent.setup();
+    mockBackend({
+      installed: [installedCard({ id: "weather", displayName: "Weather", hasFrontend: true })],
+    });
+
+    renderPage();
+
+    await user.click(await screen.findByLabelText("More actions for Weather"));
+    await user.click(await screen.findByRole("menuitem", { name: "Pin to sidebar" }));
+
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        "/api/app-pins/weather",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+    expect(globalThis.fetch).not.toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({ method: "PUT" }),
+    );
   });
 
   it("omits Projects, Settings and Assistants, which other surfaces already reach", async () => {

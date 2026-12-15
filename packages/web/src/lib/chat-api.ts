@@ -986,6 +986,15 @@ export function saveSetting(key: string, value: unknown): Promise<boolean> {
   return saveSettings({ [key]: value });
 }
 
+/** Pins the app to the sidebar, or unpins it, and keeps every other pin. Answers whether it went through. */
+export async function setAppPinned(appId: string, pinned: boolean): Promise<boolean> {
+  const res = await fetch(`/api/app-pins/${encodeURIComponent(appId)}`, {
+    method: pinned ? "PUT" : "DELETE",
+    credentials: "include",
+  });
+  return res.ok;
+}
+
 export async function saveSettings(settings: Record<string, unknown>): Promise<boolean> {
   const res = await fetch("/api/settings", {
     method: "PUT",

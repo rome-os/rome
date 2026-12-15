@@ -39,14 +39,13 @@ import { useRefreshTopicChats } from "@/hooks/use-concierge";
 import { railChatHref } from "@/lib/chat-list-mode";
 import { addAppToDesktop } from "@/lib/add-to-desktop";
 import { desktopApps, isElectronShell } from "@/lib/electron-shell";
-import { saveSetting } from "@/lib/chat-api";
+import { saveSetting, setAppPinned } from "@/lib/chat-api";
 import { useAppCatalogChanges } from "@/hooks/use-app-catalog-events";
 import { hasSession, useAuthStateSnapshot } from "@/lib/auth-state";
 import { useAppsList, useInvalidateApps } from "@/hooks/use-apps";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import { useRecentApps } from "@/hooks/use-recent-apps";
 import { chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
-import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { APP_NAV, type BuiltinNavEntry } from "./builtin-nav";
 import { RailAppIcon, RailLabel, RecentAppsRail, railDotClass } from "./RecentAppsRail";
 import {
@@ -108,7 +107,9 @@ function parsePins(raw: unknown): PinnedEntry[] | null {
       (item.type === "builtin" || item.type === "app") &&
       typeof item.id === "string",
   );
-  if (valid.length === 0) return null;
+  // An empty list is stored pins with no app among them, such as after core
+  // unpins the last app. A list with no valid entry is not.
+  if (valid.length === 0 && raw.length > 0) return null;
   return valid;
 }
 
@@ -149,7 +150,8 @@ function writeLocalPins(pins: PinnedEntry[]): void {
 
 function readLocalApps(): CachedApp[] {
   const parsed = readStoredJson(APPS_CACHE_KEY);
-  return Array.isArray(parsed) ? parsed.filter((app) => app && !isHiddenInLauncher(app)) : [];
+  // The cache holds only apps on the launcher.
+  return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
 }
 
 function writeLocalApps(apps: InstalledAppCard[]): void {
@@ -257,8 +259,8 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
 
   useEffect(() => {
     if (!appsFromQuery) return;
-    // Hidden apps (e.g. the user-skills carrier) are never a pin or a recent app.
-    const sidebarApps = appsFromQuery.filter((app) => !isHiddenInLauncher(app));
+    // An app off the launcher is never a pin or a recent app.
+    const sidebarApps = appsFromQuery.filter((app) => app.isInLauncher);
     setInstalledApps(sidebarApps);
     writeLocalApps(sidebarApps);
   }, [appsFromQuery]);
@@ -291,6 +293,18 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
       window.dispatchEvent(new Event("rome-pins-changed"));
     },
     [invalidateSettings],
+  );
+
+  const persistAppPin = useCallback(
+    (appId: string, pinned: boolean) => {
+      const others = pins.filter((pin) => !(pin.type === "app" && pin.id === appId));
+      const next = pinned ? [...others, { type: "app" as const, id: appId }] : others;
+      setPins(next);
+      writeLocalPins(next);
+      void setAppPinned(appId, pinned).then(() => invalidateSettings());
+      window.dispatchEvent(new Event("rome-pins-changed"));
+    },
+    [pins, invalidateSettings],
   );
 
   const openAppChat = useOpenAppChat();
@@ -390,7 +404,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           {pinned ? (
             <ContextMenuItem
               onSelect={() => {
-                persistPins(pins.filter((pin) => !(pin.type === "app" && pin.id === app.id)));
+                persistAppPin(app.id, false);
                 onSelect?.();
               }}
             >
@@ -400,7 +414,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           ) : (
             <ContextMenuItem
               onSelect={() => {
-                persistPins([...pins, { type: "app", id: app.id }]);
+                persistAppPin(app.id, true);
                 onSelect?.();
               }}
             >
