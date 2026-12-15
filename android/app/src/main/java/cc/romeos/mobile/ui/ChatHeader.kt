@@ -5,10 +5,18 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,11 +25,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -99,62 +110,187 @@ fun activityText(line: ActivityLine): String = when (line) {
     )
 }
 
+/** The side slots: as wide as the right capsule's two buttons, so the identity sits in the middle. */
+private val SIDE = 88.dp
+/** The header row: the avatar with its name tag over the lower edge; the buttons centre on it. */
+private val ROW = 66.dp
+
 /**
- * A Concierge chat's identity in the top app bar: the mascot, the Concierge's name, and
- * below it what the Concierge does now, else the topic chat's name. A tap opens the Agent page.
+ * A Concierge chat's header, floating over the transcript as iOS has it: the drawer button,
+ * the mascot in the middle with the Concierge's name on a tag over its lower edge and what it
+ * does now in a capsule below, and one capsule with Tasks and the overflow menu. The page
+ * shows through a fade from the top, so the transcript scrolls under it.
  */
 @Composable
-fun ChatIdentity(name: String, line: ActivityLine?, subtitle: String?, onOpen: () -> Unit) {
-    val status = line?.let { activityText(it) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClick = onOpen).padding(end = 8.dp),
+fun FloatingChatHeader(
+    name: String,
+    line: ActivityLine?,
+    /** A topic chat's name, atop the overflow menu; null in the main Chat. */
+    topic: String?,
+    needsYou: Boolean,
+    onMenu: () -> Unit,
+    onAgent: (AgentTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val page = MaterialTheme.colorScheme.background
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(
+                // Nearly the page behind the buttons, then easing out to clear under the
+                // name tag and status, where the transcript shows through.
+                Brush.verticalGradient(
+                    0f to page.copy(alpha = 0.98f),
+                    0.5f to page.copy(alpha = 0.93f),
+                    0.75f to page.copy(alpha = 0.6f),
+                    1f to page.copy(alpha = 0f),
+                ),
+            )
+            .statusBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp),
     ) {
-        MascotAvatar(40.dp, busy = line?.busy == true)
-        Spacer(Modifier.size(12.dp))
-        Column {
-            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            (status ?: subtitle)?.let {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
+                GlassCircleButton(onClick = onMenu, label = stringResource(R.string.open_menu)) {
+                    Icon(Icons.Filled.Menu, contentDescription = null)
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                ChatIdentity(name, line, onOpen = { onAgent(AgentTab.Tasks) })
+            }
+            Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
+                ChatHeaderActions(topic, needsYou, onAgent)
+            }
+        }
+    }
+}
+
+/** A round button on a glass disc: the page shows faintly through it. */
+@Composable
+fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = glass(),
+        shadowElevation = 2.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.size(44.dp).semantics { contentDescription = label },
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+@Composable
+private fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f)
+
+/**
+ * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
+ * small name tag over its lower edge, and while it does something, the status in a capsule
+ * of its own below. A tap opens the Agent page.
+ */
+@Composable
+fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        MascotAvatar(
+            50.dp,
+            busy = line?.busy == true,
+            modifier = Modifier.shadow(3.dp, CircleShape).clip(CircleShape).clickable(role = Role.Button, onClick = onOpen),
+        )
+        Capsule(Modifier.offset(y = (-6).dp)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        if (line != null) {
+            val busy = line.busy
+            val pulse = if (busy) {
+                rememberInfiniteTransition(label = "status").animateFloat(0.55f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse").value
+            } else {
+                1f
+            }
+            Capsule(Modifier.offset(y = (-2).dp)) {
                 Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (status != null && line?.busy == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    activityText(line),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
     }
 }
 
-/** The header's right: Tasks, with a dot while a task needs the guardian, and the overflow menu with Outputs. */
+/** The header's solid capsules: the name tag and the status. */
 @Composable
-fun ChatHeaderActions(needsYou: Boolean, onAgent: (AgentTab) -> Unit) {
+private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shadowElevation = 2.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier,
+    ) { content() }
+}
+
+/**
+ * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
+ * guardian, and "…", which holds Outputs under the topic chat's name.
+ */
+@Composable
+fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val tasks = stringResource(R.string.tasks)
     val waiting = stringResource(R.string.task_needs_you)
-    IconButton(
-        onClick = { onAgent(AgentTab.Tasks) },
-        modifier = Modifier.semantics {
-            contentDescription = tasks
-            if (needsYou) stateDescription = waiting
-        },
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = glass(),
+        shadowElevation = 2.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        BadgedBox(badge = { if (needsYou) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
-            Icon(RomeIcons.Checklist, contentDescription = null)
-        }
-    }
-    Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options)) }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.outputs)) },
-                leadingIcon = { Icon(RomeIcons.Document, contentDescription = null) },
-                onClick = {
-                    menu = false
-                    onAgent(AgentTab.Outputs)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { onAgent(AgentTab.Tasks) },
+                modifier = Modifier.size(44.dp).semantics {
+                    contentDescription = tasks
+                    if (needsYou) stateDescription = waiting
                 },
-            )
+            ) {
+                BadgedBox(badge = { if (needsYou) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                    Icon(RomeIcons.Checklist, contentDescription = null, modifier = Modifier.size(22.dp))
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
+                    Icon(RomeIcons.More, contentDescription = stringResource(R.string.more_options))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (topic != null) {
+                        Text(
+                            topic,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        HorizontalDivider()
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.outputs)) },
+                        leadingIcon = { Icon(RomeIcons.Document, contentDescription = null) },
+                        onClick = {
+                            menu = false
+                            onAgent(AgentTab.Outputs)
+                        },
+                    )
+                }
+            }
         }
     }
 }

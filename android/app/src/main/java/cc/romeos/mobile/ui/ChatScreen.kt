@@ -48,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
@@ -129,21 +132,17 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                 ChatScreen(
                     store = current,
                     workspace = workspace,
-                    title = {
-                        ChatIdentity(
+                    header = { modifier ->
+                        FloatingChatHeader(
                             name = agentDisplayName(agentName),
                             line = ActivityLine.of(activity[current.sessionId]),
-                            // A topic chat keeps its own name under the Concierge's, while nothing runs.
-                            subtitle = chat?.takeIf { !it.main }?.let { chatTitle(it) },
-                            onOpen = { workspace.openAgentPage(AgentTab.Tasks) },
+                            topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                            needsYou = needsYou,
+                            onMenu = { scope.launch { drawer.open() } },
+                            onAgent = workspace::openAgentPage,
+                            modifier = modifier,
                         )
                     },
-                    navigation = {
-                        IconButton(onClick = { scope.launch { drawer.open() } }) {
-                            Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
-                        }
-                    },
-                    actions = { ChatHeaderActions(needsYou, onAgent = workspace::openAgentPage) },
                 )
             }
         }
@@ -219,9 +218,10 @@ private fun DrawerChat(chat: ConciergeChat, selected: Boolean, onOpen: (String) 
 fun ChatScreen(
     store: ChatStore,
     workspace: Workspace,
-    title: @Composable () -> Unit,
-    navigation: @Composable () -> Unit,
-    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    title: @Composable () -> Unit = {},
+    navigation: @Composable () -> Unit = {},
+    /** A header floating over the transcript (a Concierge chat's), in place of the top app bar. */
+    header: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
@@ -232,16 +232,8 @@ fun ChatScreen(
             if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
         }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = title,
-                navigationIcon = navigation,
-                actions = actions,
-            )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+    val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
+        Column(modifier.imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     state.loaded -> Transcript(
@@ -251,6 +243,7 @@ fun ChatScreen(
                         workspace = workspace,
                         onReply = { replyTo = it },
                         onJump = jump,
+                        top = top,
                     )
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -267,6 +260,21 @@ fun ChatScreen(
                 onCancelReply = { replyTo = null },
                 onSent = { replyTo = null },
             )
+        }
+    }
+    if (header == null) {
+        Scaffold(topBar = { TopAppBar(title = title, navigationIcon = navigation) }) { padding ->
+            body(Modifier.fillMaxSize().padding(padding), 0.dp)
+        }
+        return
+    }
+    // The transcript runs the full height, under the header, which it starts below.
+    val density = LocalDensity.current
+    var headerHeight by remember { mutableStateOf(0.dp) }
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+            body(Modifier.fillMaxSize(), headerHeight)
+            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } })
         }
     }
 }
@@ -293,6 +301,8 @@ private fun Transcript(
     workspace: Workspace,
     onReply: (Quote) -> Unit,
     onJump: (String) -> Unit,
+    /** How far down the transcript starts: under a floating header, which it scrolls beneath. */
+    top: Dp = 0.dp,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     // Newest at the bottom: the list runs upward from the composer.
@@ -314,7 +324,7 @@ private fun Transcript(
         state = list,
         reverseLayout = true,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp),
     ) {
         if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp)) { Working() } }
         items(rows, key = { it.key }) { row ->
