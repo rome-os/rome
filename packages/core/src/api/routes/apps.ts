@@ -27,7 +27,7 @@ import { purgeAppUserData, resolveTablePrefixForPurge } from "../../apps/user-da
 import { appIdToPathSegment, assertValidAppId } from "../../apps/packaging/index.js";
 import { isPublishableSource, publishAppBundle, publishArtifactRoot } from "../../apps/publish.js";
 import { findUpgradeCandidates } from "../../apps/upgrade-detector.js";
-import { SIDEBAR_PINS_SETTING_KEY, isInLauncher, pinnedAppIds } from "../../apps/launcher.js";
+import { isInLauncher } from "../../apps/launcher.js";
 import { parseSkillFrontmatterResult } from "../../apps/packaging/skill-frontmatter.js";
 import { getProfileAppsDir, getProjectsRoot } from "../../paths.js";
 import {
@@ -97,7 +97,6 @@ function toInstalledAppCard(
   permission: Permission,
   capabilityDetails: AppArtifactDetails,
   visitorChat: boolean,
-  isPinned: boolean,
 ): InstalledAppCard {
   const resolved = isResolvedApp(view) ? view : null;
   const hasFrontend = !!resolved?.web;
@@ -147,7 +146,6 @@ function toInstalledAppCard(
     isInLauncher: isInLauncher(view),
     canRemix: origin === "appstore" && view.state === "installed" && view.includeSource === true,
     canPin: href !== null,
-    isPinned,
     canPublish:
       view.state === "installed" &&
       view.appId !== SYSTEM_APP_ID &&
@@ -505,7 +503,6 @@ export function appsRoutes(deps: ApiDeps): Hono {
     // shows what is saved even when loading it at startup failed.
     const setting = await loadAppPermissionsSetting(deps.db);
     const permissions = appPermissions(setting);
-    const pinned = pinnedAppIds(await deps.settingsRepo.get(SIDEBAR_PINS_SETTING_KEY));
     const artifactDetailsByApp = await loadArtifactDetailsByApp(catalog, [
       ...deps.agentLoader.getRegistryLoadFailures(),
       ...deps.actionLoader.getRegistryLoadFailures(),
@@ -517,7 +514,6 @@ export function appsRoutes(deps: ApiDeps): Hono {
         permissions.get(view.appId) ?? GUARDIAN_ONLY,
         artifactDetailsByApp.get(view.appId) ?? emptyArtifactDetails(),
         setting.chatApps.includes(view.appId),
-        pinned.has(view.appId),
       ),
     );
 

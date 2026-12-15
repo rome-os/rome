@@ -576,7 +576,7 @@ describe("GET /apps", () => {
     }
   });
 
-  it("offers Pin for a running app with a page, and answers which apps are pinned", async () => {
+  it("offers Pin only for a running app with a page", async () => {
     const testDb = createTestDb();
     try {
       const web = (appId: string) => ({
@@ -589,40 +589,24 @@ describe("GET /apps", () => {
         manifestPath: "/tmp/unused/web-manifest.json",
         distPath: "/tmp/unused",
       });
-      testDb.db
-        .insert(settings)
-        .values({
-          key: "sidebarPins",
-          value: [
-            { type: "builtin", id: "apps" },
-            { type: "app", id: "pinned-page" },
-            { type: "app", id: "pinned-disabled" },
-          ],
-          updatedAt: new Date(),
-        })
-        .run();
       const deps = {
         ...(await buildTestDeps(testDb.db)),
         appCatalog: catalogWith(
-          buildResolvedApp("pinned-page", undefined, { web: web("pinned-page") }),
           buildResolvedApp("page", undefined, { web: web("page") }),
           buildResolvedApp("no-page"),
-          buildDisabledAppView("pinned-disabled"),
+          buildDisabledAppView("disabled"),
         ),
       };
       const app = new Hono().route("/", appsRoutes(deps));
 
       const body = (await (await app.request("/apps")).json()) as {
-        apps: Array<{ id: string; canPin: boolean; isPinned: boolean }>;
+        apps: Array<{ id: string; canPin: boolean }>;
       };
 
-      expect(
-        Object.fromEntries(body.apps.map((card) => [card.id, [card.canPin, card.isPinned]])),
-      ).toEqual({
-        "pinned-page": [true, true],
-        page: [true, false],
-        "no-page": [false, false],
-        "pinned-disabled": [false, true],
+      expect(Object.fromEntries(body.apps.map((card) => [card.id, card.canPin]))).toEqual({
+        page: true,
+        "no-page": false,
+        disabled: false,
       });
     } finally {
       testDb.close();

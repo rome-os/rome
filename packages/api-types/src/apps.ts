@@ -124,8 +124,6 @@ export interface InstalledAppCard {
   canRemix?: boolean;
   /** The app menu offers Pin or Unpin. Missing on an instance that predates the field. */
   canPin?: boolean;
-  /** The app is pinned to the dashboard sidebar. Missing on an instance that predates the field. */
-  isPinned?: boolean;
   /** UI capability hint only; the publish endpoint still enforces store policy. */
   canPublish: boolean;
   accessMode: AppAccessMode;
