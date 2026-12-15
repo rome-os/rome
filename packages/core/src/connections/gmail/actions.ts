@@ -3,10 +3,49 @@ import { z } from "zod";
 import type { ActionRegistry, ActionResult } from "../../apps/actions/types.js";
 import { approvedSendId as approvalId, type ApprovedSendOptions } from "../approved-send.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { gmailReadSchema, gmailSendSchema, type GmailResponse } from "./api.js";
+import {
+  gmailReadQuerySchema,
+  gmailReadSchema,
+  gmailSendSchema,
+  type GmailResponse,
+} from "./api.js";
 
 export const GMAIL_READ_ACTION = "core:gmail_read";
 export const GMAIL_SEND_ACTION = "core:gmail_send";
+
+const READ_OPTIONS = Object.keys(gmailReadQuerySchema.shape).join(", ");
+const READ_FIELD_RULES: Record<string, string> = {
+  path: "path must be /gmail/v1/users/me/profile, /history, /messages, /messages/{id}, /threads or /threads/{id}",
+  method:
+    "method must be GET: this action only reads. Send with core:gmail_send; every message requires guardian approval",
+  host: "host must be gmail.googleapis.com or www.googleapis.com",
+  body: "body is not accepted: a read sends no body",
+  headers: "headers (HTTP request headers) are not accepted: a read sends none of its own",
+};
+
+/** Why one part of a read was refused, naming the argument, so the caller can fix that part. */
+function readRefusal(issue: z.core.$ZodIssue): string {
+  const [field, option] = issue.path.map(String);
+  if (issue.code === "unrecognized_keys") {
+    return issue.keys
+      .map((key) =>
+        field === "query"
+          ? `query.${key} is not a Gmail read option (options: ${READ_OPTIONS})`
+          : `${key} is not an argument (arguments: path, query, method, host)`,
+      )
+      .join("; ");
+  }
+  if (field === "query") {
+    if (option === undefined) return "query must be an object of { option: value }";
+    const takesList = gmailReadQuerySchema.shape[
+      option as keyof typeof gmailReadQuerySchema.shape
+    ]?.safeParse(["value"]).success;
+    return `query.${option} must be ${takesList ? "a string or a list of strings" : "a string, number or boolean"}`;
+  }
+  return (
+    READ_FIELD_RULES[field ?? ""] ?? `${issue.path.join(".") || "the arguments"}: ${issue.message}`
+  );
+}
 
 function response(result: unknown, connectionId: string): ActionResult {
   const reply = result as GmailResponse;
@@ -26,7 +65,7 @@ export function registerGmailActions(
       name: GMAIL_READ_ACTION,
       type: "system",
       description:
-        "Read the connected Gmail mailbox (Rome's Gmail connection, connection kind google). GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format; /history takes startHistoryId, historyTypes and labelId. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means Gmail is not connected, or not with read permission: connect it with the connect_service tool, kind google. gmail_connection_broken means the guardian must reconnect Gmail in Settings → Connections.",
+        'Read the connected Gmail mailbox (Rome\'s Gmail connection, connection kind google). GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means Gmail is not connected, or not with read permission: connect it with the connect_service tool, kind google. gmail_connection_broken means the guardian must reconnect Gmail in Settings → Connections.',
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -41,7 +80,9 @@ export function registerGmailActions(
           path: z.string(),
           method: z.string().optional(),
           host: z.string().optional(),
-          query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+          query: z
+            .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]))
+            .optional(),
           body: z.unknown().optional(),
           headers: z.record(z.string(), z.string()).optional(),
         })
@@ -78,8 +119,7 @@ export function registerGmailActions(
       if (!parsed.success)
         return {
           status: "error",
-          error:
-            "Only Gmail profile, message, thread and history GETs without custom headers or body are allowed. Send with core:gmail_send; every message requires guardian approval.",
+          error: `Gmail read refused: ${[...new Set(parsed.error.issues.map(readRefusal))].join("; ")}.`,
         };
       if (found.length !== 1 || !found[0].act)
         return {
