@@ -12,3 +12,8 @@ status: draft
 - A connection that needs setup names each setting on the service that stops it, and where that setting is changed.
 - A broken connection says why it is broken.
 - A kind may be deprecated.
+
+## Actions
+
+- **Connect an account.** A person picks a kind that is not deprecated and gives Rome access to one account. Afterwards a connection to that account exists, and it is working or needs setup. When Rome already reaches that account, the connect is refused.
+- **Disconnect.** Done at any time. Afterwards the connection is gone and Rome holds no access to that account.
