@@ -101,9 +101,23 @@ export interface ConciergeChatDto extends ConciergeChatRef {
   activityAt?: string;
   /** When its owner pinned it, ISO, or null. Absent from servers before it. */
   pinnedAt?: string | null;
+  /**
+   * The topic chat is in the Older group (docs/domains/chats.md#topic-chat).
+   * Absent for every other chat, and from servers before it.
+   */
+  older?: true;
+  /** The topic chat is archived. Only `status=archived` and `all` list one. */
+  archived?: true;
 }
 
-/** `GET /api/concierge/chats`: the main chat first, then the topic chats, oldest first. */
+/**
+ * `GET /api/concierge/chats`: the main chat first, then the topic chats in
+ * list order: the pinned ones first, the latest pinned on top, then the rest,
+ * latest activity first. Servers before that listed topic chats oldest first.
+ * `?status=archived` lists only archived topic chats, the latest archived
+ * first, with no main chat; `all` lists them after the rest; the default is
+ * `active`. No archived topic chat is in Older.
+ */
 export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];
   /**
