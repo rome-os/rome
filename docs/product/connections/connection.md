@@ -1,0 +1,14 @@
+---
+status: draft
+---
+
+# Connection
+
+## State
+
+- Rome offers kinds of connection, and each kind has a name.
+- A connection is of one kind and reaches one account on an outside service.
+- A connection is working, needs setup, or broken.
+- A connection that needs setup names each setting on the service that stops it, and where that setting is changed.
+- A broken connection says why it is broken.
+- A kind may be deprecated.
