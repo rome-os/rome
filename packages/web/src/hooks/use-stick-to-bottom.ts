@@ -41,6 +41,12 @@ export interface UseStickToBottom {
   scrollRef: (node: HTMLElement | null) => void;
   /** Attach to the element whose height changes (wraps the growing content). */
   contentRef: (node: HTMLElement | null) => void;
+  /**
+   * Optional: attach to a spacer below the content that keeps its last row
+   * clear of something floating over the scroller, such as a composer. Its
+   * resizes keep a pinned view at the bottom, as the content's do.
+   */
+  spacerRef: (node: HTMLElement | null) => void;
   /** True while the viewport is within `STUCK_THRESHOLD_PX` of the bottom. */
   isAtBottom: boolean;
   /** Jump to the bottom and re-engage stickiness (e.g. on send / session switch). */
@@ -116,6 +122,8 @@ export function useStickToBottom({
     setExplicitScrollEl(node);
   }, []);
   const contentRef = useCallback((node: HTMLElement | null) => setContentEl(node), []);
+  const [spacerEl, setSpacerEl] = useState<HTMLElement | null>(null);
+  const spacerRef = useCallback((node: HTMLElement | null) => setSpacerEl(node), []);
 
   // The element (or window) that actually scrolls `contentEl`, resolved lazily:
   // a container only becomes the scroller once its content overflows, so this is
@@ -223,15 +231,20 @@ export function useStickToBottom({
   // A named scroller is observed too: when it shrinks, as it does when an
   // on-screen keyboard opens under a chat, its scrollTop stays put and the
   // newest content drops below its visible bottom without any scroll event.
+  //
+  // A spacer is observed here too, not followed by its owner, so a control's
+  // hold covers it: a jump that also shrinks the spacer, as closing a pinned
+  // message does, must not be pulled back to the bottom.
   useEffect(() => {
-    if (!contentEl && !explicitScrollEl) return;
+    if (!contentEl && !explicitScrollEl && !spacerEl) return;
     const observer = new ResizeObserver(() => {
       if (stuckRef.current && !holdRef.current) jumpToBottom("auto");
     });
     if (contentEl) observer.observe(contentEl);
     if (explicitScrollEl) observer.observe(explicitScrollEl);
+    if (spacerEl) observer.observe(spacerEl);
     return () => observer.disconnect();
-  }, [contentEl, explicitScrollEl, jumpToBottom]);
+  }, [contentEl, explicitScrollEl, spacerEl, jumpToBottom]);
 
   // A control holds the position for two frames, long enough for its layout
   // change and the correction it makes to land; then the pin follows where the
@@ -251,5 +264,5 @@ export function useStickToBottom({
     return () => contentEl.removeEventListener(HOLD_STICK_EVENT, hold);
   }, [contentEl, resolveScroller, setStuck]);
 
-  return { scrollRef, contentRef, isAtBottom, scrollToBottom };
+  return { scrollRef, contentRef, spacerRef, isAtBottom, scrollToBottom };
 }

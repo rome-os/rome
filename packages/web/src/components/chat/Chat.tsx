@@ -788,6 +788,7 @@ export function Chat({
   const {
     contentRef: stickContentRef,
     scrollRef: stickScrollRef,
+    spacerRef: stickSpacerRef,
     isAtBottom,
     scrollToBottom,
   } = useStickToBottom({ initialStuck: Boolean(sessionId), paused: chainFocusedRef });
@@ -803,11 +804,6 @@ export function Chat({
     observer.observe(floorEl);
     return () => observer.disconnect();
   }, [floorEl]);
-  // The floating composer is outside the list's transition scope. Its spacer
-  // grows with it, and a reader following the tail keeps the last row in view.
-  useLayoutEffect(() => {
-    if (isAtBottom) scrollToBottom("auto");
-  }, [floorHeight, isAtBottom, scrollToBottom]);
 
   // The timeline rail measures against these two nodes, so they are held as
   // state rather than refs: its effect has to re-run once they mount. Both
@@ -3322,7 +3318,12 @@ export function Chat({
                         )
                       ) : null}
 
+                      {/* The floating composer is outside the list's
+                          transition scope. Its spacer grows with it, and the
+                          stick-to-bottom hook keeps a reader following the
+                          tail on the last row. */}
                       <div
+                        ref={stickSpacerRef}
                         data-chat-floor-space
                         aria-hidden
                         className="shrink-0"
