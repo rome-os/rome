@@ -111,6 +111,16 @@ describe("agentViewOf", () => {
   it("answers one service with its catalog, and refuses one it does not list", () => {
     const one = agentViewOf({ connectors: [github, gmail], rules }, "github");
     expect(one.connectors).toHaveLength(1);
+    expect(one.followCard).toContain("its saved `kinds[].on`, `options` and `preference`");
+    expect(one.followCard).toContain(
+      "keep saved false values, empty lists and a cleared preference",
+    );
+    expect(one.followCard).toContain("a catalog default only for what it lacks");
+    expect(one.followCard).toContain("with the guardian's asked-for changes on top");
+    expect(one.followCard).toContain("optionDescriptions");
+    expect(one.followCard).toContain("enum labels as value keys");
+    expect(one.followCard).toContain("blank: empty");
+    expect(agentViewOf({ connectors: [gmail], rules }, "gmail")).not.toHaveProperty("followCard");
     expect(one.connectors[0]?.capabilities.watch).toEqual(github.capabilities.watch);
     expect(() => agentViewOf({ connectors: [github], rules }, "slack")).toThrow(/No service slack/);
   });
