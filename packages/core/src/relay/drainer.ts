@@ -1,10 +1,24 @@
 import { WebSocket, type RawData } from "ws";
 import { createLogger } from "../logger.js";
 import type { RomeAppCaller } from "@rome-os/app-runtime";
-import type { ServerFrame } from "./protocol.js";
-import { appApiRequestOf, mailboxRequest } from "./router.js";
+import {
+  type ClientFrame,
+  PROTOCOL_HEADER,
+  type RequestOutcome,
+  type ServerFrame,
+} from "./protocol.js";
+import { answerOfStatus, appApiRequestOf, mailboxRequest } from "./router.js";
 
-// The drainer is the relay's trusted client. Its contract: it acknowledges
+// The drainer is the relay's trusted client. It asks the relay at connect to
+// send requests, and answers each by its id from its handler's status: 2xx
+// taken; 408, 409, 425, 429 and 503 not yet; any other 4xx but 404 and 405
+// rejected; anything else, a throw, or no answer within REQUEST_TIMEOUT_MS,
+// failed. The relay sends one request per path at a time and keeps the ones
+// answered not yet or failed, so requests of different paths are answered side
+// by side and the drainer keeps nothing (design issue #3322, D10).
+//
+// A relay that predates requests sends events instead. For those the contract
+// is the old one: it acknowledges
 // every event it receives within DELIVERY_BUDGET_MS of its first attempt,
 // whatever the local handler does, so the relay needs no budget of its own. Handlers are untrusted: one may fail, answer anything, throw or
 // never return, and none of that holds the mailbox past the budget. Within the
@@ -37,6 +51,10 @@ export const DELIVERY_ATTEMPTS = 1 + DELIVERY_RETRY_DELAYS_MS.length;
 export const DELIVERY_BUDGET_MS = 120_000;
 /** How long one attempt may take before it counts as failed. */
 const DELIVERY_ATTEMPT_TIMEOUT_MS = 30_000;
+/** How long a drainer waits on its handler for one request before it answers
+ *  failed. The relay counts a request unanswered after 5 minutes as failed, so
+ *  this answers first. */
+const REQUEST_TIMEOUT_MS = 4 * 60_000;
 
 /** Reconnect timing. Injectable so reconnect tests can compress the schedule. */
 export interface DrainTiming {
@@ -316,7 +334,9 @@ class DrainConnection {
     url.username = "";
     url.password = "";
     const ws = new WebSocket(url.toString(), {
-      headers: { Authorization: `Bearer ${this.drain.drainKey}` },
+      // Answer each request by its id (design issue #3322, D10). A relay that
+      // predates it ignores the header and sends events to acknowledge.
+      headers: { Authorization: `Bearer ${this.drain.drainKey}`, [PROTOCOL_HEADER]: "answers" },
       handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
     });
     this.ws = ws;
@@ -334,7 +354,7 @@ class DrainConnection {
       }, this.timing.stableResetMs);
       log.info("relay drain connected", { target: this.drain.targetAppId });
     });
-    ws.on("message", (data: RawData) => this.enqueue(data.toString(), ws));
+    ws.on("message", (data: RawData) => this.receive(data.toString(), ws));
     ws.on("error", (err: Error) => {
       if (this.ws !== ws) return;
       this.lastTransportError = err.message;
@@ -386,6 +406,70 @@ class DrainConnection {
       this.cancelDeliveryWaits(true);
       if (!this.stopped) this.scheduleReconnect();
     });
+  }
+
+  /** Answers a request at once, beside the others in flight: the relay sends
+   *  one per path at a time, so each path keeps its order. Queues anything
+   *  else behind the frames before it. */
+  private receive(raw: string, source: WebSocket): void {
+    let frame: ServerFrame | null = null;
+    try {
+      frame = JSON.parse(raw) as ServerFrame;
+    } catch {
+      // not JSON: left to the queue, which ignores it
+    }
+    if (frame?.type === "request") {
+      void this.answerRequest(frame, source).catch((err) =>
+        log.error("relay drain request handler crashed", {
+          target: this.drain.targetAppId,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+      return;
+    }
+    this.enqueue(raw, source);
+  }
+
+  /** Hands one request to its handler and answers the relay by its id. A
+   *  handler that throws or outlasts REQUEST_TIMEOUT_MS is answered failed. */
+  private async answerRequest(
+    frame: Extract<ServerFrame, { type: "request" }>,
+    source: WebSocket,
+  ): Promise<void> {
+    if (this.stopped || this.ws !== source) return;
+    const event: DrainEvent = {
+      seq: frame.id,
+      method: frame.method,
+      headers: frame.headers,
+      body: frame.body != null ? Buffer.from(frame.body, "base64") : null,
+      path: frame.path,
+    };
+    let status: number | null = null;
+    let error: string | null = null;
+    let outcome: RequestOutcome;
+    try {
+      status = (
+        await withTimeout((signal) => this.deliver(this.drain, event, signal), REQUEST_TIMEOUT_MS)
+      ).status;
+      outcome = answerOfStatus(status);
+    } catch (err) {
+      if (status === null) error = err instanceof Error ? err.message : String(err);
+      outcome = "failed";
+    }
+    if (outcome === "taken") {
+      this.deliveredCount += 1;
+      this.lastEventAt = Date.now();
+    } else if (outcome !== "not_yet") {
+      this.lastDeliveryFailure = { seq: frame.id, status, error };
+      log.warn("relay drain request not taken", {
+        target: this.drain.targetAppId,
+        id: frame.id,
+        outcome,
+        status,
+        error,
+      });
+    }
+    this.send({ type: "answer", id: frame.id, outcome }, source);
   }
 
   private enqueue(raw: string, source: WebSocket): void {
@@ -547,11 +631,16 @@ class DrainConnection {
   }
 
   private ack(seq: number, source: WebSocket): void {
+    this.send({ type: "ack", seq }, source);
+  }
+
+  private send(frame: ClientFrame, source: WebSocket): void {
     if (!this.isCurrentSocket(source)) return;
     try {
-      source.send(JSON.stringify({ type: "ack", seq }));
+      source.send(JSON.stringify(frame));
     } catch {
-      // socket gone; event stays un-acked and replays on the next reconnect
+      // Socket gone: the relay sends what is unanswered again on the next
+      // connect.
     }
   }
 

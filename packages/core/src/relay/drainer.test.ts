@@ -564,6 +564,117 @@ describe("RelayDrainer", () => {
   });
 });
 
+/** A relay that answers-protocol drainers get requests from: it sends each
+ *  request once at connect and records the answers by id. */
+function startAnsweringRelay(requests: Array<{ id: number; path: string }>) {
+  const answers = new Map<number, string>();
+  let protocol: string | undefined;
+  const wss = new WebSocketServer({ port: 0 });
+  wss.on("connection", (ws: ServerSocket, req: IncomingMessage) => {
+    protocol = req.headers["x-rome-mailbox-protocol"] as string | undefined;
+    ws.send(JSON.stringify({ type: "ready", backlog: requests.length }));
+    for (const r of requests) {
+      ws.send(
+        JSON.stringify({
+          type: "request",
+          id: r.id,
+          receivedAt: 0,
+          method: "POST",
+          path: r.path,
+          headers: { "content-type": "application/json" },
+          body: Buffer.from(`{"id":${r.id}}`).toString("base64"),
+        }),
+      );
+    }
+    ws.on("message", (raw) => {
+      const frame = JSON.parse(raw.toString()) as { type: string; id?: number; outcome?: string };
+      if (frame.type === "answer" && typeof frame.id === "number" && frame.outcome) {
+        answers.set(frame.id, frame.outcome);
+      }
+    });
+  });
+  const port = (wss.address() as AddressInfo).port;
+  return {
+    wss,
+    drain: (): RelayDrain => ({
+      connectUrl: `ws://127.0.0.1:${port}/c/mailbox`,
+      drainKey: "test-drain-key",
+      targetAppId: "connector",
+      targetPath: ["webhook"],
+    }),
+    answers,
+    protocol: () => protocol,
+  };
+}
+
+describe("RelayDrainer answering each request", () => {
+  let drainer: RelayDrainer | null = null;
+  let relay: ReturnType<typeof startAnsweringRelay> | null = null;
+
+  afterEach(async () => {
+    await drainer?.stop();
+    drainer = null;
+    relay?.wss.close();
+    relay = null;
+  });
+
+  it("asks for requests at connect and answers each by its id, as its handler's status says", async () => {
+    const statuses: Record<number, number | Error> = {
+      1: 200,
+      2: 400,
+      3: 503,
+      4: 500,
+      5: 404,
+      6: new Error("handler threw"),
+    };
+    relay = startAnsweringRelay(
+      Object.keys(statuses).map((id) => ({ id: Number(id), path: `/h/mailbox/p${id}` })),
+    );
+    drainer = new RelayDrainer([relay.drain()], async (_drain, event) => {
+      const status = statuses[event.seq];
+      if (status instanceof Error) throw status;
+      return { status: status ?? 200 };
+    });
+    drainer.start();
+
+    await waitFor(() => relay!.answers.size === 6);
+    expect(relay.protocol()).toBe("answers");
+    expect(Object.fromEntries(relay.answers)).toEqual({
+      1: "taken",
+      2: "rejected",
+      3: "not_yet",
+      4: "failed",
+      5: "failed",
+      6: "failed",
+    });
+    const [status] = drainer.getStatus();
+    expect(status?.deliveredCount).toBe(1);
+    expect(status?.lastDeliveryFailure?.error).toBe("handler threw");
+  });
+
+  it("answers a request on one path while a request on another is still with its handler", async () => {
+    relay = startAnsweringRelay([
+      { id: 1, path: "/h/mailbox/slow" },
+      { id: 2, path: "/h/mailbox/quick" },
+    ]);
+    let release = () => {};
+    drainer = new RelayDrainer([relay.drain()], async (_drain, event) => {
+      if (event.seq === 1) {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return { status: 200 };
+    });
+    drainer.start();
+
+    await waitFor(() => relay!.answers.has(2));
+    expect(relay.answers.has(1)).toBe(false);
+    release();
+    await waitFor(() => relay!.answers.get(1) === "taken");
+  });
+});
+
 describe("DrainConnection reconnect discipline", () => {
   let drainer: RelayDrainer | null = null;
 

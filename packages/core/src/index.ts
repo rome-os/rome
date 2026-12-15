@@ -2369,8 +2369,8 @@ async function main() {
       : null;
     if (line) return statusOfAnswer(line);
     if (!drain.targetAppId) {
-      log.warn("relay webhook dropped: no installed app takes it");
-      return { status: 404 };
+      log.warn("relay webhook rejected: no installed app takes it");
+      return { status: 400 };
     }
     const res = await relayDispatcher.dispatch(
       drain.targetAppId,
