@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import {
+  connectionIntroSchema,
+  connectionSuggestionSchema,
+  type SuggestionText,
+} from "@rome/api-types/connection-suggestions";
+import {
   ACCOUNT_KINDS,
   GUARDIAN_OWN_KINDS,
 } from "../../../../../rome_apps/dream/src/lib/chat-activity.js";
