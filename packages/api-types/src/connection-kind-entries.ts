@@ -8,9 +8,11 @@
 import { serviceIconUrls } from "./service-icons.js";
 import type {
   AccountEntry,
+  ChatLink,
   ConnectionStatus,
   ConnectStart,
   KindEntry,
+  NeededSetting,
 } from "./connection-kinds.js";
 
 /** What a kind entry is built from: one connection as `GET /api/connections`
@@ -30,6 +32,10 @@ export interface KindSource {
   severalAccounts?: boolean;
   /** Whether Rome is still asking the platform how the account stands. */
   checking?: boolean;
+  /** Settings Rome cannot read, for the guardian to make sure of. */
+  settingsToCheck?: NeededSetting[];
+  /** How to open a chat with the account. */
+  chatLink?: ChatLink;
 }
 
 /** A service Composio connects, as Rome lists it. */
@@ -163,6 +169,8 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     status: view.status,
     ...(view.status.state === "broken" ? { reconnect: startOf(view, view.id) } : {}),
     ...(view.checking ? { checking: true as const } : {}),
+    ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
+    ...(view.chatLink ? { chatLink: view.chatLink } : {}),
   };
 }
 

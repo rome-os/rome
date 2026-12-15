@@ -19,6 +19,17 @@ export interface NeededSetting {
   /** The platform's page where it is changed, or null when the platform
    *  names none. */
   url: string | null;
+  /** The page's name as `text` says it, such as "Response settings". A
+   *  client links that part of the text, and links all of it without one. */
+  page?: string;
+}
+
+/** A link that opens a chat with the account on its platform, such as LINE's
+ *  add-friend link, with its QR code for a phone to scan. */
+export interface ChatLink {
+  url: string;
+  /** The QR code of `url`, as a `data:` image URL, when Rome could draw it. */
+  qr?: string;
 }
 
 /** Why only reconnecting fixes a broken connection. */
@@ -51,6 +62,11 @@ export interface AccountEntry {
    *  repositories it reaches. Its status may change within seconds, so a
    *  client showing it reads the list again soon. */
   checking?: true;
+  /** Settings Rome cannot read on the platform, named with where they are
+   *  changed, for the guardian to make sure of. They never change `status`. */
+  settingsToCheck?: NeededSetting[];
+  /** How to open a chat with the account, where its platform has a link. */
+  chatLink?: ChatLink;
 }
 
 export interface KindEntry {

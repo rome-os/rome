@@ -15,7 +15,7 @@ import type {
   ChannelInboundMedia,
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
-import type { NeededSetting } from "@rome/api-types/connection-kinds";
+import type { ChatLink, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -528,6 +528,13 @@ export interface ConnectionDescriptor {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
+  /** The settings on the platform an account of this kind needs but Rome
+   *  cannot read there, from its stored profile, for the guardian to make sure
+   *  of. They never make the connection need setup. Absent means none. */
+  settingsToCheck?(record: ProfileRecord): NeededSetting[];
+  /** How to open a chat with the account on its platform, from its stored
+   *  profile; null for a profile that names no such link. */
+  chatLinkOf?(record: ProfileRecord): ChatLink | null;
   /** Which field of the revived profile a mention of the account shows:
    *  the handle unless the kind says otherwise, as Feishu does, whose handle
    *  is its application id. */

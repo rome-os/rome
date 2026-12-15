@@ -523,6 +523,12 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "还要在 {{kind}} 里确认",
+      "chatLinkScan": "扫码打开和这个账号的对话，试一试",
+      "rechecking": "Rome 会自己再检查",
+      "chatLinkOpen": "打开和这个账号的对话"
     }
   },
   "appKeys": {

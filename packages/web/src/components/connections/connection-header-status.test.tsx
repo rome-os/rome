@@ -109,3 +109,32 @@ describe("ConnectionHeaderStatus", () => {
     await i18n.changeLanguage("en");
   });
 });
+
+describe("a setting the account needs", () => {
+  it("links the page its text names, and shows Rome checking it again", () => {
+    render(
+      <ConnectionHeaderStatus
+        status={{
+          state: "needs-setup",
+          settings: [
+            {
+              id: "line.webhook",
+              params: {},
+              text: "In Response settings, turn on Webhook",
+              page: "Response settings",
+              url: "https://manager.line.biz/account/@rome/setting/response",
+            },
+          ],
+        }}
+      />,
+    );
+    const link = screen.getByRole("link", { name: "Response settings" });
+    expect(link.getAttribute("href")).toBe(
+      "https://manager.line.biz/account/@rome/setting/response",
+    );
+    expect(screen.getByRole("listitem").textContent).toContain(
+      "In Response settings, turn on Webhook",
+    );
+    expect(screen.getByRole("status", { name: "Rome checks this again by itself" })).toBeTruthy();
+  });
+});

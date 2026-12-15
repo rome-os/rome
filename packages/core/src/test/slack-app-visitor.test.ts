@@ -20,6 +20,7 @@ import { guardianAuth } from "../db/schema.js";
 import { createIdentity } from "../identity/identity.js";
 import { createTestDb, type TestDb } from "./db.js";
 import { channelMessageOf } from "../chats/connected-accounts/channel-message.js";
+import { drainable } from "../connections/test-fixtures.js";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -75,25 +76,26 @@ describe("Slack app members who did not sign in (R12)", () => {
     });
 
     let onFrame: ((frame: MailboxFrame) => Promise<{ status: number }>) | null = null;
-    const adapter = new SlackAppAdapter({
-      channel: SLACK_APP_KIND,
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      api: {
-        postMessage: async () => ({ ts: "9.0" }),
-        openDirectMessage: async () => "D_NEW",
-        addReaction: async () => {},
-        removeReaction: async () => {},
-        postEphemeral: async () => {},
-        userName: async () => ({}),
-        conversationHistory: async () => ({ messages: [], hasMore: false }),
-        conversationReplies: async () => ({ messages: [] }),
-        memberChannels: async () => ({ channels: [] }),
-      },
-    });
+    const adapter = drainable(
+      new SlackAppAdapter({
+        channel: SLACK_APP_KIND,
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        bound: async () => true,
+        api: {
+          postMessage: async () => ({ ts: "9.0" }),
+          openDirectMessage: async () => "D_NEW",
+          addReaction: async () => {},
+          removeReaction: async () => {},
+          postEphemeral: async () => {},
+          userName: async () => ({}),
+          conversationHistory: async () => ({ messages: [], hasMore: false }),
+          conversationReplies: async () => ({ messages: [] }),
+          memberChannels: async () => ({ channels: [] }),
+        },
+      }),
+    );
     onFrame = (frame) => adapter.handleFrame(frame);
     const heard: ChannelMessage[] = [];
     adapter.onInbound((message) => void heard.push(channelMessageOf(message, "slack_app")));

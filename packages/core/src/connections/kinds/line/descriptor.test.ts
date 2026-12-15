@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import QRCode from "qrcode";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import type { MailboxDelivery, MailboxRead } from "../../types.js";
@@ -6,9 +7,12 @@ import { LineApi, LineApiError, type LineCredentials } from "./api.js";
 import {
   WEBHOOK_RECHECK_MS,
   WEBHOOK_REREAD_MS,
+  addFriendUrl,
   createLineDescriptor,
+  managerPage,
   directChatOf,
   makeLineSetup,
+  qrSvg,
 } from "./descriptor.js";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
@@ -95,12 +99,28 @@ describe("LINE setup", () => {
     const { summary } = await result;
     expect(summary?.steps).toEqual([
       { text: "Use webhook is on", done: false },
-      { text: "Auto-reply and greeting messages are off" },
-      { text: "Joining group chats is allowed" },
+      {
+        text: "In Response settings, make sure Greeting message and Auto-response are off",
+        link: {
+          label: "Response settings",
+          url: "https://manager.line.biz/account/@rome/setting/response",
+        },
+      },
+      {
+        text: "In Account settings, make sure the account can join group chats",
+        link: { label: "Account settings", url: "https://manager.line.biz/account/@rome/setting" },
+      },
     ]);
-    expect(summary?.links?.[0]?.url).toBe(
-      "https://manager.line.biz/account/%40rome/setting/response",
+  });
+
+  it("links to the Manager's home for an id LINE would not write into a link", () => {
+    expect(managerPage("@rome", "response")).toBe(
+      "https://manager.line.biz/account/@rome/setting/response",
     );
+    expect(managerPage("@a/../b", "response")).toBe("https://manager.line.biz/");
+    expect(managerPage(null, "account")).toBe("https://manager.line.biz/");
+    expect(addFriendUrl("@rome")).toBe("https://line.me/R/ti/p/@rome");
+    expect(addFriendUrl("rome")).toBeNull();
   });
 
   it("stops checking the account at once when the setup is cancelled", async () => {
@@ -187,6 +207,47 @@ describe("the LINE talker", () => {
   });
 });
 
+describe("what a LINE account's page shows besides its status", () => {
+  const descriptor = createLineDescriptor({ depositUrl: async () => null });
+  const profile = { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" };
+
+  it("names the settings Rome cannot read, each with its page of the Manager", () => {
+    expect(descriptor.settingsToCheck?.(profile).map(({ page, url }) => ({ page, url }))).toEqual([
+      {
+        page: "Response settings",
+        url: "https://manager.line.biz/account/@rome/setting/response",
+      },
+      { page: "Account settings", url: "https://manager.line.biz/account/@rome/setting" },
+    ]);
+  });
+
+  it("gives the add-friend link with its QR code, from the stored profile alone", () => {
+    expect(descriptor.chatLinkOf?.(profile)).toEqual({
+      url: "https://line.me/R/ti/p/@rome",
+      qr: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
+    });
+  });
+
+  it("draws the QR code in the matrix's own orientation, not mirrored", () => {
+    const url = "https://line.me/R/ti/p/@rome";
+    const svg = Buffer.from(qrSvg(url).split(",")[1] ?? "", "base64").toString();
+    const drawn = new Set([...svg.matchAll(/M(\d+) (\d+)/g)].map((m) => `${m[1]},${m[2]}`));
+    const { modules } = QRCode.create(url, { errorCorrectionLevel: "M" });
+    const expected = new Set<string>();
+    for (let row = 0; row < modules.size; row++) {
+      for (let col = 0; col < modules.size; col++) {
+        if (modules.get(row, col)) expected.add(`${col + 2},${row + 2}`);
+      }
+    }
+    expect(drawn).toEqual(expected);
+  });
+
+  it("gives no link for a profile that no longer parses, and links the Manager's home", () => {
+    expect(descriptor.chatLinkOf?.({ basicId: 1 })).toBeNull();
+    expect(descriptor.settingsToCheck?.({ basicId: 1 })[0]?.url).toBe("https://manager.line.biz/");
+  });
+});
+
 describe("a running LINE connection", () => {
   it("needs setup while Use webhook is off in LINE, and reads it again from time to time", async () => {
     rs.useFakeTimers();
@@ -220,8 +281,9 @@ describe("a running LINE connection", () => {
         {
           id: "line.webhook",
           params: {},
-          text: "Turn on Webhook in LINE's response settings",
-          url: "https://manager.line.biz/account/%40rome/setting/response",
+          text: "In Response settings, turn on Webhook",
+          page: "Response settings",
+          url: "https://manager.line.biz/account/@rome/setting/response",
         },
       ]);
 

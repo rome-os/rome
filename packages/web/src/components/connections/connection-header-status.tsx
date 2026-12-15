@@ -1,4 +1,6 @@
 import { useTranslation } from "react-i18next";
+import { Spinner } from "@rome-os/ui/spinner";
+import { SettingText } from "@/components/connections/account-guide";
 import type { TFunction } from "i18next";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import type {
@@ -60,7 +62,8 @@ export function ConnectionHeaderStatus({
   );
 }
 
-/** What an account needs set up, each linked to where it is done. */
+/** What an account needs set up, each linked to where it is done, while
+ *  Rome checks it again. */
 export function SettingsList({
   settings,
   className,
@@ -68,22 +71,21 @@ export function SettingsList({
   settings: Extract<Status, { state: "needs-setup" }>["settings"];
   className?: string;
 }) {
+  const { t } = useTranslation("settings");
   return (
-    <ul className={className ?? "space-y-1 pl-4 text-ui text-muted-foreground"}>
+    <ul className={className ?? "space-y-1 text-ui text-muted-foreground"}>
       {settings.map((setting) => (
-        <li key={setting.id} className="wrap-anywhere">
-          {setting.url ? (
-            <a
-              href={setting.url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-foreground underline underline-offset-2"
-            >
-              {setting.text}
-            </a>
-          ) : (
-            setting.text
-          )}
+        <li key={setting.id} className="flex items-start gap-2 wrap-anywhere">
+          {/* Core reads every setting again on its own, so the list clears
+              once the guardian changes it (docs/design/connections.md). */}
+          <Spinner
+            size="sm"
+            label={t("connections.accountGuide.rechecking")}
+            className="mt-0.5 shrink-0"
+          />
+          <span>
+            <SettingText setting={setting} />
+          </span>
         </li>
       ))}
     </ul>
