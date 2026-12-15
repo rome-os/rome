@@ -50,6 +50,9 @@ final class ServiceConnectionsStore {
     /// When the instance began answering that it is still checking an
     /// account; nil while it checks none.
     @ObservationIgnored private var checkingSince: ContinuousClock.Instant?
+    /// How many reads of the list started, and the newest one shown.
+    @ObservationIgnored private var readsStarted = 0
+    @ObservationIgnored private var newestShown = 0
 
     /// How often the list is read while it shows.
     static let refreshInterval: Duration = .seconds(30)
@@ -74,20 +77,22 @@ final class ServiceConnectionsStore {
 
     /// Reads the list. `retrying` clears a failure first, so a retry the
     /// guardian asked for shows the spinner; a read on the timer keeps the
-    /// failure on screen until a read succeeds.
+    /// failure on screen until a read succeeds. Reads overlap (the timer's,
+    /// a connect's, a return to the app's), so a reply older than one
+    /// already shown is dropped.
     func load(retrying: Bool = true) async {
         if retrying { failed = false }
-        do {
-            let reply = try await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil)
-            guard reply.ok, let list = reply.body["kinds"]?.array else {
-                if kinds == nil { failed = true }
-                return
-            }
-            kinds = list.compactMap(ConnectionKind.init(json:))
-            failed = false
-        } catch {
+        readsStarted += 1
+        let read = readsStarted
+        let reply = try? await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil)
+        guard read > newestShown else { return }
+        guard let reply, reply.ok, let list = reply.body["kinds"]?.array else {
             if kinds == nil { failed = true }
+            return
         }
+        newestShown = read
+        kinds = list.compactMap(ConnectionKind.init(json:))
+        failed = false
     }
 
     /// Reads the list now, and again while the page that calls it shows:

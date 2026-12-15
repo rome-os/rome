@@ -150,7 +150,7 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
             list(kind("github_app", "GitHub", status: working, accounts: [checking])),
         ]
         let store = store(backend)
-        let clock = TestClock()
+        let clock = StepClock()
         store.now = { clock.now }
         store.sleep = { step in
             clock.advance(step)
@@ -161,6 +161,35 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.nextRead() == ServiceConnectionsStore.refreshInterval)
         await store.waitForNextRead()
         #expect(clock.elapsed == ServiceConnectionsStore.checkingInterval)
+    }
+
+    /// A reply that comes back after a newer read was shown, as a timed
+    /// read overtaken by a connect's, does not put the older list back.
+    @Test func anOlderReplyDoesNotOverwriteANewerList() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [
+            list(kind("telegram", "Telegram", connect: .object(["start": .string("/api/connections/telegram/start")]))),
+            list(kind("telegram", "Telegram", status: working, accounts: [account("t-1", "@rome_bot")])),
+        ]
+        var release: CheckedContinuation<Void, Never>?
+        var held: CheckedContinuation<Void, Never>?
+        // The first read takes the older list, then waits until released.
+        backend.beforeConnectReply = { call in
+            guard call == 1 else { return }
+            await withCheckedContinuation { continuation in
+                release = continuation
+                held?.resume()
+            }
+        }
+        let store = store(backend)
+        let older = Task { await store.load(retrying: false) }
+        await withCheckedContinuation { continuation in
+            if release != nil { continuation.resume() } else { held = continuation }
+        }
+        await store.load()
+        release?.resume()
+        await older.value
+        #expect(store.kind("telegram")?.accounts.map(\.id) == ["t-1"])
     }
 
     /// A read on the timer keeps "Could not load" on screen; only a retry
@@ -509,7 +538,7 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
 }
 
 /// A clock the tests move by hand, as the store's waits step it.
-private final class TestClock: @unchecked Sendable {
+private final class StepClock: @unchecked Sendable {
     private let start = ContinuousClock.now
     private(set) var elapsed: Duration = .zero
     private(set) var steps = 0
