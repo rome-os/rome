@@ -81,16 +81,18 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         let session = try await auth(store).session(for: Self.visitorInstance)
         #expect(session.token == "visitor-token")
         #expect(session.cookie == "rome_visitor")
+        // This Rome does not know the request for any account (404), so the older sign-in runs.
         #expect(RouteProtocol.seen.map { $0.url!.path() } == [
+            "/api/auth/cloud/native/start",
             "/api/auth/visitor/native/start",
             "/v1/instances/i-team/visitor-authorizations",
             "/api/auth/visitor/native/complete",
         ])
         // Rome Cloud gets the instance's own request, the instance gets the code back with its state.
-        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[1].httpBody ?? Data())
+        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[2].httpBody ?? Data())
         #expect(relayed["authorization_request"]?["intent"]?.string == "signin")
-        #expect(RouteProtocol.seen[1].value(forHTTPHeaderField: "Authorization") == "Bearer phone-token")
-        #expect(try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[2].httpBody ?? Data()) == .object(["state": .string("s-1"), "code": .string("code-1")]))
+        #expect(RouteProtocol.seen[2].value(forHTTPHeaderField: "Authorization") == "Bearer phone-token")
+        #expect(try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[3].httpBody ?? Data()) == .object(["state": .string("s-1"), "code": .string("code-1")]))
         // Kept apart from a guardian session for the same origin.
         #expect(store.items["instance.visitorSession.https://team.romeos.cc"] != nil)
         #expect(store.items["instance.session.https://team.romeos.cc"] == nil)
@@ -182,6 +184,23 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
             #expect(session.token == "visitor-token")
             #expect(!RouteProtocol.seen.contains { $0.url!.path() == "/v1/instances/i-team/authorizations" })
         }
+    }
+
+    /// A Rome Cloud that does not serve members at the owner's authorizations
+    /// yet: the older sign-in runs and its answer counts.
+    @Test func anOlderRomeCloudUsesTheVisitorSignIn() async throws {
+        memberRoutes()
+        RouteProtocol.routes["/v1/instances/i-team/authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
+        let legacy = RouteProtocol.routes
+        visitorRoutes()
+        RouteProtocol.routes.merge(legacy) { _, new in new }
+        let session = try await auth().session(for: Self.visitorInstance)
+        #expect(session.token == "visitor-token")
+        #expect(RouteProtocol.seen.map { $0.url!.path() }.last == "/api/auth/visitor/native/complete")
+        // A real refusal still reads as lost access.
+        RouteProtocol.seen = []
+        RouteProtocol.routes["/v1/instances/i-team/visitor-authorizations"] = [.init(status: 404, body: #"{"error":"instance_not_found"}"#)]
+        await #expect(throws: AuthError.accessRevoked) { try await auth().session(for: Self.visitorInstance) }
     }
 
     /// Off the allow-list, at the start or at the end: the phone is told it lost access.

@@ -526,7 +526,11 @@ final class CloudAuth {
             body: .object(["authorization_request": authorizationRequest]),
             account: stamped
         )
-        try Self.checkVisitorAuthorization(status: authorizationStatus)
+        // A Rome Cloud from before it served members here refuses them: the
+        // older sign-in asks Rome Cloud again and reports a real refusal.
+        guard (200..<300).contains(authorizationStatus) else {
+            return try await createLegacyVisitorSession(for: instance, at: instanceOrigin, account: stamped, retry: retry)
+        }
         guard let authorization = try? JSONDecoder().decode(JSONValue.self, from: authorizationData),
               let code = authorization["code"]?.string,
               authorization["state"]?.string == state,
@@ -545,17 +549,6 @@ final class CloudAuth {
         // A stale attempt (the instance restarted between the calls): once more.
         if sessionStatus == 400, retry { return try await createVisitorSession(for: instance, at: instanceOrigin, account: stamped, retry: false) }
         return try keepVisitorSession(status: sessionStatus, body: sessionData, for: instance, account: stamped)
-    }
-
-    /// How Rome Cloud's answer to a member's code request ends the sign-in.
-    nonisolated static func checkVisitorAuthorization(status: Int) throws {
-        switch status {
-        case 200..<300: return
-        // Rome Cloud no longer has the instance for this account.
-        case 404: throw AuthError.accessRevoked
-        case 409: throw AuthError.instanceNotReady
-        default: throw AuthError.sessionRejected
-        }
     }
 
     /// Reads the instance's `rome_visitor` session and keeps it.
@@ -602,7 +595,13 @@ final class CloudAuth {
             body: .object(["authorization_request": authorizationRequest]),
             account: stamped
         )
-        try Self.checkVisitorAuthorization(status: authorizationStatus)
+        switch authorizationStatus {
+        case 200..<300: break
+        // Rome Cloud no longer has the instance for this account.
+        case 404: throw AuthError.accessRevoked
+        case 409: throw AuthError.instanceNotReady
+        default: throw AuthError.sessionRejected
+        }
         guard let authorization = try? JSONDecoder().decode(JSONValue.self, from: authorizationData),
               let code = authorization["code"]?.string,
               authorization["state"]?.string == state
