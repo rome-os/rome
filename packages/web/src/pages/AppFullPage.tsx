@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -13,6 +14,7 @@ import { useRecordAppOpened } from "@/hooks/use-recent-apps";
 import { useTheme } from "@/hooks/use-theme";
 import { getActiveLocale } from "@/i18n";
 import { useOpenAppChat } from "@/lib/app-chat";
+import { appManifestReadQuery } from "@/lib/app-manifest-read";
 import { APP_CHANGED_MESSAGE } from "@/pages/free/widget-links";
 
 interface AppManifestResponse {
@@ -49,45 +51,28 @@ export default function AppFullPage() {
   const params = useParams<{ appId: string; "*"?: string }>();
   const appId = params.appId;
   const splat = params["*"] ?? "";
-  const [manifest, setManifest] = useState<AppManifestResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   // The visitor's chat is open, so a reload or a sign-in comes back to it.
   const chatOpen = new URLSearchParams(location.search).has("chat");
   const isTopLevel = typeof window !== "undefined" && window.self === window.top;
-  // Bumped when the app's tab says the app changed, to read the manifest again.
-  const [manifestReads, setManifestReads] = useState(0);
+
+  // AuthGate read this manifest already to learn whether the app is public:
+  // the page takes that answer rather than asking again.
+  const read = useQuery({
+    ...appManifestReadQuery(appId ?? "", "full", splat),
+    enabled: Boolean(appId),
+  });
+  const answer = read.data;
+  const manifest = answer?.ok ? (answer.body as AppManifestResponse) : null;
+  const error = read.error
+    ? read.error.message
+    : answer && !answer.ok
+      ? (answer.body as { error?: string } | null)?.error || t("full.errors.loadFailed")
+      : null;
+  const refetchManifest = read.refetch;
 
   useDocumentTitle(manifest?.appName ?? null);
-
-  useEffect(() => {
-    if (!appId) return;
-    let cancelled = false;
-    const query = new URLSearchParams({ mode: "full", path: splat });
-    fetch(`/api/apps/${encodeURIComponent(appId)}/manifest?${query}`, {
-      credentials: "include",
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          const data = (await response.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(data?.error || t("full.errors.loadFailed"));
-        }
-        return (await response.json()) as AppManifestResponse;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        setManifest(data);
-        setError(null);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [appId, splat, t, manifestReads]);
 
   // In a chat's side panel, the app's tab says when the app changed
   // (AppWidget), and the manifest is read again.
@@ -96,11 +81,11 @@ export default function AppFullPage() {
     function onMessage(event: MessageEvent) {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
       const data = event.data as { type?: unknown } | null;
-      if (data?.type === APP_CHANGED_MESSAGE) setManifestReads((n) => n + 1);
+      if (data?.type === APP_CHANGED_MESSAGE) void refetchManifest();
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [isTopLevel]);
+  }, [isTopLevel, refetchManifest]);
 
   // RomeAppHost mounts the app again when `entryUrl` or the `styleUrls`
   // reference changes. A manifest read again with the same stylesheets keeps

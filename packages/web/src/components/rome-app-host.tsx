@@ -147,6 +147,28 @@ declare global {
   }
 }
 
+/**
+ * Loads an app into its shadow root: its stylesheets and its bundle download
+ * together, and the module comes back once both are in, ready to mount. The
+ * bootstrap is set first, since a bundle may read it as it loads.
+ */
+export async function loadAppModule(
+  shadowRoot: ShadowRoot,
+  {
+    entryUrl,
+    styleUrls,
+    bootstrap,
+  }: { entryUrl: string; styleUrls: string[]; bootstrap: RomeAppBootstrap },
+  importModule: (url: string) => Promise<unknown> = (url) => import(url /* webpackIgnore: true */),
+): Promise<RomeAppModule> {
+  window.__ROME_APP_BOOTSTRAP__ = bootstrap;
+  const [, module] = await Promise.all([
+    appendScopedStyles(shadowRoot, styleUrls),
+    importModule(entryUrl) as Promise<RomeAppModule>,
+  ]);
+  return module;
+}
+
 export function RomeAppHost({
   appId,
   appName,
@@ -176,10 +198,12 @@ export function RomeAppHost({
           throw new Error("App mount root is unavailable");
         }
         const mountRoot = prepareShadowMount(rootRef.current);
-        await appendScopedStyles(mountRoot.getRootNode() as ShadowRoot, styleUrls);
         const currentBootstrap = bootstrapRef.current;
-        window.__ROME_APP_BOOTSTRAP__ = currentBootstrap;
-        const module = (await import(entryUrl /* webpackIgnore: true */)) as RomeAppModule;
+        const module = await loadAppModule(mountRoot.getRootNode() as ShadowRoot, {
+          entryUrl,
+          styleUrls,
+          bootstrap: currentBootstrap,
+        });
         if (typeof module.mount !== "function") {
           throw new Error(`App bundle for "${appId}" does not export mount(root, bootstrap)`);
         }

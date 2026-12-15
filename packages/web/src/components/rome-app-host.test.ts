@@ -1,7 +1,12 @@
 // @rstest-environment jsdom
 
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { appendScopedStyles, prepareShadowMount } from "./rome-app-host";
+import {
+  appendScopedStyles,
+  loadAppModule,
+  prepareShadowMount,
+  type RomeAppBootstrap,
+} from "./rome-app-host";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -62,5 +67,46 @@ describe("appendScopedStyles", () => {
     expect(css).toContain('url("data:image/png;base64,AAAA")');
     expect(css).toContain("url(/fonts/x.woff2)");
     expect(css).toContain("url(#grad)");
+  });
+});
+
+describe("loadAppModule", () => {
+  const bootstrap = { appId: "demo" } as RomeAppBootstrap;
+
+  it("downloads the bundle while the stylesheets still download", async () => {
+    let finishStyles: (response: Response) => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockReturnValue(
+      new Promise<Response>((resolve) => {
+        finishStyles = resolve;
+      }),
+    );
+    const app = { mount: () => {} };
+    const imported: string[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const shadowRoot = host.attachShadow({ mode: "open" });
+
+    const loading = loadAppModule(
+      shadowRoot,
+      {
+        entryUrl: "/app-assets/demo/1/index.js",
+        styleUrls: ["/app-assets/demo/1/index.css"],
+        bootstrap,
+      },
+      async (url) => {
+        imported.push(url);
+        // The bundle may read its bootstrap as it loads.
+        expect(window.__ROME_APP_BOOTSTRAP__).toBe(bootstrap);
+        return app;
+      },
+    );
+
+    await Promise.resolve();
+    expect(imported).toEqual(["/app-assets/demo/1/index.js"]);
+    expect(shadowRoot.querySelector("style")).toBeNull();
+
+    finishStyles(new Response(".a{color:red}"));
+    expect(await loading).toBe(app);
+    expect(shadowRoot.querySelector("style")?.textContent).toContain(".a{color:red}");
   });
 });

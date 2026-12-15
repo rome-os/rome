@@ -1705,7 +1705,8 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, opened files, recent apps, update prompts already answered, the folded topic chats,
+    /// pictures, opened files, recent apps, what apps' pages keep,
+    /// update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1725,6 +1726,8 @@ final class AppModel {
         InstanceRelease.removeAll()
         // The account picture, fetched through the shared session.
         URLCache.shared.removeAllCachedResponses()
+        // What the instances' pages and apps keep on the disk.
+        AppWebStore.removeAll()
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstance)
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstanceRecord)
         KeptIdentity.removeAll()

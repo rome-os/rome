@@ -7,6 +7,7 @@ import * as React from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
+import { AuthGate } from "@/shell/AuthGate";
 import AppFullPage from "./AppFullPage";
 
 // The real host imports the app's bundle; the page under test only places it.
@@ -101,6 +102,8 @@ beforeEach(() => {
         }
         return Response.json(manifestFor(member));
       }
+      if (url === "/api/health") return Response.json({ status: "ok" });
+      if (url === "/api/bootstrap") return Response.json({ phase: "ready" });
       if (url === "/api/concierge/chats" && init?.method === "POST") {
         return Response.json({
           id: "concierge-app-1",
@@ -195,6 +198,32 @@ describe("a shared app's page", () => {
 
     await waitFor(() => expect(where()).toContain("/full/apps/notes?chat"));
     expect(calls).not.toContain("POST /api/concierge/chats");
+  });
+});
+
+describe("opening an app's page", () => {
+  it("asks for the app's manifest once, sharing AuthGate's read", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/full/apps/notes/trips"]}>
+          <Routes>
+            <Route
+              path="/full/apps/:appId/*"
+              element={
+                <AuthGate>
+                  <AppFullPage />
+                </AuthGate>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+    expect(calls.filter((call) => call === "GET /api/apps/notes/manifest")).toHaveLength(1);
   });
 });
 
