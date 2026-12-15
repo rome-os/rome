@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "The app menu reads isInLauncher, canRemix and canPin from GET /api/apps (#3406), and pins apps through GET /api/sidebar and PUT/DELETE /api/sidebar/pins/app/:id (#3412); older instances get today's rules",
+      "pr": 3426,
+      "server": "#3412"
+    }
+  ]
 }
