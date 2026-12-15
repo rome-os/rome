@@ -152,7 +152,13 @@ describe("a delivery settles once Chats has the message on record", () => {
     const reads = (read: Parameters<typeof registry.registerMailboxReader>[1]) =>
       registry.registerMailboxReader(connection.id, read);
     const receive = () => registry.receive(connection.id, { headers: {}, body: null });
+    /** Hears each message the talker delivers, beside Chats. */
+    const hear = (handler: (message: connections.Message) => Promise<void>) =>
+      registry.get(connection.id).hearTalker(handler);
+    /** Tears the talker down, as when its credential is revoked. */
+    const tearDown = () => registry.revoke(connection.id, "bot");
     return {
+      tearDown,
       deliver,
       forward,
       recorded,
@@ -162,6 +168,7 @@ describe("a delivery settles once Chats has the message on record", () => {
       listen: () => recording!.listen(),
       reads,
       receive,
+      hear,
     };
   }
 
@@ -294,6 +301,82 @@ describe("a delivery settles once Chats has the message on record", () => {
     expect(recorded).toEqual(["while away"]);
     reads(async () => "not_mine");
     await expect(receive()).resolves.toBe("not_mine");
+  });
+
+  it("stops a chat at its first message not recorded, so a resend records the chat in order", async () => {
+    const { reads, receive, recorded, hear } = await connect({ awaitsAcceptance: false });
+    let refuse = true;
+    hear(async (message) => {
+      if (refuse && message.id === "m1") throw new RecordingStopped();
+    });
+    reads(async () => ({
+      messages: [said("m1", "first"), said("m2", "second"), said("g1", "elsewhere", "group-1")],
+    }));
+    await expect(receive()).resolves.toBe("not_yet");
+    // The other chat went on; this chat's second message waited for its first.
+    expect(recorded).not.toContain("second");
+    expect(recorded).toContain("elsewhere");
+    refuse = false;
+    await expect(receive()).resolves.toBe("taken");
+    expect(recorded.filter((text) => text !== "elsewhere")).toEqual(["first", "second"]);
+  });
+
+  it("answers a mailbox request only once every chat in it has settled", async () => {
+    const { reads, receive, hear } = await connect({ awaitsAcceptance: false });
+    const held = gate();
+    hear(async (message) => {
+      if (message.id === "m1") throw new RecordingStopped();
+      if (message.id === "g1") await held.opened;
+    });
+    reads(async () => ({
+      messages: [said("m1", "refused"), said("g1", "slow", "group-1")],
+    }));
+    let answer: string | null | undefined;
+    const answered = receive().then((a) => {
+      answer = a;
+    });
+    await settle();
+    expect(answer).toBeUndefined();
+    held.open();
+    await answered;
+    expect(answer).toBe("not_yet");
+  });
+
+  it("records a chat's messages in order when a later request arrives while an earlier one is still delivering", async () => {
+    const { reads, receive, recorded, hear } = await connect({ awaitsAcceptance: false });
+    const held = gate();
+    hear(async (message) => {
+      if (message.id === "m1") await held.opened;
+    });
+    const requests = [
+      { messages: [said("m1", "first"), said("m2", "second")] },
+      { messages: [said("m3", "third")] },
+    ];
+    reads(async () => requests.shift() ?? { messages: [] });
+    const earlier = receive();
+    await settle();
+    // The mailbox stopped waiting for the earlier request and sent the next.
+    const later = receive();
+    await settle();
+    held.open();
+    await expect(earlier).resolves.toBe("taken");
+    await expect(later).resolves.toBe("taken");
+    expect(recorded).toEqual(["first", "second", "third"]);
+  });
+
+  it("answers not yet for the rest of a chat when its talker is torn down mid-request", async () => {
+    const { reads, receive, recorded, hear, tearDown } = await connect({ awaitsAcceptance: false });
+    const held = gate();
+    hear(async (message) => {
+      if (message.id === "m1") await held.opened;
+    });
+    reads(async () => ({ messages: [said("m1", "first"), said("m2", "second")] }));
+    const answer = receive();
+    await settle();
+    await tearDown();
+    held.open();
+    await expect(answer).resolves.toBe("not_yet");
+    expect(recorded).not.toContain("second");
   });
 
   it("gives a Talker that does not wait nothing to wait on, while its message is still recording", async () => {

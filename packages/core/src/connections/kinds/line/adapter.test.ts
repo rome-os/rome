@@ -32,14 +32,9 @@ function textEvent(over: Record<string, unknown> = {}) {
 class FakeApi extends LineApi {
   calls: { via: "reply" | "push"; to: string; messages: LineOutgoing[] }[] = [];
   replyRefused = false;
-  nameLookups = 0;
 
   constructor() {
     super({ channelId: "1", channelSecret: SECRET });
-  }
-  override async displayName() {
-    this.nameLookups += 1;
-    return "Aiko";
   }
   override async reply(token: string, messages: LineOutgoing[]) {
     if (this.replyRefused)
@@ -51,6 +46,26 @@ class FakeApi extends LineApi {
     this.calls.push({ via: "push", to, messages });
     return { sentMessages: messages.map((_, i) => ({ id: `p${i}` })) };
   }
+}
+
+/** Takes a call as Connections does: reads it, then delivers its messages in
+ *  order. The status a drain acted on: 200, 401 for another account's call,
+ *  400 for no call, and 500 when a delivery failed. */
+async function ingest(
+  adapter: LineAdapter,
+  body: Uint8Array,
+  signature: string,
+  deliver: (message: Message) => void | Promise<void>,
+): Promise<{ status: number }> {
+  const read = await adapter.read(body, signature);
+  if (read === "not_mine") return { status: 401 };
+  if (read === "rejected") return { status: 400 };
+  try {
+    for (const message of read.messages) await deliver(message);
+  } catch {
+    return { status: 500 };
+  }
+  return { status: 200 };
 }
 
 function setup() {
@@ -66,27 +81,28 @@ function setup() {
   return { api, adapter, heard, deliver, refused, advance: (ms: number) => (now += ms) };
 }
 
-describe("LineAdapter.ingest", () => {
-  it("delivers a signed message with its sender's name", async () => {
+describe("LineAdapter.read", () => {
+  it("delivers a signed message, naming its sender by id", async () => {
     const { adapter, heard, deliver } = setup();
     const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
-    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 200 });
+    expect(await ingest(adapter, bytes, signature, deliver)).toEqual({ status: 200 });
     expect(heard).toHaveLength(1);
     expect(heard[0]).toMatchObject({
       id: "m1",
       where: { chatId: USER, kind: "direct" },
-      sender: { accountId: USER, name: "Aiko" },
+      sender: { accountId: USER },
       content: { text: "hello", attachments: [] },
       receivedBy: BOT,
     });
+    expect(heard[0]?.sender).toEqual({ accountId: USER });
   });
 
   it("refuses a call signed with another secret, or for another account", async () => {
     const { adapter, heard, deliver } = setup();
     const other = signed({ destination: BOT, events: [textEvent()] }, "another-secret");
-    expect(await adapter.ingest(other.bytes, other.signature, deliver)).toEqual({ status: 401 });
+    expect(await ingest(adapter, other.bytes, other.signature, deliver)).toEqual({ status: 401 });
     const elsewhere = signed({ destination: "Uother", events: [textEvent()] });
-    expect(await adapter.ingest(elsewhere.bytes, elsewhere.signature, deliver)).toEqual({
+    expect(await ingest(adapter, elsewhere.bytes, elsewhere.signature, deliver)).toEqual({
       status: 401,
     });
     expect(heard).toHaveLength(0);
@@ -110,7 +126,7 @@ describe("LineAdapter.ingest", () => {
       },
     });
     const { bytes, signature } = signed({ destination: BOT, events: [event] });
-    await adapter.ingest(bytes, signature, deliver);
+    await ingest(adapter, bytes, signature, deliver);
     expect(heard[0]).toMatchObject({
       where: { chatId: GROUP, kind: "group" },
       content: { text: "@Rome @Ken hi" },
@@ -122,61 +138,8 @@ describe("LineAdapter.ingest", () => {
     const { adapter, heard, deliver } = setup();
     const event = textEvent({ message: { id: "m3", type: "image" } });
     const { bytes, signature } = signed({ destination: BOT, events: [event] });
-    await adapter.ingest(bytes, signature, deliver);
+    await ingest(adapter, bytes, signature, deliver);
     expect(heard[0]?.content).toEqual({ text: "", attachments: [{ type: "image", url: "m3" }] });
-  });
-
-  it("asks LINE for a sender's name once", async () => {
-    const { api, adapter, heard, deliver } = setup();
-    const second = textEvent({ message: { id: "m2", type: "text", text: "two" } });
-    const { bytes, signature } = signed({ destination: BOT, events: [textEvent(), second] });
-    await adapter.ingest(bytes, signature, deliver);
-    expect(heard.map((message) => message.sender.name)).toEqual(["Aiko", "Aiko"]);
-    expect(api.nameLookups).toBe(1);
-  });
-
-  it("delivers each message once when LINE sends the call again", async () => {
-    const { adapter, heard, deliver } = setup();
-    const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
-    await adapter.ingest(bytes, signature, deliver);
-    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 200 });
-    expect(heard.map((message) => message.id)).toEqual(["m1"]);
-  });
-
-  it("answers 500 when a message fails, and holds back its chat's later messages", async () => {
-    const { adapter, heard, deliver, refused } = setup();
-    const event = (id: string, source: object) =>
-      textEvent({ source, message: { id, type: "text", text: id } });
-    const direct = { type: "user", userId: USER };
-    const group = { type: "group", groupId: GROUP, userId: USER };
-    const { bytes, signature } = signed({
-      destination: BOT,
-      events: [event("m1", direct), event("m2", direct), event("g1", group)],
-    });
-    refused.add("m1");
-    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 500 });
-    expect(heard.map((message) => message.id)).toEqual(["g1"]);
-    refused.clear();
-    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 200 });
-    expect(heard.map((message) => message.id)).toEqual(["g1", "m1", "m2"]);
-  });
-
-  it("delivers a message once when the same call arrives while it is still delivering", async () => {
-    const { adapter, heard } = setup();
-    let release = () => {};
-    const slow = async (message: Message) => {
-      await new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      heard.push(message);
-    };
-    const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
-    const first = adapter.ingest(bytes, signature, slow);
-    const again = adapter.ingest(bytes, signature, slow);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    release();
-    expect(await Promise.all([first, again])).toEqual([{ status: 200 }, { status: 200 }]);
-    expect(heard.map((message) => message.id)).toEqual(["m1"]);
   });
 });
 
@@ -187,7 +150,7 @@ describe("LineAdapter.send", () => {
       message: { id, type: "text", text: "hello", quoteToken: `q-${id}` },
     });
     const { bytes, signature } = signed({ destination: BOT, events: [event] });
-    await s.adapter.ingest(bytes, signature, s.deliver);
+    await ingest(s.adapter, bytes, signature, s.deliver);
   }
 
   it("answers with the reply token while it is good, quoting the message", async () => {
@@ -217,9 +180,22 @@ describe("LineAdapter.send", () => {
       await s.adapter.send(USER as ChatId, { text: "hi", replyToMessageId: message.id });
     };
     const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
-    await s.adapter.ingest(bytes, signature, answering);
+    await ingest(s.adapter, bytes, signature, answering);
     expect(s.api.calls).toEqual([
       { via: "reply", to: "reply-1", messages: [{ type: "text", text: "hi", quoteToken: "q1" }] },
+    ]);
+  });
+
+  it("does not take back a spent reply token from a call sent again", async () => {
+    const s = setup();
+    await heardOne(s, "m1", "reply-1");
+    await s.adapter.send(USER as ChatId, { text: "one" });
+    await heardOne(s, "m1", "reply-1");
+    await heardOne(s, "m2", "reply-2");
+    await s.adapter.send(USER as ChatId, { text: "two" });
+    expect(s.api.calls.map((call) => [call.via, call.to])).toEqual([
+      ["reply", "reply-1"],
+      ["reply", "reply-2"],
     ]);
   });
 
