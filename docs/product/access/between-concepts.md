@@ -18,7 +18,7 @@ Mei is the guardian, Lin is a member, and Ana has no role.
 
 - Never: Ana sees or does anything in this Rome, except open an app that is shared with her or with anyone who has its link.
 - Never: a verified email address alone lets someone in. After Ana signs in, Rome still looks for her role or for a share that names her.
-- Always: an app shared with a list opens only for someone who is signed in with an address on the list.
+- Always: an app shared with a list opens, for someone without a role, only when they are signed in with an address on the list.
 - Always: a visitor chats about a shared app only after signing in.
 - Always: when Rome cannot tell who is asking, the answer is no.
 
