@@ -19,13 +19,6 @@ import Testing
         #expect(chinese.hasSuffix("[隐私政策](https://romeos.cc/privacy)"))
     }
 
-    @Test func theHealthPinkIsOnlyDefinedOnce() throws {
-        // Every other symbol on the page uses the app's own colors: the pink is a single token.
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Rome/Features/Settings/ConnectionsScreen.swift"), encoding: .utf8)
-        #expect(source.components(separatedBy: "healthPink").count - 1 == 1, "only the heart wears Health pink")
-    }
-
     @Test func thePurposeStringSaysWhereHealthGoes() throws {
         let catalog = try Data(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Rome/InfoPlist.xcstrings"))

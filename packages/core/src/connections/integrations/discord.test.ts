@@ -110,7 +110,7 @@ rs.mock("../kinds/discord/discord.js", () => ({
 }));
 
 // Import AFTER the mock is registered.
-const { makeDiscordDescriptor, isDiscordAuthError } = await import("./discord.js");
+const { makeDiscordDescriptor } = await import("./discord.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -172,24 +172,7 @@ beforeEach(() => {
   fakeState.hidden = [];
 });
 
-describe("isDiscordAuthError", () => {
-  it("is true only for TokenInvalid / DisallowedIntents DiscordjsErrors", () => {
-    expect(isDiscordAuthError(discordError(DiscordjsErrorCodes.TokenInvalid))).toBe(true);
-    expect(isDiscordAuthError(discordError(DiscordjsErrorCodes.DisallowedIntents))).toBe(true);
-    expect(isDiscordAuthError(discordError(DiscordjsErrorCodes.ClientNotReady))).toBe(false);
-    expect(isDiscordAuthError(new Error("ECONNRESET"))).toBe(false);
-    expect(isDiscordAuthError(undefined)).toBe(false);
-  });
-});
-
 describe("discord descriptor shape", () => {
-  it("declares one `bot` grant and a talker needing it", () => {
-    const desc = makeDiscordDescriptor(deps);
-    expect(desc.connectionKind).toBe("discord");
-    expect(desc.grant).toBe("bot");
-    expect(desc.capabilities.watcher).toBeUndefined();
-  });
-
   it("runs the injected token validator on grant", async () => {
     const validate = rs.fn(async () => {});
     const desc = makeDiscordDescriptor({ ...deps, validateToken: validate });

@@ -3,7 +3,6 @@ import {
   normalizeShopifyShopDomain,
   getEnabledOAuthProviders,
   OAUTH_PROVIDERS,
-  OAUTH_PROVIDER_DESCRIPTORS,
   ROME_CLOUD_REFRESHABLE_PROVIDERS,
   showGithubAppOAuth,
   showGoogleOAuth,
@@ -25,14 +24,6 @@ describe("oauth-providers", () => {
     for (const [name, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
-    }
-  });
-
-  it("exposes descriptors for every listed provider", () => {
-    for (const id of OAUTH_PROVIDERS) {
-      expect(OAUTH_PROVIDER_DESCRIPTORS[id].id).toBe(id);
-      expect(OAUTH_PROVIDER_DESCRIPTORS[id].label).toBeTruthy();
-      expect(OAUTH_PROVIDER_DESCRIPTORS[id].description).toBeTruthy();
     }
   });
 

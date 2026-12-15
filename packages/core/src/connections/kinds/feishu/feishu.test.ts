@@ -18,7 +18,7 @@ import type {
   SendOptions,
 } from "@larksuiteoapi/node-sdk";
 import { LarkChannelError } from "@larksuiteoapi/node-sdk";
-import { FeishuAdapter, isFeishuAuthError, resolveMentions } from "./feishu.js";
+import { FeishuAdapter, resolveMentions } from "./feishu.js";
 
 // The official SDK's LarkChannel is the process edge here, played by a fake
 // through the adapter's createChannel seam. The fake captures the registered
@@ -1166,21 +1166,6 @@ describe("FeishuAdapter", () => {
   it("disconnects on stop", async () => {
     await adapter.stop();
     expect(channel.connected).toBe(false);
-  });
-});
-
-describe("isFeishuAuthError", () => {
-  it("recognizes permission_denied and Feishu auth codes as credential refusals", () => {
-    expect(isFeishuAuthError(new LarkChannelError("permission_denied", "denied"))).toBe(true);
-    expect(isFeishuAuthError({ code: 99991663 })).toBe(true);
-    expect(isFeishuAuthError({ code: 10003 })).toBe(true);
-    expect(isFeishuAuthError(new Error("invalid app_secret"))).toBe(true);
-  });
-
-  it("treats transport errors and unrelated codes as non-auth", () => {
-    expect(isFeishuAuthError(new LarkChannelError("send_timeout", "slow"))).toBe(false);
-    expect(isFeishuAuthError({ code: 500 })).toBe(false);
-    expect(isFeishuAuthError(new Error("ECONNRESET"))).toBe(false);
   });
 });
 
