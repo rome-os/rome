@@ -57,6 +57,7 @@ struct AppWebScreen: View {
                     demoHTML: pageURL == nil ? DemoApp.html : DemoApp.dashboardHTML,
                     origin: origin,
                     cookie: workspace.backend.webSessionCookie(),
+                    storeHost: origin == nil ? nil : workspace.host,
                     theme: AppWebView.themeValue(model.appearance.current),
                     style: model.appearance.current.style,
                     language: LanguageSync.code(Bundle.main.preferredLocalizations.first),
@@ -329,15 +330,18 @@ struct SheetStandIn<Content: View>: View {
 }
 #endif
 
-/// The web view itself. Its store is its own and kept in memory only, with
-/// the instance's session cookie and nothing else; a link to any other site
-/// opens in Safari.
+/// The web view itself. Its store is the instance's (`AppWebStore`), shared
+/// by its pages and kept on disk, with the instance's session cookie and
+/// nothing else; a link to any other site opens in Safari.
 struct AppWebView: UIViewRepresentable {
     /// Nil for demo data, which shows `demoHTML` instead.
     let url: URL?
     var demoHTML = DemoApp.html
     let origin: URL?
     let cookie: HTTPCookie?
+    /// The instance whose store the page uses; nil for demo data, which
+    /// keeps nothing.
+    let storeHost: String?
     /// `light`, `dark` or `system`, as the dashboard stores it.
     let theme: String
     let style: UIUserInterfaceStyle
@@ -374,7 +378,7 @@ struct AppWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> AskRomeWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = storeHost.map { AppWebStore.dataStore(host: $0) } ?? .nonPersistent()
         configuration.applicationNameForUserAgent = InstancePages.applicationName(
             webKitDefault: configuration.applicationNameForUserAgent,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String

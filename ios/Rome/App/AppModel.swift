@@ -1614,6 +1614,7 @@ final class AppModel {
         instances = list + local
         DraftStore.removeInstances(keeping: Set(instances.map(\.host)))
         TranscriptCache.removeInstances(keeping: Set(instances.map(\.host)))
+        AppWebStore.removeInstances(keeping: Set(instances.map(\.host)))
     }
 
     /// The id a local Rome opens under (DEBUG, `ROME_LOCAL_*`).
@@ -1705,7 +1706,8 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, opened files, recent apps, update prompts already answered, the folded topic chats,
+    /// pictures, opened files, recent apps, what app pages loaded, update
+    /// prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1719,6 +1721,7 @@ final class AppModel {
         OpenedFiles.shared.removeAll()
         LanguageSync.removeAll()
         RecentApps.removeAll()
+        AppWebStore.removeAll()
         UpdateBannerStore.removeAll()
         TopicChatsFold.removeAll()
         NewTopicFolders.removeAll()
