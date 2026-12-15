@@ -282,11 +282,15 @@ final class FakeBackend: RomeBackend {
     /// before it answers: a change made here lands while the read is under way.
     var duringArchivedFetch: (() async -> Void)?
 
-    func archivedTopicChats() async throws -> [ChatSession] {
+    /// The archived rows as an instance lists them: the latest archived first.
+    func archivedTopicChats() async throws -> [ConciergeChat] {
         archivedFetches += 1
         let rows = archivedRows.filter(\.isArchivedTopicChat)
+        let times = rows.map { $0.archivedAt.flatMap(RomeDate.parse) ?? .distantPast }
+        let order = rows.indices.sorted { a, b in times[a] != times[b] ? times[a] > times[b] : a < b }
+        let chats = order.map { ConciergeChat(id: rows[$0].id, name: rows[$0].name, main: false) }
         await duringArchivedFetch?()
-        return rows
+        return chats
     }
 
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {

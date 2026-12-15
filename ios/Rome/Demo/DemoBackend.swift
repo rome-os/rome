@@ -463,11 +463,11 @@ final class DemoBackend: RomeBackend {
         topicChats.removeAll { $0.id == id }
     }
 
-    func archivedTopicChats() async throws -> [ChatSession] {
+    func archivedTopicChats() async throws -> [ConciergeChat] {
         try await pause(0.2)
-        // Latest archived first, an hour apart.
-        return archivedTopics.enumerated().map { index, chat in
-            ChatSession(id: chat.id, name: chat.name, agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now.addingTimeInterval(Double(-index * 3600))), activityAt: topicActivity[chat.id].map(RomeDate.string), pinnedAt: nil)
+        // Latest archived first, as an instance lists them.
+        return archivedTopics.map { chat in
+            ConciergeChat(id: chat.id, name: chat.name, main: false, activityAt: topicActivity[chat.id].map(RomeDate.string))
         }
     }
 
