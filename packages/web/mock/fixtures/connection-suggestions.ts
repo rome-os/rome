@@ -13,7 +13,6 @@ const card = (toolUseId: string, view: SuggestionCardView, text: string) =>
     ui: suggestionCardUi(view),
   }) as TranscriptPart;
 
-const LATER = "之后可以这样跟我说：";
 const BUTTONS = { skip: "不用了", accept: "开启", pickOne: "至少选一项" };
 
 /** Gmail's card as it shows once connected: both deliveries picked. */
@@ -21,29 +20,28 @@ export const SUGGESTION_GMAIL_OPEN = card(
   "connection-suggestion:mock-gmail",
   {
     title: "Gmail 已连接",
-    note: "开启后我会帮你看收件箱：重要的新邮件马上告诉你，其余的每天 09:00 和 18:00 汇总一次。",
+    note: "开启后我会帮你看收件箱：重要的新邮件马上告诉你，其余的每天 09:00 和 18:00 汇总一次。之后也可以跟我说「只要老板的邮件」。",
     choices: [
       { value: "now", label: "重要邮件马上告诉我" },
       { value: "digest", label: "每天早晚汇总一次" },
     ],
     picked: ["now", "digest"],
-    examples: [],
     buttons: BUTTONS,
   },
   "Gmail 已连接",
 );
 
 const HEALTH_NOTE =
-  "开启后每天早上 9 点发你一份健康总结：睡眠、步数、静息心率和 HRV，有异常会标出来。";
+  "开启后每天早上 9 点发你一份健康总结：睡眠、步数、静息心率和 HRV，有异常会标出来。之后也可以跟我说「改成每天 8 点」。";
 
-/** Apple Health's card before it is answered: no choices, and nothing about later yet. */
+/** Apple Health's card before it is answered. */
 export const SUGGESTION_HEALTH_OPEN = card(
   "connection-suggestion:mock-health-open",
-  { title: "Apple 健康 已连接", icon: "heart", note: HEALTH_NOTE, examples: [], buttons: BUTTONS },
+  { title: "Apple 健康 已连接", icon: "heart", note: HEALTH_NOTE, buttons: BUTTONS },
   "Apple 健康 已连接",
 );
 
-/** Apple Health's card once turned on: only now it shows what to say later. */
+/** Apple Health's card once turned on. */
 export const SUGGESTION_HEALTH_ON = card(
   "connection-suggestion:mock-health",
   {
@@ -51,8 +49,6 @@ export const SUGGESTION_HEALTH_ON = card(
     icon: "heart",
     note: HEALTH_NOTE,
     settled: "已开启：每日健康总结",
-    later: LATER,
-    examples: ["「改成每天 8 点」", "「这周睡得怎么样？」"],
   },
   "Apple 健康 已连接",
 );

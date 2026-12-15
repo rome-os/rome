@@ -118,7 +118,6 @@ const WORDS = {
     en: "{label} is connected. You can say:",
     "zh-CN": "{label} 已连接，你可以这样跟我说：",
   },
-  later: { en: "Later you can say:", "zh-CN": "之后可以这样跟我说：" },
   skip: { en: "Not now", "zh-CN": "不用了" },
   accept: { en: "Turn on", "zh-CN": "开启" },
   pickOne: { en: "Pick at least one", "zh-CN": "至少选一项" },
@@ -158,9 +157,6 @@ function cardText(view: SuggestionCardView): string {
     view.note,
     ...(view.choices && !view.settled ? view.choices.map((c) => `- ${c.label}`) : []),
     ...(view.settled ? [view.settled] : []),
-    ...(view.examples.length > 0 && view.later
-      ? [view.later, ...view.examples.map((e) => `· ${e}`)]
-      : []),
   ].join("\n");
 }
 
@@ -337,15 +333,6 @@ export class ConnectionSuggestions {
     const digestTimes = suggestion.follow
       ? ((await following?.rules(offer.owner).catch(() => null))?.digestTimes ?? [])
       : [];
-    // What to say later shows once it is on: an open card asks only the one choice.
-    const examples =
-      offer.outcome === "accepted"
-        ? examplesOf(
-            suggestion.examples ? { examples: suggestion.examples } : offer.intro,
-            language,
-            offer.account,
-          ).map((example) => quote(example, language))
-        : [];
     const choices = suggestion.follow?.choices ?? [];
     const settled =
       offer.outcome === "accepted"
@@ -368,8 +355,6 @@ export class ConnectionSuggestions {
             picked: choices.filter((choice) => choice.preselected).map((choice) => choice.delivery),
           }
         : {}),
-      later: wordsIn(WORDS.later, language),
-      examples,
       ...(settled ? { settled } : {}),
       buttons: {
         skip: wordsIn(WORDS.skip, language),
@@ -500,7 +485,7 @@ export class ConnectionSuggestions {
     }
   }
 
-  /** Rewrites a settled card in place; one turned on adds what to say later. */
+  /** Rewrites a settled card in place, with the line that says how it ended. */
   async #rewrite(offer: StoredOffer): Promise<void> {
     const language = await this.#deps.service.language().catch(() => null);
     const view = await this.#view(offer, language);

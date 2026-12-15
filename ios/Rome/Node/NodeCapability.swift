@@ -71,10 +71,9 @@ struct CapabilitySuggestion: Sendable {
     /// `<capability>.<name>`, such as `apple_health.daily_summary`.
     let id: String
     let title: LocalizedStringResource
-    /// What turning it on does, in a line or two.
+    /// What turning it on does, in a line or two, and at most one thing to
+    /// say once it is on: a card lists no examples of its own.
     let note: LocalizedStringResource
-    /// Two or three things to say once it is on.
-    let examples: [LocalizedStringResource]
     /// The task's name.
     let name: LocalizedStringResource
     /// What each run asks the task, in English, for the agent.

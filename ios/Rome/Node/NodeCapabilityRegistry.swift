@@ -97,7 +97,6 @@ struct NodeCapabilityRegistry: Sendable {
             "id": .string(suggestion.id),
             "title": texts(suggestion.title),
             "note": texts(suggestion.note),
-            "examples": .array(suggestion.examples.map(texts)),
             "schedule": .object([
                 "name": texts(suggestion.name),
                 "brief": .string(suggestion.brief),

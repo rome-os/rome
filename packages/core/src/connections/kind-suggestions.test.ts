@@ -12,8 +12,8 @@ import { KIND_SUGGESTIONS, type KindSuggestions } from "./kind-suggestions.js";
  */
 const BASIS: Record<string, string> = {
   // Gmail's card
-  "Only my boss's emails": "core:concierge_following_configure vipSenders, and preference",
-  "Stop telling me about newsletters": "core:concierge_following_configure preference",
+  // Gmail's card, in its note
+  "only my boss's emails": "core:concierge_following_configure vipSenders, and preference",
   "Any important email today?": "a task reads the inbox with core:gmail_read",
   // Gmail's intro
   "Find the contract Alex emailed me last month": "a task searches with core:gmail_read",
@@ -55,7 +55,6 @@ function textsOf(declared: KindSuggestions): SuggestionText[] {
       ? [
           suggestion.title,
           suggestion.note,
-          ...(suggestion.examples ?? []),
           ...(suggestion.follow?.choices ?? []).map((choice) => choice.label),
         ]
       : []),
@@ -91,9 +90,13 @@ describe("what each kind declares", () => {
   it("names, for every example, what Rome does today that it rests on", () => {
     const examples = new Set(
       entries.flatMap(([, declared]) =>
-        [...(declared.suggestion?.examples ?? []), ...(declared.intro?.examples ?? [])].map(
-          (example) => example.en as string,
-        ),
+        [
+          ...(declared.intro?.examples ?? []).map((example) => example.en as string),
+          // A card lists none of its own: its note may quote one.
+          ...[...(declared.suggestion?.note.en ?? "").matchAll(/"([^"]+)"/g)].map(
+            (match) => match[1] as string,
+          ),
+        ],
       ),
     );
     expect([...examples].filter((example) => !BASIS[example])).toEqual([]);

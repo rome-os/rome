@@ -79,16 +79,15 @@ const scheduleSuggestion = z.object({
 /**
  * The one thing a connection suggests turning on, at most one per connection.
  * It lands on what Rome already has: a follow, or a scheduled task. `note`
- * says what turning it on does; `{digestTimes}` in it reads the owner's
- * digest times.
+ * says what turning it on does, and may name one thing to say once it is
+ * on; a card lists no examples of its own. `{digestTimes}` in it reads the
+ * owner's digest times.
  */
 export const connectionSuggestionSchema = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/),
     title: text(80),
     note: text(200),
-    /** What to say once it is on, drawn on its card; the intro's when absent. */
-    examples: examples.optional(),
     follow: followSuggestion.optional(),
     schedule: scheduleSuggestion.optional(),
   })
@@ -123,9 +122,6 @@ export interface SuggestionCardView {
   note: string;
   choices?: { value: FollowDelivery; label: string }[];
   picked?: FollowDelivery[];
-  later?: string;
-  /** What to say later: drawn only on a settled card. */
-  examples: string[];
   /** Set once settled: the line that says how. */
   settled?: string;
   buttons?: { skip: string; accept: string; pickOne: string };
@@ -158,14 +154,6 @@ export function suggestionCardUi(view: SuggestionCardView): WidgetUi {
   if (view.settled) {
     children.push("settled");
     components.push({ id: "settled", component: "Text", text: view.settled, variant: "body" });
-  }
-  if (view.settled && view.examples.length > 0 && view.later) {
-    children.push("later");
-    components.push({ id: "later", component: "Text", text: view.later, variant: "caption" });
-    view.examples.forEach((example, i) => {
-      children.push(`example-${i}`);
-      components.push({ id: `example-${i}`, component: "Text", text: example, variant: "body" });
-    });
   }
   if (view.buttons && !view.settled) {
     children.push("actions");

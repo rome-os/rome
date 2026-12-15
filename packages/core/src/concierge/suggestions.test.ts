@@ -18,10 +18,6 @@ const gmail: ConnectionSuggestion = {
     en: "Important mail at once, the rest at {digestTimes}.",
     "zh-CN": "其余的 {digestTimes} 汇总。",
   },
-  examples: [
-    { en: "Only my boss's emails", "zh-CN": "只要老板的邮件" },
-    { en: "Stop telling me about newsletters", "zh-CN": "别再提醒我 newsletter" },
-  ],
   follow: {
     choices: [
       { delivery: "now", label: { en: "At once", "zh-CN": "马上" }, preselected: true },
@@ -257,8 +253,8 @@ describe("a press on the card", () => {
     ]);
     const settled = s.rewritten.get(offer.messageId)![0]!;
     expect(texts(settled)).toContain("Turned on: Watch my inbox");
-    // What to say later stays; the buttons and choices go.
-    expect(texts(settled)).toContain('"Only my boss\'s emails"');
+    // The buttons and choices go; a card lists no examples, open or settled.
+    expect(texts(settled)).not.toContain("Later you can say:");
     expect(JSON.stringify(settled.ui)).not.toContain(SUGGESTION_EVENTS.accept);
     expect(s.turns).toEqual([
       ["main", '<suggestion_answered service="google" suggestion="gmail.inbox" picked="digest"/>'],

@@ -46,8 +46,7 @@ struct HealthCapability: NodeCapability {
         CapabilitySuggestion(
             id: "apple_health.daily_summary",
             title: "Daily health summary",
-            note: "Every morning at 9 I'll send you a health summary: sleep, steps, resting heart rate and HRV, with anything unusual flagged.",
-            examples: ["Make it 8 every morning", "How did I sleep this week?"],
+            note: "Every morning at 9 I'll send you a health summary: sleep, steps, resting heart rate and HRV, with anything unusual flagged. Later you can also say \"make it 8 every morning\".",
             name: "Daily health summary",
             brief: "Read my Apple Health data with core:personal_data_catalog and core:personal_data_query: last night's sleep, yesterday's steps, resting heart rate and HRV. Compare each with my usual range over the past weeks and show the key numbers on a card, each with its range. Flag anything outside it. If there is no new data since the last summary, say so in one line.",
             at: "09:00",
