@@ -55,6 +55,7 @@ function connection(
 ): ApiConnection {
   return {
     id: `conn-${overrides.connectionKind}`,
+    connectsThrough: "setup",
     label: overrides.connectionKind,
     kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
@@ -95,6 +96,7 @@ function oauth(
 ): ApiConnection {
   return connection({
     connectionKind: service,
+    connectsThrough: "sign-in",
     id: state === "unauthorized" ? null : `conn-${service}`,
     grants: { user: state },
     display: { user: display },

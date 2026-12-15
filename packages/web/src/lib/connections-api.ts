@@ -113,6 +113,9 @@ export interface ApiConnection extends ConnectionAccountFields {
   display: Record<string, GrantDisplay | null>;
   capabilities: Record<Capability, CapabilityStatus>;
   connect: ConnectHint | null;
+  /** How the guardian connects the kind: signing in on the platform's own
+   *  page, or answering Rome's setup. */
+  connectsThrough: "sign-in" | "setup";
   /** Active-setup discovery: per grant, the id of the live grant
    *  setup (if any). Lets a reopened dashboard re-attach instead of starting
    *  a fresh one. Empty when no setup is in progress. */

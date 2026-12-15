@@ -29,6 +29,7 @@ function connection(
 ): ApiConnection {
   return {
     id: `conn-${overrides.connectionKind}`,
+    connectsThrough: "setup",
     label: overrides.connectionKind,
     kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
@@ -55,6 +56,7 @@ function oauth(
 ): ApiConnection {
   return connection({
     connectionKind: service,
+    connectsThrough: "sign-in",
     grants: { user: state },
     display: { user: display },
     connect: { url: `https://oauth/${service}`, available: true, unavailableReason: null },
@@ -194,6 +196,7 @@ it("opens GitHub's whole-account route at Rome's GitHub App, under Advanced", as
     oauth("github"),
     connection({
       connectionKind: "github_app",
+      connectsThrough: "sign-in",
       id: null,
       grants: { user: "unauthorized" },
       connect: { url: "https://oauth/github_app", available: true, unavailableReason: null },
@@ -540,6 +543,7 @@ describe("ConnectionDetailPage — Shopify install return", () => {
   function shopify(): ApiConnection {
     return connection({
       connectionKind: "shopify",
+      connectsThrough: "sign-in",
       grants: { store: "unauthorized" },
       display: { store: null },
       connect: {

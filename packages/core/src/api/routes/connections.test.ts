@@ -143,6 +143,7 @@ describe("GET /connections", () => {
         watch: { state: "unsupported" },
       },
       connect: null,
+      connectsThrough: "setup",
       setups: {},
       channel: null,
       platform: null,
@@ -300,6 +301,7 @@ describe("GET /connections", () => {
         watch: { state: "needs-auth", missingGrants: ["bot"] },
       },
       connect: null,
+      connectsThrough: "setup",
       setups: {},
       channel: null,
       platform: null,
@@ -442,6 +444,28 @@ describe("GET /connections", () => {
     } finally {
       resetFeatureGates();
     }
+  });
+
+  it("says a kind connects through a sign-in on the platform or through Rome's setup", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    for (const connectionKind of ["github", "telegram"]) {
+      registry.register({
+        connectionKind,
+        grant: "bot",
+        auth: tokenPaste({ label: "token", validate: async () => {} }),
+        capabilities: {},
+      });
+    }
+    await registry.connect("github", "GitHub");
+
+    const { connections } = await (await makeApp(registry).request("/connections")).json();
+    const through = Object.fromEntries(
+      connections.map((c: { service: string; connectsThrough: string }) => [
+        c.service,
+        c.connectsThrough,
+      ]),
+    );
+    expect(through).toEqual({ github: "sign-in", telegram: "setup" });
   });
 
   it("resolves the Rome Cloud connect hint for OAuth-brokered services", async () => {
