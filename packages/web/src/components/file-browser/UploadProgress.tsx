@@ -42,7 +42,7 @@ export function UploadProgress({ progress }: { progress: FileUploadProgress }) {
       className="min-w-0 gap-3 border-primary/25 bg-surface p-3"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-8 bg-primary/10 text-primary">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-8 bg-primary/10 text-primary-text">
           <Upload size={16} aria-hidden="true" className="motion-safe:animate-pulse" />
         </div>
         <span id={titleId} className="min-w-0 flex-1 truncate text-section" title={title}>

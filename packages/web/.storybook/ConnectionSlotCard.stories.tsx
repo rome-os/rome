@@ -18,7 +18,7 @@ const telegramBot: ConnectionSlot = {
 };
 
 const telegramSession: ConnectionSlot = {
-  key: "session",
+  key: "bot",
   connectionId: null,
   grant: "session",
   state: null,
@@ -90,7 +90,7 @@ export const AddSession: Story = {
     </div>
   ),
   args: {
-    service: "telegram",
+    service: "telegram_user",
     slot: telegramSession,
     state: "unconnected",
     role: "secondary",

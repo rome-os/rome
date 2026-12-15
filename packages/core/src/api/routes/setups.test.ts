@@ -546,6 +546,42 @@ describe("teardown serialization (#4)", () => {
   });
 });
 
+describe("disconnecting a connection with a setup still running", () => {
+  it("cancels the setup, so finishing it later cannot reconnect", async () => {
+    const { app, registry } = harness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    const conn = registry.find("fake-telegram")[0]!;
+    // A reconnect the guardian left open.
+    const reconnect = await start(app, conn.id);
+    expect(reconnect.json.state.status).toBe("awaiting-input");
+
+    const del = await app.request(`/connections/${conn.id}`, {
+      method: "DELETE",
+      headers: SAME_ORIGIN,
+    });
+    expect(del.status).toBe(200);
+
+    const poll = await app.request(`/setups/${reconnect.json.cid}`);
+    expect(((await poll.json()) as { state: { status: string } }).state.status).toBe("cancelled");
+    expect((await submitInput(app, reconnect.json.cid, "good")).status).toBe(409);
+    expect(registry.find("fake-telegram")).toEqual([]);
+  });
+  it("answers ok to a second Disconnect sent while the first cancels the setup", async () => {
+    const { app, registry } = harness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    const conn = registry.find("fake-telegram")[0]!;
+    await start(app, conn.id);
+
+    const disconnect = () =>
+      app.request(`/connections/${conn.id}`, { method: "DELETE", headers: SAME_ORIGIN });
+    const [one, two] = await Promise.all([disconnect(), disconnect()]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    expect(registry.find("fake-telegram")).toEqual([]);
+  });
+});
+
 describe("a dashboard tab loaded before the grant rename", () => {
   it("still finds the finished setup's grant under conferral", async () => {
     const { app } = harness();
@@ -953,6 +989,21 @@ describe("POST /connections/:idOrKind/start", () => {
     const { res, json } = await startAt(app, "fake-telegram");
     expect(res.status).toBe(200);
     expect(json.state?.status).toBe("awaiting-input");
+  });
+
+  it("joins the live setup on a second start, and starts over when forced", async () => {
+    const { app } = harness();
+    const first = await startAt(app, "fake-telegram");
+    const again = await startAt(app, "fake-telegram");
+    expect(again.json.cid).toBe(first.json.cid);
+    const forced = await app.request("/connections/fake-telegram/start", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: JSON.stringify({ force: true }),
+    });
+    const { cid } = (await forced.json()) as { cid?: string };
+    expect(cid).toBeDefined();
+    expect(cid).not.toBe(first.json.cid);
   });
 
   it("adds another account to a kind that allows several", async () => {

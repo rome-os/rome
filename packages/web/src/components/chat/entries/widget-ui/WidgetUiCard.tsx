@@ -251,11 +251,11 @@ export function WidgetUiCard({
           }
           context = { ...context, ...read.position };
         }
-        outcome = await postWidgetEvent(widgetId, {
-          name: action.name,
-          context,
-          turn: widgetHostRef.current.turnFields(),
-        });
+        outcome = await postWidgetEvent(
+          widgetId,
+          { name: action.name, context, turn: widgetHostRef.current.turnFields() },
+          widgetHostRef.current.eventPath,
+        );
         if (!outcome.ok) throw new Error(`The widget's event failed: ${outcome.status}`);
         // A link the reply names opens; a card core says is answered locks,
         // and any other card reads its data again.
@@ -455,7 +455,7 @@ export function WidgetUiCard({
           href={blockedLink}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-aux text-primary underline underline-offset-2"
+          className="text-aux text-primary-text underline underline-offset-2"
           onClick={() => setBlockedLink(null)}
         >
           {t("appComponent.widgetOpenLink")}

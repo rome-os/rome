@@ -1,67 +1,37 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { createInterface } from "readline";
-import { app, globalShortcut } from "electron";
+import { app } from "electron";
 import type { SettingsAccess } from "../app-shims/store";
 import type { DesktopLocale } from "../locale";
 import { createLogger } from "../logger";
 import { chatPathFor } from "../notifications";
+import { pickContextSchema, pickMessage } from "../point-chat/format";
+import { SHARE_SHORTCUT_ACCELERATOR } from "../share-shortcut/state";
 import { createSender, loadChats, type QuickChat, type RomeFetch, RomeRequestError } from "./chats";
+import { createShortcutKey, type ShortcutKey } from "./key";
 import {
-  acceleratorFor,
-  acceleratorLabel,
-  type KeyPress,
+  POINT_CHAT_KEY,
   QUICK_START_KEY,
-  RESERVED_ACCELERATORS,
+  readPointChatShortcut,
   readQuickStartShortcut,
 } from "./state";
 import { quickStartStrings } from "./strings";
 
 const log = createLogger("quick-start");
 
-/** Keys that only modify another: holding one is not a key yet. */
-const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock", "Fn"]);
+export type { RecorderContents, ShortcutKey, ShortcutState } from "./key";
 
-/** Why the key Settings asked for, or the saved one, does not work. */
-export type QuickStartProblem =
-  | null
-  | { reason: "invalid" }
-  | { reason: "reserved"; label: string }
-  | { reason: "taken"; label: string };
-
-/** The quick start key as Settings and the tray show it. */
-export interface QuickStartShortcut {
-  /** The accelerator, or null when the user turned the key off. */
-  accelerator: string | null;
-  /** The key as macOS prints it, such as ⌥Space; null when off. */
-  label: string | null;
-  /** False when another app holds the key, so pressing it does nothing. */
-  registered: boolean;
-  /** True while Settings waits for a new key. */
-  recording: boolean;
-  /** The last key refused while recording, else the saved key when another app holds it. */
-  problem: QuickStartProblem;
-}
-
-/** The part of a page's WebContents the recorder listens to. Injected in tests. */
-export type RecorderContents = Pick<Electron.WebContents, "on" | "removeListener" | "isDestroyed">;
-
-export interface QuickStart {
-  shortcut(): QuickStartShortcut;
-  /** Makes `accelerator` the key, or turns the key off with null. Throws, keeping the old key, when another app holds it. */
-  setShortcut(accelerator: string | null): QuickStartShortcut;
-  /**
-   * Takes the next key pressed in `contents` as the new key, before the page
-   * or the menu sees it. Rome's own keys pause meanwhile. A key that can't be
-   * used is refused with the reason, and recording goes on. Esc ends it,
-   * Delete turns the key off. Recording also ends when the page goes away.
-   */
-  record(contents: RecorderContents): void;
-  /** Ends recording, keeping the old key. */
-  stopRecording(): void;
+/** The quick start box and Point and Chat, which share one helper and one box. */
+export interface QuickStart extends Omit<ShortcutKey, "setPaused" | "refresh"> {
   /** Opens the box, or hides it when it shows. */
   toggle(): void;
-  /** Calls `listener` whenever what `shortcut()` returns changes. */
-  onChange(listener: () => void): () => void;
+  /** The Point and Chat key, which `togglePick` answers. */
+  pointChat: ShortcutKey;
+  /**
+   * Starts Point and Chat over every display, or hides it when it shows. The
+   * box then opens beside what the user picks, and the message carries it.
+   */
+  togglePick(): void;
 }
 
 /** The part of the helper process this module uses. Injected in tests. */
@@ -90,52 +60,42 @@ export interface QuickStartDeps {
   spawnHelper?: (path: string) => QuickStartHelper;
   /** Pauses Rome's other global keys while Settings records, so a press of one reaches the recorder. */
   pauseOtherKeys?: (paused: boolean) => void;
+  /**
+   * Whether Rome may read other apps through Accessibility, which Point and
+   * Chat needs. False after it showed the user how to allow it.
+   */
+  canPick(): boolean;
 }
 
 /** What the helper reports, one JSON object per line (swift/QuickStartPanel.swift). */
 type HelperMessage =
   | { type: "ready" }
-  | { type: "visible"; visible: boolean }
-  | { type: "send"; chatId: string; main: boolean; text: string };
+  | { type: "visible"; visible: boolean; pick?: boolean }
+  | {
+      type: "send";
+      chatId: string;
+      main: boolean;
+      text: string;
+      /** What the user picked, and a PNG of it in base64 when Rome may record the screen. */
+      pick?: { context?: unknown; png?: string };
+    };
 
 /**
  * The quick start box: a key that opens a small native box over any app for
  * one message to the person's Concierge, then opens that chat in the main
- * window. A Swift helper draws the box. This side owns the key, loads the
- * chats, and sends the message with the Rome session the main window uses.
+ * window. Point and Chat opens the same box beside something the user picks
+ * on the screen. A Swift helper draws the box and does the picking. This side
+ * owns the keys, loads the chats, and sends the message with the Rome session
+ * the main window uses.
  */
 export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps): QuickStart {
-  let registered: string | null = null;
-  // The page recording a new key, and how to stop listening to it.
-  let recorder: { detach: () => void } | null = null;
-  let refused: QuickStartProblem = null;
-  const listeners = new Set<() => void>();
   let helper: QuickStartHelper | null = null;
   let visible = false;
+  // Picking, or the box open beside a pick.
+  let picking = false;
   // The last list, so the box opens at once while a fresh one loads.
   let chats: QuickChat[] = [];
   const send = createSender(deps.fetch);
-
-  const current = (): string | null => readQuickStartShortcut(settings);
-
-  const shortcut = (): QuickStartShortcut => {
-    const accelerator = current();
-    const label = accelerator ? acceleratorLabel(accelerator) : null;
-    const recording = recorder !== null;
-    // Paused while recording, which is not another app holding it.
-    const held = accelerator !== null && (recording || registered === accelerator);
-    return {
-      accelerator,
-      label,
-      registered: held,
-      recording,
-      problem: refused ?? (label && !held ? { reason: "taken", label } : null),
-    };
-  };
-
-  const notify = (): void => {
-    for (const listener of listeners) listener();
-  };
 
   const write = (message: Record<string, unknown>): void => {
     helper?.stdin.write(`${JSON.stringify(message)}\n`);
@@ -145,6 +105,20 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
   const needsUser = (): void => {
     write({ type: "hide" });
     void deps.showMainWindow();
+  };
+
+  /** The message as sent: the text, with what the user picked after it and its picture attached. */
+  const outgoing = (
+    message: Extract<HelperMessage, { type: "send" }>,
+  ): { text: string; files: File[] } => {
+    const context = message.pick ? pickContextSchema.safeParse(message.pick.context) : null;
+    if (!context?.success) return { text: message.text, files: [] };
+    const png =
+      typeof message.pick?.png === "string" ? Buffer.from(message.pick.png, "base64") : null;
+    return {
+      text: pickMessage(message.text, context.data),
+      files: png?.length ? [new File([png], "pick.png", { type: "image/png" })] : [],
+    };
   };
 
   const onSend = async (message: Extract<HelperMessage, { type: "send" }>): Promise<void> => {
@@ -161,7 +135,8 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
         }
       }
       if (!chatId) throw new Error("The main chat is not there.");
-      await send(origin, chatId, message.text);
+      const { text, files } = outgoing(message);
+      await send(origin, chatId, text, files);
       write({ type: "result", ok: true });
       const chatPath = message.main ? chatPathFor(undefined) : chatPathFor(chatId);
       if (chatPath) await deps.openChat(chatPath);
@@ -183,8 +158,10 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
     } catch {
       return;
     }
-    if (message.type === "visible") visible = message.visible === true;
-    else if (message.type === "send" && typeof message.text === "string") void onSend(message);
+    if (message.type === "visible") {
+      visible = message.visible === true;
+      picking = visible && message.pick === true;
+    } else if (message.type === "send" && typeof message.text === "string") void onSend(message);
   };
 
   const ensureHelper = (): QuickStartHelper | null => {
@@ -211,6 +188,7 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
       if (helper === started) {
         helper = null;
         visible = false;
+        picking = false;
       }
     };
     started.on("exit", (code) => {
@@ -232,7 +210,8 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
     return started;
   };
 
-  const show = (): void => {
+  /** Opens the box, or with `pick` starts picking, after checking the Rome and the helper are there. */
+  const open = (pick: boolean): void => {
     const origin = deps.origin();
     // Signed out, choosing a Rome, or not connected yet: the main window is
     // where the user can act on that. So is a build without the helper.
@@ -240,13 +219,15 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
       void deps.showMainWindow();
       return;
     }
+    if (pick && !deps.canPick()) return;
     write({
-      type: "show",
+      type: pick ? "pick" : "show",
       chats,
       strings: quickStartStrings[deps.locale()],
       ...(deps.logoPath ? { logo: deps.logoPath } : {}),
     });
     visible = true;
+    picking = pick;
     loadChats(deps.fetch, origin)
       .then((fresh) => {
         chats = fresh;
@@ -260,143 +241,56 @@ export function setupQuickStart(settings: SettingsAccess, deps: QuickStartDeps):
 
   const toggle = (): void => {
     if (visible) write({ type: "hide" });
-    else show();
+    else open(false);
   };
 
-  const register = (accelerator: string | null): boolean => {
-    if (registered) {
-      globalShortcut.unregister(registered);
-      registered = null;
-    }
-    if (!accelerator) return true;
-    let ok = false;
-    try {
-      ok = globalShortcut.register(accelerator, toggle);
-    } catch (err) {
-      log.warn(`Could not register ${accelerator} (${String(err)})`);
-    }
-    if (ok) registered = accelerator;
-    return ok;
+  // The plain box open turns into picking: the user pressed the other key.
+  const togglePick = (): void => {
+    if (visible && picking) write({ type: "hide" });
+    else open(true);
   };
 
-  /** Rome's keys off while Settings records, so their presses reach it; back on after. */
-  const pause = (paused: boolean): void => {
-    register(paused ? null : current());
-    deps.pauseOtherKeys?.(paused);
-  };
+  // Each key pauses the other two while Settings records it, and can't take theirs.
+  const quickStartKey: ShortcutKey = createShortcutKey(settings, {
+    name: "quick start",
+    settingsKey: QUICK_START_KEY,
+    read: () => readQuickStartShortcut(settings),
+    reserved: () => [SHARE_SHORTCUT_ACCELERATOR, readPointChatShortcut(settings)],
+    onPress: toggle,
+    pauseOtherKeys: (paused) => {
+      pointChat.setPaused(paused);
+      deps.pauseOtherKeys?.(paused);
+    },
+  });
+  const pointChat: ShortcutKey = createShortcutKey(settings, {
+    name: "Point and Chat",
+    settingsKey: POINT_CHAT_KEY,
+    read: () => readPointChatShortcut(settings),
+    reserved: () => [SHARE_SHORTCUT_ACCELERATOR, readQuickStartShortcut(settings)],
+    onPress: togglePick,
+    pauseOtherKeys: (paused) => {
+      quickStartKey.setPaused(paused);
+      deps.pauseOtherKeys?.(paused);
+    },
+  });
+  // Point and Chat has no key while quick start holds its default, so a new
+  // quick start key can free it.
+  quickStartKey.onChange(() => pointChat.refresh());
 
-  const stopRecording = (): void => {
-    if (!recorder) return;
-    recorder.detach();
-    recorder = null;
-    // A refusal answers a key pressed while recording, so it goes with it.
-    refused = null;
-    pause(false);
-    notify();
-  };
-
-  /** A key pressed while recording: saved when it can be the key, else refused with the reason. */
-  const tryKey = (press: KeyPress): void => {
-    const accelerator = acceleratorFor(press);
-    if (!accelerator) {
-      refused = { reason: "invalid" };
-    } else if (RESERVED_ACCELERATORS.includes(accelerator)) {
-      refused = { reason: "reserved", label: acceleratorLabel(accelerator) };
-    } else if (!register(accelerator)) {
-      refused = { reason: "taken", label: acceleratorLabel(accelerator) };
-    } else {
-      // Held now; stopping registers it again from the saved value.
-      refused = null;
-      settings.write(QUICK_START_KEY, accelerator);
-      stopRecording();
-      return;
-    }
-    notify();
-  };
-
-  const record = (contents: RecorderContents): void => {
-    if (recorder) stopRecording();
-    refused = null;
-    const onInput = (event: Electron.Event, input: Electron.Input): void => {
-      if (input.type !== "keyDown") return;
-      const plain = !input.meta && !input.control && !input.alt && !input.shift;
-      // Tab moves on, as in any field, and recording ends with the focus.
-      if (plain && input.key === "Tab") {
-        stopRecording();
-        return;
-      }
-      // Nothing reaches the page or the menu while recording: Esc would close
-      // Settings, and ⌘W the window.
-      event.preventDefault();
-      if (input.isAutoRepeat || MODIFIER_KEYS.has(input.key)) return;
-      if (plain && input.key === "Escape") {
-        stopRecording();
-      } else if (plain && (input.key === "Backspace" || input.key === "Delete")) {
-        refused = null;
-        settings.write(QUICK_START_KEY, "");
-        stopRecording();
-      } else {
-        tryKey({
-          code: input.code,
-          meta: input.meta,
-          ctrl: input.control,
-          alt: input.alt,
-          shift: input.shift,
-        });
-      }
-    };
-    // The page went away: a reload, a crash, or the window closed.
-    const onGone = (): void => stopRecording();
-    contents.on("before-input-event", onInput);
-    contents.on("did-navigate", onGone);
-    contents.on("render-process-gone", onGone);
-    contents.on("destroyed", onGone);
-    recorder = {
-      detach: () => {
-        if (contents.isDestroyed()) return;
-        contents.removeListener("before-input-event", onInput);
-        contents.removeListener("did-navigate", onGone);
-        contents.removeListener("render-process-gone", onGone);
-        contents.removeListener("destroyed", onGone);
-      },
-    };
-    pause(true);
-    notify();
-  };
-
-  const initial = current();
-  if (initial && !register(initial)) {
-    log.warn(`${acceleratorLabel(initial)} is used by another app, so quick start has no key`);
-  }
   // Ready before the first press, so the box opens at once.
   ensureHelper();
   app.on("will-quit", () => {
-    register(null);
     helper?.kill();
   });
 
   return {
-    shortcut,
-    setShortcut: (accelerator) => {
-      stopRecording();
-      const previous = current();
-      if (!register(accelerator)) {
-        register(previous);
-        throw new Error(
-          `${accelerator ? acceleratorLabel(accelerator) : ""} is used by another app.`,
-        );
-      }
-      refused = null;
-      settings.write(QUICK_START_KEY, accelerator ?? "");
-      notify();
-      return shortcut();
-    },
-    record,
-    stopRecording,
+    shortcut: quickStartKey.shortcut,
+    setShortcut: quickStartKey.setShortcut,
+    record: quickStartKey.record,
+    stopRecording: quickStartKey.stopRecording,
+    onChange: quickStartKey.onChange,
     toggle,
-    onChange: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    pointChat,
+    togglePick,
   };
 }

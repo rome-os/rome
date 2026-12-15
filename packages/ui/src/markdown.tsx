@@ -39,7 +39,7 @@ export { defaultUrlTransform } from "streamdown";
  * which also keeps the browser's focus outline.
  */
 export const MARKDOWN_LINK_CLASS =
-  "wrap-anywhere text-primary underline decoration-1 decoration-primary/40 underline-offset-2 hover:decoration-primary focus-visible:decoration-primary";
+  "wrap-anywhere text-primary-text underline decoration-1 decoration-primary/40 underline-offset-2 hover:decoration-primary focus-visible:decoration-primary";
 
 // A commit SHA or a similar digest: hex, with both a letter and a digit.
 const HASH_LABEL = /^(?=.*[a-f])(?=.*\d)[0-9a-f]{12,64}$/i;

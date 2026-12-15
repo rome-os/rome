@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A block of Markdown. The parser covers what agents write in chat: paragraphs,
 /// headings, bullet and numbered lists, quotes, fenced code, rules,
-/// GitHub-flavoured tables, picture sets and Mermaid diagrams.
+/// GitHub-flavoured tables, picture sets, Mermaid diagrams and picked elements.
 enum MarkdownBlock: Hashable {
     case paragraph(String)
     case heading(level: Int, text: String)
@@ -21,6 +21,8 @@ enum MarkdownBlock: Hashable {
     case pictures(layout: PictureLayout, items: [PictureItem])
     /// A closed ```` ```mermaid ```` fence whose source parses as a diagram.
     case diagram(String)
+    /// An ```` ```element_pick ```` fence that reads as a picked element.
+    case elementPick(ElementPick)
 }
 
 /// One item of a list: its text, and the lists indented under it.
@@ -229,11 +231,13 @@ enum MarkdownParser {
 
     /// A fenced block: a picture set when it is a `pictures` fence with a safe
     /// picture on at least one line, a diagram when it is a `mermaid` fence
-    /// that parses, else code. `language` is the whole info string. `closed`
+    /// that parses, a picked element when it is an `element_pick` fence that
+    /// reads as one, else code. `language` is the whole info string. `closed`
     /// is false for a fence the text ends inside.
     static func fenced(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock] {
         pictureSet(language: language, lines: lines, closed: closed)
             ?? diagram(language: language, lines: lines, closed: closed)
+            ?? elementPick(language: language, lines: lines, closed: closed)
             ?? [.code(language: language, text: lines.joined(separator: "\n"))]
     }
 
@@ -246,6 +250,15 @@ enum MarkdownParser {
         let source = lines.joined(separator: "\n")
         guard MermaidParser.parse(source) != nil else { return nil }
         return [.diagram(source)]
+    }
+
+    /// The element an `element_pick` fence holds, or nil when the fence is
+    /// another kind or does not read as one.
+    static func elementPick(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock]? {
+        guard ElementPick.isFence(language: language),
+              let pick = ElementPick.parse(lines: lines, closed: closed)
+        else { return nil }
+        return [.elementPick(pick)]
     }
 
     /// The picture set a `pictures` fence holds, or nil when the fence is
@@ -845,8 +858,6 @@ struct MarkdownText: View {
     /// In select mode, where the long press that opened it was, in the
     /// window: the paragraph under it opens selected.
     var selectFrom: CGPoint? = nil
-    /// In select mode, where a fold hides the text, down from its top.
-    var foldBottom: CGFloat? = nil
 
     private var blocks: [MarkdownBlock] {
         let parsed = MarkdownParser.parse(source)
@@ -857,7 +868,7 @@ struct MarkdownText: View {
     static func isText(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .paragraph, .heading, .list, .quote: true
-        case .code, .rule, .image, .table, .pictures, .diagram: false
+        case .code, .rule, .image, .table, .pictures, .diagram, .elementPick: false
         }
     }
 
@@ -867,7 +878,7 @@ struct MarkdownText: View {
         switch block {
         case .paragraph(let text), .heading(_, let text), .quote(let text), .code(_, let text): return words(text)
         case .list(_, _, let items): return items.contains { words($0.text) || $0.children.contains(where: selects) }
-        case .rule, .image, .table, .pictures, .diagram: return false
+        case .rule, .image, .table, .pictures, .diagram, .elementPick: return false
         }
     }
 
@@ -878,7 +889,7 @@ struct MarkdownText: View {
     }
 
     /// Where select mode opens in the block at `position`: whether it is the
-    /// message's first or last selectable text, and the fold.
+    /// message's first or last selectable text.
     private func selectionStart(at position: Int) -> SelectionStart {
         // The text views select mode lays out: text, and code.
         let selectable = blocks.map { block -> Bool in
@@ -887,8 +898,7 @@ struct MarkdownText: View {
         }
         return SelectionStart(point: selectFrom,
                               first: !selectable[..<position].contains(true),
-                              last: !selectable[(position + 1)...].contains(true),
-                              foldBottom: foldBottom)
+                              last: !selectable[(position + 1)...].contains(true))
     }
 
     private var selectableStyle: SelectableTextStyle {
@@ -955,8 +965,6 @@ struct MarkdownText: View {
                 }
             }
         }
-        // Each text view finds the fold in it from its place in here.
-        .coordinateSpace(.named(SelectableBlockView.space))
         .foregroundStyle(color)
         .tint(Palette.primaryText)
         // Links in the text: the shell's opener, else the system's.
@@ -996,7 +1004,7 @@ struct MarkdownText: View {
             switch segment {
             case .text(let run):
                 // Its quote bars and list markers are SwiftUI's, below.
-                SelectableBlockView(text: SelectableText.invisible(run.text), start: SelectionStart(point: selectFrom, first: index == first, last: index == last, foldBottom: foldBottom))
+                SelectableTextView(text: SelectableText.invisible(run.text), start: SelectionStart(point: selectFrom, first: index == first, last: index == last))
                     .padding(.top, SelectableText.topSpace(run.text))
             case .code(let position, _), .block(let position, _):
                 // Its place only, as tall as the block drawn below, which
@@ -1033,6 +1041,8 @@ struct MarkdownText: View {
             code(text, at: position)
         case .diagram(let source):
             MarkdownDiagram(source: source) { code(source, at: position) }
+        case .elementPick(let pick):
+            ElementPickCard(pick: pick)
         case .rule:
             Rectangle().fill(Palette.hair).frame(height: 1).padding(.vertical, 4)
         case .image(let alt, let src):
@@ -1060,8 +1070,8 @@ struct MarkdownText: View {
                 // scroll, so the code stays where it was scrolled to.
                 .overlay(alignment: .topLeading) {
                     if selectable {
-                        SelectableBlockView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
-                                            wraps: false, start: selectionStart(at: position))
+                        SelectableTextView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
+                                           wraps: false, start: selectionStart(at: position))
                     }
                 }
                 .padding(.horizontal, 16)

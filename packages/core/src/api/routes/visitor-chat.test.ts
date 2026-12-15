@@ -110,9 +110,9 @@ describe("visitor chat", () => {
         ensureChat: rs.fn(async () => {}),
         messages: rs.fn(async () => []),
         turns: rs.fn(() => []),
+        events: rs.fn((c) => c.json({ events: true })),
         send: rs.fn(async () => ({ status: 200 as const, body: { turnId: "t1" } })),
         turnIn: rs.fn(async (chat: string, turnId: string) => chat === chatId() && turnId === "t1"),
-        stream: rs.fn((c) => c.json({ streaming: true })),
         stop: rs.fn(async () => ({ status: 200 as const, body: { stopped: true } })),
       };
       app = new Hono().route("/", visitorChatRoutes(deps, runtime));
@@ -155,9 +155,39 @@ describe("visitor chat", () => {
       expect(empty.status).toBe(400);
     });
 
-    it("follows and stops only a turn of the visitor's own chat", async () => {
-      expect((await request(ADA, "/turns/t1/stream")).status).toBe(200);
-      expect((await request(ADA, "/turns/t2/stream")).status).toBe(404);
+    it("sends the visitor's answer to a card, and nothing else with it", async () => {
+      const answer = {
+        type: "interaction_result",
+        toolUseId: "q1",
+        messageId: "m1",
+        output: { answers: [] },
+      };
+      const res = await request(ADA, "/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parts: [answer], inputId: "00000000-0000-4000-8000-000000000001" }),
+      });
+      expect(res.status).toBe(200);
+      expect(runtime.send).toHaveBeenCalledWith(chatId(), {
+        parts: [answer],
+        inputId: "00000000-0000-4000-8000-000000000001",
+      });
+      const twoParts = await request(ADA, "/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parts: [answer, { type: "text", content: "x" }] }),
+      });
+      expect(twoParts.status).toBe(400);
+    });
+
+    it("follows the visitor's own chat's live events", async () => {
+      expect((await request(ADA, "/events")).status).toBe(200);
+      expect(runtime.events).toHaveBeenCalledWith(expect.anything(), chatId());
+    });
+
+    it("stops only a turn of the visitor's own chat, and streams no turn's text", async () => {
+      // A turn's own stream would carry the agent's private text: there is none.
+      expect((await request(ADA, "/turns/t1/stream")).status).toBe(404);
       expect((await request(ADA, "/turns/t2/interrupt", { method: "POST" })).status).toBe(404);
       expect(runtime.stop).not.toHaveBeenCalled();
       expect((await request(ADA, "/turns/t1/interrupt", { method: "POST" })).status).toBe(200);

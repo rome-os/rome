@@ -4,7 +4,7 @@ import type { ComposioAccount, ComposioCatalogEntry } from "@/lib/composio-servi
 // The Connector app's API, as Settings › Connections reads it. The catalog
 // mirrors the Connector's own (`rome_apps/connector/src/catalog.ts`), without
 // the services Rome connects itself.
-const catalog: ComposioCatalogEntry[] = [
+export const catalog: ComposioCatalogEntry[] = [
   {
     slug: "googlecalendar",
     name: "Calendar",
@@ -76,7 +76,7 @@ const catalog: ComposioCatalogEntry[] = [
 ];
 
 // One working connection and one whose access Composio no longer has.
-const accounts: ComposioAccount[] = [
+export const accounts: ComposioAccount[] = [
   { id: "ca_calendar", toolkitSlug: "googlecalendar", status: "ACTIVE" },
   { id: "ca_notion", toolkitSlug: "notion", status: "EXPIRED" },
 ];

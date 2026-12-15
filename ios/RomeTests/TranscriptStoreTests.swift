@@ -156,9 +156,12 @@ final class FakeBackend: RomeBackend {
     /// How many times the Concierge's list was fetched.
     var conciergeChatsFetches = 0
 
+    /// The main chat's unread replies in the Concierge's list.
+    var mainUnread = 0
+
     func conciergeChats() async throws -> [ConciergeChat] {
         conciergeChatsFetches += 1
-        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
+        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: mainUnread)] + topicChats
         // Each chat's times, from its row of the chat list.
         for index in answer.indices {
             let row = sessionRows.first { $0.id == answer[index].id }
@@ -612,6 +615,9 @@ final class FakeBackend: RomeBackend {
     var replies: [String: [ConnectReply]] = [:]
     var connectCalls: [(method: String, path: String, body: JSONValue?)] = []
     var notified: [(chatId: String, service: String)] = []
+    /// Runs after a call takes its reply and before it answers, so a test
+    /// can hold one call while another overtakes it.
+    var beforeConnectReply: ((Int) async -> Void)?
 
     func connectors() async throws -> [ConnectorState] {
         guard !connectorReads.isEmpty else { return [] }
@@ -626,6 +632,7 @@ final class FakeBackend: RomeBackend {
         guard var queue = replies[apiPath], !queue.isEmpty else { return ConnectReply(ok: false, body: .object([:])) }
         let reply = queue.count > 1 ? queue.removeFirst() : queue[0]
         replies[apiPath] = queue
+        await beforeConnectReply?(connectCalls.count)
         return reply
     }
 
@@ -686,6 +693,56 @@ final class FakeBackend: RomeBackend {
         if let buildInfoDelay { try? await Task.sleep(for: buildInfoDelay) }
         guard let version else { throw APIError.network }
         return BuildInfo(version: version)
+    }
+
+    // MARK: Apps' menu
+
+    /// What `GET /apps` answers.
+    var appList: [InstalledApp] = []
+    /// What `GET /apps/updates` answers, and how many times it was read.
+    var upgradeList: [AppUpgrade] = []
+    var upgradeReads = 0
+    /// The sidebar's pins as stored; every save, in order.
+    var storedPins: [JSONValue]?
+    var savedPins: [[JSONValue]] = []
+    /// Each app write, as "upgrade <id>", "enable <id>", "disable <id>",
+    /// "uninstall <id>" or "erase <id>".
+    var appWrites: [String] = []
+    /// Set, every app write fails with it, after it was recorded.
+    var appWriteError: APIError?
+
+    func apps() async throws -> [InstalledApp] { appList }
+
+    func appUpgrades() async throws -> [AppUpgrade] {
+        upgradeReads += 1
+        return upgradeList
+    }
+
+    func upgradeApp(id: String, source: JSONValue) async throws {
+        appWrites.append("upgrade \(id)")
+        if let appWriteError { throw appWriteError }
+        if let upgrade = upgradeList.first(where: { $0.appId == id }), let index = appList.firstIndex(where: { $0.id == id }) {
+            appList[index].version = upgrade.availableVersion
+        }
+    }
+
+    func setAppEnabled(id: String, enabled: Bool) async throws {
+        appWrites.append("\(enabled ? "enable" : "disable") \(id)")
+        if let appWriteError { throw appWriteError }
+        if let index = appList.firstIndex(where: { $0.id == id }) { appList[index].isEnabled = enabled }
+    }
+
+    func uninstallApp(id: String, purge: Bool) async throws {
+        appWrites.append("\(purge ? "erase" : "uninstall") \(id)")
+        if let appWriteError { throw appWriteError }
+        appList.removeAll { $0.id == id }
+    }
+
+    func sidebarPins() async throws -> [JSONValue]? { storedPins }
+
+    func saveSidebarPins(_ pins: [JSONValue]) async throws {
+        savedPins.append(pins)
+        storedPins = pins
     }
 }
 

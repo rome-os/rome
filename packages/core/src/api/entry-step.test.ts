@@ -159,9 +159,9 @@ describe("the dashboard's entry step", () => {
       "GET /api/share/some-token/projects/tree",
       "GET /api/uptime",
       // A visitor chat's routes admit each request themselves (routes/visitor-chat.ts).
+      "GET /api/visitor-chat/some-appid/events",
       "GET /api/visitor-chat/some-appid/messages",
       "GET /api/visitor-chat/some-appid/rest",
-      "GET /api/visitor-chat/some-appid/turns/some-turnid/stream",
       "POST /api/auth/cloud/native/complete",
       "POST /api/auth/cloud/native/start",
       "POST /api/auth/cloud/start",
@@ -181,6 +181,7 @@ describe("the dashboard's entry step", () => {
       "POST /api/visitor-chat/some-appid/open",
       "POST /api/visitor-chat/some-appid/turns",
       "POST /api/visitor-chat/some-appid/turns/some-turnid/interrupt",
+      "POST /api/visitor-chat/some-appid/widgets/some-id/events",
     ]);
   });
 });

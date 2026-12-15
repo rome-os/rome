@@ -3,8 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "@rstest/co
 import { cleanup, render, screen } from "@testing-library/react";
 import i18n from "@/i18n";
 import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
-import { buildConnectionCards } from "@/lib/connection-cards";
-import type { ApiConnection, GithubAppInstallAccount } from "@/lib/connections-api";
+import type { GithubAppInstallAccount } from "@/lib/connections-api";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -30,30 +29,16 @@ const PICKED: GithubAppInstallAccount = {
 };
 
 function renderStatus(accounts: GithubAppInstallAccount[] | null | undefined) {
-  const connection: ApiConnection = {
-    id: "conn-github-app",
-    connectionKind: "github_app",
-    label: "GitHub",
-    state: "working",
-    status: { state: "working" },
-    grants: { user: "authorized" },
-    display: { user: null },
-    capabilities: {
-      chat: { state: "unsupported" },
-      act: { state: "unsupported" },
-      watch: { state: "unsupported" },
-    },
-    connect: null,
-    setups: {},
-    install: {
-      url: "https://github.com/apps/rome-os/installations/new",
-      installations: accounts?.length ?? null,
-      ...(accounts === undefined ? {} : { accounts }),
-    },
-  };
-  const card = buildConnectionCards([connection]).find((entry) => entry.service === "github_app");
-  if (!card) throw new Error("no github_app card");
-  return render(<ConnectionHeaderStatus card={card} />);
+  return render(
+    <ConnectionHeaderStatus
+      status={{ state: "working" }}
+      install={{
+        url: "https://github.com/apps/rome-os/installations/new",
+        installations: accounts?.length ?? null,
+        ...(accounts === undefined ? {} : { accounts }),
+      }}
+    />,
+  );
 }
 
 describe("ConnectionHeaderStatus", () => {
@@ -86,11 +71,70 @@ describe("ConnectionHeaderStatus", () => {
     expect(screen.getByText("Working")).toBeTruthy();
   });
 
+  it("lists what an account needs set up, each linked to where it is done", () => {
+    render(
+      <ConnectionHeaderStatus
+        status={{
+          state: "needs-setup",
+          settings: [
+            {
+              id: "install",
+              params: {},
+              text: "Install Rome's GitHub App on a repository.",
+              url: "https://github.com/apps/rome-os/installations/new",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("Needs setup")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Install Rome's GitHub App on a repository." });
+    expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
+  });
+
+  it("says why a kind with no account cannot be connected", () => {
+    render(
+      <ConnectionHeaderStatus status={null} connect={{ unavailable: "Rome Cloud is down." }} />,
+    );
+    expect(screen.getByText("Unavailable").closest("[title]")?.getAttribute("title")).toBe(
+      "Rome Cloud is down.",
+    );
+  });
+
   it("writes the lines in Chinese", async () => {
     await i18n.changeLanguage("zh-CN");
     renderStatus([ALL, { ...PICKED, repositories: ["rome", "rome-cloud"] }]);
     const lines = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(lines).toEqual(["Jessie-QingYu：全部", "rome-os：rome、rome-cloud，还有 3 个"]);
     await i18n.changeLanguage("en");
+  });
+});
+
+describe("a setting the account needs", () => {
+  it("links the page its text names, and shows Rome checking it again", () => {
+    render(
+      <ConnectionHeaderStatus
+        status={{
+          state: "needs-setup",
+          settings: [
+            {
+              id: "line.webhook",
+              params: {},
+              text: "In Response settings, turn on Webhook",
+              page: "Response settings",
+              url: "https://manager.line.biz/account/@rome/setting/response",
+            },
+          ],
+        }}
+      />,
+    );
+    const link = screen.getByRole("link", { name: "Response settings" });
+    expect(link.getAttribute("href")).toBe(
+      "https://manager.line.biz/account/@rome/setting/response",
+    );
+    expect(screen.getByRole("listitem").textContent).toContain(
+      "In Response settings, turn on Webhook",
+    );
+    expect(screen.getByRole("status", { name: "Rome checks this again by itself" })).toBeTruthy();
   });
 });

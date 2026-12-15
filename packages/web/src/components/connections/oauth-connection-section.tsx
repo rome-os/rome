@@ -322,16 +322,7 @@ export function OAuthConnectionSection({
     </Button>
   );
 
-  // The one GitHub card says which of GitHub's two connections this is.
-  const identitySubtitle = connectionIdentitySubtitle(slot.display, accountLine);
-  const connectedSubtitle = card.githubMethod ? (
-    <>
-      {identitySubtitle && <span className="block">{identitySubtitle}</span>}
-      <span className="block">{t(`connections.oauth.githubMethod.${card.githubMethod}`)}</span>
-    </>
-  ) : (
-    identitySubtitle
-  );
+  const connectedSubtitle = connectionIdentitySubtitle(slot.display, accountLine);
 
   const inputState = setup.state?.status === "awaiting-input" ? setup.state : null;
   const canStartReconnect = unavailableReason === null && !inputState && !pendingRedirectControls;

@@ -123,6 +123,8 @@ final class Workspace {
     let sharedLinks: SharedLinksStore
     /// The Rome's accounts and services, as Settings → Connections lists them.
     let services: ServiceConnectionsStore
+    /// An app's menu: its upgrades, pins and writes (`AppActionsStore`).
+    let appActions: AppActionsStore
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
     /// load it from the top again.
@@ -187,6 +189,10 @@ final class Workspace {
     /// main Chat's is `conciergeChatID`); a chat takes its own once its draft
     /// is restored, and clears it.
     var composerPrefills: [String: String] = [:]
+    /// Comments for chats' composers, by chat id, as Ask Rome in an app hands
+    /// them to the app's app main chat; a chat takes its own once its draft
+    /// is restored, and clears them.
+    var commentPrefills: [String: [CommentDraft]] = [:]
     /// Goes up when Chat must show its newest rows: a tapped push.
     private(set) var latestRequest = 0
 
@@ -249,7 +255,14 @@ final class Workspace {
         archivedTopics = ArchivedTopicsStore(backend: backend)
         sharedLinks = SharedLinksStore(backend: backend)
         services = ServiceConnectionsStore(backend: backend)
+        appActions = AppActionsStore(backend: backend)
         taskChats.list.isMain = { [weak self] id in self?.isMainChat(id) ?? (id == conciergeChatID) }
+        // After a write from an app's menu, every screen shows the list as it now is.
+        appActions.reloadApps = { [weak self] in
+            guard let self, let apps = try? await self.backend.apps() else { return nil }
+            await self.shelve(AppLinks.mine(apps))
+            return apps
+        }
     }
 
     /// A chat's share sheet is up: it covers the chat.
@@ -402,6 +415,12 @@ final class Workspace {
         return store
     }
 
+    /// The person's app main chat with `appId`, when the list of topic chats
+    /// already holds it: it opens with no request.
+    func listedAppMainChat(_ appId: String) -> String? {
+        topics.chats.first { $0.appMain == true && $0.appId == appId }?.id
+    }
+
     /// Opens the person's app main chat with `appId`, made on the server at
     /// its first open, and lists it; answers its id, or nil when the server
     /// could not.
@@ -418,6 +437,27 @@ final class Workspace {
         if let app = apps.first(where: { $0.id == appId }) { return app }
         let segment = appId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? appId
         return InstalledApp(id: appId, displayName: name, iconUrl: "/api/apps/\(segment)/icon")
+    }
+
+    /// The app a Concierge chat goes by, its icon and name in place of the
+    /// Agent's: an app chat's app, its main chat or a topic with it, and a
+    /// blank topic chat's (`chatId` nil) the app its page picked. Nil for
+    /// any other chat, the main Chat included.
+    func chatApp(_ chatId: String?) -> InstalledApp? {
+        guard let chatId else { return newTopicApp }
+        guard let chat = topicChat(chatId), let appId = chat.appId else { return nil }
+        return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
+    }
+
+    /// The app a tap on a chat's avatar opens: an app chat's, once the chat
+    /// exists and while the app has a page, as Apps opens it. One the apps
+    /// list does not hold, such as an app that ships with Rome, is opened at
+    /// `/full/apps/<id>`. Nil for a blank topic chat, a chat with no app and
+    /// a stopped app: the tap opens the Agent page then.
+    func headerApp(_ chatId: String?) -> InstalledApp? {
+        guard let chatId, let app = chatApp(chatId) else { return nil }
+        if apps.contains(where: { $0.id == app.id }) && app.fullHref == nil { return nil }
+        return app
     }
 
     /// A Concierge chat's settings, as the server has them.
@@ -880,6 +920,7 @@ final class AppModel {
                 Task.detached(priority: .utility) { OpenedFiles.shared.removeAll(except: instance) }
             }
             workspace?.instanceID = currentInstanceID
+            workspace?.topics.noteOnScreen(visibleChat)
             // Only this workspace writes the widget's copy from now on.
             WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)
             // A widget link for the instance left behind is never followed.
@@ -1664,7 +1705,8 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, opened files, recent apps, update prompts already answered, the folded topic chats,
+    /// pictures, opened files, recent apps, what apps' pages keep,
+    /// update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1684,6 +1726,8 @@ final class AppModel {
         InstanceRelease.removeAll()
         // The account picture, fetched through the shared session.
         URLCache.shared.removeAllCachedResponses()
+        // What the instances' pages and apps keep on the disk.
+        AppWebStore.removeAll()
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstance)
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstanceRecord)
         KeptIdentity.removeAll()
@@ -1987,6 +2031,7 @@ final class AppModel {
         didSet {
             guard visibleChat != oldValue else { return }
             workspace?.backend.events.watch(PushPresentation.serverChat(visibleChat, mainServerID: workspace?.mainChatServerID))
+            workspace?.topics.noteOnScreen(visibleChat)
             if let visibleChat {
                 clearDelivered(for: visibleChat)
                 // Back in front: its turn may have ended unheard.

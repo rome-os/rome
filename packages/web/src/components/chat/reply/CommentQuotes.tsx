@@ -5,7 +5,8 @@ import { plainQuote } from "./reply-source";
 /**
  * The quotes of a comment, one block per message, each a muted bar-led quote
  * cut to `lines` lines. A quote of a message from an automation names it first.
- * With `onQuote`, pressing a quote goes to the message it quotes. A `compact`
+ * With `onQuote`, pressing a quote goes to the message it quotes, or where
+ * `jumpLabel` says, such as the app a quote from an app's page came from. A `compact`
  * quote is set in the Auxiliary role, as the composer and Ask Rome show it; a
  * `message` quote takes the type of the prose around it, as a sent comment's
  * quote does (SentComment).
@@ -14,12 +15,15 @@ export function CommentQuotes({
   quotes,
   lines,
   onQuote,
+  jumpLabel,
   className,
   size = "compact",
 }: {
   quotes: { messageId: string; author: string; name?: string; quote: string }[];
   lines: 2 | 3;
   onQuote?: (messageId: string) => void;
+  /** What pressing a quote does, read out. Defaults to going to the message. */
+  jumpLabel?: string;
   className?: string;
   size?: "compact" | "message";
 }) {
@@ -50,7 +54,7 @@ export function CommentQuotes({
             key={key}
             type="button"
             title={quote.quote}
-            aria-label={t("reply.jump")}
+            aria-label={jumpLabel ?? t("reply.jump")}
             onClick={() => onQuote(quote.messageId)}
             className={cn(
               quoteClass,

@@ -38,11 +38,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { RenewalUnavailable } from "../errors.js";
 import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
-import {
-  OAUTH_PROVIDER_GRANTS,
-  makeOAuthProviderDescriptor,
-  makeOAuthProviderSetup,
-} from "./oauth-providers.js";
+import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./oauth-providers.js";
 
 function credential(material: Record<string, string>): Credential {
   return { material, expiresAt: "never" };
@@ -62,15 +58,16 @@ const CASES: Array<[OAuthProvider, string, Record<string, string>]> = [
   ["google", "user", { accessToken: "ya29.live", refreshToken: "1//refresh" }],
   ["shopify", "store", { accessToken: "shpat_live", refreshToken: "shprt_live" }],
   ["microsoft", "user", { accessToken: "eyJ.live", refreshToken: "M.refresh" }],
+  ["notion", "workspace", { accessToken: "ntn_live", refreshToken: "ntn_refresh" }],
 ];
 
 describe("OAuth connection kinds' display labels", () => {
   it("name each kind as a person reads it, not by its id", () => {
     expect(
-      (["github", "google", "shopify", "microsoft"] as const).map(
+      (["github", "google", "shopify", "microsoft", "notion"] as const).map(
         (provider) => makeOAuthProviderDescriptor(provider).label,
       ),
-    ).toEqual(["GitHub", "Gmail", "Shopify", "Outlook"]);
+    ).toEqual(["GitHub", "Gmail", "Shopify", "Outlook", "Notion"]);
   });
 });
 
@@ -160,10 +157,28 @@ describe("OAuth profile revival", () => {
     expect(() => revive?.({ avatarUrl: "https://example.com/a.png" })).toThrow();
   });
 
-  it("gives Google and Microsoft a mail Actor and no other provider one", () => {
-    for (const provider of ["github", "google", "shopify", "microsoft"] as const) {
+  it("revives Notion's stored schema: the workspace name is the handle", () => {
+    const revive = makeOAuthProviderDescriptor("notion").reviveProfile;
+    const display = revive?.({
+      subject: "bot-1",
+      login: "Acme",
+      displayName: "Ada Lovelace",
+      email: "ada@example.com",
+      avatarUrl: "https://example.com/ada.png",
+    });
+    expect(display).toEqual({
+      displayName: "Ada Lovelace",
+      handle: "Acme",
+      email: "ada@example.com",
+      avatarUrl: "https://example.com/ada.png",
+    });
+    expect(() => revive?.({ teamId: "T1" })).toThrow();
+  });
+
+  it("gives Google, Microsoft and Notion a Core-only Actor and no other provider one", () => {
+    for (const provider of ["github", "google", "shopify", "microsoft", "notion"] as const) {
       expect(Boolean(makeOAuthProviderDescriptor(provider).capabilities?.actor)).toBe(
-        provider === "google" || provider === "microsoft",
+        provider === "google" || provider === "microsoft" || provider === "notion",
       );
     }
   });
@@ -185,7 +200,7 @@ describe.each(
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a Core-only mail Actor for Google and Microsoft`, async () => {
+  it(`declares one \`${grant}\` grant and a Core-only Actor for Google, Microsoft and Notion`, async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeOAuthProviderDescriptor(provider));
     const conn = await registry.connect(provider);
@@ -199,7 +214,7 @@ describe.each(
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },
       act:
-        provider === "google" || provider === "microsoft"
+        provider === "google" || provider === "microsoft" || provider === "notion"
           ? { state: "needs-auth", missingGrants: [grant] }
           : { state: "unsupported" },
       watch: { state: "unsupported" },
@@ -272,18 +287,6 @@ describe.each(
   });
 });
 
-describe("OAUTH_PROVIDER_GRANTS", () => {
-  it("matches the grant table", () => {
-    expect(OAUTH_PROVIDER_GRANTS).toEqual({
-      github: "user",
-      github_app: "user",
-      google: "user",
-      shopify: "store",
-      microsoft: "user",
-    });
-  });
-});
-
 describe("OAuth setup", () => {
   const ctx: SetupContext = {
     step: (_label, fn) => fn(new AbortController().signal),
@@ -349,8 +352,10 @@ describe("OAuth setup", () => {
 describe.each([
   "shopify",
   "google",
+  // A Notion grant expires only when Notion's token response states a lifetime.
+  "notion",
 ] as const)("expiring OAuth grant renewal [%s, drizzle ledger]", (provider) => {
-  const grant = provider === "google" ? "user" : "store";
+  const grant = { google: "user", shopify: "store", notion: "workspace" }[provider];
   afterEach(() => {
     rs.restoreAllMocks();
     while (openDbs.length) openDbs.pop()?.();

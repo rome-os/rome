@@ -19,6 +19,13 @@ const TOKEN_MARGIN_MS = 60_000;
 
 /** How long fetching a file a user sent may take, its body included. */
 const CONTENT_TIMEOUT_MS = 120_000;
+const CALL_TIMEOUT_MS = 15_000;
+
+/** A call ends at its own time limit, or sooner when the caller's signal aborts. */
+function limited(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(CALL_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 /** LINE answered a call with an error status. */
 export class LineApiError extends Error {
@@ -156,17 +163,6 @@ export class LineApi {
     }
   }
 
-  /** The name a user shows, as seen from the chat the bot met them in. */
-  async displayName(chatId: string, userId: string): Promise<string | undefined> {
-    const path = chatId.startsWith("C")
-      ? `/v2/bot/group/${chatId}/member/${userId}`
-      : chatId.startsWith("R")
-        ? `/v2/bot/room/${chatId}/member/${userId}`
-        : `/v2/bot/profile/${userId}`;
-    const profile = (await this.call("GET", path)) as { displayName?: string };
-    return profile.displayName || undefined;
-  }
-
   /** A group's name. */
   async groupName(groupId: string): Promise<string | undefined> {
     const summary = (await this.call("GET", `/v2/bot/group/${groupId}/summary`)) as {
@@ -207,7 +203,7 @@ export class LineApi {
         client_id: this.credentials.channelId,
         client_secret: this.credentials.channelSecret,
       }),
-      signal: signal ?? AbortSignal.timeout(15_000),
+      signal: limited(signal),
     });
     const text = await response.text();
     if (!response.ok) throw new LineApiError(response.status, path, text);
@@ -222,7 +218,7 @@ export class LineApi {
     body?: unknown,
     options: { signal?: AbortSignal; headers?: Record<string, string> } = {},
   ): Promise<unknown> {
-    const signal = options.signal ?? AbortSignal.timeout(15_000);
+    const signal = limited(options.signal);
     const response = await this.fetchFn(`${this.hosts.api}${path}`, {
       method,
       headers: {

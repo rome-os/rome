@@ -1,7 +1,4 @@
 import { ConnectionAppAccess } from "@/components/connections/ConnectionAppAccess";
-import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
-import { DetailPane } from "@/components/connections/detail-pane";
 import { AvailableToAddLabel, SoleSlotScope } from "@/components/connection-slot-card";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { ComposioConnectionSection } from "@/components/connections/composio-connection-section";
@@ -34,12 +31,15 @@ import { useTranslation } from "react-i18next";
  */
 export function ConnectionDetailBody({
   card,
+  addStart = null,
   composio,
   onRefresh,
   onFlash,
   onOpenAccount,
 }: {
   card: ConnectionCard;
+  /** Where core says to connect another account of the kind, or null. */
+  addStart?: string | null;
   composio: ComposioCliStatus | null;
   /** Re-fetch `/api/connections` (and the Composio status where shown). */
   onRefresh: () => void;
@@ -49,8 +49,7 @@ export function ConnectionDetailBody({
   onOpenAccount?: (connectionId: string) => void | Promise<void>;
 }) {
   // A slot is "secondary" (an add-on shown under "Available to add") when it
-  // follows the primary slot. Telegram is the only multi-slot connection in
-  // v1: its personal-account slot is always secondary to the bot.
+  // follows the primary slot.
 
   // Each connected account whose kind offers chat rules lists its chats'
   // rules here. A kind that offers none, as an official app, shows none.
@@ -83,7 +82,13 @@ export function ConnectionDetailBody({
           </div>
         );
       })}
-      <AccountControls card={card} onRefresh={onRefresh} onOpenAccount={onOpenAccount} />
+      <AccountControls
+        card={card}
+        addStart={addStart}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+        onOpenAccount={onOpenAccount}
+      />
       {card.slots.map((slot) =>
         slot.connectionId ? (
           <ConnectionAppAccess key={slot.connectionId} connectionId={slot.connectionId} />
@@ -236,13 +241,8 @@ function SlotEntry({
   onOpenAccount?: (connectionId: string) => void | Promise<void>;
 }) {
   // Talk channels all render through the single generic ChannelConnectCard,
-  // driven by a per-service config. Telegram carries two slots — the bot
-  // (primary) and the guardian's own account (the `session` slot, keyed to
-  // that brand's personal-account config).
-  const channelConfig =
-    slot.key === "session" && CHANNEL_CONFIGS[`${card.service}_user`]
-      ? CHANNEL_CONFIGS[`${card.service}_user`]
-      : CHANNEL_CONFIGS[card.service];
+  // driven by a per-service config.
+  const channelConfig = CHANNEL_CONFIGS[card.service];
   if (channelConfig) {
     // Open the account once it connects: an account that starts fresh can get
     // a channel, and so a route, other than the card it connected from.
@@ -286,43 +286,5 @@ function SlotEntry({
       onRefresh={onRefresh}
       onFlash={onFlash}
     />
-  );
-}
-
-/** A card's detail as a pane in place of the Settings › Connections grids. */
-export function ConnectionDetailPane({
-  card,
-  backLabel,
-  composio,
-  onClose,
-  onRefresh,
-  onFlash,
-  onOpenAccount,
-}: {
-  card: ConnectionCard;
-  backLabel: string;
-  composio: ComposioCliStatus | null;
-  onClose: () => void;
-  onRefresh: () => void;
-  onFlash: (message: string) => void;
-  onOpenAccount?: (connectionId: string) => void | Promise<void>;
-}) {
-  return (
-    <DetailPane
-      label={card.label}
-      backLabel={backLabel}
-      onClose={onClose}
-      mark={<ConnectionBrandBadge connection={card.service} />}
-      status={<ConnectionHeaderStatus card={card} />}
-    >
-      <ConnectionDetailBody
-        key={card.route}
-        card={card}
-        composio={composio}
-        onRefresh={onRefresh}
-        onFlash={onFlash}
-        onOpenAccount={onOpenAccount}
-      />
-    </DetailPane>
   );
 }

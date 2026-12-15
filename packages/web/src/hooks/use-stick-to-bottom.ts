@@ -22,11 +22,10 @@ import { findScrollableYAncestor } from "@/lib/scroll-container";
 
 /**
  * Dispatched (bubbling) from inside the content by a control that is about to
- * resize it on the reader's behalf and keeps the reading position itself, such
- * as a button that expands a long message. While it settles, the hook neither
- * re-pins nor snaps back to the bottom. When it has settled, the view is
- * pinned again only if it ended at the bottom, so expanding the last message
- * of a pinned chat leaves the reader where they were.
+ * resize or scroll it on the reader's behalf and keeps the reading position
+ * itself, such as a jump to an earlier message. While it settles, the hook
+ * neither re-pins nor snaps back to the bottom. When it has settled, the view
+ * is pinned again only if it ended at the bottom.
  */
 export const HOLD_STICK_EVENT = "rome:hold-stick";
 

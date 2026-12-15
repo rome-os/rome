@@ -40,6 +40,7 @@
     "./message": "./src/message.ts",
     "./connected-accounts": "./src/connected-accounts.ts",
     "./connection-kinds": "./src/connection-kinds.ts",
+    "./connection-kind-entries": "./src/connection-kind-entries.ts",
     "./account-agents": "./src/account-agents.ts",
     "./assistants": "./src/assistants.ts",
     "./platform": "./src/platform.ts",

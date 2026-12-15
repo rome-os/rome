@@ -32,6 +32,15 @@ export interface DraftQuote {
   quote: string;
 }
 
+/** The app page beside the chat that a comment's text was selected on. */
+export interface AppQuoteSource {
+  appId: string;
+  /** The app's name, as its tab shows it. */
+  name: string;
+  /** The page's address, `/apps/<appId>/<route>?<params>`. */
+  page: string;
+}
+
 /**
  * A comment the composer holds until the message sends
  * (docs/domains/chats.md#comment): what the guardian selected, one quote per
@@ -41,6 +50,12 @@ export interface DraftComment {
   id: string;
   quotes: DraftQuote[];
   note: string;
+  /**
+   * Set when the text was selected on an app's page beside the chat. Such a
+   * comment quotes no message: its one quote has an empty `messageId`, and it
+   * is sent as part of the message's text.
+   */
+  app?: AppQuoteSource;
 }
 
 /**
@@ -92,6 +107,8 @@ export interface ReplyDraft {
   dismiss?: () => void;
   /** Scrolls the chat to a message, as a comment's preview goes to what it quotes. */
   show?: (messageId: string) => void;
+  /** Shows an app's tab beside the chat, as a comment's preview goes to the app it quotes. */
+  showApp?: (appId: string) => void;
 }
 
 /** The form fields that carry a reply to the server. */
@@ -147,6 +164,7 @@ export function useReplyDraftState({
   sessionId,
   jump,
   show,
+  showApp,
   onDismiss,
   focusComposer,
 }: {
@@ -154,6 +172,7 @@ export function useReplyDraftState({
   sessionId: string | null;
   jump: (messageId: string, from: string) => void;
   show?: (messageId: string) => void;
+  showApp?: (appId: string) => void;
   /** Runs after the reply bar's × drops the reply. */
   onDismiss?: () => void;
   focusComposer: () => void;
@@ -288,6 +307,7 @@ export function useReplyDraftState({
       jump,
       dismiss,
       show,
+      showApp,
       comments,
       addComment,
       editComment,
@@ -304,6 +324,7 @@ export function useReplyDraftState({
       jump,
       dismiss,
       show,
+      showApp,
       comments,
       addComment,
       editComment,

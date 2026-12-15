@@ -124,8 +124,10 @@ struct DrawerView: View {
             .buttonStyle(PressScaleStyle(scale: 0.98))
 
             VStack(spacing: 2) {
-                // The main chat's mark, the web's Main chat row's.
-                DrawerItem(title: "Chat", selected: section == .chat, action: { onSection(.chat) }) {
+                // The main chat's mark, the web's Main chat row's. Its count
+                // shows as a topic chat's, and not while it is the open chat,
+                // as on the web.
+                DrawerItem(title: "Chat", selected: section == .chat, unread: section == .chat ? 0 : workspace.topics.mainUnread, action: { onSection(.chat) }) {
                     Image(systemName: "house")
                 }
                 // A dashboard admin has the whole dashboard, Apps and New app included.
@@ -374,6 +376,8 @@ private struct DrawerGroupRow: View {
 private struct DrawerItem<Icon: View>: View {
     let title: LocalizedStringKey
     let selected: Bool
+    /// How many replies wait unread, at the row's end as on a topic chat's row.
+    var unread = 0
     let action: () -> Void
     @ViewBuilder let icon: () -> Icon
 
@@ -387,6 +391,9 @@ private struct DrawerItem<Icon: View>: View {
                 Text(title)
                     .romeFont(17, selected ? .semibold : .regular)
                 Spacer()
+                if unread > 0 {
+                    UnreadBadge(count: unread)
+                }
             }
             .foregroundStyle(Palette.fg)
             .padding(.horizontal, 12)
@@ -402,6 +409,7 @@ private struct DrawerItem<Icon: View>: View {
         }
         .buttonStyle(PressScaleStyle(scale: 0.98))
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(unread > 0 ? Text("\(unread) unread") : Text(verbatim: ""))
     }
 }
 

@@ -37,6 +37,9 @@ export interface SetupFormField {
   format?: "line" | "multiline" | "file";
   /** Presented as a select when set. */
   options?: SetupFormFieldOption[];
+  /** The answer already picked when the form shows, which the guardian can
+   *  change. Absent, the field starts empty. */
+  value?: string;
 }
 
 /** A labeled external link inside a view (e.g. "Open the Developer Portal"). */
@@ -52,6 +55,9 @@ export interface SetupViewLink {
 export interface SetupViewStep {
   text: string;
   done?: boolean;
+  /** A page the step is taken on. Where `text` contains the link's label, that
+   *  part of the text is the link; otherwise the link follows the text. */
+  link?: SetupViewLink;
 }
 
 /** A prompt's form — the instructional preamble plus the fields to collect. The
@@ -65,6 +71,9 @@ export interface SetupForm {
   instructions?: string;
   /** A numbered how-to shown above the fields (e.g. the BotFather walkthrough). */
   steps?: SetupViewStep[];
+  /** The guardian cannot fill the fields without these steps, so a dialog
+   *  that leaves out how-to copy still shows them. */
+  stepsNeeded?: boolean;
   /** Labeled external links shown with the guide (e.g. @BotFather, the Portal). */
   links?: SetupViewLink[];
   fields: SetupFormField[];

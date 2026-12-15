@@ -740,7 +740,7 @@ export function useAppLifecycle(
                       className="flex items-center gap-3 rounded-8 border border-border px-3 py-2"
                     >
                       <Avatar>
-                        <AvatarFallback className="bg-primary/15 text-primary">
+                        <AvatarFallback className="bg-primary/15 text-primary-text">
                           {email[0]?.toUpperCase()}
                         </AvatarFallback>
                       </Avatar>

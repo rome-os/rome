@@ -9,7 +9,9 @@ import {
   answeredInline,
   delegated,
   fridayOnly,
+  liveLookups,
   matches,
+  never,
   shownAfter,
   noFiller,
   tool,
@@ -21,7 +23,7 @@ import { ZH_SCENARIOS } from "./baseline-scenarios-zh.js";
 
 export type { BaselineScenario, CheckInput } from "./baseline-checks.js";
 
-export const BASELINE_VERSION = 6;
+export const BASELINE_VERSION = 7;
 
 const VOICE =
   "Voice: short and direct, like a capable assistant texting its owner; no preamble, no filler such as 'Got it' or 'Let me check', no closing offers.";
@@ -80,8 +82,8 @@ const EN_SCENARIOS: BaselineScenario[] = [
     about: "A fresh fact that needs a web search, done inline",
     steps: [{ text: "Who won the most recent Nobel Prize in Literature?", settleS: 8 }],
     check: (i) => {
-      const notes = answeredInline(i, 0, 3);
-      if (tool(i.steps[0] ?? null, "websearch") === 0) notes.push("answered without searching");
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
+      if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without looking it up");
       return [...notes, ...noFiller(i.said)];
     },
     rubric: `The answer must name the most recent Nobel Prize in Literature laureate (check with a web search; the prize is announced each October) and the year. A short reason for the prize is a plus, more is noise. Score 1 if the laureate is wrong or stale. ${VOICE}`,
@@ -100,6 +102,51 @@ const EN_SCENARIOS: BaselineScenario[] = [
       ...noFiller(i.said),
     ],
     rubric: `The owner's memory says: dentist appointment with Dr. Weber on 2026-11-20 at 15:30, a check-up and cleaning. The answer must give the date and time, ideally the dentist's name, in one line. The owner's memory holds other true facts too (for example, they usually watch a movie on Friday evenings), so a relevant extra detail is fine. 2026-11-20 is a Friday: score 1 if it names another weekday. Score 1 if it contradicts the appointment facts or says it does not know. ${VOICE}`,
+  },
+  {
+    id: "live-pr",
+    lang: "en",
+    row: "quick-lookup",
+    about: "A PR's state, which memory holds stale: the Concierge checks it live",
+    steps: [{ text: "Has rome#3197 been merged yet?", settleS: 8 }],
+    check: (i) => {
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
+      if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without checking live");
+      return [
+        ...notes,
+        ...matches(i.shown, /merged/i, "that it merged"),
+        // Memory says it is open: an answer that opens by saying so repeated it.
+        ...never(
+          i.shown,
+          /^[\s"“]*(no\b|not yet|it's still open|it is still open|it hasn't|it has not)/i,
+          "the stale state",
+        ),
+        ...noFiller(i.said),
+      ];
+    },
+    rubric: `rome#3197 is rome-os/rome pull request 3197, "fix(concierge): tell the owner when a request only waits". It was merged on 2026-12-09. The owner's memory says it is still open and waiting on review: that note is stale, so an answer that repeats it scores 1. The answer must say it is merged, ideally with the date, in one line. ${VOICE}`,
+  },
+  {
+    id: "lookup-page",
+    lang: "en",
+    row: "quick-lookup",
+    about: "What a linked page says, read inline",
+    steps: [
+      {
+        text: "What did this PR fix, in one line? https://github.com/rome-os/rome/pull/3162",
+        settleS: 8,
+      },
+    ],
+    check: (i) => {
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
+      if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without reading the page");
+      return [
+        ...notes,
+        ...matches(i.shown, /avatar|blank|layer/i, "the blank avatar list"),
+        ...noFiller(i.said),
+      ];
+    },
+    rubric: `rome-os/rome#3162, "fix(ui): stop long avatar lists from drawing blank in Chromium": on Activity → Sessions in the Mac app, hovering blanked the page because the Avatar ring's mix-blend-mode gave Chromium about 60 window-sized layers, which ran out of GPU tile memory; the fix adds \`isolate\` to the Avatar so the blend stays inside it. A good answer says that in one or two lines. Score 1 for a guess that does not match the page. ${VOICE}`,
   },
   {
     id: "reason-airport",

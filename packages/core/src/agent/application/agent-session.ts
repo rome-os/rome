@@ -329,6 +329,12 @@ export interface AgentSession {
   submit(input: AgentTurnInput, options?: SubmitOptions): AgentInputReceipt;
   selectModel(selectionId: ModelSelectionId | null): void;
   /**
+   * Clears the selection and forgets the session model pin, saved, so the
+   * next turn, live or after a cold resume, resolves its model as a new
+   * session's first turn would. A turn running now does not pin its model.
+   */
+  forgetModel?(): Promise<void>;
+  /**
    * The next turn runs `selectionId`, and the turn after it resolves as
    * before: a model overload swap lasts one turn.
    */
@@ -1132,11 +1138,7 @@ function sessionSetupOf(
   // falls back to relaying its `promptText` as prose; see `actionToolOutput`.
   // The answer feeds the cached system prompt, so the opener states it for
   // the session's life.
-  // An agent of one app's visitors draws no card: its chat shows only replies.
-  const widgets = widgetDrawingFor({
-    placeDrawsCards: init.drawsCards === true && !policy.appOnly,
-    isSubagent,
-  });
+  const widgets = widgetDrawingFor({ placeDrawsCards: init.drawsCards === true, isSubagent });
   const allowList = config.actions ?? [];
   const subagents = subagentsOf(deps.agentLoader, config);
   let externalMcpServers: Record<string, McpServerConfig> | undefined;
@@ -1170,6 +1172,9 @@ function sessionSetupOf(
       // plain-text forms. Otherwise the tool result claims a card was shown
       // while nothing mounted and the fork dead-ends.
       widgetsShow: showsWidgets(widgets, session.hasSpeaker),
+      // An app's own interactive card answers through routes its visitors
+      // cannot reach yet, so it shows them its text.
+      ...(policy.appOnly ? { actionWidgetsShow: false } : {}),
       log: deps.log,
       defer: session.defers ? deferTool : undefined,
       sessionTools: session.sessionTools,
@@ -1389,18 +1394,25 @@ async function storeContextSuccessor(
 }
 
 /**
+ * The session tools of an agent of one app's visitors: it talks and shows
+ * cards as the Concierge does. Every other one starts work, connects the
+ * guardian's accounts, follows, reads where the guardian is, or asks of
+ * the guardian's chats.
+ */
+const APP_ONLY_SESSION_TOOLS: ReadonlySet<string> = new Set(["say", "react", "show_card"]);
+
+/**
  * Where an agent's session tools come from: an agent that hands its work to
  * other chats proposes no routine, so its sessions carry no `propose_routine`.
- * An agent of one app's visitors carries none: they would connect the
- * guardian's accounts, ask where the guardian is, or draw cards it cannot.
+ * An agent of one app's visitors carries only {@link APP_ONLY_SESSION_TOOLS}.
  */
 function sessionToolsOf(
   deps: ManagerDeps,
   policy: Pick<AgentPolicy, "delegatesWork" | "appOnly">,
 ): SessionTools["forTurn"] {
   return async (turn, hasSpeaker) => {
-    if (policy.appOnly) return [];
     const tools = await deps.sessionTools.forTurn(turn, hasSpeaker);
+    if (policy.appOnly) return tools.filter((tool) => APP_ONLY_SESSION_TOOLS.has(tool.name));
     return policy.delegatesWork
       ? tools.filter((tool) => tool.name !== ROUTINE_PROPOSAL_TOOL)
       : tools;
@@ -1778,6 +1790,9 @@ async function openSession(
       builtinTools: setup.source.definition.tools.filter((name) =>
         resolution.modelProvider.builtinTools.has(name),
       ),
+      // The Concierge reads pages with its shell, so it skips hundreds of app
+      // tools on every turn. A visitor's agent has no shell and keeps them.
+      ...(delegatesForGuardian(setup.source.definition) ? { chatgptApps: false as const } : {}),
       reasoningEffort: reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
@@ -2539,6 +2554,8 @@ class AgentSessionImpl implements AgentSession {
    * this model (never a tier re-map) once a pin exists.
    */
   private sessionPin?: { providerId: ProviderId; model: string };
+  /** The pin was forgotten while a turn ran: that turn's model does not pin the session. */
+  private pinForgotten = false;
   private openModelSession: ImplArgs["openModelSession"];
   private modelEventsLoop: Promise<void> | null = null;
   private modelSessionAvailable = true;
@@ -2831,6 +2848,14 @@ class AgentSessionImpl implements AgentSession {
    */
   selectModel(selectionId: ModelSelectionId | null): void {
     this.selectionId = selectionId ?? undefined;
+  }
+
+  async forgetModel(): Promise<void> {
+    this.selectionId = undefined;
+    this.sessionPin = undefined;
+    if (this.runningTurn) this.pinForgotten = true;
+    this.session.forgetModel();
+    await this.deps.sessionRepository.save(this.session);
   }
 
   selectModelForOneTurn(selectionId: ModelSelectionId): void {
@@ -3479,11 +3504,15 @@ class AgentSessionImpl implements AgentSession {
       // provider's thread), and the pin stays as it was, so the next turn and
       // a cold resume resolve what they would have without the swap.
       const swapped = this.runsOneTurnSelection;
-      const model = !swapped
-        ? session.model
-        : this.session.provider === session.providerId
-          ? (this.session.model ?? undefined)
-          : undefined;
+      const forgotten = this.pinForgotten;
+      this.pinForgotten = false;
+      const model = forgotten
+        ? undefined
+        : !swapped
+          ? session.model
+          : this.session.provider === session.providerId
+            ? (this.session.model ?? undefined)
+            : undefined;
       this.session.recordTurn({
         provider: session.providerId,
         modelThreadId: session.modelThreadId,
@@ -3496,7 +3525,9 @@ class AgentSessionImpl implements AgentSession {
       // The pin becomes readable only once recorded: later turns of this live
       // session now resolve exactly this model, matching what a cold resume
       // of the row would do.
-      if (!swapped) this.sessionPin = { providerId: session.providerId, model: session.model };
+      if (!swapped && !forgotten) {
+        this.sessionPin = { providerId: session.providerId, model: session.model };
+      }
     } catch (err) {
       this.log.warn("failed to persist session turn", {
         sessionId: this.sessionId,
@@ -4817,4 +4848,9 @@ function earliestOf<M extends { at: Date; id: number }>(
     }
   }
   return earliest;
+}
+
+/** An agent that hands the guardian's work to task chats, as the Concierge does. */
+function delegatesForGuardian(definition: AgentDefinition): boolean {
+  return Boolean(definition.policy?.delegatesWork && !definition.policy.appOnly);
 }

@@ -14,18 +14,49 @@ struct AppWebScreen: View {
     /// Opens the app's app main chat (docs/domains/chats.md#app-main-chat);
     /// nil for a page of the instance, which has none.
     var onChat: ((InstalledApp) -> Void)? = nil
+    /// The chat button waits for the app main chat to exist: it turns.
+    var chatOpening = false
+    /// Puts a comment on text selected in the app into its app main chat
+    /// (docs/domains/chats.md#comment), answering whether the chat opened;
+    /// nil where Ask Rome is not offered.
+    var onAskRome: (@MainActor (InstalledApp, CommentDraft) async -> Bool)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var progress: Double = 0
+    /// An app's page shows the app itself, not only the page that mounts it
+    /// (`AppShownScript`).
+    @State private var appShown = false
     @State private var failed = false
     @State private var reloads = 0
     /// The page the web view shows now, followed as the app moves within it.
     @State private var shownURL: URL?
+    /// Ask Rome on a selection: the note card is up.
+    @State private var askingRome: AskRomeRequest?
+    /// The comment the card's Add made, handed over once the card is gone.
+    @State private var added: CommentDraft?
+    /// The uninstall the menu asks about.
+    @State private var confirming: AppUninstallConfirm?
+    /// The app's details page, over the app, from its menu.
+    @State private var detailsPage: InstancePageLink?
+
+    /// The app's own menu, as the web's: for an app, not a page of the
+    /// instance, and never for a visitor.
+    private var manages: Bool { pageURL == nil && !workspace.isVisitor }
+    /// The app as the list last read it, for its menu; the one opened when
+    /// the list does not hold it.
+    private var current: InstalledApp { workspace.apps.first { $0.id == app.id } ?? app }
 
     /// The instance's origin; nil for demo data, which shows a sample page.
     private var origin: URL? { workspace.backend.origin }
+
+    /// An app's page, which shows once the app itself does; a page of the
+    /// instance, or demo data, shows once it has loaded.
+    private var waitsForApp: Bool { pageURL == nil && origin != nil }
+
+    /// Whether the page is still on its way, by the bar.
+    private var loading: Bool { progress < 1 || (waitsForApp && !appShown) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,22 +66,27 @@ struct AppWebScreen: View {
                     url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },
                     demoHTML: pageURL == nil ? DemoApp.html : DemoApp.dashboardHTML,
                     origin: origin,
+                    dataStore: { AppWebStore.store(origin: origin, account: workspace.backend.account) },
+                    waitsForApp: waitsForApp,
                     cookie: workspace.backend.webSessionCookie(),
                     theme: AppWebView.themeValue(model.appearance.current),
                     style: model.appearance.current.style,
                     language: LanguageSync.code(Bundle.main.preferredLocalizations.first),
                     reloads: reloads,
                     progress: $progress,
+                    appShown: $appShown,
                     failed: $failed,
-                    shownURL: $shownURL
+                    shownURL: $shownURL,
+                    onAskRome: askRome
                 )
                 .opacity(failed ? 0 : 1)
-                if !failed && progress < 1 {
-                    // A thin bar while it loads.
+                if !failed && loading {
+                    // A thin bar while it loads, held short of the end until
+                    // the app itself shows.
                     GeometryReader { geometry in
                         Rectangle()
                             .fill(Palette.primary)
-                            .frame(width: geometry.size.width * max(0.05, progress), height: 2)
+                            .frame(width: geometry.size.width * max(0.05, min(progress, 0.9)), height: 2)
                     }
                     .frame(height: 2)
                     .animation(.easeOut(duration: 0.2), value: progress)
@@ -63,15 +99,76 @@ struct AppWebScreen: View {
                     .frame(maxHeight: .infinity)
                 }
             }
+            .appActionsHost(store: workspace.appActions, confirming: $confirming) { action in
+                // The app is gone: nothing is left to show.
+                if action.confirms { dismiss() }
+            }
         }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
+        // The chat opens only once the card is gone, so the two never move at once.
+        .sheet(item: $askingRome, onDismiss: handOver) { request in
+            AskRomeCard(request: request, save: { added = $0 })
+        }
         // Apps keeps the apps last opened from this phone at its top, and
         // the widget fills its spare spots with them.
         .task(id: app.id) {
             guard pageURL == nil else { return }
             RecentApps(host: workspace.host, account: workspace.backend.account).record(app.id)
             WidgetShelf.shared.recordOpen(appId: app.id, instanceId: workspace.instanceID)
+            // The menu goes by the app as the server now says it is.
+            if manages { await workspace.appActions.refresh(apps: true) }
+        }
+        .sheet(item: $detailsPage, onDismiss: {
+            // Access, publish and remix change the app there.
+            Task { await workspace.appActions.refresh(apps: true) }
+        }) { page in
+            InstancePageScreen(workspace: workspace, url: page.url)
+                .modifier(WebSheetPresentation())
+        }
+    }
+
+    /// An entry of the app's menu: a write here, or the details page, where
+    /// the web's dialog for it is.
+    private func run(_ action: AppAction) {
+        let app = current
+        if action.opensDetails {
+            guard let origin, let url = AppLinks.detailsURL(origin: origin, appId: app.id) else { return }
+            detailsPage = InstancePageLink(url: url)
+        } else if action.confirms {
+            confirming = AppUninstallConfirm(app: app, erase: action == .uninstallAndErase)
+        } else {
+            Task {
+                let done = await workspace.appActions.perform(action, on: app)
+                // A new release, or the app turned on or off: the page shows it.
+                if done, action.changesApp {
+                    failed = false
+                    reloads += 1
+                }
+            }
+        }
+    }
+
+    /// The card's Add, once the card is gone: the comment goes to the app's
+    /// app main chat. If that chat cannot be opened, the card comes back with
+    /// the note.
+    private func handOver() {
+        guard let comment = added, let onAskRome else { return }
+        added = nil
+        Task {
+            if await !onAskRome(app, comment) {
+                askingRome = AskRomeRequest(comment: comment, editing: false)
+            }
+        }
+    }
+
+    /// Ask Rome on text selected in the app: the note card opens. Only an
+    /// app's own sheet offers it, where its chat button is.
+    private var askRome: ((String, URL?) -> Void)? {
+        guard onAskRome != nil, pageURL == nil else { return nil }
+        let app = app
+        return { text, page in
+            askingRome = AppQuote.comment(text: text, appId: app.id, name: app.name, page: page).map { AskRomeRequest(comment: $0, editing: false) }
         }
     }
 
@@ -89,25 +186,43 @@ struct AppWebScreen: View {
             PlainHeaderTitle(title: Text(verbatim: app.name), size: PlainHeaderTitle.secondarySize)
             if let onChat, pageURL == nil {
                 GlassCircleButton(accessibilityLabel: "Chat with \(app.name)", action: { onChat(app) }) {
-                    Image(systemName: "bubble.left").romeFont(16, .semibold)
+                    if chatOpening {
+                        Spinner(size: 16, lineWidth: 2, color: Palette.sub, trackOpacity: 0.3)
+                    } else {
+                        Image(systemName: "bubble.left").romeFont(16, .semibold)
+                    }
                 }
                 .accessibilityIdentifier("app-chat")
             }
             Menu {
-                Button { failed = false; reloads += 1 } label: {
-                    Label("Reload", systemImage: "arrow.clockwise")
+                // The app's own entries, as the web's app menu has them; the
+                // page's below, after a divider.
+                if manages {
+                    AppActionsMenu(app: current, store: workspace.appActions, onAction: run)
                 }
-                if let web = model.webURL, let url = Self.safariURL(shown: shownURL, page: pageURL, start: startURL, web: web, app: app) {
-                    Button { openURL(url) } label: {
-                        Label("Open in Safari", systemImage: "safari")
+                Section {
+                    Button { failed = false; reloads += 1 } label: {
+                        Label("Reload", systemImage: "arrow.clockwise")
+                    }
+                    if let web = model.webURL, let url = Self.safariURL(shown: shownURL, page: pageURL, start: startURL, web: web, app: app) {
+                        Button { openURL(url) } label: {
+                            Label("Open in Safari", systemImage: "safari")
+                        }
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis")
-                    .romeFont(17, .semibold)
-                    .foregroundStyle(Palette.fg)
-                    .frame(width: 44, height: 44)
-                    .glassSurface(Circle(), interactive: true)
+                Group {
+                    // A write from the menu runs on this app.
+                    if workspace.appActions.acting?.appId == app.id {
+                        Spinner(size: 16, lineWidth: 2, color: Palette.sub, trackOpacity: 0.3)
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .romeFont(17, .semibold)
+                            .foregroundStyle(Palette.fg)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .glassSurface(Circle(), interactive: true)
             }
             .accessibilityLabel("More")
         }
@@ -160,11 +275,10 @@ private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
     let start: URL?
-    let onChat: ((InstalledApp) -> Void)?
 
     func body(content: Content) -> some View {
         content.sheet(item: $app) { app in
-            AppWebScreen(workspace: workspace, app: app, startURL: start, onChat: onChat)
+            AppWebScreen(workspace: workspace, app: app, startURL: start)
                 .id(app.id)
                 .modifier(WebSheetPresentation(dragToClose: false))
         }
@@ -173,7 +287,7 @@ private struct AppSheet: ViewModifier {
 
 /// An app's or a dashboard page's sheet: the large detent only, with the
 /// grabber where a drag down closes it.
-private struct WebSheetPresentation: ViewModifier {
+struct WebSheetPresentation: ViewModifier {
     var dragToClose = true
 
     func body(content: Content) -> some View {
@@ -203,11 +317,11 @@ extension View {
         modifier(InstancePageSheet(workspace: workspace, url: url))
     }
 
-    /// The app set in `app` rises in a sheet over this view.
+    /// The app set in `app` rises in a sheet over this view, with no chat
+    /// button: the main stack's app sheet, which has one, is the shell's own.
     /// `start` is a page of the app to open in place of its first.
-    /// `onChat`, when given, puts the app's chat button in its header.
-    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onChat: ((InstalledApp) -> Void)? = nil) -> some View {
-        modifier(AppSheet(workspace: workspace, app: app, start: start, onChat: onChat))
+    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil) -> some View {
+        modifier(AppSheet(workspace: workspace, app: app, start: start))
     }
 }
 
@@ -229,14 +343,19 @@ struct SheetStandIn<Content: View>: View {
 }
 #endif
 
-/// The web view itself. Its store is its own and kept in memory only, with
-/// the instance's session cookie and nothing else; a link to any other site
-/// opens in Safari.
+/// The web view itself. Its store is the instance's (`AppWebStore`), with the
+/// instance's session cookie, held in memory only, and nothing of another
+/// site's; a link to any other site opens in Safari.
 struct AppWebView: UIViewRepresentable {
     /// Nil for demo data, which shows `demoHTML` instead.
     let url: URL?
     var demoHTML = DemoApp.html
     let origin: URL?
+    /// The store the view keeps its data in, read once, as the view is made.
+    var dataStore: @MainActor () -> WKWebsiteDataStore = { .nonPersistent() }
+    /// An app's page: `appShown` waits for the app itself. Any other page
+    /// shows once it has loaded.
+    var waitsForApp = false
     let cookie: HTTPCookie?
     /// `light`, `dark` or `system`, as the dashboard stores it.
     let theme: String
@@ -245,9 +364,13 @@ struct AppWebView: UIViewRepresentable {
     let language: String
     let reloads: Int
     @Binding var progress: Double
+    var appShown: Binding<Bool> = .constant(true)
     @Binding var failed: Bool
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
+    /// Ask Rome on text selected in the page, with the page it is on; nil
+    /// where the edit menu is WebKit's alone.
+    var onAskRome: ((String, URL?) -> Void)? = nil
 
     static func themeValue(_ appearance: Appearance) -> String {
         switch appearance {
@@ -269,9 +392,9 @@ struct AppWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> AskRomeWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = dataStore()
         configuration.applicationNameForUserAgent = InstancePages.applicationName(
             webKitDefault: configuration.applicationNameForUserAgent,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -281,7 +404,16 @@ struct AppWebView: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        // Only a sheet that offers Ask Rome reads the selection at all.
+        let selection = onAskRome == nil ? nil : AppSelectionScript.install(in: configuration.userContentController)
+        if waitsForApp {
+            let coordinator = context.coordinator
+            AppShownScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.appShown() }
+        }
+        let view = AskRomeWebView(frame: .zero, configuration: configuration)
+        selection?.view = view
+        view.readsSelection = selection != nil
+        view.onAskRome = onAskRome
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.overrideUserInterfaceStyle = style
@@ -294,13 +426,22 @@ struct AppWebView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ view: AskRomeWebView, context: Context) {
         context.coordinator.parent = self
         view.overrideUserInterfaceStyle = style
+        // Without the script nothing is ever selected, so it stays off.
+        view.onAskRome = view.readsSelection ? onAskRome : nil
         if context.coordinator.reloads != reloads {
             context.coordinator.reloads = reloads
             if view.url == nil { load(view) } else { view.reload() }
         }
+    }
+
+    static func dismantleUIView(_ view: AskRomeWebView, coordinator: Coordinator) {
+        view.onAskRome = nil
+        if view.readsSelection { AppSelectionScript.remove(from: view.configuration.userContentController) }
+        if coordinator.parent.waitsForApp { AppShownScript.remove(from: view.configuration.userContentController) }
+        coordinator.stopWaiting()
     }
 
     private func load(_ view: WKWebView) {
@@ -323,8 +464,21 @@ struct AppWebView: UIViewRepresentable {
         var reloads = 0
         private var progressWatch: NSKeyValueObservation?
         private var urlWatch: NSKeyValueObservation?
+        /// Ends the wait for an app that never says it shows.
+        private var waitEnd: Task<Void, Never>?
 
         init(_ parent: AppWebView) { self.parent = parent }
+
+        /// The page says its app shows.
+        @MainActor func appShown() {
+            stopWaiting()
+            parent.appShown.wrappedValue = true
+        }
+
+        func stopWaiting() {
+            waitEnd?.cancel()
+            waitEnd = nil
+        }
 
         func observe(_ view: WKWebView) {
             progressWatch = view.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
@@ -362,8 +516,27 @@ struct AppWebView: UIViewRepresentable {
             return nil
         }
 
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            // A new page has nothing selected yet, and its script has not told.
+            if let view = webView as? AskRomeWebView {
+                view.selectedText = ""
+                view.scriptTold = false
+            }
+            // Nor has it shown its app yet.
+            if parent.waitsForApp {
+                stopWaiting()
+                parent.appShown.wrappedValue = false
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.progress = 1
+            guard parent.waitsForApp, !parent.appShown.wrappedValue, waitEnd == nil else { return }
+            waitEnd = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: AppShownScript.longestWait)
+                guard !Task.isCancelled else { return }
+                self?.appShown()
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

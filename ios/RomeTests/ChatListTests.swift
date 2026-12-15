@@ -169,20 +169,40 @@ import Testing
         #expect(backend.sessionFetches == 0)
     }
 
-    /// A list off screen follows no turns; showing it reads it once.
-    @Test func aHiddenDrawerFollowsNoTurns() async {
+    /// A list off screen reads itself again only for the drawer button's
+    /// dot: when a turn ends in another chat it lists, the main chat
+    /// included, and after a reconnect. The chat on screen, a turn's start,
+    /// a task chat and a chat it does not hold read nothing; showing the
+    /// list reads it once.
+    @Test func aHiddenDrawerFollowsOnlyTheOtherListedChatsEnds() async {
         let backend = FakeBackend()
         let (_, topics) = await started(backend)
         topics.setShown(false)
+        topics.noteOnScreen("topic-1")
         let concierge = backend.conciergeChatsFetches
         emit(backend, "topic-1", running: false)
-        emit(backend, "topic-9", running: true)
-        backend.bus.emit(LiveTopic.chatStatus, .reconnected)
+        emit(backend, "topic-1", running: true)
+        emit(backend, "task-1", running: false)
+        emit(backend, "topic-9", running: false)
         await settle()
         #expect(backend.conciergeChatsFetches == concierge)
-        topics.setShown(true)
+        emit(backend, conciergeChatID, running: false)
         await settle()
         #expect(backend.conciergeChatsFetches == concierge + 1)
+        // The main chat on screen: its own turns read nothing, a topic chat's do.
+        topics.noteOnScreen(conciergeChatID)
+        emit(backend, conciergeChatID, running: false)
+        await settle()
+        #expect(backend.conciergeChatsFetches == concierge + 1)
+        emit(backend, "topic-1", running: false)
+        await settle()
+        #expect(backend.conciergeChatsFetches == concierge + 2)
+        backend.bus.emit(LiveTopic.chatStatus, .reconnected)
+        await settle()
+        #expect(backend.conciergeChatsFetches == concierge + 3)
+        topics.setShown(true)
+        await settle()
+        #expect(backend.conciergeChatsFetches == concierge + 4)
     }
 
     /// The chat list still learns a task chat's end while the drawer is closed.

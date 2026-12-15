@@ -76,7 +76,7 @@ enum CalendarFailure: Error, Equatable {
     case notFound(String)
     case readOnly(String)
     case unknownList(String)
-    /// An edit to a repeating event that names no occurrence.
+    /// An edit or delete of a repeating event that names no occurrence.
     case needsOccurrence(String)
     case failed(String)
 }
@@ -89,6 +89,9 @@ protocol CalendarReading: Sendable {
     func lists() async -> [CalendarListItem]
     func createEvent(_ draft: EventDraft) async throws -> CalendarEventItem
     func updateEvent(id: String, occurrence: Date?, changes: EventChanges) async throws -> CalendarEventItem
+    /// Removes the event, or one occurrence and with `future` the later ones,
+    /// and answers what it removed.
+    func deleteEvent(id: String, occurrence: Date?, future: Bool) async throws -> CalendarEventItem
 }
 
 /// EventKit, on one store. An actor, since `EKEventStore` is not thread-safe.
@@ -166,6 +169,22 @@ actor LiveCalendar: CalendarReading {
             throw CalendarFailure.failed(error.localizedDescription)
         }
         guard let item = Self.item(event) else { throw CalendarFailure.failed("The event has no id.") }
+        return item
+    }
+
+    func deleteEvent(id: String, occurrence: Date?, future: Bool) throws -> CalendarEventItem {
+        guard Self.state() == .granted else { throw CalendarFailure.denied }
+        guard let event = find(id: id, occurrence: occurrence) else { throw CalendarFailure.notFound(id) }
+        // As for an edit: without an occurrence, EventKit hands back the
+        // series' first one, and `.thisEvent` would remove that one instead.
+        if occurrence == nil, Self.repeats(event) { throw CalendarFailure.needsOccurrence(id) }
+        guard event.calendar.allowsContentModifications else { throw CalendarFailure.readOnly(event.calendar.title) }
+        guard let item = Self.item(event) else { throw CalendarFailure.failed("The event has no id.") }
+        do {
+            try store.remove(event, span: future ? .futureEvents : .thisEvent, commit: true)
+        } catch {
+            throw CalendarFailure.failed(error.localizedDescription)
+        }
         return item
     }
 

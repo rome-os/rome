@@ -77,8 +77,14 @@
       "turnOff": "Turn off the shortcut",
       "off": "Off",
       "taken": "{{key}} does not work right now. Another app or macOS may be using it. Choose another shortcut.",
-      "reserved": "{{key}} is Rome's share shortcut. Choose another shortcut.",
+      "reserved": "{{key}} is already one of Rome's shortcuts. Choose another shortcut.",
       "invalid": "Use ⌘, ⌃ or ⌥ with a key."
+    },
+    "pointChat": {
+      "title": "Point and Chat",
+      "description": "Point at anything on the screen and ask {{name}} about it",
+      "change": "Change the Point and Chat shortcut",
+      "turnOff": "Turn off the Point and Chat shortcut"
     },
     "share": {
       "title": "Share selected text",
@@ -148,23 +154,15 @@
       }
     },
     "composioServices": {
-      "viaLong": "Rome reaches this service through your Composio account.",
       "more": "More services",
       "fewer": "Fewer services",
       "signInBanner": "These connect through Composio. Sign in first.",
       "connectedVia": "These connect through your Composio account.",
       "manage": "Manage",
       "signIn": "Sign in",
-      "authorize": "Authorize {{name}} in the new tab, then come back.",
-      "alreadyConnected": "{{name}} is already connected.",
       "openTab": "Open tab",
       "returnConnected": "{{name}} connected.",
       "returnFailed": "Couldn't finish connecting {{name}}. Try again.",
-      "connectFailed": "Couldn't start the connection. Try again.",
-      "reconnect": "Reconnect",
-      "disconnectConfirm": "Disconnect {{name}}? Rome can't reach it until you connect it again.",
-      "disconnected": "{{name}} disconnected.",
-      "loadFailed": "Couldn't load the Composio services.",
       "webhook": {
         "title": "Event delivery",
         "ready": "Ready",
@@ -186,12 +184,21 @@
       "add": "Add another account",
       "addedNotShown": "Account connected. Find it in the Connections list.",
       "endedAnother": "This is a different account, so Rome ended the connection to the earlier account and connected this one.",
-      "newAccount": "New account",
       "noAgent": "None. Rome does not listen to this account.",
       "agentSpeaksAs": "Speaks as this account",
       "agentAnswersForYou": "Answers for you from this account",
       "noAgentTitle": "No agent",
-      "agentNone": "Rome does not listen to this account"
+      "agentNone": "Rome does not listen to this account",
+      "open": "Open {{name}}",
+      "finishSetup": "Finish setup",
+      "finishSetupOf": "Finish setting up {{name}}",
+      "openShort": "Open",
+      "disconnectConfirm": "Disconnect {{name}}",
+      "disconnected": "Disconnected {{name}}."
+    },
+    "tile": {
+      "fix": "Resolve",
+      "fixOf": "Resolve {{name}}"
     },
     "advanced": {
       "github_app": "Advanced"
@@ -211,10 +218,6 @@
       "resumePending": "You started connecting {{label}} but didn't finish. Continue on {{label}}, or cancel.",
       "advanced": {
         "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
-      },
-      "githubMethod": {
-        "app": "Connected with Rome's GitHub App (by repository)",
-        "oauth": "Connected with OAuth (whole account)"
       },
       "githubApp": {
         "install": "Pick repositories on GitHub",
@@ -241,14 +244,6 @@
     "composio": {
       "unavailable": "Composio is not available on this host."
     },
-    "accountTypes": {
-      "bot": "Bot",
-      "officialApp": "Official app",
-      "personal": "Personal account",
-      "agentInbox": "Agent inbox",
-      "store": "Store",
-      "agent": "Agent"
-    },
     "cards": {
       "telegram": {
         "bot": {
@@ -262,16 +257,30 @@
             "reply": "Reply when people message this account",
             "start": "Start a task when a new message arrives"
           }
-        },
-        "session": {
+        }
+      },
+      "telegram_user": {
+        "bot": {
           "title": "Your account",
-          "subtitle": "Sign in with your phone number.",
           "bullets": {
             "send": "Send messages from your account — reach suppliers and customers as you",
             "read": "Read and summarize your chats and groups",
             "notice": "Notice when something needs your attention in a group"
           },
           "privacyNote": "Encrypted, stored only on your instance, visible in Telegram's active sessions. Disconnect anytime."
+        }
+      },
+      "line": {
+        "bot": {
+          "titleFallback": "Your agent's LINE account",
+          "bullets": {
+            "reply": "Reply when people message {{identity}}",
+            "start": "Start a task when a new message arrives"
+          },
+          "bulletsFallback": {
+            "reply": "Reply when people message this account",
+            "start": "Start a task when a new message arrives"
+          }
         }
       },
       "whatsapp": {
@@ -387,6 +396,15 @@
             "work": "Read your Outlook mail, and send messages only after you approve each one"
           },
           "privacyNote": "You approve access on Microsoft; you can disconnect here anytime."
+        }
+      },
+      "notion": {
+        "user": {
+          "title": "Your Notion workspace",
+          "bullets": {
+            "work": "Read and edit the pages you share with Rome. Trash and comments need your approval each time"
+          },
+          "privacyNote": "You pick the pages on Notion; you can disconnect here anytime."
         }
       },
       "shopify": {
@@ -505,6 +523,12 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "Also in {{kind}}",
+      "chatLinkScan": "Scan to open a chat with the account and try it",
+      "rechecking": "Rome checks this again by itself",
+      "chatLinkOpen": "Open a chat with the account"
     }
   },
   "appKeys": {
@@ -799,8 +823,7 @@
     },
     "feishu": {
       "title": "Feishu",
-      "guardianLinked": "Your Feishu account is linked as guardian.",
-      "existingApp": "Use an existing app"
+      "guardianLinked": "Your Feishu account is linked as guardian."
     }
   },
   "favors": {

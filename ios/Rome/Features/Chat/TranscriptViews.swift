@@ -145,8 +145,8 @@ struct UserBubble: View {
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The message has a bubble under its photos: text, or a quote drawn in it.
-    private var hasBubble: Bool { !Self.badgeOnPhotos(text: text, quoteInBubble: quote != nil || !comments.isEmpty) }
+    /// The message has a bubble under its photos and picks: words, or a quote drawn in it.
+    private var hasBubble: Bool { !Self.badgeOnPhotos(text: words, quoteInBubble: quote != nil || !comments.isEmpty) }
 
     /// Where the mark sits: on the text bubble when there is one, and on the
     /// photos' corner only for photos sent alone.
@@ -172,28 +172,36 @@ struct UserBubble: View {
                     SendProblemIcon(problem: problem, text: text)
                 }
                 VStack(alignment: .trailing, spacing: 6) {
-                    if !images.isEmpty {
-                        UserImageGrid(images: images)
+                    if !photos.isEmpty {
+                        UserImageGrid(images: photos)
                             // Only photos alone carry it.
-                            .markBadge(hasBubble ? nil : mark)
+                            .markBadge(hasBubble || !picks.isEmpty ? nil : mark)
+                    }
+                    if !picks.isEmpty {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            ForEach(Array(picks.enumerated()), id: \.offset) { index, pick in
+                                ElementPickCard(pick: pick, picture: index == 0 ? pickPicture : nil)
+                            }
+                        }
+                        .markBadge(hasBubble ? nil : mark)
                     }
                     if hasBubble {
                         Group {
                             if !comments.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     SentComments(comments: comments)
-                                    if !text.isEmpty { textBody }
+                                    if !words.isEmpty { textBody }
                                 }
-                            } else if !text.isEmpty {
+                            } else if !words.isEmpty {
                                 textBody
                             }
                         }
-                            .quotedAbove(quote, tone: .sent, hasContent: !text.isEmpty || !comments.isEmpty, onTap: onQuote)
+                            .quotedAbove(quote, tone: .sent, hasContent: !words.isEmpty || !comments.isEmpty, onTap: onQuote)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .background(Palette.primary, in: RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
                             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
-                            .bubbleMenu(text: text, menu: bubbleMenu, selects: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .bubbleMenu(text: text, menu: bubbleMenu, selects: selects)
                             .markBadge(mark)
                     }
                 }
@@ -209,9 +217,47 @@ struct UserBubble: View {
         .animation(.easeOut(duration: 0.15), value: mark)
     }
 
-    /// The message's text, white on the bubble.
+    /// The message's words and the elements it picked (Point and Chat).
+    private var pieces: [ElementPick.Piece] { ElementPick.pieces(of: text) }
+
+    /// The elements it picked, each shown as a card above the bubble.
+    private var picks: [ElementPick] {
+        pieces.compactMap { piece in if case .pick(let pick) = piece { pick } else { nil } }
+    }
+
+    /// The message's words, its picks taken out.
+    private var words: String {
+        pieces.compactMap { piece in if case .text(let words) = piece { words } else { nil } }.joined(separator: "\n\n")
+    }
+
+    /// The picture Point and Chat sends with a pick, which goes in its card
+    /// rather than among the photos.
+    private var pickPicture: UserImage? { Self.pickPicture(in: images, picks: picks.count) }
+
+    /// The photos and files shown above the cards.
+    private var photos: [UserImage] {
+        let picture = pickPicture
+        return images.filter { $0 != picture }
+    }
+
+    /// `pick.png` among a message's files, when the message holds a pick.
+    nonisolated static func pickPicture(in images: [UserImage], picks: Int) -> UserImage? {
+        guard picks > 0 else { return nil }
+        return images.first { image in
+            if case .stored(let upload) = image { upload.isImage && upload.name == "pick.png" } else { false }
+        }
+    }
+
+    /// The message has words to select, not only a picked element.
+    private var selects: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The message's words, white on the bubble.
     private var textBody: some View {
-        Text(text)
+        wordsView(words, first: true, last: true)
+    }
+
+    private func wordsView(_ words: String, first: Bool, last: Bool) -> some View {
+        Text(words)
             .romeFont(16)
             .lineSpacing(5)
             .foregroundStyle(.white)
@@ -221,8 +267,8 @@ struct UserBubble: View {
             .overlay(alignment: .topLeading) {
                 if selection?.isSelecting(row: rowID, text: text) == true {
                     SelectableTextView(
-                        text: SelectableText.invisible(SelectableText.plain(text, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
-                        start: SelectionStart(point: selection?.target?.point, first: true), tint: .white)
+                        text: SelectableText.invisible(SelectableText.plain(words, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
+                        start: SelectionStart(point: selection?.target?.point, first: first, last: last), tint: .white)
                 }
             }
             .fillsWidthWhenWrapped()
@@ -316,6 +362,9 @@ enum UserImageShape: Equatable {
     case square(CGFloat)
     /// The photo's own shape, fit inside this box and the width there is.
     case natural(CGSize)
+    /// This wide, as tall as its shape asks up to `maxHeight`, cut from the
+    /// top: the top of a card, which rounds its corners.
+    case banner(width: CGFloat, maxHeight: CGFloat)
 
     /// The size a picture of `pixels` takes at most in `box`, at its own
     /// shape. A smaller one keeps its size, a pixel to a point, as on the web.
@@ -453,6 +502,12 @@ struct UserImageTile: View {
                     .frame(width: box.width * 0.75, height: box.height * 0.75)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+        case .banner(let width, let maxHeight):
+            // Until it loads: a 4:3 box.
+            let height = picture.map { min(maxHeight, width * CGFloat($0.height) / CGFloat(max(1, $0.width))) } ?? width * 0.75
+            content
+                .frame(width: width, height: height, alignment: .top)
+                .clipped()
         }
     }
 
@@ -519,8 +574,7 @@ struct UserImageTile: View {
 
 /// The agent's bubble. In a run of bubbles the first keeps a small bottom-left
 /// corner and the last a small top-left corner, as on the design's Chat board.
-/// Every reply sits in a bubble, a long one too: past about twenty-five lines it
-/// folds under a soft fade, with a small chevron below to unfold it.
+/// Every reply sits in a bubble, a long one too, shown whole.
 struct AgentBubble: View {
     let text: String
     let forwardedFrom: MessagePart.ForwardedFrom?
@@ -532,35 +586,8 @@ struct AgentBubble: View {
     var quote: MessagePart.ReplyQuote? = nil
     /// The quote's tap: it goes to the original; nil leaves it plain.
     var onQuote: (() -> Void)? = nil
-    #if DEBUG
-    /// Snapshot runs only: long bubbles open unfolded.
-    static var startsExpanded = false
-    #else
-    static let startsExpanded = false
-    #endif
-    @State private var expanded = AgentBubble.startsExpanded
-    /// The reply's laid-out height, measured: Chinese fits far fewer
-    /// characters on a line than English, so characters cannot tell.
-    @State private var fullHeight: CGFloat = 0
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.rowTopHold) private var rowTopHold
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.textSelection) private var selection
-
-    /// How many lines a bubble shows before it folds.
-    nonisolated static let foldedLines = 25
-
-    /// The height of `foldedLines` lines of body text at a text size.
-    nonisolated static func foldHeight(for size: DynamicTypeSize) -> CGFloat {
-        let fontSize = ScaledFont.scaled(16, for: size)
-        // The system font's line height is about 1.2 em; MarkdownText adds 5 pt between lines.
-        return CGFloat(foldedLines) * (fontSize * 1.2 + 5)
-    }
-
-    /// Whether text that lays out `height` tall folds.
-    nonisolated static func folds(height: CGFloat, size: DynamicTypeSize) -> Bool {
-        height > foldHeight(for: size) + 1
-    }
 
     private var shape: UnevenRoundedRectangle {
         let big = Metrics.bubbleRadius
@@ -574,88 +601,19 @@ struct AgentBubble: View {
     }
 
     private var selecting: Bool { selection?.isSelecting(row: rowID, text: text) == true }
-    /// How far a selection handle's knob reaches past the text.
-    private static let handleRoom: CGFloat = 24
-
-    /// Where the fold hides the text, down from its top: above the fade over
-    /// the last folded lines, where the text is still in sight.
-    private var foldBottom: CGFloat { Self.foldHeight(for: dynamicTypeSize) - Self.fadeHeight }
-    /// The fade over a folded reply's last lines (`expandButton`).
-    static let fadeHeight: CGFloat = 40
-
-    private var folds: Bool { Self.folds(height: fullHeight, size: dynamicTypeSize) }
-    /// Held to the folded height until it is measured, so a long reply is
-    /// folded from its first frame. Unfolded first, it shrank by hundreds of
-    /// points after the list had placed its bottom.
-    private var capped: Bool { Self.capped(measured: fullHeight, expanded: expanded, size: dynamicTypeSize) }
-
-    /// Whether the text is held to the folded height: until it is measured
-    /// (`measured` is 0), and while a long one is folded. Select mode leaves
-    /// the fold as it is: its first selection is the paragraph pressed, which
-    /// is in sight, and text inside the fold is selected once it is unfolded.
-    nonisolated static func capped(measured: CGFloat, expanded: Bool, size: DynamicTypeSize) -> Bool {
-        !expanded && (measured == 0 || folds(height: measured, size: size))
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MarkdownText(source: text, selectable: selecting, selectFrom: selection?.target?.point,
-                         foldBottom: selecting && capped ? foldBottom : nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .frame(maxHeight: capped ? Self.foldHeight(for: dynamicTypeSize) : nil, alignment: .top)
-                // In select mode the clip leaves room for the selection's
-                // handles above and beside the text; folded, it still hides
-                // the text under the fold.
-                .clipShape(FoldClip(handleRoom: selecting ? Self.handleRoom : 0, folded: capped))
-                .overlay(alignment: .bottom) {
-                    // Folded, the chevron sits on the fade over the last
-                    // lines, so the bubble does not grow for it.
-                    if folds && !expanded { expandButton }
-                }
-            // Open, it sits right under the last line.
-            if folds && expanded { expandButton.padding(.top, -6) }
-        }
-        .fillsWidthWhenWrapped()
-        .quotedAbove(quote, tone: .received, onTap: onQuote)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Palette.bubble, in: shape)
-        .threadFocusHitArea()
-        .contentShape(.contextMenuPreview, shape)
-        .bubbleMenu(text: text, menu: menu, selects: MarkdownText.hasSelectableText(text))
-        .bubbleWidth()
-    }
-
-    /// A small grey chevron, centred. Folded, its backdrop is the fade into
-    /// the bubble's colour; open, it stands alone. Either way it lays out
-    /// short and taps 44 pt tall: the tap area reaches past its frame.
-    private var expandButton: some View {
-        Button(action: toggle) {
-            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                .romeFont(13, .semibold)
-                .foregroundStyle(Palette.sub.opacity(0.6))
-                .frame(maxWidth: .infinity, minHeight: expanded ? 16 : Self.fadeHeight, alignment: .bottom)
-                .background {
-                    if !expanded {
-                        LinearGradient(colors: [Palette.bubble.opacity(0), Palette.bubble], startPoint: .top, endPoint: .bottom)
-                    }
-                }
-                .contentShape(Rectangle().inset(by: expanded ? -14 : -4))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(expanded ? Text("Show less") : Text("Show more"))
-    }
-
-    private func toggle() {
-        // The bubble opens downward and closes upward: its top, and every
-        // row above it, stay where they are.
-        if let rowID { rowTopHold?.hold(rowID) }
-        // In one step: animated, the bubble's height eased inside a cell UIKit
-        // had already given its new height, so the text dipped and rose.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { expanded.toggle() }
+        MarkdownText(source: text, selectable: selecting, selectFrom: selection?.target?.point)
+            .fixedSize(horizontal: false, vertical: true)
+            .fillsWidthWhenWrapped()
+            .quotedAbove(quote, tone: .received, onTap: onQuote)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Palette.bubble, in: shape)
+            .threadFocusHitArea()
+            .contentShape(.contextMenuPreview, shape)
+            .bubbleMenu(text: text, menu: menu, selects: MarkdownText.hasSelectableText(text))
+            .bubbleWidth()
     }
 }
 
@@ -799,16 +757,3 @@ enum TranscriptSpacing {
     }
 }
 
-/// The clip of a reply's text: `handleRoom` past its top and sides for a
-/// selection's handles, and past its bottom too unless the reply is folded,
-/// whose text below the fold stays hidden.
-struct FoldClip: Shape {
-    let handleRoom: CGFloat
-    let folded: Bool
-
-    func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX - handleRoom, y: rect.minY - handleRoom,
-                    width: rect.width + handleRoom * 2,
-                    height: rect.height + handleRoom + (folded ? 0 : handleRoom)))
-    }
-}

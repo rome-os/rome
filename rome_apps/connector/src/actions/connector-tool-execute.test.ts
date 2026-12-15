@@ -27,7 +27,8 @@ const config: ActionConfig = {
   reliability: "medium",
   sideEffects: "write",
 };
-const deps = { appContext: { db: {} } } as unknown as AppActionRuntimeDeps;
+const runAction = rs.fn();
+const deps = { appContext: { db: {}, runAction } } as unknown as AppActionRuntimeDeps;
 
 // A connected, unambiguous managed account — the happy resolution so each test
 // reaches the executeTool mapping under test.
@@ -147,5 +148,66 @@ describe("connector_tool_execute while the Composio project is unconfirmed", () 
     await expect(
       run({ toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE", args: {} }),
     ).rejects.toThrow("Couldn't confirm this Rome's Composio project; try again.");
+  });
+});
+
+describe("connector_tool_execute with Rome's own Notion connection", () => {
+  const trash = { toolkit: "notion", slug: "NOTION_ARCHIVE_NOTION_PAGE", args: { page_id: "p" } };
+
+  it("refuses Composio's Notion tools while Rome's Notion is connected or broken", async () => {
+    for (const answer of [
+      { status: "ok", data: { status: 200, data: {}, connectionId: "notion-1" } },
+      { status: "error", error: "notion_connection_broken: The Notion connection is unavailable." },
+      { status: "error", error: "notion_connection_ambiguous: More than one Notion workspace." },
+      { status: "error", error: "Notion read failed. Check the Notion connection and retry." },
+    ]) {
+      runAction.mockResolvedValueOnce(answer);
+      loadConnectorClient.mockClear();
+      const result = await run(trash);
+      expect(result).toMatchObject({
+        status: "error",
+        error: expect.stringContaining("core:notion_write"),
+      });
+      if (answer.status === "error" && result.status === "error") {
+        expect(result.error).toContain(answer.error);
+      }
+      // Refused before Composio is reached.
+      expect(loadConnectorClient).not.toHaveBeenCalled();
+    }
+    expect(runAction).toHaveBeenCalledWith("core:notion_call", {
+      path: "/v1/users/me",
+      method: "GET",
+    });
+  });
+
+  it("holds a Notion tool named under another toolkit to the same rule", async () => {
+    runAction.mockResolvedValueOnce({ status: "ok", data: { status: 200, data: {} } });
+    loadConnectorClient.mockClear();
+    const result = await run({ ...trash, toolkit: "linear" });
+    expect(result).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("core:notion_write"),
+    });
+    expect(loadConnectorClient).not.toHaveBeenCalled();
+  });
+
+  it("runs Composio's Notion tools only when Rome has no Notion connection", async () => {
+    runAction.mockResolvedValueOnce({
+      status: "error",
+      error: "notion_not_connected: No Rome-managed Notion connection.",
+    });
+    loadConnectorClient.mockResolvedValueOnce(
+      clientWithExecute(async () => ({ ok: true, data: { id: "p" }, error: null })),
+    );
+    expect(await run(trash)).toMatchObject({ status: "ok" });
+  });
+
+  it("leaves other toolkits alone", async () => {
+    runAction.mockClear();
+    loadConnectorClient.mockResolvedValueOnce(
+      clientWithExecute(async () => ({ ok: true, data: {}, error: null })),
+    );
+    await run({ toolkit: "linear", slug: "LINEAR_LIST_ISSUES", args: {} });
+    expect(runAction).not.toHaveBeenCalled();
   });
 });

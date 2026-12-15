@@ -25,11 +25,7 @@ import {
   type SlackAppWorkspace,
 } from "../kinds/slack-app/rome-cloud.js";
 import { legacyBotToken, revokeLegacyBotToken } from "../kinds/slack-app/legacy-token.js";
-import {
-  type MailboxFrame,
-  SlackAppAdapter,
-  type SlackAppAdapterConfig,
-} from "../kinds/slack-app/slack-app.js";
+import { SlackAppAdapter, type SlackAppAdapterConfig } from "../kinds/slack-app/slack-app.js";
 import { romeCloudUnavailable, type SlackAppWebApi } from "../kinds/slack-app/web-api.js";
 import type { SetupFn } from "../setup/types.js";
 import { directoryPage } from "./talk-features.js";
@@ -272,8 +268,6 @@ export interface SlackAppDescriptorDeps {
   /** The public address of this instance's relay mailbox, or null while Rome
    *  Cloud has not given one. */
   depositUrl: () => Promise<string | null>;
-  /** The most times the mailbox's drain delivers one frame before it drops it. */
-  deliveryAttempts: number;
   /** Has the instance's mailbox drained while the connection runs; the
    *  returned function lets go. */
   claimMailbox?: () => () => void;
@@ -293,6 +287,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
   scheme.setup = makeSlackAppSetup(deps);
   return {
     connectionKind: SLACK_APP_KIND,
+    needsRomeCloud: true,
     label: "Slack",
     // Phase 1 connects one workspace. Adding another goes through a setup
     // that waits for whichever workspace is approved next.
@@ -374,7 +369,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             depositKey,
             api: deps.api,
             bound: async () => holds(await deps.cloud.workspaces()),
-            deliveryAttempts: deps.deliveryAttempts,
             ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
             onFault: ({ kind, cause }) => routeFault(cause, kind),
           });
@@ -426,20 +420,13 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
           };
 
           return {
-            // The mailbox is told a message is had only once Chats has it on
-            // record, so `deliver` must hand back its acceptance.
-            awaitsAcceptance: true,
-            start(deliver, fault): void {
+            // Every message comes through the mailbox, read here and
+            // delivered by Connections, which tells the mailbox only once
+            // Chats has it on record (connections/mailbox.ts).
+            start(_deliver, fault): void {
               faultSink = fault;
-              adapter.onInbound(deliver);
               adapter.start();
-              unregister = kit.registerIngress(async (input) => {
-                const frame = input as Partial<MailboxFrame> | null;
-                return adapter.handleFrame({
-                  headers: frame?.headers ?? {},
-                  body: frame?.body ?? null,
-                });
-              });
+              unregister = kit.registerMailboxReader((request) => adapter.read(request));
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;
               void refresh();

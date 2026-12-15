@@ -105,25 +105,27 @@ const appUpdate = {
 };
 
 /**
- * The quick start key, for the open Rome's Settings. Main answers only that
- * Rome's top frame. `get` is null where the app has no quick start.
+ * One of the Mac app's keys, for the open Rome's Settings. Main answers only
+ * that Rome's top frame. `get` is null where the app has no such key.
  */
-const quickStartShortcut = {
-  get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
+const shortcutBridge = (channel: "quickStart" | "pointChat") => ({
+  get: (): Promise<ShortcutState | null> => ipcRenderer.invoke(`${channel}:get`),
   /**
    * Starts or ends recording. While it records, main takes the keys pressed in
    * this page as the new key, and the page gets none of them.
    */
-  record: (recording: boolean): Promise<QuickStartShortcut> =>
-    ipcRenderer.invoke("quickStart:record", recording),
-  turnOff: (): Promise<QuickStartShortcut> => ipcRenderer.invoke("quickStart:turnOff"),
-  onChange: (callback: (shortcut: QuickStartShortcut) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, shortcut: QuickStartShortcut) =>
+  record: (recording: boolean): Promise<ShortcutState> =>
+    ipcRenderer.invoke(`${channel}:record`, recording),
+  turnOff: (): Promise<ShortcutState> => ipcRenderer.invoke(`${channel}:turnOff`),
+  onChange: (callback: (shortcut: ShortcutState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, shortcut: ShortcutState) =>
       callback(shortcut);
-    ipcRenderer.on("quickStart:changed", listener);
-    return () => ipcRenderer.removeListener("quickStart:changed", listener);
+    ipcRenderer.on(`${channel}:changed`, listener);
+    return () => ipcRenderer.removeListener(`${channel}:changed`, listener);
   },
-};
+});
+const quickStartShortcut = shortcutBridge("quickStart");
+const pointChatShortcut = shortcutBridge("pointChat");
 
 /**
  * This computer's local audit log, for the app's own audit window. Never part of what
@@ -221,7 +223,7 @@ const api = {
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
-// and so are `quickStartShortcut`, which Settings uses to change the quick start key,
+// and so are `quickStartShortcut` and `pointChatShortcut`, which Settings uses to change those keys,
 // `tray`, which the dashboard keeps up to date with its chats, and `appUpdate`,
 // which its sidebar offers once the app's own update is downloaded.
 contextBridge.exposeInMainWorld(
@@ -234,7 +236,9 @@ contextBridge.exposeInMainWorld(
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
         account,
-        ...(process.platform === "darwin" ? { apps, quickStartShortcut, tray, appUpdate } : {}),
+        ...(process.platform === "darwin"
+          ? { apps, quickStartShortcut, pointChatShortcut, tray, appUpdate }
+          : {}),
         ...(permissionDashboard ? { macPermissions } : {}),
       },
 );
@@ -255,7 +259,7 @@ if (document.readyState === "loading") {
   applyShellHints();
 }
 
-interface QuickStartShortcut {
+interface ShortcutState {
   accelerator: string | null;
   label: string | null;
   registered: boolean;

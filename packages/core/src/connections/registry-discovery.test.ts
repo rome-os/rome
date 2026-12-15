@@ -9,17 +9,14 @@
 
 import { NO_GRANT } from "./grant.js";
 import { describe, it, expect } from "@rstest/core";
-import { sendThrough } from "../chats/connected-accounts/connection-ports.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { createTestDb } from "../test/db.js";
-import type { ChatId } from "@rome-os/app-runtime";
 import {
   makePasteTalk,
   makeBotAll,
   makeRenewableAct,
   makeInboundMessage,
-  CredentialRejected,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
 import type { Connection } from "./types.js";
@@ -104,20 +101,6 @@ describe("scenario 1: chat unlocked by its grant", () => {
 
     expect(received).toHaveLength(1);
     expect(received[0]).toBe(msg);
-  });
-
-  it("send() is recorded on the fake talker", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor, talkerFactory, validCredential } = makePasteTalk();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
-    await sendThrough(conn, "thread-1" as ChatId, { text: "reply" });
-
-    expect(talkerFactory.instances[0].state.sends).toHaveLength(1);
-    expect(talkerFactory.instances[0].state.sends[0].address).toBe("thread-1");
   });
 });
 
@@ -566,15 +549,5 @@ describe("startup capability activation barrier", () => {
     expect(reg.get(id).isUnlocked("chat")).toBe(true);
     expect(talkerFactory.instances).toHaveLength(1);
     expect(unlocked).toEqual([reg.get(id)]);
-  });
-});
-
-// Extra: CredentialRejected import to verify the error class is usable
-
-describe("CredentialRejected shape sanity", () => {
-  it("can be constructed and is an Error", () => {
-    const err = new CredentialRejected({ grant: "bot", cause: new Error("x") });
-    expect(err).toBeInstanceOf(Error);
-    expect(err.grant).toBe("bot");
   });
 });

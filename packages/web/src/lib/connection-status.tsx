@@ -5,19 +5,18 @@
  * `Badge`. It is the single source of the status vocabulary so the list and the
  * detail-page header render identically.
  *
- * Core answers how each connection stands (docs/design/connections.md), and
- * this file only words that answer:
- *   working      → green dot, "Working"
- *   needs setup  → amber dot, "Needs setup", each setting as the tooltip
- *   broken       → amber dot, "Broken", its reason as the tooltip
- *   no status    → "Unavailable" when the host cannot offer the kind (its
- *                  reason as the tooltip), else "Not connected"
- * ("Disconnected" is banned vocabulary.)
+ * Core says each account's status, and each kind's: the status of its account
+ * that most needs the guardian (docs/design/connections.md). This module only
+ * words it ("Disconnected" is banned vocabulary):
+ *   working        → green dot, "Working"
+ *   needs-setup    → amber dot, "Needs setup"
+ *   broken         → amber dot, "Broken" (why, as a tooltip)
+ *   no account, connect unavailable → muted dot, "Unavailable" (reason tooltip)
+ *   no account     → muted dot, "Not connected"
  */
 
 import { cn } from "@/lib/utils";
-import type { ConnectionCard } from "@/lib/connection-cards";
-import type { ApiConnectionStatus, BrokenReason } from "@/lib/connections-api";
+import type { Connect, Status } from "@/lib/connections-api";
 import { AlertTriangle } from "lucide-react";
 
 type DotTone = "success" | "attention" | "muted";
@@ -29,55 +28,33 @@ export interface ConnectionStatus {
   title?: string;
 }
 
-const BROKEN_TITLE: Record<BrokenReason, string> = {
+const BROKEN_TITLE: Record<Extract<Status, { state: "broken" }>["reason"], string> = {
   "access-refused": "The platform stopped accepting Rome's access. Give access again.",
   "account-unknown":
     "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
 };
 
-/** Words core's answer for a card. */
-export function connectionStatus(card: ConnectionCard): ConnectionStatus {
-  const status = cardStatus(card);
-  if (status?.state === "broken") {
-    return { label: "Broken", tone: "attention", title: BROKEN_TITLE[status.reason] };
-  }
+/** Words the status core gives an account or a kind. `connect` words a kind
+ *  with no account: unavailable, or not connected. */
+export function connectionStatus(
+  status: Status | null,
+  connect: Connect | null = null,
+): ConnectionStatus {
+  if (status?.state === "working") return { label: "Working", tone: "success" };
   if (status?.state === "needs-setup") {
     return {
       label: "Needs setup",
       tone: "attention",
-      title: status.settings.map((setting) => setting.text).join("\n"),
+      title: status.settings.map((setting) => setting.text).join(" "),
     };
   }
-  if (status?.state === "working") {
-    return { label: "Working", tone: "success" };
+  if (status?.state === "broken") {
+    return { label: "Broken", tone: "attention", title: BROKEN_TITLE[status.reason] };
   }
-  if (card.connect && !card.connect.available) {
-    return {
-      label: "Unavailable",
-      tone: "muted",
-      title: card.connect.unavailableReason ?? undefined,
-    };
+  if (connect && "unavailable" in connect) {
+    return { label: "Unavailable", tone: "muted", title: connect.unavailable };
   }
   return { label: "Not connected", tone: "muted" };
-}
-
-const URGENCY: Record<ApiConnectionStatus["state"], number> = {
-  broken: 2,
-  "needs-setup": 1,
-  working: 0,
-};
-
-/** The card's status. Telegram's card folds the guardian's own account
- *  under its bot, and shows whichever of the two needs the guardian more,
- *  until each account has a tile of its own (#3259 W8). */
-function cardStatus(card: ConnectionCard): ApiConnectionStatus | null {
-  return card.slots.reduce<ApiConnectionStatus | null>(
-    (most, slot) =>
-      slot.status && (!most || URGENCY[slot.status.state] > URGENCY[most.state])
-        ? slot.status
-        : most,
-    null,
-  );
 }
 
 const DOT_TONE: Record<DotTone, string> = {
@@ -93,22 +70,14 @@ export function StatusDot({ tone }: { tone: DotTone }) {
   );
 }
 
-/**
- * A status dot + label. Pass a `ConnectionCard` (resolves the vocabulary via
- * `connectionStatus`) or a pre-resolved `ConnectionStatus`.
- */
+/** A status dot + label, from `connectionStatus` or a status of its own. */
 export function StatusIndicator({
-  card,
-  status,
+  status: resolved,
   className,
 }: {
-  card?: ConnectionCard;
-  status?: ConnectionStatus;
+  status: ConnectionStatus;
   className?: string;
 }) {
-  const resolved = status ?? (card ? connectionStatus(card) : undefined);
-  if (!resolved) return null;
-
   return (
     <span
       className={cn("inline-flex items-center gap-2 text-ui text-muted-foreground", className)}

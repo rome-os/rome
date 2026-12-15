@@ -1,6 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 
 import type { ActiveTrigger } from "./composio-client.js";
+import { romePinStore } from "./composio-project.js";
 import { PROJECT_SWITCH_NOTE, switchProject, type SwitchDeps } from "./composio-project-switch.js";
 
 const trigger = (name: string, config: Record<string, unknown> = {}): ActiveTrigger => ({
@@ -13,6 +14,7 @@ const trigger = (name: string, config: Record<string, unknown> = {}): ActiveTrig
 
 describe("switchProject", () => {
   it("re-pins, points the webhook here, and arms the previous triggers again", async () => {
+    const rome = new Map<string, unknown>();
     const store = new Map<string, string>([
       [
         "composioProject",
@@ -48,11 +50,16 @@ describe("switchProject", () => {
 
     const result = await switchProject(
       {
-        store: {
-          get: async (key) => store.get(key) ?? null,
-          set: async (key, value) => {
-            store.set(key, value);
+        pin: romePinStore(
+          {
+            get: async <T>(key: string) => (rome.get(key) as T) ?? null,
+            set: async (key, value) => {
+              rome.set(key, value);
+            },
           },
+          { get: async (key) => store.get(key) ?? null },
+        ),
+        store: {
           delete: async (key) => {
             store.delete(key);
           },
@@ -74,23 +81,29 @@ describe("switchProject", () => {
       notRearmed: 1,
       note: PROJECT_SWITCH_NOTE,
     });
-    expect(JSON.parse(store.get("composioProject") ?? "null").projectId).toBe("pr_new");
+    expect((rome.get("composioProject") as { projectId: string }).projectId).toBe("pr_new");
     expect(registerWebhook).toHaveBeenCalledTimes(1);
     expect(created).toEqual([{ slug: "MAIL_NEW", account: "ca_new" }]);
   });
 
   it("drops the stored signing material when the new project's webhook cannot point here", async () => {
+    const rome = new Map<string, unknown>();
     const store = new Map<string, string>([
       ["webhookSecret", "whsec_old"],
       ["webhookEndpointId", "ws_old"],
     ]);
     const result = await switchProject(
       {
-        store: {
-          get: async (key) => store.get(key) ?? null,
-          set: async (key, value) => {
-            store.set(key, value);
+        pin: romePinStore(
+          {
+            get: async <T>(key: string) => (rome.get(key) as T) ?? null,
+            set: async (key, value) => {
+              rome.set(key, value);
+            },
           },
+          { get: async (key) => store.get(key) ?? null },
+        ),
+        store: {
           delete: async (key) => {
             store.delete(key);
           },
@@ -107,7 +120,7 @@ describe("switchProject", () => {
     expect(result.webhookError).toBe("relay unavailable");
     expect(store.has("webhookSecret")).toBe(false);
     expect(store.has("webhookEndpointId")).toBe(false);
-    expect(JSON.parse(store.get("composioProject") ?? "null").projectId).toBe("pr_new");
+    expect((rome.get("composioProject") as { projectId: string }).projectId).toBe("pr_new");
   });
 
   it("refuses a project the account does not have, and changes nothing", async () => {
@@ -115,7 +128,8 @@ describe("switchProject", () => {
     await expect(
       switchProject(
         {
-          store: { get: async () => null, set, delete: rs.fn() },
+          pin: { read: async () => null, write: set },
+          store: { delete: rs.fn() },
           orgId: async () => "ok_org",
           listProjects: async () => [{ id: "pr_old", name: "Old" }],
           clientFor: () => ({}) as never,

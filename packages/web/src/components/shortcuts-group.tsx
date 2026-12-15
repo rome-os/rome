@@ -19,35 +19,16 @@ import {
   type DesktopQuickStartShortcutBridge,
   type DesktopShareShortcut,
   type DesktopShareShortcutBridge,
+  desktopPointChatShortcut,
   desktopQuickStartShortcut,
   desktopShareShortcutBridge,
 } from "@/lib/electron-shell";
 
-/**
- * The Mac app's shortcuts, under General. Only the Mac app has them, and it
- * keeps them for the computer, so a browser shows nothing here.
- */
-export function ShortcutsGroup() {
-  const { t } = useTranslation("settings");
-  const bridge = desktopQuickStartShortcut();
+/** A key the Mac app holds, as it last told the page; null until it answers or where it has none. */
+function useDesktopShortcut(
+  bridge: DesktopQuickStartShortcutBridge | null,
+): [DesktopQuickStartShortcut | null, (shortcut: DesktopQuickStartShortcut) => void] {
   const [shortcut, setShortcut] = useState<DesktopQuickStartShortcut | null>(null);
-  const [shareBridge] = useState(desktopShareShortcutBridge);
-  const [share, setShare] = useState<DesktopShareShortcut | null>(null);
-
-  useEffect(() => {
-    if (!shareBridge) return;
-    let cancelled = false;
-    shareBridge
-      .get()
-      .then((value) => {
-        if (!cancelled) setShare(value);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [shareBridge]);
-
   useEffect(() => {
     if (!bridge) return;
     let cancelled = false;
@@ -66,15 +47,69 @@ export function ShortcutsGroup() {
       off();
     };
   }, [bridge]);
+  return [shortcut, setShortcut];
+}
+
+/**
+ * The Mac app's shortcuts, under General. Only the Mac app has them, and it
+ * keeps them for the computer, so a browser shows nothing here.
+ */
+export function ShortcutsGroup() {
+  const { t } = useTranslation("settings");
+  const name = useConciergeName();
+  const [bridge] = useState(desktopQuickStartShortcut);
+  const [shortcut, setShortcut] = useDesktopShortcut(bridge);
+  const [pointBridge] = useState(desktopPointChatShortcut);
+  const [point, setPoint] = useDesktopShortcut(pointBridge);
+  const [shareBridge] = useState(desktopShareShortcutBridge);
+  const [share, setShare] = useState<DesktopShareShortcut | null>(null);
+
+  useEffect(() => {
+    if (!shareBridge) return;
+    let cancelled = false;
+    shareBridge
+      .get()
+      .then((value) => {
+        if (!cancelled) setShare(value);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [shareBridge]);
 
   const quickStart = bridge && shortcut;
+  const pointChat = pointBridge && point;
   const shareOn = shareBridge && share;
-  if (!quickStart && !shareOn) return null;
+  if (!quickStart && !pointChat && !shareOn) return null;
   return (
     <SettingsGroup title={t("shortcuts.title")}>
       <FormRows>
         {quickStart ? (
-          <QuickStartRow shortcut={shortcut} onChange={setShortcut} bridge={bridge} />
+          <ShortcutKeyRow
+            shortcut={shortcut}
+            onChange={setShortcut}
+            bridge={bridge}
+            copy={{
+              title: t("shortcuts.quickStart.title"),
+              description: t("shortcuts.quickStart.description", { name }),
+              change: t("shortcuts.quickStart.change"),
+              turnOff: t("shortcuts.quickStart.turnOff"),
+            }}
+          />
+        ) : null}
+        {pointChat ? (
+          <ShortcutKeyRow
+            shortcut={point}
+            onChange={setPoint}
+            bridge={pointBridge}
+            copy={{
+              title: t("shortcuts.pointChat.title"),
+              description: t("shortcuts.pointChat.description", { name }),
+              change: t("shortcuts.pointChat.change"),
+              turnOff: t("shortcuts.pointChat.turnOff"),
+            }}
+          />
         ) : null}
         {shareOn ? (
           <ShareShortcutRow share={share} onStopped={() => setShare(null)} bridge={shareBridge} />
@@ -134,23 +169,25 @@ function ShareShortcutRow({
 }
 
 /**
- * The quick start key: it opens a box for a message to Rome from any app.
- * Pressing the key's button has the Mac app record a new one. The app takes
- * the keys itself, so this page sees none of them: Esc ends recording, Delete
- * turns the key off, and a key it can't use comes back as the problem while
- * it goes on recording. ✕ on the key turns it off.
+ * A key the user can change, such as the quick start key, which opens a box
+ * for a message to Rome from any app. Pressing the key's button has the Mac
+ * app record a new one. The app takes the keys itself, so this page sees none
+ * of them: Esc ends recording, Delete turns the key off, and a key it can't
+ * use comes back as the problem while it goes on recording. ✕ on the key
+ * turns it off.
  */
-function QuickStartRow({
+function ShortcutKeyRow({
   shortcut,
   onChange,
   bridge,
+  copy,
 }: {
   shortcut: DesktopQuickStartShortcut;
   onChange: (shortcut: DesktopQuickStartShortcut) => void;
   bridge: DesktopQuickStartShortcutBridge;
+  copy: { title: string; description: string; change: string; turnOff: string };
 }) {
   const { t } = useTranslation("settings");
-  const name = useConciergeName();
   const uid = useId();
   const { recording, problem } = shortcut;
   const recordingRef = useRef(recording);
@@ -178,12 +215,12 @@ function QuickStartRow({
         <Keyboard />
       </FormRowIcon>
       <FormRowHeading>
-        <FormRowLabel htmlFor={`${uid}-key`}>{t("shortcuts.quickStart.title")}</FormRowLabel>
+        <FormRowLabel htmlFor={`${uid}-key`}>{copy.title}</FormRowLabel>
         <FormRowDescription
           role={message ? "alert" : undefined}
           className={message ? "text-destructive" : undefined}
         >
-          {message ?? t("shortcuts.quickStart.description", { name })}
+          {message ?? copy.description}
         </FormRowDescription>
       </FormRowHeading>
       <FormRowControl>
@@ -192,9 +229,7 @@ function QuickStartRow({
             id={`${uid}-key`}
             size="sm"
             variant="outline"
-            aria-label={
-              recording ? t("shortcuts.quickStart.recording") : t("shortcuts.quickStart.change")
-            }
+            aria-label={recording ? t("shortcuts.quickStart.recording") : copy.change}
             aria-pressed={recording}
             onClick={() => {
               bridge
@@ -214,8 +249,8 @@ function QuickStartRow({
             <Button
               size="icon-sm"
               variant="outline"
-              aria-label={t("shortcuts.quickStart.turnOff")}
-              title={t("shortcuts.quickStart.turnOff")}
+              aria-label={copy.turnOff}
+              title={copy.turnOff}
               onClick={() => {
                 bridge
                   .turnOff()

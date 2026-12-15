@@ -32,11 +32,18 @@ import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { cn } from "@/lib/utils";
 import { ProjectDashboardMissingError, useProjectDashboard } from "@/lib/use-project-dashboard";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SyncStatusPanel } from "@/components/sync/SyncStatusPanel";
 import { CodexIcon, ModelProviderIcon } from "@/components/brand-icons/ai-tool-icons";
 import { useListEnd } from "@/hooks/use-list-end";
 
+const dashboardClassName =
+  "@container/project-dashboard flex h-full min-h-0 flex-col bg-surface font-sans text-ui text-foreground antialiased [text-rendering:optimizeLegibility]";
+const dashboardBodyClassName =
+  "flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-8 pt-5 pb-6 @max-[640px]/project-dashboard:px-6 @max-[640px]/project-dashboard:py-5 @max-[480px]/project-dashboard:p-5";
+const panelGridClassName =
+  "grid shrink-0 grid-cols-[minmax(280px,1fr)_minmax(320px,1.4fr)] gap-4 @max-[640px]/project-dashboard:grid-cols-1";
 const heroClassName = "flex shrink-0 items-start gap-3 py-1";
 const heroAvatarClassName =
   "inline-flex size-9 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-muted-foreground";
@@ -130,11 +137,7 @@ export function ProjectDashboard({ path, onStartChat }: ProjectDashboardProps) {
   const { query, missing } = useProjectDashboard(path);
 
   if (query.isPending) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <p className="text-ui text-subtle-foreground">{t("view.loadingFile")}</p>
-      </div>
-    );
+    return <DashboardSkeleton label={t("view.loadingFile")} />;
   }
 
   if (missing) {
@@ -167,6 +170,77 @@ export function ProjectDashboard({ path, onStartChat }: ProjectDashboardProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DashboardBody dashboard={query.data} onStartChat={onStartChat} />
+    </div>
+  );
+}
+
+/**
+ * Holds the dashboard's place until it loads: the hero, the Summary and Usage
+ * panels at their fixed height, the provider panel and the chat list, so the
+ * page fills in where it already stands.
+ */
+function DashboardSkeleton({ label }: { label: string }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <section className={dashboardClassName} role="status" aria-label={label}>
+        <div className={dashboardBodyClassName}>
+          <div className={heroClassName}>
+            <Skeleton className="size-9 shrink-0" />
+            <div className={cn(heroTextClassName, "flex flex-col gap-2 pt-1")}>
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-4 w-56" />
+            </div>
+          </div>
+          <div className={panelGridClassName}>
+            <div className={cn(panelClassName, "gap-3")}>
+              <Skeleton className="h-5 w-24 shrink-0" />
+              <div className="grid flex-1 grid-cols-2 gap-2">
+                {[0, 1, 2, 3].map((index) => (
+                  <Skeleton key={index} />
+                ))}
+              </div>
+            </div>
+            <div className={cn(panelClassName, "gap-3")}>
+              <div className="flex shrink-0 flex-col gap-2">
+                <Skeleton className="h-5 w-20" />
+                <Skeleton className="h-3 w-24" />
+              </div>
+              <Skeleton className="flex-1" />
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-col gap-2 rounded-12 border border-border bg-surface p-4">
+            <div className={panelHeaderClassName}>
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-5 w-28" />
+                <Skeleton className="h-3 w-56" />
+              </div>
+              <Skeleton className="h-[var(--control-h-sm)] w-48" />
+            </div>
+            <div className="flex flex-col pt-8">
+              {[0, 1, 2].map((index) => (
+                <div key={index} className="flex h-11 items-center">
+                  <Skeleton className="h-4 w-full" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex min-h-[320px] flex-1 flex-col">
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+              <Skeleton className="h-[var(--control-h-md)] w-56" />
+            </div>
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="flex h-16 shrink-0 flex-col justify-center gap-2 px-2">
+                <Skeleton className="h-4 w-48" />
+                <Skeleton className="h-3 w-72" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
@@ -324,11 +398,8 @@ function DashboardBody({
   });
 
   return (
-    <section className="@container/project-dashboard flex h-full min-h-0 flex-col bg-surface font-sans text-ui text-foreground antialiased [text-rendering:optimizeLegibility]">
-      <div
-        ref={bodyRef}
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-8 pt-5 pb-6 @max-[640px]/project-dashboard:px-6 @max-[640px]/project-dashboard:py-5 @max-[480px]/project-dashboard:p-5"
-      >
+    <section className={dashboardClassName}>
+      <div ref={bodyRef} className={dashboardBodyClassName}>
         {isAllProjects ? (
           <header className={heroClassName}>
             <div className={heroAvatarClassName}>
@@ -369,7 +440,7 @@ function DashboardBody({
 
         {!isAllProjects ? <SyncStatusPanel path={dashboard.relativePath} className="mb-4" /> : null}
 
-        <div className="grid shrink-0 grid-cols-[minmax(280px,1fr)_minmax(320px,1.4fr)] gap-4 @max-[640px]/project-dashboard:grid-cols-1">
+        <div className={panelGridClassName}>
           <section className={cn(panelClassName, "gap-3 @max-[640px]/project-dashboard:h-auto")}>
             <header className={panelHeaderClassName}>
               <h2 className={sectionTitleClassName}>Summary</h2>

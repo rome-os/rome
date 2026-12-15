@@ -19,13 +19,14 @@
  *   - `bulletsFallback.*` — the bullet set to use before the identity is known
  *     (so an unconnected bot reads "Reply when people message this account", not a
  *     dangling `{{identity}}`). Only services that interpolate identity carry it.
- *   - `privacyNote` — the lock-box reassurance line, only where warranted
- *     (personal-account sessions, OAuth token storage).
+ *   - `privacyNote` — the lock-box reassurance line, shown for a kind whose copy
+ *     has one (personal-account sessions, OAuth token storage).
  *
  * Shared card headings ("This connection lets your agent" etc.) and the
  * "Available to add" label live under `connections.headings.*`.
  */
 
+import i18n from "@/i18n";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 
 /**
@@ -56,7 +57,8 @@ export interface SlotCardCopy {
  */
 const BULLET_KEYS: Record<string, string[]> = {
   "telegram.bot": ["reply", "start"],
-  "telegram.session": ["send", "read", "notice"],
+  "telegram_user.bot": ["send", "read", "notice"],
+  "line.bot": ["reply", "start"],
   "whatsapp.bot": ["reply", "start"],
   "linkedin.bot": ["read", "recap"],
   "discord.bot": ["reply", "start"],
@@ -69,6 +71,7 @@ const BULLET_KEYS: Record<string, string[]> = {
   "github_app.user": ["work", "watch", "install"],
   "google.user": ["work"],
   "microsoft.user": ["work"],
+  "notion.user": ["work"],
   "shopify.user": ["work"],
   "composio.user": ["act"],
 };
@@ -78,7 +81,7 @@ const BULLET_KEYS: Record<string, string[]> = {
  * known these read from `bulletsFallback` (and the title from `titleFallback`)
  * instead, so an unconnected bot never shows a dangling `{{identity}}`.
  */
-const IDENTITY_SLOTS = new Set(["telegram.bot", "discord.bot"]);
+const IDENTITY_SLOTS = new Set(["telegram.bot", "line.bot", "discord.bot"]);
 
 /**
  * Resolve the full copy for one slot card. `identityKnown` selects the
@@ -86,7 +89,7 @@ const IDENTITY_SLOTS = new Set(["telegram.bot", "discord.bot"]);
  */
 export function slotCardCopy(
   service: string,
-  slot: ConnectionSlot,
+  slot: Pick<ConnectionSlot, "key" | "identity">,
   identityKnown: boolean,
 ): SlotCardCopy {
   const slotKey = `${service}.${slot.key}`;
@@ -115,7 +118,8 @@ export function slotCardCopy(
     params: slot.identity ? { identity: slot.identity } : undefined,
   }));
 
-  const privacyNote: CopyDescriptor | null = PRIVACY_SLOTS.has(slotKey)
+  // A kind whose copy says how its access is approved and taken back shows it.
+  const privacyNote: CopyDescriptor | null = i18n.exists(`${base}.privacyNote`, { ns: "settings" })
     ? { key: `${base}.privacyNote` }
     : null;
 
@@ -123,18 +127,8 @@ export function slotCardCopy(
 }
 
 /**
- * Slots that carry a `subtitle` key. Only Telegram: a single-slot connection
- * renders its card bare (see `SoleSlotScope`), and a bare card drops the
- * subtitle, so a subtitle on any other service would never reach the screen.
+ * Slots that carry a `subtitle` key. Only Telegram's bot: a single-slot
+ * connection renders its card bare (see `SoleSlotScope`), and a bare card
+ * drops the subtitle, so a subtitle elsewhere would rarely reach the screen.
  */
-const SUBTITLE_SLOTS = new Set(["telegram.bot", "telegram.session"]);
-
-/** Slots that carry a `privacyNote` lock box. */
-const PRIVACY_SLOTS = new Set([
-  "telegram.session",
-  "github.user",
-  "github_app.user",
-  "google.user",
-  "microsoft.user",
-  "shopify.user",
-]);
+const SUBTITLE_SLOTS = new Set(["telegram.bot"]);

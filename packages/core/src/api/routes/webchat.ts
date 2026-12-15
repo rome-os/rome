@@ -1005,8 +1005,6 @@ interface WebchatSseEvent {
 interface StreamSubscriber {
   sse: SSEStreamingApi;
   queue: Promise<void>;
-  /** The only events it is sent, when not all: a visitor follows the reply text alone. */
-  only?: ReadonlySet<string>;
 }
 
 /**
@@ -2617,7 +2615,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     entry: StreamSubscriber,
     evt: WebchatSseEvent,
   ): void => {
-    if (entry.only && !entry.only.has(evt.event)) return;
     entry.queue = entry.queue.then(async () => {
       if (!stream.subscribers.has(subscriberId)) return;
       try {
@@ -2876,11 +2873,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const attachSubscriber = (
     stream: ActiveWebchatStream,
     sse: SSEStreamingApi,
-    only?: ReadonlySet<string>,
   ): { subscriberId: string; entry: StreamSubscriber } => {
     const subscriberId = randomUUID();
     const replay = [...stream.events.values()];
-    const entry: StreamSubscriber = { sse, queue: Promise.resolve(), ...(only ? { only } : {}) };
+    const entry: StreamSubscriber = { sse, queue: Promise.resolve() };
     stream.subscribers.set(subscriberId, entry);
     for (const evt of replay) {
       enqueueSubscriberWrite(stream, subscriberId, entry, evt);
@@ -3566,7 +3562,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   // "Back to default": a chat pinned to a model, kept by a card or a change of
   // the default, or picked by its owner, follows the default provider again
-  // from its next turn, at the strength it runs now.
+  // from its next turn (ChatProviders.follow says on which model).
   app.post("/chat/sessions/:id/model/follow-default", async (c) => {
     const sessionId = c.req.param("id");
     // A fork chat the guardian can keep talking to is held as any chat is.
@@ -3775,12 +3771,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   });
 
-  app.get("/chat/sessions/:id/events", async (c) => {
-    const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
-    if ("response" in lookup) return lookup.response;
-
-    return streamSSE(c, async (sse) => {
+  /** A chat's live events, as `shown` passes them (null holds one back). */
+  const sessionEventsStream = (
+    c: Context,
+    sessionId: string,
+    shown: (event: string, data: unknown) => unknown = (_event, data) => data,
+  ) =>
+    streamSSE(c, async (sse) => {
       let close!: () => void;
       let finished = false;
       const closed = new Promise<void>((resolve) => {
@@ -3802,7 +3799,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       };
 
       unsubscribe = subscribeSessionEvents(sessionId, (event, data) => {
-        write({ event, data: JSON.stringify(data) });
+        const sent = shown(event, data);
+        if (sent !== null) write({ event, data: JSON.stringify(sent) });
       });
       heartbeat = setInterval(() => {
         write({ event: "keepalive", data: "" });
@@ -3810,6 +3808,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       sse.onAbort(finish);
       await closed;
     });
+
+  app.get("/chat/sessions/:id/events", async (c) => {
+    const sessionId = c.req.param("id");
+    const lookup = await getStoredWebchatSession(c, sessionId);
+    if ("response" in lookup) return lookup.response;
+
+    return sessionEventsStream(c, sessionId);
   });
 
   app.get("/chat/messages/:id/content", async (c) => {
@@ -4133,9 +4138,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/sessions/:id/turns", (c) => c.json(sessionTurns(c.req.param("id"))));
 
   /** Sends `c` a turn's stream: what it already said, then what it says until it ends. */
-  const followStream = (c: Context, stream: ActiveWebchatStream, only?: ReadonlySet<string>) =>
+  const followStream = (c: Context, stream: ActiveWebchatStream) =>
     streamSSE(c, async (sse) => {
-      const { subscriberId, entry } = attachSubscriber(stream, sse, only);
+      const { subscriberId, entry } = attachSubscriber(stream, sse);
       // Keepalive rides each subscriber's own write chain (not emitToStream:
       // it must never enter the replay buffer). A write to a dead connection
       // rejects and drops the subscriber via enqueueSubscriberWrite's guard.
@@ -4765,12 +4770,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const conciergeChat = isConciergeChat(session)
       ? await deps.concierge?.conciergeChat(sessionId)
       : null;
-    // A visitor chat is about its app as an app chat is
-    // (docs/domains/chats.md#visitor-chat).
-    const visitorApp = isVisitorChat(session) ? (session.appId ?? undefined) : undefined;
     // An app chat's workspace names only the page of its app open beside it,
     // which its `<app_context>` links; it opens no `<workspace_context>`.
-    const appChatId = conciergeChat?.appId ?? visitorApp;
+    const appChatId = conciergeChat?.appId;
     const appPage = appChatId
       ? (body.workspace?.apps ?? [])
           .filter((app) => app?.appId === appChatId && typeof app.url === "string")
@@ -4793,12 +4795,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       conciergeChat && deps.concierge
         ? await deps.concierge.turnHeader(conciergeChat, appPage)
         : null;
-    const visitorHeader =
-      visitorApp && deps.concierge
-        ? await deps.concierge.appContext(sessionId, visitorApp, appPage, { visitor: true })
-        : null;
-    const header = conciergeHeader ?? visitorHeader;
-    let promptText = header ? `${header}\n\n${contextPrompt}` : contextPrompt;
+    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
@@ -4810,7 +4807,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let displayName = "Guardian";
     let channelUserId = "guardian";
     const guardian = await deps.guardianPerson();
-    if (visitorApp && session.ownerKey) {
+    if (isVisitorChat(session) && session.ownerKey) {
       // A visitor chat speaks for its visitor, whom Rome keeps no person for.
       displayName = "Visitor";
       channelUserId = session.ownerKey;
@@ -6199,12 +6196,32 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // The one chat a visitor of a shared app has about it
   // (docs/domains/chats.md#visitor-chat). It shows messages only: the work
   // behind a reply, its trace and tool calls, stays out of it.
-  const VISITOR_STREAM_EVENTS: ReadonlySet<WebchatEventName> = new Set([
-    "assistant_text",
-    "turn_id",
-    "done",
-    "stream_error",
-    "keepalive",
+  // What a visitor sees of a message: its words, cards and marks, never the
+  // trace or the sender records behind it. Only people's and the agent's.
+  const visitorMessage = (message: Record<string, unknown>) => {
+    if (message.role !== "user" && message.role !== "assistant") return null;
+    const { id, sessionId, turnId, role, content, createdAt, reaction, status, chatThreadId } =
+      message;
+    return {
+      id,
+      sessionId,
+      turnId,
+      role,
+      content,
+      createdAt,
+      ...(reaction !== undefined ? { reaction } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(chatThreadId !== undefined ? { chatThreadId } : {}),
+    };
+  };
+  // The live events a visitor's page follows, each as it shows them.
+  const VISITOR_CHAT_EVENTS: ReadonlySet<string> = new Set([
+    "message_insert",
+    "message_writing",
+    "message_reaction",
+    "message_status",
+    "chat_card_settled",
+    "session_running",
   ]);
   const creatingVisitorChats = new Map<string, Promise<void>>();
   const createVisitorChat = async (admitted: {
@@ -6246,18 +6263,18 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         await creating;
       },
       async messages(chatId) {
-        const rows = await deps.webchatRepo.getMessages(chatId);
-        return rows
-          .filter((row) => row.role === "user" || row.role === "assistant")
-          .map((row) => ({
-            id: row.id,
-            sessionId: row.sessionId,
-            turnId: row.turnId,
-            role: row.role,
-            content: row.content,
-            createdAt: row.createdAt.toISOString(),
-          }));
+        const rows = await enrichStoredMessages(chatId, await deps.webchatRepo.getMessages(chatId));
+        return rows.flatMap(
+          (row) => visitorMessage(row as unknown as Record<string, unknown>) ?? [],
+        );
       },
+      events: (c, chatId) =>
+        sessionEventsStream(c, chatId, (event, data) => {
+          if (!VISITOR_CHAT_EVENTS.has(event)) return null;
+          return event === "message_insert"
+            ? visitorMessage(data as Record<string, unknown>)
+            : data;
+        }),
       turns: (chatId) =>
         sessionTurns(chatId).map((turn) => ({ turnId: turn.turnId, status: turn.status })),
       send: (chatId, body) => handleChatSend(chatId, body as SendBody),
@@ -6267,11 +6284,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           deps.agentTurnStreamRegistry.get(turnId)?.chatId ??
           (await deps.webchatRepo.sessionIdOfTurn(turnId));
         return chatOfTurn === chatId;
-      },
-      stream(c, turnId) {
-        const stream = streamsByTurnId.get(turnId);
-        if (!stream) return c.json({ error: "No stream for turn" }, 404);
-        return followStream(c, stream, VISITOR_STREAM_EVENTS);
       },
       stop: (turnId) => interruptTurn(turnId),
     }),

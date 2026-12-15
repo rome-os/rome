@@ -1,16 +1,26 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as React from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
+import { AuthGate } from "@/shell/AuthGate";
 import AppFullPage from "./AppFullPage";
 
 // The real host imports the app's bundle; the page under test only places it.
+// Like the real one, it mounts the app again when the bundle or its
+// stylesheet list changes, and records each mount.
+const host = rs.hoisted(() => ({ mounts: [] as string[] }));
 rs.mock("@/components/rome-app-host", () => ({
-  RomeAppHost: () => React.createElement("div", { "data-testid": "app-host" }),
+  RomeAppHost: ({ entryUrl, styleUrls }: { entryUrl: string; styleUrls: string[] }) => {
+    React.useEffect(() => {
+      host.mounts.push(entryUrl);
+    }, [entryUrl, styleUrls]);
+    return React.createElement("div", { "data-testid": "app-host" });
+  },
 }));
 rs.mock("@/hooks/use-theme", () => ({
   useTheme: () => ({ resolved: "light", theme: "ember" }),
@@ -54,15 +64,46 @@ function manifestFor(member: boolean) {
 
 let member = true;
 let calls: string[];
+/** When set, the manifests the guardian's app answers, one per read; the last repeats. */
+let guardianManifests: ReturnType<typeof guardianManifest>[] | null = null;
+
+/** The guardian's private app, with web bundle `bundle` at `version`. */
+function guardianManifest(bundle: string, version: string) {
+  const assetBase = `/app-assets/notes/${bundle}`;
+  return {
+    ...manifestFor(false),
+    entryUrl: `${assetBase}/index.js`,
+    styleUrls: [`${assetBase}/index.css`],
+    accessMode: "private",
+    visitorChat: false,
+    bootstrap: {
+      ...manifestFor(false).bootstrap,
+      version,
+      assetBase,
+      caller: { kind: "guardian", userId: "guardian" },
+    },
+  };
+}
 
 beforeEach(() => {
   calls = [];
+  host.mounts = [];
+  guardianManifests = null;
   rs.stubGlobal(
     "fetch",
     rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push(`${init?.method ?? "GET"} ${url.split("?")[0]}`);
-      if (url.startsWith("/api/apps/notes/manifest")) return Response.json(manifestFor(member));
+      if (url.startsWith("/api/apps/notes/manifest")) {
+        if (guardianManifests) {
+          const next =
+            guardianManifests.length > 1 ? guardianManifests.shift() : guardianManifests[0];
+          return Response.json(next);
+        }
+        return Response.json(manifestFor(member));
+      }
+      if (url === "/api/health") return Response.json({ status: "ok" });
+      if (url === "/api/bootstrap") return Response.json({ phase: "ready" });
       if (url === "/api/concierge/chats" && init?.method === "POST") {
         return Response.json({
           id: "concierge-app-1",
@@ -88,6 +129,16 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
+/** A link within the app, as the app's own navigation moves. */
+function Go({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      Go
+    </button>
+  );
+}
+
 /** The browser's Back button. */
 function Back() {
   const navigate = useNavigate();
@@ -102,6 +153,7 @@ function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
+      <Toaster />
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/full/apps/:appId/*" element={<AppFullPage />} />
@@ -156,5 +208,148 @@ describe("a shared app's page", () => {
 
     await waitFor(() => expect(where()).toContain("/full/apps/notes?chat"));
     expect(calls).not.toContain("POST /api/concierge/chats");
+  });
+});
+
+describe("opening an app's page", () => {
+  function renderGated(path: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/full/apps/:appId/*"
+              element={
+                <AuthGate>
+                  <AppFullPage />
+                </AuthGate>
+              }
+            />
+          </Routes>
+          <Go to="/full/apps/notes/b" />
+          <Back />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+  const manifestReads = () =>
+    calls.filter((call) => call === "GET /api/apps/notes/manifest").length;
+
+  it("asks for the app's manifest once, sharing AuthGate's read", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/trips");
+
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+    expect(manifestReads()).toBe(1);
+  });
+
+  it("shares the read for a route with an encoded slash", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/a%2Fb");
+
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+    expect(manifestReads()).toBe(1);
+  });
+
+  it("says the app failed to load when its manifest is not JSON", async () => {
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/health") return Response.json({ status: "ok" });
+        if (url === "/api/bootstrap") return Response.json({ phase: "ready" });
+        return new Response("<!doctype html>", { status: 200 });
+      }),
+    );
+    renderGated("/full/apps/notes");
+
+    expect(await screen.findByText("Failed to load app")).toBeTruthy();
+  });
+
+  it("keeps the app mounted as Back and Forward move between its routes", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/a");
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(manifestReads()).toBe(2));
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(manifestReads()).toBe(3));
+
+    // Let the reads settle before checking the app was never mounted again.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.mounts).toHaveLength(1);
+  });
+});
+
+describe("an app's page in a chat's side panel", () => {
+  // The page in a frame: its parent is the window of the chat beside it.
+  let tab: Window;
+  beforeEach(() => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    tab = frame.contentWindow!;
+    Object.defineProperty(window, "parent", { value: tab, configurable: true });
+    Object.defineProperty(window, "top", { value: tab, configurable: true });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "parent", { value: window, configurable: true });
+    Object.defineProperty(window, "top", { value: window, configurable: true });
+  });
+
+  /** The tab says the app changed, as AppWidget does on a catalog change. */
+  function appChanged(source: Window = tab) {
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "rome:app-changed" },
+          origin: window.location.origin,
+          source,
+        }),
+      );
+    });
+  }
+  const manifestReads = () =>
+    calls.filter((call) => call === "GET /api/apps/notes/manifest").length;
+
+  it("reloads the app and says its version when its web bundle changed", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0"), guardianManifest("bbb", "1.1.0")];
+    renderAt("/full/apps/notes");
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+
+    appChanged();
+
+    expect(await screen.findByText("Updated to v1.1.0")).toBeTruthy();
+    expect(host.mounts).toEqual([
+      "/app-assets/notes/aaa/index.js",
+      "/app-assets/notes/bbb/index.js",
+    ]);
+  });
+
+  it("leaves the app as it is when only its backend changed", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0"), guardianManifest("aaa", "1.0.1")];
+    renderAt("/full/apps/notes");
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+
+    appChanged();
+
+    await waitFor(() => expect(manifestReads()).toBe(2));
+    // Let the second read settle before checking nothing was mounted again.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.mounts).toHaveLength(1);
+    expect(screen.queryByText(/Updated to/)).toBeNull();
+  });
+
+  it("does not read the manifest again for a message from another window", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0"), guardianManifest("bbb", "1.1.0")];
+    renderAt("/full/apps/notes");
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+
+    appChanged(window);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(manifestReads()).toBe(1);
+    expect(host.mounts).toHaveLength(1);
   });
 });

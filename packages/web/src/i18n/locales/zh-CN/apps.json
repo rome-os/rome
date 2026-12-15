@@ -282,7 +282,8 @@
     "failedTitle": "加载应用失败",
     "errors": {
       "loadFailed": "加载应用清单失败"
-    }
+    },
+    "updated": "已更新到 v{{version}}"
   },
   "accessGate": {
     "title": "{{name}} 需要 Rome Cloud 访问权限",

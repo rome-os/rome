@@ -134,6 +134,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-user-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
   const faults: StreamFault[] = [];
@@ -176,15 +177,6 @@ describe("telegram_user material round-trip", () => {
 });
 
 describe("telegram_user descriptor shape", () => {
-  it("declares one setup-driven `session` grant and a talker needing it", () => {
-    const desc = makeTelegramUserDescriptor();
-    expect(desc.connectionKind).toBe("telegram_user");
-    expect(desc.grant).toBe("session");
-    expect(desc.capabilities.actor).toBeUndefined();
-    // The `session` grant carries a setup coroutine.
-    expect(typeof desc.auth.setup).toBe("function");
-  });
-
   it("session scheme: grant is setup-driven (throws), renew answers fix", async () => {
     const scheme = makeTelegramUserDescriptor().auth;
     await expect(scheme.obtain({ prompt: async () => ({}) })).rejects.toThrow(
@@ -224,6 +216,7 @@ describe("telegram_user inbound delivery", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-user-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const delivered: unknown[] = [];

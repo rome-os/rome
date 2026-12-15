@@ -318,3 +318,42 @@ describe("file-browser saves", () => {
     expect(isReloadHeld()).toBe(false);
   });
 });
+
+describe("file-browser root listing", () => {
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
+
+  it("marks the root loaded only once its listing answers", async () => {
+    const store = createTestStore();
+    let answer!: (response: Response) => void;
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    );
+
+    const loading = store.getState().tree.loadRoot();
+    expect(store.getState().tree.rootLoaded).toBe(false);
+    answer(Response.json([]));
+    await loading;
+    expect(store.getState().tree.rootLoaded).toBe(true);
+    expect(store.getState().tree.nodes).toEqual([]);
+  });
+
+  it("marks the root loaded when its listing fails, so the empty note shows", async () => {
+    const store = createTestStore();
+    rs.spyOn(console, "error").mockImplementation(() => {});
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async () => Response.json({ error: "boom" }, { status: 500 })),
+    );
+
+    await store.getState().tree.loadRoot();
+    expect(store.getState().tree.rootLoaded).toBe(true);
+  });
+});

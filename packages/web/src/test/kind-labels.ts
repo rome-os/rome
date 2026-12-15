@@ -4,8 +4,9 @@
 
 /** Each kind's name, as core's descriptor `label` gives it. */
 export const KIND_LABELS: Record<string, string> = {
-  telegram: "Telegram",
+  telegram: "Telegram bot",
   telegram_user: "Telegram account",
+  line: "LINE",
   whatsapp: "WhatsApp",
   linkedin: "LinkedIn",
   discord: "Discord (legacy)",
@@ -16,6 +17,7 @@ export const KIND_LABELS: Record<string, string> = {
   github_app: "GitHub (by repository)",
   google: "Gmail",
   microsoft: "Outlook",
+  notion: "Notion",
   slack: "Slack",
   slack_app: "Slack",
   shopify: "Shopify",

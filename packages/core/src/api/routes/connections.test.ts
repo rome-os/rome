@@ -35,6 +35,7 @@ import {
 } from "../../test/helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
+import type { KindEntry } from "@rome/api-types/connection-kinds";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupFn } from "../../connections/setup/types.js";
 
@@ -143,6 +144,7 @@ describe("GET /connections", () => {
         watch: { state: "unsupported" },
       },
       connect: null,
+      connectsThrough: "setup",
       setups: {},
       channel: null,
       platform: null,
@@ -166,6 +168,77 @@ describe("GET /connections", () => {
     expect(d.display).toEqual({ bot: null });
     expect(d.capabilities.chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
     expect(d.capabilities.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+  });
+
+  it("needs setup while the talker reads a setting missing on the platform, on the list and the connection", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    const talker = fixture.descriptor.capabilities.talker;
+    const setting = {
+      id: "fake.webhook",
+      params: {},
+      text: "Turn on the webhook",
+      url: "https://platform.test/settings",
+    };
+    let missing = [setting];
+    registry.register({
+      ...fixture.descriptor,
+      capabilities: {
+        ...fixture.descriptor.capabilities,
+        talker: talker && {
+          ...talker,
+          build: (cred, kit) => ({ ...talker.build(cred, kit), neededSettings: () => missing }),
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+      login: "rome_bot",
+    });
+    const app = makeApp(registry);
+    const statusOf = async () => ({
+      listed: (await (await app.request("/connections")).json()).connections[0].status,
+      shown: (await (await app.request(`/connections/${conn.id}`)).json()).connection.status,
+    });
+
+    expect(await statusOf()).toEqual({
+      listed: { state: "needs-setup", settings: [setting] },
+      shown: { state: "needs-setup", settings: [setting] },
+    });
+    missing = [];
+    expect(await statusOf()).toEqual({
+      listed: { state: "working" },
+      shown: { state: "working" },
+    });
+  });
+
+  it("lists the settings Rome cannot read and the chat link the kind reads from the profile, apart from the status", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    const toCheck = {
+      id: "fake.replies",
+      params: {},
+      text: "In Settings, make sure auto-replies are off",
+      page: "Settings",
+      url: "https://platform.test/settings",
+    };
+    const chatLink = { url: "https://platform.test/chat", qr: "data:image/png;base64,AA" };
+    registry.register({
+      ...fixture.descriptor,
+      settingsToCheck: () => [toCheck],
+      chatLinkOf: (record) => (record.login === "rome_bot" ? chatLink : null),
+    });
+    const conn = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+      login: "rome_bot",
+    });
+    const [listed] = (await (await makeApp(registry).request("/connections")).json()).connections;
+
+    expect(listed.status).toEqual({ state: "working" });
+    expect(listed.settingsToCheck).toEqual([toCheck]);
+    expect(listed.chatLink).toEqual(chatLink);
   });
 
   it("shows a degraded grant as broken, with every capability locked", async () => {
@@ -257,6 +330,7 @@ describe("GET /connections", () => {
         watch: { state: "needs-auth", missingGrants: ["bot"] },
       },
       connect: null,
+      connectsThrough: "setup",
       setups: {},
       channel: null,
       platform: null,
@@ -327,6 +401,34 @@ describe("GET /connections", () => {
     expect(connections[0].severalAccounts).toBe(false);
   });
 
+  it("says a kind Rome Cloud connects cannot be connected on a Rome not linked to it", async () => {
+    const prev = process.env.PANTHEON_BASE_ORIGIN;
+    const prevDomain = process.env.PANTHEON_DOMAIN;
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...makeBotAll().descriptor, needsRomeCloud: true });
+    const app = makeApp(registry);
+    const kindOf = async () => {
+      const { kinds } = await (await app.request("/connections")).json();
+      return kinds.find((k: { kind: string }) => k.kind === "fake-discord");
+    };
+    try {
+      delete process.env.PANTHEON_BASE_ORIGIN;
+      delete process.env.PANTHEON_DOMAIN;
+      expect((await kindOf()).connect).toEqual({
+        unavailable: "This Rome is not connected to Rome Cloud, which connects this service.",
+      });
+      process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
+      expect((await kindOf()).connect).toEqual({
+        start: "/api/connections/fake-discord/start",
+      });
+    } finally {
+      if (prev === undefined) delete process.env.PANTHEON_BASE_ORIGIN;
+      else process.env.PANTHEON_BASE_ORIGIN = prev;
+      if (prevDomain === undefined) delete process.env.PANTHEON_DOMAIN;
+      else process.env.PANTHEON_DOMAIN = prevDomain;
+    }
+  });
+
   it("offers OAuth placeholders only for host-enabled providers", async () => {
     const prev = process.env.SHOW_GOOGLE_OAUTH;
     delete process.env.SHOW_GOOGLE_OAUTH;
@@ -371,6 +473,28 @@ describe("GET /connections", () => {
     } finally {
       resetFeatureGates();
     }
+  });
+
+  it("says a kind connects through a sign-in on the platform or through Rome's setup", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    for (const connectionKind of ["github", "telegram"]) {
+      registry.register({
+        connectionKind,
+        grant: "bot",
+        auth: tokenPaste({ label: "token", validate: async () => {} }),
+        capabilities: {},
+      });
+    }
+    await registry.connect("github", "GitHub");
+
+    const { connections } = await (await makeApp(registry).request("/connections")).json();
+    const through = Object.fromEntries(
+      connections.map((c: { service: string; connectsThrough: string }) => [
+        c.service,
+        c.connectsThrough,
+      ]),
+    );
+    expect(through).toEqual({ github: "sign-in", telegram: "setup" });
   });
 
   it("resolves the Rome Cloud connect hint for OAuth-brokered services", async () => {
@@ -550,6 +674,34 @@ describe("GET /connections, Rome's GitHub App", () => {
         ],
       });
     }
+  });
+
+  it("says Rome is still checking while GitHub has not told the installations", async () => {
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...fixture.descriptor, connectionKind: "github_app" });
+    const conn = await registry.connect("github_app", "GitHub");
+    await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
+    let installations: number | null = null;
+    const githubAppInstall = async () => ({
+      url: "https://github.com/apps/rome-os/installations/new",
+      installations,
+      accounts: null,
+      accountPermissions: [],
+    });
+    const app = makeApp(registry, { githubAppInstall });
+    const read = async () => (await app.request("/connections")).json();
+    const accountOf = (body: { kinds: KindEntry[] }) =>
+      body.kinds.find((kind) => kind.kind === "github_app")!.accounts[0]!;
+
+    const unknown = await read();
+    expect(unknown.connections[0].checking).toBe(true);
+    expect(accountOf(unknown)).toMatchObject({ id: conn.id, checking: true });
+
+    installations = 1;
+    const answered = await read();
+    expect(answered.connections[0]).not.toHaveProperty("checking");
+    expect(accountOf(answered)).not.toHaveProperty("checking");
   });
 
   it("needs setup on the connection while the app is installed nowhere", async () => {

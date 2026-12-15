@@ -292,6 +292,10 @@ import {
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
+import { composioRestApi } from "./connections/composio/rest.js";
+import { readComposioApiKey, readComposioOrgId } from "./connections/integrations/composio-cli.js";
+import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -343,6 +347,7 @@ import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { mailWorkerCalls } from "./app-host/mail-calls.js";
 import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
+import { notionWorkerCalls } from "./app-host/notion-calls.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -455,10 +460,10 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
+import { LINE_KIND, line } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
-  deliverDiscordFrame,
   discordApp,
   isDiscordFrame,
   romeCloudDiscordApp,
@@ -486,18 +491,26 @@ import { createOgImageStore } from "./apps/og/store.js";
 import { isResolvedApp, type ResolvedApp } from "./apps/state.js";
 import type { RomeAppRuntimeServices } from "./apps/context.js";
 import { AppApiDispatcher } from "./app-host/api.js";
+import { appMailboxReceiver } from "./app-host/mailbox-receiver.js";
 import {
-  DELIVERY_ATTEMPTS,
   RelayDrainer,
   buildRelayReplayRequest,
+  type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
+import {
+  endpointOf,
+  mailboxRequest,
+  type Receiver,
+  routeByUrl,
+  statusOfAnswer,
+} from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { deliverSlackFrame, SlackSetupHolds } from "./connections/kinds/slack-app/drain.js";
+import { kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -1722,6 +1735,17 @@ async function main() {
         : null;
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
+    romeModel: (chat) => concierge.romeModel(chat),
+    forgetModel: async (chatId, agentName) => {
+      const key = { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) };
+      const live = agentSessionManager.find(key);
+      if (live?.forgetModel) return live.forgetModel();
+      const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
+      const stored = await sessionRepository.current(key.channelThreadKey, agent);
+      if (!stored?.model) return;
+      stored.forgetModel();
+      await sessionRepository.save(stored);
+    },
   });
   await chatProviders.ready();
   const actionWorkerCoordinator = new ActionWorkerCoordinator(actionEngine);
@@ -1984,6 +2008,10 @@ async function main() {
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
   const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
+  registerNotionActions(actionRegistry, connectionRegistry, {
+    claimApprovedSend: (id, argsHash) =>
+      approvalsRepo.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
+  });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -2025,6 +2053,7 @@ async function main() {
           githubAppInstall: readGithubAppInstall,
         }),
       registry: connectionRegistry,
+      setups: setupManager,
     },
     // The copy of this instance's telemetry that every Rome process writes.
     telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
@@ -2322,29 +2351,43 @@ async function main() {
     favorService,
     appConnections,
   });
-  // Rome's Discord bot deposits into the instance's own mailbox, marked by its
-  // header: those frames go to its connection, never to the app the mailbox
-  // otherwise serves (connections/kinds/discord-app/drain.ts).
-  const slackSetupHolds = new SlackSetupHolds();
-  const relayDrainer = new RelayDrainer(relayDrains, async (drain, event) => {
-    if (isSlackFrame(event.headers)) {
-      return deliverSlackFrame(
-        connectionRegistry,
-        { headers: event.headers, body: event.body },
-        slackSetupHolds,
-      );
-    }
-    if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
+  // Each kind of connection gets its requests through Connections' receiver
+  // for the kind (connections/mailbox.ts). On the mailbox's URL with no name,
+  // a request's headers say which kind it is for.
+  const slackSetupHolds = new SetupHolds();
+  const mailboxReceivers = new Map<string, Receiver>([
+    [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
+    [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
+    [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND)],
+  ]);
+  const routeByHeaders: DeliverFn = async (drain, event, signal) => {
+    const kind = isSlackFrame(event.headers)
+      ? SLACK_APP_KIND
+      : isDiscordFrame(event.headers)
+        ? DISCORD_APP_KIND
+        : null;
+    const receiver = kind ? mailboxReceivers.get(kind) : undefined;
+    if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {
-      log.warn("relay webhook dropped: no installed app takes it");
-      return { status: 404 };
+      log.warn("relay webhook rejected: no installed app takes it");
+      return { status: 400 };
     }
     const res = await relayDispatcher.dispatch(
       drain.targetAppId,
       buildRelayReplayRequest(drain, event),
     );
     return { status: res.status, retryAfter: res.headers.get("retry-after") };
-  });
+  };
+  // A request to a named URL goes to the owner the name gives
+  // (relay/router.ts).
+  const relayDrainer = new RelayDrainer(
+    relayDrains,
+    routeByUrl({
+      byHeaders: routeByHeaders,
+      kinds: mailboxReceivers,
+      app: (appId) => appMailboxReceiver(appCatalog, relayDispatcher, appId),
+    }),
+  );
 
   const runtimeStatusFailures = createRuntimeStatusFailureTracker(appCatalog);
   let runtimeAppStatus = buildRuntimeStatusEntries(appCatalog);
@@ -2457,6 +2500,16 @@ async function main() {
   // The Slack accounts people connect in Settings → Team.
   const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
   const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
+  /** The URL outside services post to this instance's relay mailbox. */
+  const relayDepositUrl = async (): Promise<string | null> => {
+    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+  };
+  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
+  const endpointUrl = (owner: string) => async () => {
+    const depositUrl = await relayDepositUrl();
+    return depositUrl ? endpointOf(depositUrl, owner) : null;
+  };
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
@@ -2465,11 +2518,7 @@ async function main() {
       api: createSlackAppWebApi(config.slackGatewayUrl),
       cloud: slackAppCloud,
       accountLinked: (link) => teamSlackAccounts.linked(link),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
-      deliveryAttempts: DELIVERY_ATTEMPTS,
+      depositUrl: endpointUrl(SLACK_APP_KIND),
       claimMailbox: () => mailboxClaims.claim(),
       // A setup's hold ends with the setup; frames held behind it then reach
       // its connection or are dropped.
@@ -2520,10 +2569,7 @@ async function main() {
     }),
     discordApp({
       cloud: romeCloudDiscordApp(),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(DISCORD_APP_KIND),
       nameOf: async (userId) =>
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
@@ -2560,6 +2606,11 @@ async function main() {
         },
         unlinked: (personId, teamId) => teamSlackAccounts.unlinked(personId, teamId),
       },
+    }),
+    line({
+      webhookUrl: endpointUrl(LINE_KIND),
+      claimMailbox: () => mailboxClaims.claim(),
+      apiUrl: config.lineApiUrl,
     }),
     linkedin({
       syncSink: refreshingAfter(
@@ -2914,6 +2965,7 @@ async function main() {
       }),
       ...mailWorkerCalls(actionRegistry),
       ...githubAppWorkerCalls(actionRegistry),
+      ...notionWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
         appIdForAction: (actionName) => {
@@ -3158,6 +3210,12 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      composio: new ComposioConnections({
+        apiKey: readComposioApiKey,
+        project: () => readComposioProject(settingsRepo),
+        orgId: readComposioOrgId,
+        api: composioRestApi,
+      }),
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.

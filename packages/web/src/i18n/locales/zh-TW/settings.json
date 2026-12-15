@@ -77,8 +77,14 @@
       "turnOff": "關閉快速鍵",
       "off": "已關閉",
       "taken": "{{key}} 現在用不了，可能被其他應用程式或系統佔用。請換一個快速鍵。",
-      "reserved": "{{key}} 是 Rome 的分享快速鍵，請換一個快速鍵。",
+      "reserved": "{{key}} 已經是 Rome 的快速鍵，請換一個快速鍵。",
       "invalid": "請用 ⌘、⌃ 或 ⌥ 加一個鍵。"
+    },
+    "pointChat": {
+      "title": "指向提問",
+      "description": "指向螢幕上的任何內容，向 {{name}} 提問",
+      "change": "更改指向提問的快速鍵",
+      "turnOff": "關閉指向提問的快速鍵"
     },
     "share": {
       "title": "分享選取的文字",
@@ -148,23 +154,15 @@
       }
     },
     "composioServices": {
-      "viaLong": "Rome 透過你的 Composio 帳號連線這個服務。",
       "more": "更多服務",
       "fewer": "收起",
       "signInBanner": "這些服務透過 Composio 連線，請先登入。",
       "connectedVia": "這些服務透過你的 Composio 帳號連線。",
       "manage": "管理",
       "signIn": "登入",
-      "authorize": "請在新分頁中授權 {{name}}，完成後回到這裡。",
-      "alreadyConnected": "{{name}} 已經連線。",
       "openTab": "開啟",
       "returnConnected": "已連線 {{name}}。",
       "returnFailed": "{{name}} 沒有連線成功，請重試。",
-      "connectFailed": "無法開始連線，請重試。",
-      "reconnect": "重新連線",
-      "disconnectConfirm": "中斷與 {{name}} 的連線？中斷後，Rome 將無法存取它，直到你重新連線。",
-      "disconnected": "已中斷與 {{name}} 的連線。",
-      "loadFailed": "無法載入 Composio 服務。",
       "webhook": {
         "title": "事件推播",
         "ready": "正常",
@@ -186,12 +184,21 @@
       "add": "新增另一個帳號",
       "addedNotShown": "帳號已連線，可在連線清單中找到。",
       "endedAnother": "這是另一個帳號，所以 Rome 結束了與之前帳號的連線，並連線了這個帳號。",
-      "newAccount": "新帳號",
       "noAgent": "無。Rome 不監聽此帳號。",
       "agentSpeaksAs": "以此帳號的身分發言",
       "agentAnswersForYou": "代你在此帳號上回覆",
       "noAgentTitle": "無代理",
-      "agentNone": "Rome 不監聽此帳號"
+      "agentNone": "Rome 不監聽此帳號",
+      "open": "開啟 {{name}}",
+      "finishSetup": "完成設定",
+      "finishSetupOf": "完成設定 {{name}}",
+      "openShort": "開啟",
+      "disconnectConfirm": "斷開 {{name}}",
+      "disconnected": "已斷開 {{name}}。"
+    },
+    "tile": {
+      "fix": "處理",
+      "fixOf": "處理 {{name}}"
     },
     "advanced": {
       "github_app": "進階"
@@ -211,10 +218,6 @@
       "resumePending": "你已開始連線 {{label}} 但尚未完成。請在 {{label}} 上繼續，或取消。",
       "advanced": {
         "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
-      },
-      "githubMethod": {
-        "app": "連線方式：Rome 的 GitHub App（依儲存庫授權）",
-        "oauth": "連線方式：OAuth（整個帳號）"
       },
       "githubApp": {
         "install": "去 GitHub 安裝 / 選儲存庫",
@@ -241,14 +244,6 @@
     "composio": {
       "unavailable": "此主機上無法使用 Composio。"
     },
-    "accountTypes": {
-      "bot": "機器人",
-      "officialApp": "官方應用程式",
-      "personal": "個人帳號",
-      "agentInbox": "Agent 電子郵件",
-      "store": "商店",
-      "agent": "Agent"
-    },
     "cards": {
       "telegram": {
         "bot": {
@@ -262,16 +257,30 @@
             "reply": "有人給這個帳號發訊息時自動回覆",
             "start": "收到新訊息時啟動任務"
           }
-        },
-        "session": {
+        }
+      },
+      "telegram_user": {
+        "bot": {
           "title": "你的帳號",
-          "subtitle": "用手機號登入。",
           "bullets": {
             "send": "以你的身分從你的帳號發訊息——像你本人一樣聯絡供應商和客戶",
             "read": "閱讀並總結你的聊天和群組",
             "notice": "群裡有需要你關注的事情時及時提醒你"
           },
-          "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的使用中工作階段中看到。隨時可中斷連線。"
+          "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的活動會話中看到。隨時可斷開。"
+        }
+      },
+      "line": {
+        "bot": {
+          "titleFallback": "代理的 LINE 帳號",
+          "bullets": {
+            "reply": "有人給 {{identity}} 發訊息時自動回覆",
+            "start": "收到新訊息時啟動任務"
+          },
+          "bulletsFallback": {
+            "reply": "有人給這個帳號發訊息時自動回覆",
+            "start": "收到新訊息時啟動任務"
+          }
         }
       },
       "whatsapp": {
@@ -387,6 +396,15 @@
             "work": "讀取你的 Outlook 郵件，每封郵件經你核准後才傳送"
           },
           "privacyNote": "你在 Microsoft 上授權存取，隨時可以在這裡中斷連線。"
+        }
+      },
+      "notion": {
+        "user": {
+          "title": "你的 Notion 工作區",
+          "bullets": {
+            "work": "讀取和編輯你分享給 Rome 的頁面；移進回收站和發評論每次都要你核准"
+          },
+          "privacyNote": "你在 Notion 上選擇分享哪些頁面，隨時可以在這裡斷開。"
         }
       },
       "shopify": {
@@ -505,6 +523,12 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "還要在 {{kind}} 裡確認",
+      "chatLinkScan": "掃描 QR 碼開啟和這個帳號的對話，試一試",
+      "rechecking": "Rome 會自己再檢查",
+      "chatLinkOpen": "開啟和這個帳號的對話"
     }
   },
   "appKeys": {
@@ -799,8 +823,7 @@
     },
     "feishu": {
       "title": "飛書",
-      "guardianLinked": "你的飛書帳號已繫結為守護者。",
-      "existingApp": "使用已有應用程式"
+      "guardianLinked": "你的飛書帳號已繫結為守護者。"
     }
   },
   "favors": {

@@ -159,19 +159,49 @@ struct CommentDraft: Codable, Hashable, Identifiable, Sendable {
     struct Quote: Codable, Hashable, Sendable {
         let messageId: String
         let text: String
-        /// `guardian`, `agent` or `automated`, for how the quote reads.
+        /// `guardian`, `agent` or `automated`, for how the quote reads;
+        /// `app` for text selected in an app.
         var author: String? = nil
-        /// An automated sender's name.
+        /// An automated sender's name, or the app's.
         var name: String? = nil
+    }
+
+    /// The app page a comment's text was selected on. Such a comment quotes
+    /// no message: its one quote has an empty `messageId`, and it is sent as
+    /// part of the message's text (`AppQuote.fold`).
+    struct App: Codable, Hashable, Sendable {
+        let appId: String
+        let name: String
+        /// `/apps/<appId>/<route>?<params>`, as the dashboard names it.
+        let page: String
+
+        /// A quote's `author` when its text is from an app.
+        static let author = "app"
     }
 
     var id = UUID()
     var quotes: [Quote]
     var note: String
+    /// Set for text selected in an app; absent in drafts from before it.
+    var app: App? = nil
 
     /// Most comments one message carries, and most quotes one comment carries.
     static let maxComments = 10
     static let maxQuotes = 10
+
+    /// `comments` as one message takes them: every comment from an app, which
+    /// goes as part of the text and so counts toward no limit, and the
+    /// comments on messages up to `maxComments`. The rest wait.
+    static func fitting(_ comments: [CommentDraft]) -> (taken: [CommentDraft], rest: [CommentDraft]) {
+        var onMessages = 0
+        var taken: [CommentDraft] = []
+        var rest: [CommentDraft] = []
+        for comment in comments {
+            if comment.app == nil { onMessages += 1 }
+            if comment.app != nil || onMessages <= maxComments { taken.append(comment) } else { rest.append(comment) }
+        }
+        return (taken, rest)
+    }
 
     /// As `POST /chat/sessions/:id/turns` takes it (`CommentRequest`).
     var request: JSONValue {
@@ -935,8 +965,38 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     var origin: String?
     var hideInLauncher: Bool?
     var status: String?
+    /// The rest is what the app's menu reads (`AppAction.menu`), as the web's
+    /// app menu does. An older server may leave any of it out: the entry it
+    /// gates stays hidden.
+    /// `installed`, `installing`, `failed` and the like.
+    var phase: String?
+    var isEnabled: Bool?
+    var canToggle: Bool?
+    var canUninstall: Bool?
+    var canPublish: Bool?
+    var canManagePublicAccess: Bool?
+    /// The app ships its source, so it can be remixed.
+    var includeSource: Bool?
+    var hasFrontend: Bool?
+    /// `/apps/<id>`, the app's page inside the dashboard.
+    var href: String?
 
     var name: String { displayName ?? id }
+}
+
+/// One app of `GET /apps/updates`: a newer release it can be upgraded to.
+struct AppUpgrade: Codable, Hashable, Sendable {
+    var appId: String
+    /// The installed version this was worked out against: once the app's
+    /// version differs, the upgrade is stale and never offered.
+    var currentVersion: String
+    var availableVersion: String
+    /// What `POST /apps` takes back to upgrade, as the server wrote it.
+    var targetSource: JSONValue
+}
+
+struct AppUpgrades: Codable, Sendable {
+    var upgradable: [AppUpgrade]
 }
 
 struct AppList: Codable, Sendable {

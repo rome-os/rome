@@ -3249,6 +3249,12 @@ final class SelfTest {
         for browser in ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox"] {
             try expect(!BlockedApps.blocked(bundleID: browser), "\(browser) is an ordinary app")
         }
+        for bundle in BlockedApps.secrets {
+            try expect(BlockedApps.pickBlocked(bundleID: bundle), "Point and Chat stays out of \(bundle)")
+        }
+        for bundle in ["com.rome.desktop", "com.rome.desktop.helper.renderer", "com.apple.Terminal", "com.apple.systempreferences"] {
+            try expect(!BlockedApps.pickBlocked(bundleID: bundle), "Point and Chat picks from \(bundle)")
+        }
         var floatingSettings = stackRow(169, 200, CGRect(x: 40, y: 40, width: 420, height: 320), layer: 8)
         floatingSettings[kCGWindowIsOnscreen as String] = true
         try rejects("app_blocked") {

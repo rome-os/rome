@@ -1,5 +1,5 @@
 // The Discord descriptor. Two layers under test:
-//   1. isDiscordAuthError / descriptor shape / token-validate wiring — pure.
+//   1. descriptor shape / token-validate wiring — pure.
 //   2. fault mapping — a fake DiscordAdapter (rs.mock of ../../connections/kinds/discord/discord.js)
 //      captures the descriptor's `onGatewayFault` wiring and lets us drive a
 //      login rejection (DiscordjsError) and live gateway faults, asserting they
@@ -110,7 +110,7 @@ rs.mock("../kinds/discord/discord.js", () => ({
 }));
 
 // Import AFTER the mock is registered.
-const { makeDiscordDescriptor, isDiscordAuthError } = await import("./discord.js");
+const { makeDiscordDescriptor } = await import("./discord.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -141,6 +141,7 @@ function buildTalker(startError: unknown = null): {
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "discord-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
   const faults: StreamFault[] = [];
@@ -171,24 +172,7 @@ beforeEach(() => {
   fakeState.hidden = [];
 });
 
-describe("isDiscordAuthError", () => {
-  it("is true only for TokenInvalid / DisallowedIntents DiscordjsErrors", () => {
-    expect(isDiscordAuthError(discordError(DiscordjsErrorCodes.TokenInvalid))).toBe(true);
-    expect(isDiscordAuthError(discordError(DiscordjsErrorCodes.DisallowedIntents))).toBe(true);
-    expect(isDiscordAuthError(discordError(DiscordjsErrorCodes.ClientNotReady))).toBe(false);
-    expect(isDiscordAuthError(new Error("ECONNRESET"))).toBe(false);
-    expect(isDiscordAuthError(undefined)).toBe(false);
-  });
-});
-
 describe("discord descriptor shape", () => {
-  it("declares one `bot` grant and a talker needing it", () => {
-    const desc = makeDiscordDescriptor(deps);
-    expect(desc.connectionKind).toBe("discord");
-    expect(desc.grant).toBe("bot");
-    expect(desc.capabilities.watcher).toBeUndefined();
-  });
-
   it("runs the injected token validator on grant", async () => {
     const validate = rs.fn(async () => {});
     const desc = makeDiscordDescriptor({ ...deps, validateToken: validate });
@@ -226,6 +210,7 @@ describe("discord descriptor shape", () => {
     desc.capabilities.talker!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
 
@@ -431,6 +416,7 @@ describe("discord descriptor shape", () => {
     const actor = desc.capabilities.actor!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const request: ConnectionApiRequest = {
@@ -456,6 +442,7 @@ describe("discord descriptor shape", () => {
     const actor = makeDiscordDescriptor(deps).capabilities.actor!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
 
@@ -483,6 +470,7 @@ describe("discord inbound delivery", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const delivered: connections.Message[] = [];
@@ -548,6 +536,14 @@ describe("discord Talker fault mapping", () => {
 
   it("maps a non-auth login failure to Disconnected", async () => {
     const h = buildTalker(new Error("ECONNRESET"));
+    h.start();
+    await flush();
+    expect(h.faults[0]).toBeInstanceOf(Disconnected);
+    expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
+  });
+
+  it("maps a Discord error that refuses no credential to Disconnected", async () => {
+    const h = buildTalker(discordError(DiscordjsErrorCodes.ClientNotReady));
     h.start();
     await flush();
     expect(h.faults[0]).toBeInstanceOf(Disconnected);

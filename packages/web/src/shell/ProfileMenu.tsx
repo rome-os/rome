@@ -174,7 +174,7 @@ export function ProfileMenu({
   const avatar = (
     <Avatar>
       {avatarUrl ? <AvatarImage src={avatarUrl} alt="" /> : null}
-      <AvatarFallback className="bg-primary/15 text-primary">
+      <AvatarFallback className="bg-primary/15 text-primary-text">
         {initial || <UserRound className="size-4" aria-hidden />}
       </AvatarFallback>
       {!wide && state && state !== "disabled" ? (

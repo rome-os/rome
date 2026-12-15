@@ -26,6 +26,8 @@ import type { ApiDeps } from "../deps.js";
 import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import type { SetupState } from "../../connections/setup/types.js";
+import { isComposioId } from "../../connections/composio/index.js";
+import { startComposioConnection } from "./composio-connections.js";
 
 /** The state as the wire carries it. A finished setup also carries its grant
  *  under `conferral`, the field's old name, because a dashboard tab loaded
@@ -87,8 +89,9 @@ export function setupsRoutes(deps: ApiDeps): Hono {
   app.post("/connections/:idOrKind/start", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
-    const registry = requireConnectionRegistry(deps);
     const idOrKind = c.req.param("idOrKind");
+    if (isComposioId(idOrKind)) return startComposioConnection(c, deps, idOrKind);
+    const registry = requireConnectionRegistry(deps);
     const account = registry.all().find((conn) => conn.id === idOrKind);
     const kind = account?.connectionKind ?? idOrKind;
     const descriptor = registry.getDescriptor(kind);
@@ -108,8 +111,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       });
     }
     const body = await c.req
-      .json<{ returnOrigin?: unknown }>()
-      .catch(() => ({}) as { returnOrigin?: unknown });
+      .json<{ force?: unknown; returnOrigin?: unknown }>()
+      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
@@ -117,6 +120,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       {
         idOrKind,
         grant: descriptor.grant,
+        // Cancels the live setup and starts over, as the grant's setup route does.
+        force: body.force === true,
         another: !account && registry.find(kind).some((conn) => conn.state() !== null),
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),

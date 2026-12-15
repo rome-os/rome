@@ -1,8 +1,14 @@
 import { useTranslation } from "react-i18next";
+import { Spinner } from "@rome-os/ui/spinner";
+import { SettingText } from "@/components/connections/account-guide";
 import type { TFunction } from "i18next";
-import { StatusIndicator } from "@/lib/connection-status";
-import type { ConnectionCard } from "@/lib/connection-cards";
-import type { GithubAppInstallAccount } from "@/lib/connections-api";
+import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
+import type {
+  Connect,
+  GithubAppInstall,
+  GithubAppInstallAccount,
+  Status,
+} from "@/lib/connections-api";
 
 /** One line per installation of Rome's GitHub App: the account, and all its
  *  repositories or the first picked ones and how many more. */
@@ -22,15 +28,27 @@ function githubAppRepositoriesLine(
 }
 
 /**
- * A connection's status under its name in the detail header. Rome's GitHub App
- * adds which repositories it reaches, one line per installation, under the dot.
+ * A connection's status under its name in the detail header, as core gives
+ * it. An account that needs setting up lists each setting, linked to where it
+ * is done. Rome's GitHub App adds which repositories it reaches, one line per
+ * installation.
  */
-export function ConnectionHeaderStatus({ card }: { card: ConnectionCard }) {
+export function ConnectionHeaderStatus({
+  status,
+  connect = null,
+  install,
+}: {
+  status: Status | null;
+  /** Words a kind with no account: unavailable, or not connected. */
+  connect?: Connect | null;
+  install?: GithubAppInstall;
+}) {
   const { t } = useTranslation("settings");
-  const accounts = card.install?.accounts ?? [];
+  const accounts = install?.accounts ?? [];
   return (
     <div className="space-y-1">
-      <StatusIndicator card={card} />
+      <StatusIndicator status={connectionStatus(status, connect)} />
+      {status?.state === "needs-setup" && <SettingsList settings={status.settings} />}
       {accounts.length > 0 && (
         <ul className="space-y-1 pl-4 text-ui text-muted-foreground">
           {accounts.map((account) => (
@@ -41,5 +59,35 @@ export function ConnectionHeaderStatus({ card }: { card: ConnectionCard }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/** What an account needs set up, each linked to where it is done, while
+ *  Rome checks it again. */
+export function SettingsList({
+  settings,
+  className,
+}: {
+  settings: Extract<Status, { state: "needs-setup" }>["settings"];
+  className?: string;
+}) {
+  const { t } = useTranslation("settings");
+  return (
+    <ul className={className ?? "space-y-1 text-ui text-muted-foreground"}>
+      {settings.map((setting) => (
+        <li key={setting.id} className="flex items-start gap-2 wrap-anywhere">
+          {/* Core reads every setting again on its own, so the list clears
+              once the guardian changes it (docs/design/connections.md). */}
+          <Spinner
+            size="sm"
+            label={t("connections.accountGuide.rechecking")}
+            className="mt-1 shrink-0"
+          />
+          <span>
+            <SettingText setting={setting} />
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

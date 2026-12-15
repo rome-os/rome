@@ -18,7 +18,8 @@ struct AgentRoute: Identifiable, Equatable {
     var zoomSource: String { AgentZoom.source(chatKey) }
 }
 
-/// Opened from the mascot in a chat's header: the Agent, big, with its name;
+/// Opened from the avatar in a chat's header: the Agent, big, with its name,
+/// or in an app chat the app's icon and name;
 /// then what runs for this chat (Tasks) and the files it made (Outputs).
 struct AgentPage: View {
     let workspace: Workspace
@@ -42,6 +43,8 @@ struct AgentPage: View {
     private var outputs: ChatOutputsStore? { workspace.outputs(forChat: route.tasksChatId) }
 
     static let discSize: CGFloat = 96
+    /// An app's icon inside the disc, the same share as in the header's avatar.
+    static let iconSize = discSize * ChatIdentity.tileSize / ChatIdentity.avatarSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -84,28 +87,44 @@ struct AgentPage: View {
     }
 
 
+    /// The app the chat goes by, as its header shows it: the page then
+    /// shows the app's icon and name in place of the mascot and the Agent's.
+    private var app: InstalledApp? { workspace.chatApp(route.tasksChatId.isEmpty ? nil : route.tasksChatId) }
+
     private var header: some View {
         VStack(spacing: 10) {
-            // A tap pokes it; ten quick ones open the stacking game.
-            // The header avatar's disc, grown: the mascot keeps its share.
-            Mascot(blinks: !reduceMotion, pokes: pokes)
-                .frame(height: Self.discSize * 28 / ChatIdentity.avatarSize)
-                .frame(width: Self.discSize, height: Self.discSize)
-                .background(Palette.elevated, in: Circle())
-                .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
-                .shadow(color: Palette.avatarShadow, radius: 6, x: 0, y: 2)
-                .contentShape(Circle())
-                .onTapGesture {
-                    haptic.impactOccurred()
-                    haptic.prepare()
-                    pokes += 1
-                    if streak.tap(at: CACurrentMediaTime()) {
-                        game = StackGameLaunch(backTo: workspace.agentDisplayName)
+            if let app {
+                // The header avatar's disc, grown: the icon keeps its share.
+                AppIcon(app: app, backend: workspace.backend, size: Self.iconSize)
+                    .frame(width: Self.iconSize, height: Self.iconSize)
+                    .clipShape(Circle())
+                    .frame(width: Self.discSize, height: Self.discSize)
+                    .background(Palette.elevated, in: Circle())
+                    .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
+                    .shadow(color: Palette.avatarShadow, radius: 6, x: 0, y: 2)
+                    .accessibilityHidden(true)
+            } else {
+                // A tap pokes it; ten quick ones open the stacking game.
+                // The header avatar's disc, grown: the mascot keeps its share.
+                Mascot(blinks: !reduceMotion, pokes: pokes)
+                    .frame(height: Self.discSize * 28 / ChatIdentity.avatarSize)
+                    .frame(width: Self.discSize, height: Self.discSize)
+                    .background(Palette.elevated, in: Circle())
+                    .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
+                    .shadow(color: Palette.avatarShadow, radius: 6, x: 0, y: 2)
+                    .contentShape(Circle())
+                    .onTapGesture {
+                        haptic.impactOccurred()
+                        haptic.prepare()
+                        pokes += 1
+                        if streak.tap(at: CACurrentMediaTime()) {
+                            game = StackGameLaunch(backTo: workspace.agentDisplayName)
+                        }
                     }
-                }
-                .onAppear { haptic.prepare() }
-                .accessibilityHidden(true)
-            Text(verbatim: workspace.agentDisplayName)
+                    .onAppear { haptic.prepare() }
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: app?.name ?? workspace.agentDisplayName)
                 .romeFont(24, .bold)
                 .tracking(-0.5)
                 .foregroundStyle(Palette.fg)

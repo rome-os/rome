@@ -9,6 +9,8 @@ enum DebugCommand: Equatable {
     case agent(AgentTab?)
     /// The Agent page on a tab, opened from a blank topic chat.
     case agentBlank(AgentTab)
+    /// The Agent page on a tab, opened from topic chat `id`.
+    case agentChat(String, AgentTab)
     /// Pages pushed inside the open Agent page.
     case agentRoute([Route])
     case route([Route])
@@ -271,6 +273,26 @@ enum SnapshotRunner {
                 model.debugCommand = .section(.chat)
                 try? await Task.sleep(for: .seconds(0.4))
             }
+            // The main chat's unread replies on its Chat row, from a topic chat,
+            // and none while the main chat is the open one. Closed, the drawer
+            // button keeps a dot for them.
+            if only.isEmpty || !only.isDisjoint(with: ["05e2-drawer-main-unread", "05e4-drawer-button-dot", "05e3-drawer-main-open"]),
+               let demo = model.workspace?.backend as? DemoBackend {
+                demo.mainUnread = 3
+                model.debugCommand = .section(.topic("topic-trip"))
+                try? await Task.sleep(for: .seconds(1))
+                await capture("05e2-drawer-main-unread", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                try? await Task.sleep(for: .seconds(0.4))
+                await capture("05e4-drawer-button-dot", style: styleName, in: directory, wait: 1) {}
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.4))
+                await capture("05e3-drawer-main-open", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                demo.mainUnread = 0
+                model.workspace?.topics.refresh()
+                try? await Task.sleep(for: .seconds(0.4))
+            }
             if only.isEmpty || !only.isDisjoint(with: ["05f-drawer-older-collapsed", "05g-drawer-older-expanded", "05g2-drawer-older-folded", "05h-drawer-older-open", "05h-drawer-archived", "05i-drawer-archived-open"]) {
                 model.openDemo(.olderTopics)
                 try? await Task.sleep(for: .seconds(2))
@@ -355,6 +377,17 @@ enum SnapshotRunner {
             await capture("57b-agent-outputs-empty", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .agentBlank(.outputs) }
             model.debugCommand = .agent(nil)
             try? await Task.sleep(for: .seconds(0.8))
+            // An app chat's Agent page: the app's icon and name, as its header.
+            if let workspace = model.workspace, let app = await workspace.openAppMainChat("habits") {
+                await capture("57f-app-chat", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic(app)) }
+                await capture("57g-app-agent-tasks", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agentChat(app, .tasks) }
+                model.debugCommand = .agent(nil)
+                try? await Task.sleep(for: .seconds(0.8))
+                await capture("57h-app-agent-outputs", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agentChat(app, .outputs) }
+                model.debugCommand = .agent(nil)
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.8))
+            }
             await capture("07-task-approval", style: styleName, in: directory, wait: 2) {
                 model.debugCommand = .route([.taskChat(chatId: "chat-price", title: demoText("价格追踪：发提醒邮件", "Price tracker: email an alert"))])
             }
@@ -512,9 +545,9 @@ enum SnapshotRunner {
             await capture("13-connections", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections]) }
             model.debugCommand = .settings(nil)
             try? await Task.sleep(for: .seconds(0.6))
-            // Accounts and services: one working, one to reconnect, and one
-            // only the web sets up.
-            for (name, key) in [("13k-service-working", "connection/github#c-github"), ("13l-service-broken", "connection/google#c-google"), ("13m-service-web-only", "connection/telegram")] {
+            // Accounts and services: one working, one to reconnect, a kind
+            // with two accounts, and one waiting on a setting on its platform.
+            for (name, key) in [("13k-service-working", "github"), ("13l-service-broken", "google"), ("13m-service-accounts", "telegram"), ("13n-service-needs-setup", "line")] {
                 await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .service(key)]) }
                 model.debugCommand = .settings(nil)
                 try? await Task.sleep(for: .seconds(0.6))
@@ -672,6 +705,13 @@ enum SnapshotRunner {
             await capture("67-provider-failures", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-provider")) }
             // Share-location cards: shared, not shared, and one still open.
             await capture("57-location-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-location")) }
+            // Elements picked with Point and Chat, as chips, closed and then open.
+            await capture("70-element-picks", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-picks")) }
+            ElementPickCard.startsOpen = true
+            model.debugCommand = .section(.chat)
+            try? await Task.sleep(for: .seconds(0.6))
+            await capture("70b-element-picks-open", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-picks")) }
+            ElementPickCard.startsOpen = false
             // The drawer over a topic chat: its row selected.
             await capture("05b-drawer-topic", style: styleName, in: directory) { model.debugCommand = .drawer(true) }
             // Folded over a topic chat: its row stays under the header.
@@ -692,16 +732,6 @@ enum SnapshotRunner {
                 try? await Task.sleep(for: .seconds(0.4))
             }
             await capture("29-topic-photo-long-reply", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-home")) }
-            // The same reply unfolded, its chevron pointing up.
-            AgentBubble.startsExpanded = true
-            model.debugCommand = .section(.chat)
-            try? await Task.sleep(for: .seconds(0.6))
-            await capture("29b-topic-long-reply-unfolded", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-home")) }
-            AgentBubble.startsExpanded = false
-            model.debugCommand = .section(.chat)
-            try? await Task.sleep(for: .seconds(0.6))
-            model.debugCommand = .section(.topic("topic-home"))
-            try? await Task.sleep(for: .seconds(0.6))
             await capture("34-photo-viewer", style: styleName, in: directory, wait: 2) { model.debugCommand = .photoViewer(true) }
             model.debugCommand = .photoViewer(false)
             try? await Task.sleep(for: .seconds(0.4))

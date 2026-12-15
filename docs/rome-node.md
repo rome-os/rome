@@ -443,7 +443,7 @@ is committed with WAL and `synchronous=FULL`, and on macOS also `fullfsync`,
 before the program starts, the folder is read, or a push creates its part file.
 If that commit fails, the host replies `audit_unavailable` for regular actions. The
 message tells the caller where to look: `rome-node audit status` for the CLI, and
-**Rome → Computer Use Log…** for the app. `system.info` changes nothing and answers as
+**Rome → Logs → Computer Use Logs…** for the app. `system.info` changes nothing and answers as
 usual, with `audit: { state: "ok" | "unavailable", code?, message? }`, so Settings →
 Devices can show why a device refuses requests. The `end` record is written after
 the action and before the reply. A failed `end` stays in memory and is written
@@ -485,7 +485,7 @@ most every 5 seconds when a request arrives. To start over, move the file away.
 first 256 KiB of a payload. The full stored payload of the app's log can be read
 with `rome-node audit show <seq> --content stdout --db ~/.rome-desktop/audit/audit.db`
 (`stdin`, `stderr`, and `file` work the same way). The desktop app shows its
-log in **Rome → Computer Use Log…**, and Settings → Devices in the
+log in **Rome → Logs → Computer Use Logs…**, and Settings → Devices in the
 Rome it opened offers **Computer use log** in this computer's menu. That window is a
 local page of the app with the device pages' layout. The Rome's page can only ask
 the app to open it (`device.openAuditLog`). The log is read through channels that
@@ -673,21 +673,23 @@ whether Rome may show notifications.
 
 The app keeps no settings window of its own. **Settings…** (⌘,) in the app menu
 opens the open Rome's Settings page. Before a Rome is open it only shows the main
-window. The **Rome** menu in the app menu holds the rest:
+window. Below it, the app menu holds the rest:
 
-- The account's Romes, with a check on the open one and **Stopped** after any that
-  is not running. Choosing another asks first, then opens it: in place on the
-  sign-in guide, else by restarting the app. Signed out, the list is **Sign In…**,
-  which shows the guide.
-- **Check for Updates…**, which says what it found. Once an update is downloaded it
-  reads **Restart to Install**. The app never asks by itself: the open Rome's sidebar
-  offers the update in the row where it offers its own (**Update Mac app to …**,
-  after Rome's own update when both wait), and confirming restarts the app to install
-  it. An update nobody installs goes in when the app quits.
-- **Automatically Check for Updates**. Off, the app checks only when asked.
-- **View Logs**, which opens the app's log file.
-- **Sign Out…**, which asks first, then signs out of Rome Cloud and disconnects
-  this computer.
+- **Updates**, with **Check for Updates…**, which says what it found. Once an update
+  is downloaded it reads **Restart to Install**. The app never asks by itself: the
+  open Rome's sidebar offers the update in the row where it offers its own
+  (**Update Mac app to …**, after Rome's own update when both wait), and confirming
+  restarts the app to install it. An update nobody installs goes in when the app
+  quits. **Update Automatically** checks and downloads in the background. Off, the
+  app checks only when asked.
+- **Logs**, with **Computer Use Logs…**, which opens this computer's log of the
+  requests it ran, and **Rome Logs**, which opens the app's log file.
+- **Instances**, the account's Romes, with a check on the open one and **Stopped**
+  after any that is not running. Choosing another asks first, then opens it: in
+  place on the sign-in guide, else by restarting the app. Signed out, the list is
+  **Sign In…**, which shows the guide.
+- **Log Out…**, which asks first, then logs out of Rome Cloud and disconnects this
+  computer.
 
 A native menu cannot wait for the network, so the app reads the account's Romes
 ahead: at launch, after sign-in, and each time the menu opens, for the next time it
@@ -700,7 +702,7 @@ for a new session, and goes back to the page the person was on. Rome Cloud's sig
 never opens in the window, which holds no browser sign-in to Rome Cloud or its
 providers. If Rome Cloud refuses the app's own sign-in, the app signs out. If the
 Rome gives no session, the page offers **Try again**. In the Rome's account menu,
-**Log out** is **Sign Out…** above, with the same question, and **Switch account**
+**Log out** is **Log Out…** above, with the same question, and **Switch account**
 is not offered: another account signs in after signing out.
 
 The connection runs while the app runs, with or without a window, and ends when
@@ -854,10 +856,12 @@ also writes, and its write operations are reported with access `write`:
   window (each occurrence of a repeating one on its own, with its `id` and
   `occurrence`), busy spans merged with the free time between them, and the
   calendars with whether each is writable.
-- `calendar.create_event`, `calendar.update_event` — writes, which an agent
-  runs only when the guardian asked for the change. There is no delete. A
-  write answers with the event as saved, and the phone then syncs the change to
-  the Rome open on it. Calendar asks iOS for full access to calendars.
+- `calendar.create_event`, `calendar.update_event`, `calendar.delete_event` —
+  writes, which an agent runs only when the guardian asked for the change. An
+  edit or delete of a repeating event names its `occurrence`, and `future: true`
+  takes in the later ones too. A write answers with the event as saved, or as it
+  was before the delete, and the phone then syncs the change to the Rome open on
+  it. Calendar asks iOS for full access to calendars.
 
 ```sh
 rome-node device run <iphone> health.stats --args '{"types":["stepCount","sleep","restingHeartRate","workouts"]}'

@@ -32,9 +32,31 @@ const REPLY = {
 let messages: unknown[];
 let sent: unknown[];
 
+/** The chat's live events, as the server sends them. */
+class FakeEventSource {
+  static last: FakeEventSource | null = null;
+  readonly url: string;
+  private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.last = this;
+  }
+  addEventListener(name: string, listener: (event: MessageEvent) => void) {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+  }
+  emit(name: string, data: unknown) {
+    for (const listener of this.listeners.get(name) ?? []) {
+      listener(new MessageEvent(name, { data: JSON.stringify(data) }));
+    }
+  }
+  close() {}
+}
+
 beforeEach(() => {
   messages = [];
   sent = [];
+  FakeEventSource.last = null;
+  rs.stubGlobal("EventSource", FakeEventSource);
   rs.stubGlobal(
     "fetch",
     rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,23 +68,7 @@ beforeEach(() => {
       if (url === "/api/visitor-chat/notes/turns" && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
         sent.push(body);
-        messages = [
-          {
-            id: body.inputId,
-            sessionId: "app-visitor-1",
-            turnId: "t1",
-            role: "user",
-            content: JSON.stringify([{ type: "text", content: body.text }]),
-            createdAt: "2026-12-13T10:00:00.000Z",
-          },
-          REPLY,
-        ];
         return Response.json({ turnId: "t1", disposition: "started" });
-      }
-      if (url === "/api/visitor-chat/notes/turns/t1/stream") {
-        return new Response('event: done\ndata: {"success":true}\n\n', {
-          headers: { "Content-Type": "text/event-stream" },
-        });
       }
       return Response.json({ error: "Not found" }, { status: 404 });
     }),
@@ -105,9 +111,10 @@ describe("a visitor chat", () => {
     expect(screen.getByTestId("app")).toBeTruthy();
   });
 
-  it("sends text and shows the reply once the turn ends", async () => {
+  it("sends text, and shows each message the agent says as it lands", async () => {
     renderPage({ signedIn: true });
     const box = await screen.findByRole("textbox");
+    expect(FakeEventSource.last?.url).toBe("/api/visitor-chat/notes/events");
     await userEvent.type(box, "What does this app do?{Enter}");
 
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -115,7 +122,14 @@ describe("a visitor chat", () => {
       text: "What does this app do?",
       workspace: { apps: [{ appId: "notes" }] },
     });
+    FakeEventSource.last?.emit("message_insert", REPLY);
+    FakeEventSource.last?.emit("message_insert", {
+      ...REPLY,
+      id: "m3",
+      content: JSON.stringify([{ type: "text", content: "Pick a style first." }]),
+    });
     expect(await screen.findByText("It turns photos into paintings.")).toBeTruthy();
+    expect(await screen.findByText("Pick a style first.")).toBeTruthy();
   });
 
   it("has no attachments or voice call, and an app tab that does not close", async () => {

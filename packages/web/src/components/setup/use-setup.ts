@@ -13,6 +13,7 @@ import {
   getSetupState,
   isTerminalSetup,
   startSetup,
+  startSetupAt,
   submitSetupInput,
   type SetupState,
 } from "@/lib/setup-api";
@@ -21,6 +22,10 @@ export interface UseSetupOptions {
   /** Connection id, or the bare service name for a never-connected service. */
   idOrKind: string;
   grant: string;
+  /** Where core says to start this setup (a kind's `connect.start`, an
+   *  account's `reconnect.start`). Given, it is used in place of
+   *  `idOrKind` and `grant`. */
+  startAt?: string;
   /** Connect a new account of the service `idOrKind` names. */
   another?: boolean;
   /** Cancel the setup when the card unmounts. Defaults to `another`. */
@@ -79,7 +84,7 @@ export interface SetupRunner {
 }
 
 export function useSetup(options: UseSetupOptions): SetupRunner {
-  const { idOrKind, grant, another, activeCid, onDone } = options;
+  const { idOrKind, grant, startAt, another, activeCid, onDone } = options;
   const cancelOnLeave = options.cancelOnLeave ?? another ?? false;
   const [cid, setCid] = useState<string | null>(activeCid ?? null);
   const [state, setState] = useState<SetupState | null>(null);
@@ -149,11 +154,13 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       generationRef.current += 1;
       const generation = generationRef.current;
       void (async () => {
-        const result = await startSetup(idOrKind, grant, { force, another });
+        const result = startAt
+          ? await startSetupAt(startAt, { force })
+          : await startSetup(idOrKind, grant, { force, another });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
           // new account's setup.
-          if (cancelOnLeave && result.ok) void cancelSetup(result.start.cid);
+          if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }
         if (generation !== generationRef.current) return;
@@ -167,11 +174,11 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         doneFiredRef.current = false;
         dismissedCidRef.current = null;
         cidGenerationRef.current = generation;
-        setCid(result.start.cid);
+        setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
     },
-    [idOrKind, grant, another, cancelOnLeave, settle],
+    [idOrKind, grant, startAt, another, cancelOnLeave, settle],
   );
 
   const submit = useCallback(

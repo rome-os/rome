@@ -10,14 +10,19 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
-import { kindEntries } from "./connection-kinds.js";
+import { composioKindEntries, kindEntries } from "./connection-kinds.js";
+import { disconnectComposioConnection, readComposioAccounts } from "./composio-connections.js";
+import { isComposioId } from "../../connections/composio/index.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
   isEnabledOAuthProvider,
   isOAuthProvider,
 } from "../../connections/oauth/oauth-providers.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
+import {
+  createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
+} from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
@@ -27,8 +32,13 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
-import { connectionStatus, type ConnectionStatus } from "../../connections/status.js";
-import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
+import {
+  connectionStatus,
+  type ConnectionStatus,
+  type NeededSetting,
+} from "../../connections/status.js";
+import type { ChatLink } from "@rome/api-types/connection-kinds";
+import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
   CapabilityStatus,
@@ -112,6 +122,14 @@ export interface ConnectHint {
   unavailableReason: string | null;
 }
 
+/** How a kind is connected: a sign-in on the platform, or Rome's setup.
+ *  Clients pick the layout from this, never from whether `connect` is null:
+ *  a setup kind gets a `connect` too where this Rome cannot connect it. */
+export type ConnectsThrough = "sign-in" | "setup";
+
+const connectsThrough = (connectionKind: string): ConnectsThrough =>
+  isOAuthProvider(connectionKind) ? "sign-in" : "setup";
+
 export interface ConnectionView
   extends Required<
       Pick<ConnectionAccountFields, "channel" | "platform" | "account" | "link" | "severalAccounts">
@@ -140,6 +158,9 @@ export interface ConnectionView
   display: Record<GrantName, GrantDisplayView | null>;
   capabilities: WireCapabilities;
   connect: ConnectHint | null;
+  /** How the guardian connects the kind: signing in on the platform's own
+   *  page, or answering Rome's setup. */
+  connectsThrough: ConnectsThrough;
   /** Active-setup discovery: per grant, the id of the live grant
    *  setup (if any), so a reopened dashboard re-attaches to it instead of
    *  starting a fresh one. Empty when no setup is in progress. */
@@ -157,11 +178,20 @@ export interface ConnectionView
   /** How the connection stands and the step that fixes it. Null for a
    *  placeholder, and for a connection a disconnect kept with no access. */
   status: ConnectionStatus | null;
+  /** Only while Rome is still asking the platform how the connection
+   *  stands: a working GitHub App connection whose installations GitHub has
+   *  not told yet. Its status may change within seconds. */
+  checking?: true;
+  /** Settings Rome cannot read on the platform, for the guardian to make
+   *  sure of. They never change `status`. */
+  settingsToCheck?: NeededSetting[];
+  /** How to open a chat with the account on its platform. */
+  chatLink?: ChatLink;
 }
 
 /** A connection's view before the facts read from outside Rome join it, and
  *  its status with them. */
-type ConnectionViewBase = Omit<ConnectionView, "status" | "install">;
+type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking">;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
@@ -172,7 +202,13 @@ interface GrantDetailView {
   tokenExpiresAt: string | null;
 }
 
-function connectHint(connectionKind: string, state: ConnectionState | null): ConnectHint | null {
+function connectHint(
+  descriptor: ConnectionDescriptor | null,
+  connectionKind: string,
+  state: ConnectionState | null,
+): ConnectHint | null {
+  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
+  if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so.
   const link = createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state === "broken" });
@@ -224,6 +260,13 @@ function buildConnectionView(
   const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
+  const descriptor = registry.getDescriptor(conn.connectionKind);
+  const settingsToCheck =
+    record?.profile && descriptor?.settingsToCheck
+      ? descriptor.settingsToCheck(record.profile)
+      : [];
+  const chatLink =
+    record?.profile && descriptor?.chatLinkOf ? descriptor.chatLinkOf(record.profile) : null;
 
   const display: Record<GrantName, GrantDisplayView | null> = {};
   for (const name of Object.keys(grants)) {
@@ -253,7 +296,12 @@ function buildConnectionView(
       registry.getDescriptor(conn.connectionKind),
       grants,
     ),
-    connect: connectHint(conn.connectionKind, conn.state()),
+    connect: connectHint(
+      registry.getDescriptor(conn.connectionKind) ?? null,
+      conn.connectionKind,
+      conn.state(),
+    ),
+    connectsThrough: connectsThrough(conn.connectionKind),
     setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
     platform: account?.platform ?? null,
@@ -265,6 +313,8 @@ function buildConnectionView(
     severalAccounts: offersAnotherAccount(registry.getDescriptor(conn.connectionKind)),
     chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
     chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
+    ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
+    ...(chatLink ? { chatLink } : {}),
   };
 }
 
@@ -345,7 +395,8 @@ function placeholderView(
       descriptor,
       grants,
     ),
-    connect: connectHint(connectionKind, null),
+    connect: connectHint(descriptor, connectionKind, null),
+    connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
     platform: null,
@@ -416,6 +467,7 @@ export async function listConnectionViews(
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
   return finishConnectionViews(
+    registry,
     [...connected, ...placeholders].sort(
       (a, b) =>
         a.connectionKind.localeCompare(b.connectionKind) ||
@@ -430,15 +482,29 @@ export async function listConnectionViews(
  *  worked out from all of it. Every surface that serves a view finishes it
  *  here, so the status is the same answer on each. */
 async function finishConnectionViews(
+  registry: ConnectionRegistry,
   views: ConnectionViewBase[],
   install: ApiDeps["githubAppInstall"],
 ): Promise<ConnectionView[]> {
+  const talkerSettings = (id: string | null): NeededSetting[] =>
+    (id &&
+      registry
+        .all()
+        .find((conn) => conn.id === id)
+        ?.withTalker((t) => t.neededSettings?.())) ||
+    [];
   return (await withGithubAppInstall(views, install)).map((view) => ({
     ...view,
+    ...(view.state === "working" && view.install?.installations === null
+      ? { checking: true as const }
+      : {}),
     status: connectionStatus({
       grant: view.state,
       accountUnknown: view.accountUnknown === true,
-      settings: view.install ? githubAppSettings(view.install) : [],
+      settings: [
+        ...(view.install ? githubAppSettings(view.install) : []),
+        ...talkerSettings(view.id),
+      ],
     }),
   }));
 }
@@ -458,14 +524,20 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
+    // Composio answers over the network, so its read runs alongside the local one.
+    const composioRead = platform === undefined ? readComposioAccounts(deps) : null;
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    if (platform !== undefined) return c.json({ connections });
+    if (!composioRead) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
-    const kinds = kindEntries(connections, {
-      excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
-      offers: (kind) => offersKind(registry, kind),
-    });
+    const composio = await composioRead;
+    const kinds = [
+      ...kindEntries(connections, {
+        excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
+        offers: (kind) => offersKind(registry, kind),
+      }),
+      ...(composio ? composioKindEntries(composio) : []),
+    ];
     return c.json({ kinds, connections });
   });
 
@@ -475,6 +547,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (!conn) return c.json({ error: "Unknown connection." }, 404);
     const record = await loadGrant(registry, conn);
     const [view] = await finishConnectionViews(
+      registry,
       [
         buildConnectionView(
           registry,
@@ -501,33 +574,27 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const name = c.req.param("name");
     if (!(name in conn.auth.grants())) return c.json({ error: "Unknown grant." }, 404);
 
-    // Cancel a live setup first, OUTSIDE the grant's section, so it cannot
-    // re-import the credential after the revoke (a setup waiting at its
-    // guardian-link unwinds with no write; one already committing runs to
-    // `done` first, then the disconnect wins as the final state). The
-    // disconnect itself runs inside that section.
-    const settled = await deps.setupManager?.cancelActive(conn.id, name);
-    // A fix that was committing when the cancel landed may have reached
-    // another account: it ended this connection and started one to that
-    // account. The guardian asked to take away the access they were fixing,
-    // so the disconnect ends the connection the fix started.
-    const target =
-      settled?.status === "done" && settled.grant.ended === conn.id
-        ? settled.grant.connectionId
-        : conn.id;
-    const ended =
-      target && findConnection(registry, target) ? await registry.disconnect(target) : {};
+    // The connection ends with its grant, the same way as `DELETE /connections/:id`.
+    const outcome = await disconnectConnection(registry, deps.setupManager, conn.id);
     c.header("Cache-Control", "no-store");
-    // The connection ended either way. The platform may still hold the access
-    // when taking it back failed, so the guardian is told.
-    return c.json({ ok: true, connection: null, ...accessKept(ended) });
+    return c.json({
+      ok: true,
+      connection: null,
+      ...(outcome.status === "disconnected" && outcome.warning ? { warning: outcome.warning } : {}),
+    });
   });
 
   app.delete("/connections/:id", async (c) => {
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
-    const outcome = await disconnectConnection(requireConnectionRegistry(deps), c.req.param("id"));
+    const id = c.req.param("id");
+    if (isComposioId(id)) return disconnectComposioConnection(c, deps, id);
+    const outcome = await disconnectConnection(
+      requireConnectionRegistry(deps),
+      deps.setupManager,
+      id,
+    );
     if (outcome.status === "not-found") return c.json({ error: "Unknown connection." }, 404);
     return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
   });

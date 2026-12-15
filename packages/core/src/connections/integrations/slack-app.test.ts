@@ -6,7 +6,7 @@ import type { SlackAppCloud, SlackAppWorkspace } from "../kinds/slack-app/rome-c
 import { SlackAppRefused } from "../kinds/slack-app/rome-cloud.js";
 import { ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "../kinds/slack-app/web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../setup/types.js";
-import type { RuntimeKit } from "../types.js";
+import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../types.js";
 import {
   makeSlackAppDescriptor,
   makeSlackAppSetup,
@@ -95,7 +95,6 @@ function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
     api: fakeApi(),
     cloud: cloud({}, [[WORKSPACE]]),
     depositUrl: async () => DEPOSIT_URL,
-    deliveryAttempts: 4,
     approval: fast,
     ...overrides,
   });
@@ -105,21 +104,22 @@ const MATERIAL = { teamId: "T_A", botUserId: "U_BOT", depositKey: "key-1" };
 
 function kit(overrides: Partial<RuntimeKit> = {}) {
   const persisted: Record<string, string>[] = [];
-  let ingress: ((input: unknown) => Promise<unknown>) | null = null;
+  let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | null = null;
   const built: RuntimeKit = {
     connectionId: "c1",
     persist: async (material) => {
       persisted.push(material);
     },
-    registerIngress: (handler) => {
-      ingress = handler;
+    registerMailboxReader: (read) => {
+      reader = read;
       return () => {
-        ingress = null;
+        reader = null;
       };
     },
+    registerIngress: () => () => {},
     ...overrides,
   };
-  return { kit: built, persisted, ingress: () => ingress };
+  return { kit: built, persisted, reader: () => reader };
 }
 
 const settle = async () => {
@@ -269,9 +269,6 @@ describe("the Slack app talker", () => {
     await settle();
     expect(faults).toEqual([]);
     expect(c.connect).toHaveBeenCalledWith(DEPOSIT_URL);
-    // The registry hands `deliver`'s acceptance only to a Talker that declares
-    // it waits, and the mailbox is answered only once Chats has the message.
-    expect(talker?.awaitsAcceptance).toBe(true);
 
     const body = new TextEncoder().encode(
       JSON.stringify({
@@ -288,20 +285,20 @@ describe("the Slack app talker", () => {
         },
       }),
     );
-    const ingest = k.ingress();
+    const read = k.reader();
+    const mine = await read?.({
+      headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-1") },
+      body,
+    });
+    expect(typeof mine === "object" && mine.messages.map((m) => m.content.text)).toEqual(["hello"]);
     expect(
-      await ingest?.({
-        headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-1") },
-        body,
-      }),
-    ).toEqual({ status: 200 });
-    expect(
-      await ingest?.({
+      await read?.({
         headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "another-rome") },
         body,
       }),
-    ).toEqual({ status: 401 });
-    expect(heard).toEqual(["hello"]);
+    ).toBe("not_mine");
+    // Connections delivers what the mailbox holds; the talker hands nothing on.
+    expect(heard).toEqual([]);
 
     expect(await talker?.send("D1" as never, { text: "hi" } as never)).toMatchObject({
       messageId: "3.0",
@@ -312,18 +309,18 @@ describe("the Slack app talker", () => {
       expect.anything(),
     );
     await talker?.stop();
-    expect(k.ingress()).toBeNull();
+    expect(k.reader()).toBeNull();
   });
 
-  it("has the instance's mailbox drained while it runs, claimed once its ingress takes frames", async () => {
+  it("has the instance's mailbox drained while it runs, claimed once it reads frames", async () => {
     let claims = 0;
     const k = kit();
     const ingressAtClaim: boolean[] = [];
     const talker = descriptor({
       claimMailbox: () => {
         claims++;
-        // The claim resumes a frame the drain held, which must find the ingress.
-        ingressAtClaim.push(k.ingress() !== null);
+        // The claim resumes a frame the drain held, which must find the reader.
+        ingressAtClaim.push(k.reader() !== null);
         return () => {
           claims--;
         };
@@ -358,11 +355,11 @@ describe("the Slack app talker", () => {
       JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: "Ev2", event: {} }),
     );
     expect(
-      await k.ingress()?.({
+      await k.reader()?.({
         headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
         body,
       }),
-    ).toEqual({ status: 200 });
+    ).toMatchObject({ messages: [] });
   });
 
   it("says the connection is broken when the Worker no longer holds its workspace for this Rome (R8)", async () => {
@@ -468,7 +465,7 @@ describe("the Slack app talker", () => {
     expect(faults[0]).toBeInstanceOf(CredentialRejected);
     expect(String((faults[0] as CredentialRejected).cause)).toContain(REAPPROVE_FOR_GATEWAY);
     expect(c.connect).not.toHaveBeenCalled();
-    expect(k.ingress()).toBeNull();
+    expect(k.reader()).toBeNull();
     await expect(talker?.send("D1" as never, { text: "hi" } as never)).rejects.toBeInstanceOf(
       CredentialRejected,
     );

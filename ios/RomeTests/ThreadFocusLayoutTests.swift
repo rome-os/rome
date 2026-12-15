@@ -139,12 +139,8 @@ private final class HeldAnimators {
         try await exercise(y: 440, count: 25, width: 834)
     }
 
-    @Test func expandedAgentStateSurvivesTheActualTwoCollectionHandoff() async throws {
+    @Test func aLongAgentRowSurvivesTheActualTwoCollectionHandoff() async throws {
         try await exercise(y: 440, count: 25, width: 390, agent: true, longRows: true)
-    }
-
-    @Test func foldedAgentStateSurvivesTheActualTwoCollectionHandoff() async throws {
-        try await exercise(y: 440, count: 25, width: 390, agent: true, longRows: true, expandSource: false)
     }
 
     @Test func wideAgentRoleKeepsItsOwnLiveBubble() async throws {
@@ -168,7 +164,7 @@ private final class HeldAnimators {
         try await exercise(y: 440, count: 8, width: 390, pinned: true)
     }
 
-    private func exercise(y: CGFloat, count: Int, width: CGFloat, reduced: Bool = false, agent: Bool = false, interrupted: Bool = false, longRows: Bool = false, expandSource: Bool = true, pinned: Bool = false) async throws {
+    private func exercise(y: CGFloat, count: Int, width: CGFloat, reduced: Bool = false, agent: Bool = false, interrupted: Bool = false, longRows: Bool = false, pinned: Bool = false) async throws {
         let backend = FakeBackend()
         backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
         if pinned {
@@ -191,7 +187,7 @@ private final class HeldAnimators {
                 guard let quote = part.replyQuote else { return nil }
                 return ["type": "reply_to", "messageId": quote.messageId, "author": "guardian", "text": quote.text]
             }
-            parts.append(["type": "text", "content": (0..<40).map { "Long shared line \($0), kept expanded across both collections." }.joined(separator: "\n\n")])
+            parts.append(["type": "text", "content": (0..<40).map { "Long shared line \($0), shown whole in both collections." }.joined(separator: "\n\n")])
             messages[at].content = String(decoding: try JSONEncoder().encode(parts), as: UTF8.self)
             let replacement = messages[at]
             page = ThreadPage(messages: page.messages.map { $0.id == target ? replacement : $0 }, hasOlder: page.hasOlder, hasNewer: page.hasNewer)
@@ -217,8 +213,6 @@ private final class HeldAnimators {
         let animators = HeldAnimators()
         store.focusPosition.runAnimation = { animators.all.append($0) }
         defer { animators.release() }
-        if longRows { AgentBubble.startsExpanded = expandSource }
-        defer { if longRows { AgentBubble.startsExpanded = false } }
         let model = AppModel()
         let host = UIHostingController(rootView: ChatScreen(workspace: workspace, shell: ShellActions()).environment(model))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -288,11 +282,6 @@ private final class HeldAnimators {
         let pressedY = try bubbleY(mainList, store: store, row: row.id)
 
         #expect(abs(pressedY - y) < 1, "The actual pointer test must start at the requested Y")
-        if longRows {
-            let source = try #require(mainList.visibleCells.first { $0.accessibilityIdentifier == row.id })
-            #expect(expandSource ? source.bounds.height > AgentBubble.foldHeight(for: .large) + 100 : source.bounds.height < AgentBubble.foldHeight(for: .large) + 100, "Require the actual mounted source fold state before testing reuse")
-            AgentBubble.startsExpanded = false
-        }
         let footerFrame: CGRect?
         if pinned {
             let footer = try #require(mainList.visibleCells.first { $0.accessibilityIdentifier == "transcript.footer" })
@@ -415,6 +404,7 @@ private final class HeldAnimators {
         await Task.yield()
         try sample("open")
         let entry = try await animators.next(after: 0)
+        #expect((entry.timingParameters?.timingCurveType == .spring) == !reduced, "Bubbles glide on a spring; Reduce Motion only fades")
         if interrupted {
             try await step(entry, "open", through: [0, 0.25])
             store.closeThread(); store.closeThread()
@@ -448,10 +438,6 @@ private final class HeldAnimators {
         let listRect = focused.convert(focused.bounds, to: nil)
         #expect(abs(surfaceRect.minY - listRect.minY) < 0.001 && abs(surfaceRect.maxY - listRect.maxY) < 0.001 && abs(surfaceRect.width - listRect.width) < 0.001, "Live presentation clipping matches only the transcript viewport")
         #expect(backend.threadReads.count == 1 && focus.transcript.message(missing) == nil)
-        if longRows {
-            let cell = try #require(focused.visibleCells.first { $0.accessibilityIdentifier == row.id })
-            #expect(expandSource ? cell.bounds.height > AgentBubble.foldHeight(for: .large) + 100 : cell.bounds.height < AgentBubble.foldHeight(for: .large) + 100, "The real AgentBubble fold state did not reset when its hosting context changed")
-        }
         let focusedY = try bubbleY(focused, store: focus.transcript, row: row.id)
         #expect(abs(focusedY - pressedY) < 1, "Focused \(focusedY), pressed \(pressedY), wanted \(String(describing: focus.bubbleY))")
         #expect(!store.showsQuoteBar && store.quote == nil)

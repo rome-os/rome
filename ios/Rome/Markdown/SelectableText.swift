@@ -83,7 +83,7 @@ enum SelectableText {
             case .code(_, let text):
                 flush()
                 segments.append(.code(position: position, code(text, style: style)))
-            case .rule, .image, .table, .pictures, .diagram:
+            case .rule, .image, .table, .pictures, .diagram, .elementPick:
                 flush()
                 segments.append(.block(position: position, block))
             }
@@ -115,7 +115,7 @@ enum SelectableText {
                 // No chips, as in a heading.
                 pieces.append(Piece(text: inline(text, size: style.scaled(style.fontSize), weight: .regular, color: UIColor(Palette.sub)),
                                     style: paragraph))
-            case .code, .rule, .image, .table, .pictures, .diagram:
+            case .code, .rule, .image, .table, .pictures, .diagram, .elementPick:
                 continue
             }
             // The block's last paragraph keeps the stack's spacing below it.
@@ -443,7 +443,6 @@ struct SelectableTextView: UIViewRepresentable {
     func updateUIView(_ view: SelectingTextView, context: Context) {
         context.coordinator.environment = context.environment
         view.tintColor = tint
-        // The fold's place in this text arrives once the text is laid out.
         view.start = start
         // Not `isEqual`: a chip's mark is a new attachment each time the
         // string is built, so the text would be set again, which drops the
@@ -489,26 +488,6 @@ struct SelectableTextView: UIViewRepresentable {
     }
 }
 
-/// A text view in select mode that knows where the bubble's fold is in it:
-/// the fold's place in the message (`MarkdownText`), less this text's top in
-/// it. Read from the layout, so it holds while the transcript scrolls.
-struct SelectableBlockView: View {
-    let text: NSAttributedString
-    var wraps = true
-    /// `foldBottom` down from the message's top.
-    let start: SelectionStart
-    @State private var top: CGFloat = 0
-
-    /// The coordinate space of the message's text, named by `MarkdownText`.
-    static let space = "selectable-message"
-
-    var body: some View {
-        SelectableTextView(text: text, wraps: wraps, start: SelectionStart(
-            point: start.point, first: start.first, last: start.last, foldBottom: start.foldBottom.map { $0 - top }))
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { top = $0 }
-    }
-}
-
 /// Where select mode opens its selection: the paragraph the long press that
 /// opened the menu was on.
 struct SelectionStart: Equatable {
@@ -520,9 +499,6 @@ struct SelectionStart: Equatable {
     var first: Bool
     /// This text is the message's last: it takes a press below it.
     var last: Bool = true
-    /// Where the bubble's fold hides the text, down from this text's top;
-    /// nil where it shows all of it. A selection never reaches past it.
-    var foldBottom: CGFloat? = nil
 
     /// Whether a press `y` points down from this text's top, `top` to
     /// `bottom` in the same space, belongs to this text: within half the
@@ -659,9 +635,8 @@ final class SelectingTextView: UITextView {
         let local = convert(point, from: nil)
         guard SelectionStart.claims(local.y, top: 0, bottom: bounds.height, first: start.first, last: start.last) else { return nil }
         // A press beside the text, on a quote or the padding, takes the
-        // nearest paragraph; a press under the fold, the last one in sight.
-        let lowest = min(bounds.height, visibleBottom ?? bounds.height) - 1
-        let clamped = CGPoint(x: min(max(local.x, 0), bounds.width), y: min(max(local.y, 0), max(0, lowest)))
+        // nearest paragraph.
+        let clamped = CGPoint(x: min(max(local.x, 0), bounds.width), y: min(max(local.y, 0), max(0, bounds.height - 1)))
         guard let position = closestPosition(to: clamped) else { return nil }
         return SelectableText.paragraph(in: textStorage.string, at: offset(from: beginningOfDocument, to: position))
     }
@@ -677,7 +652,6 @@ final class SelectingTextView: UITextView {
                 return
             }
             self.selectedRange = range
-            self.clampToFold()
             // After the bubble's menu has closed: one shown while it closes
             // is closed with it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.presentEditMenu() }
@@ -708,21 +682,7 @@ final class SelectingTextView: UITextView {
     private var movingStart = false
     private var autoscroll: CADisplayLink?
 
-    /// Where the fold hides this text, down from its top; nil where none does.
-    var visibleBottom: CGFloat? { start?.foldBottom }
-
-    /// Keeps the selection's end above the fold: text the fold hides can be
-    /// neither seen nor dragged to, so it is not selected.
-    private func clampToFold() {
-        guard let limit = visibleBottom, let range = selectedTextRange, limit < bounds.height else { return }
-        let last = closestPosition(to: CGPoint(x: bounds.width, y: max(0, limit - 4))) ?? range.end
-        guard compare(range.end, to: last) == .orderedDescending else { return }
-        let end = compare(last, to: range.start) == .orderedAscending ? range.start : last
-        if let clamped = textRange(from: range.start, to: end) { selectedTextRange = clamped }
-    }
-
     func selectionDidChange() {
-        clampToFold()
         let range = selectedRange
         if range != lastRange {
             // The end that moved is the one the finger holds.

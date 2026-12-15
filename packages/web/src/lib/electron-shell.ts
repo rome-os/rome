@@ -267,17 +267,31 @@ export interface DesktopQuickStartShortcutBridge {
   onChange(callback: (shortcut: DesktopQuickStartShortcut) => void): () => void;
 }
 
-/** The quick start key's bridge, or null in a browser or an app without it. */
-export function desktopQuickStartShortcut(): DesktopQuickStartShortcutBridge | null {
+/** The bridge to one of the Mac app's keys named `name` on `window.rome`, or null where it has none. */
+function desktopShortcutBridge(name: string): DesktopQuickStartShortcutBridge | null {
   if (!isElectronShell()) return null;
-  const bridge = (window.rome as { quickStartShortcut?: Partial<DesktopQuickStartShortcutBridge> })
-    .quickStartShortcut;
+  const bridge = (
+    window.rome as Record<string, Partial<DesktopQuickStartShortcutBridge> | undefined>
+  )[name];
   return typeof bridge?.get === "function" &&
     typeof bridge.record === "function" &&
     typeof bridge.turnOff === "function" &&
     typeof bridge.onChange === "function"
     ? (bridge as DesktopQuickStartShortcutBridge)
     : null;
+}
+
+/** The quick start key's bridge, or null in a browser or an app without it. */
+export function desktopQuickStartShortcut(): DesktopQuickStartShortcutBridge | null {
+  return desktopShortcutBridge("quickStartShortcut");
+}
+
+/**
+ * The Point and Chat key's bridge, which works as the quick start key's. Null
+ * in a browser or a Mac app without Point and Chat.
+ */
+export function desktopPointChatShortcut(): DesktopQuickStartShortcutBridge | null {
+  return desktopShortcutBridge("pointChatShortcut");
 }
 
 export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";

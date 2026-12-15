@@ -113,8 +113,17 @@ export interface InstalledAppCard {
   canUninstall: boolean;
   /** Projection of the installed app.yaml flag. Missing means false. */
   includeSource?: boolean;
-  /** Projection of the installed app.yaml flag. Missing means false. */
+  /** Projection of the installed app.yaml flag. Missing means false. Read `isInLauncher` instead. */
   hideInLauncher?: boolean;
+  /**
+   * The app shows on the launcher: the Apps page, the sidebar, search and the
+   * app picker. Missing on an instance that predates the field.
+   */
+  isInLauncher?: boolean;
+  /** The app menu offers Remix. Missing on an instance that predates the field. */
+  canRemix?: boolean;
+  /** The app menu offers Pin or Unpin. Missing on an instance that predates the field. */
+  canPin?: boolean;
   /** UI capability hint only; the publish endpoint still enforces store policy. */
   canPublish: boolean;
   accessMode: AppAccessMode;

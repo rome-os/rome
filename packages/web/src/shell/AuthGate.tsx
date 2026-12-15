@@ -1,24 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { getRoutedAppId, resolveAuthRouting } from "../lib/auth-routing";
+import { appManifestReadQuery } from "../lib/app-manifest-read";
+import { getRoutedAppId, getRoutedAppPath, resolveAuthRouting } from "../lib/auth-routing";
 import { BACKEND_RETRY_INTERVAL_MS, hasSession, useAuthState } from "../lib/auth-state";
 import { reportDetectedTimezoneOnce } from "../lib/guardian-timezone";
 import { rememberLoginReturn } from "../lib/login-return";
 import { BackendUnreachableScreen } from "../components/backend-unreachable";
 
-interface PublicAppProbe {
-  pathname: string;
-  ready: boolean;
-  isPublic: boolean;
-}
-
 export function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const [publicAppProbe, setPublicAppProbe] = useState<PublicAppProbe>({
-    pathname: "",
-    ready: true,
-    isPublic: false,
-  });
 
   // The single subscription to the bootstrap auth state (the gate is its sole
   // fetcher). Independent of pathname: it refetches on mount, on explicit
@@ -33,48 +24,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (ready) void reportDetectedTimezoneOnce();
   }, [ready]);
 
-  useEffect(() => {
-    const appId = getRoutedAppId(location.pathname);
-    if (!appId) {
-      setPublicAppProbe({ pathname: location.pathname, ready: true, isPublic: false });
-      return;
-    }
-    const routedAppId = appId;
-
-    const controller = new AbortController();
-    setPublicAppProbe({ pathname: location.pathname, ready: false, isPublic: false });
-
-    async function refresh() {
-      const mode = location.pathname.startsWith("/full/apps/") ? "full" : "embedded";
-      const query = new URLSearchParams({ mode, path: "" });
-
-      try {
-        const response = await fetch(
-          `/api/apps/${encodeURIComponent(routedAppId)}/manifest?${query}`,
-          {
-            credentials: "include",
-            cache: "no-store",
-            signal: controller.signal,
-          },
-        );
-        const manifest = response.ok ? ((await response.json()) as { isPublic?: unknown }) : null;
-        if (controller.signal.aborted) return;
-        setPublicAppProbe({
-          pathname: location.pathname,
-          ready: true,
-          isPublic: manifest?.isPublic === true,
-        });
-      } catch {
-        if (controller.signal.aborted) return;
-        setPublicAppProbe({ pathname: location.pathname, ready: true, isPublic: false });
-      }
-    }
-
-    void refresh();
-    return () => {
-      controller.abort();
-    };
-  }, [location.pathname]);
+  // Whether a routed app is public, from its manifest. The app's full page
+  // asks for the same manifest and shares this read (appManifestReadQuery).
+  const routeAppId = getRoutedAppId(location.pathname);
+  const probe = useQuery({
+    ...appManifestReadQuery(
+      routeAppId ?? "",
+      location.pathname.startsWith("/full/apps/") ? "full" : "embedded",
+      getRoutedAppPath(location.pathname),
+    ),
+    enabled: routeAppId !== null,
+  });
+  const probeReady = !probe.isPending;
+  const isPublicApp =
+    probe.data?.ok === true &&
+    (probe.data.body as { isPublic?: unknown } | null)?.isPublic === true;
 
   if (!state.ready) {
     return null;
@@ -84,13 +48,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <BackendUnreachableScreen retryIntervalMs={BACKEND_RETRY_INTERVAL_MS} />;
   }
 
-  const routeAppId = getRoutedAppId(location.pathname);
-  const currentPublicAppProbe =
-    publicAppProbe.pathname === location.pathname ? publicAppProbe : null;
-  if (routeAppId && !currentPublicAppProbe?.ready && !hasSession(state.bootstrap)) {
+  if (routeAppId && !probeReady && !hasSession(state.bootstrap)) {
     return null;
   }
-  if (routeAppId && currentPublicAppProbe?.isPublic) {
+  if (routeAppId && isPublicApp) {
     // A visitor gets the app standalone. The embedded route sits in the
     // guardian's shell, whose sidebar means nothing to them, and a guardian
     // copying the address bar shares that route.

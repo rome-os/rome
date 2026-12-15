@@ -77,8 +77,14 @@
       "turnOff": "关闭快捷键",
       "off": "已关闭",
       "taken": "{{key}} 现在用不了，可能被其他应用或系统占用。请换一个快捷键。",
-      "reserved": "{{key}} 是 Rome 的分享快捷键，请换一个快捷键。",
+      "reserved": "{{key}} 已经是 Rome 的快捷键，请换一个快捷键。",
       "invalid": "请用 ⌘、⌃ 或 ⌥ 加一个键。"
+    },
+    "pointChat": {
+      "title": "指向提问",
+      "description": "指向屏幕上的任何内容，向 {{name}} 提问",
+      "change": "更改指向提问的快捷键",
+      "turnOff": "关闭指向提问的快捷键"
     },
     "share": {
       "title": "分享选中的文字",
@@ -148,23 +154,15 @@
       }
     },
     "composioServices": {
-      "viaLong": "Rome 通过你的 Composio 账号连接这个服务。",
       "more": "更多服务",
       "fewer": "收起",
       "signInBanner": "这些服务通过 Composio 连接，请先登录。",
       "connectedVia": "这些服务通过你的 Composio 账号连接。",
       "manage": "管理",
       "signIn": "登录",
-      "authorize": "请在新标签页中授权 {{name}}，完成后回到这里。",
-      "alreadyConnected": "{{name}} 已经连接。",
       "openTab": "打开",
       "returnConnected": "已连接 {{name}}。",
       "returnFailed": "{{name}} 没有连接成功，请重试。",
-      "connectFailed": "无法开始连接，请重试。",
-      "reconnect": "重新连接",
-      "disconnectConfirm": "断开 {{name}}？断开后，Rome 无法访问它，直到你重新连接。",
-      "disconnected": "已断开 {{name}}。",
-      "loadFailed": "无法加载 Composio 服务。",
       "webhook": {
         "title": "事件推送",
         "ready": "正常",
@@ -186,12 +184,21 @@
       "add": "添加另一个账号",
       "addedNotShown": "账号已连接，可在连接列表中找到。",
       "endedAnother": "这是另一个账号，所以 Rome 结束了与之前账号的连接，并连接了这个账号。",
-      "newAccount": "新账号",
       "noAgent": "无。Rome 不监听此账号。",
       "agentSpeaksAs": "以此账号的身份发言",
       "agentAnswersForYou": "代你在此账号上回复",
       "noAgentTitle": "无智能体",
-      "agentNone": "Rome 不监听此账号"
+      "agentNone": "Rome 不监听此账号",
+      "open": "打开 {{name}}",
+      "finishSetup": "完成设置",
+      "finishSetupOf": "完成设置 {{name}}",
+      "openShort": "打开",
+      "disconnectConfirm": "断开 {{name}}",
+      "disconnected": "已断开 {{name}}。"
+    },
+    "tile": {
+      "fix": "处理",
+      "fixOf": "处理 {{name}}"
     },
     "advanced": {
       "github_app": "高级"
@@ -211,10 +218,6 @@
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
       "advanced": {
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
-      },
-      "githubMethod": {
-        "app": "连接方式：Rome 的 GitHub App（按仓库授权）",
-        "oauth": "连接方式：OAuth（整个账号）"
       },
       "githubApp": {
         "install": "去 GitHub 安装 / 选仓库",
@@ -241,14 +244,6 @@
     "composio": {
       "unavailable": "此主机上无法使用 Composio。"
     },
-    "accountTypes": {
-      "bot": "机器人",
-      "officialApp": "官方应用",
-      "personal": "个人账号",
-      "agentInbox": "Agent 邮箱",
-      "store": "店铺",
-      "agent": "Agent"
-    },
     "cards": {
       "telegram": {
         "bot": {
@@ -262,16 +257,30 @@
             "reply": "有人给这个账号发消息时自动回复",
             "start": "收到新消息时启动任务"
           }
-        },
-        "session": {
+        }
+      },
+      "telegram_user": {
+        "bot": {
           "title": "你的账号",
-          "subtitle": "用手机号登录。",
           "bullets": {
             "send": "以你的身份从你的账号发消息——像你本人一样联系供应商和客户",
             "read": "阅读并总结你的聊天和群组",
             "notice": "群里有需要你关注的事情时及时提醒你"
           },
           "privacyNote": "已加密，只存储在你的实例上，可在 Telegram 的活动会话中看到。随时可断开。"
+        }
+      },
+      "line": {
+        "bot": {
+          "titleFallback": "智能体的 LINE 账号",
+          "bullets": {
+            "reply": "有人给 {{identity}} 发消息时自动回复",
+            "start": "收到新消息时启动任务"
+          },
+          "bulletsFallback": {
+            "reply": "有人给这个账号发消息时自动回复",
+            "start": "收到新消息时启动任务"
+          }
         }
       },
       "whatsapp": {
@@ -387,6 +396,15 @@
             "work": "读取你的 Outlook 邮件，每封邮件经你批准后才发送"
           },
           "privacyNote": "你在 Microsoft 上授权访问，随时可以在这里断开。"
+        }
+      },
+      "notion": {
+        "user": {
+          "title": "你的 Notion 工作区",
+          "bullets": {
+            "work": "读取和编辑你分享给 Rome 的页面；移进回收站和发评论每次都要你批准"
+          },
+          "privacyNote": "你在 Notion 上选择分享哪些页面，随时可以在这里断开。"
         }
       },
       "shopify": {
@@ -505,6 +523,12 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "还要在 {{kind}} 里确认",
+      "chatLinkScan": "扫码打开和这个账号的对话，试一试",
+      "rechecking": "Rome 会自己再检查",
+      "chatLinkOpen": "打开和这个账号的对话"
     }
   },
   "appKeys": {
@@ -799,8 +823,7 @@
     },
     "feishu": {
       "title": "飞书",
-      "guardianLinked": "你的飞书账号已绑定为守护者。",
-      "existingApp": "使用已有应用"
+      "guardianLinked": "你的飞书账号已绑定为守护者。"
     }
   },
   "favors": {

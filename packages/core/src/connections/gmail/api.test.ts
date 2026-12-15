@@ -78,6 +78,49 @@ describe("Gmail API boundary", () => {
     ).toBe(true);
   });
 
+  it("sends a list value as one repeated parameter per value, only for Gmail's repeated options", async () => {
+    const fetch = rs.fn().mockImplementation(async () => Response.json({ id: "m1" }));
+    rs.stubGlobal("fetch", fetch);
+    await actor().invoke({
+      operation: "read",
+      input: {
+        path: "/gmail/v1/users/me/messages/m1",
+        query: { format: "metadata", metadataHeaders: ["From", "Subject", "Date"] },
+      },
+    });
+    await actor().invoke({
+      operation: "read",
+      input: {
+        path: "/gmail/v1/users/me/history",
+        query: {
+          startHistoryId: "10",
+          historyTypes: ["messageAdded", "labelAdded"],
+          labelIds: ["INBOX"],
+        },
+      },
+    });
+    const [message] = fetch.mock.calls[0];
+    expect(message.searchParams.getAll("metadataHeaders")).toEqual(["From", "Subject", "Date"]);
+    expect(message.searchParams.get("format")).toBe("metadata");
+    const [history] = fetch.mock.calls[1];
+    expect(history.searchParams.getAll("historyTypes")).toEqual(["messageAdded", "labelAdded"]);
+    expect(history.searchParams.getAll("labelIds")).toEqual(["INBOX"]);
+    for (const query of [
+      { format: ["metadata", "full"] },
+      { q: ["a", "b"] },
+      { metadataHeaders: [1, 2] },
+      { metadataHeaders: [{ name: "From" }] },
+    ]) {
+      await expect(
+        actor().invoke({
+          operation: "read",
+          input: { path: "/gmail/v1/users/me/messages/m1", query },
+        }),
+      ).rejects.toThrow();
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("reads history from a history id, and still nothing outside the enumerated paths", async () => {
     const fetch = rs.fn().mockResolvedValue(Response.json({ historyId: "12" }));
     rs.stubGlobal("fetch", fetch);

@@ -127,6 +127,74 @@ import UIKit
         #expect(!ImageSource(src: "https://example.com/a.png").isStoredAsset)
     }
 
+    /// A picture of the open web is kept on disk like an asset file, its
+    /// original over the size limit as the picture shown, so a row rebuilt
+    /// later, after a relaunch too, shows it without fetching it again.
+    @Test func aPictureOfTheOpenWebIsFetchedOnce() async throws {
+        let web = ImageSource.external(URL(string: "https://example.com/shot.png")!)
+        #expect(ImageFetch.keeping(web, pictures: nil) == .unchanging)
+        let disk = ImageDiskCache(root: FileManager.default.temporaryDirectory
+            .appending(path: "rome-pictures-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { disk.removeAll() }
+        let original = Self.noise(side: 800)
+        #expect(original.count > StoredImageCache.diskLimit)
+        let counter = FetchCounter()
+        let cache = StoredImageCache(disk: disk)
+        cache.reset(instance: "me.romeos.cc")
+        let shown = try await cache.load("md|\(web)", maxPixel: 400, keeping: .unchanging) { _ in
+            counter.count += 1
+            return PictureResponse(data: original, etag: nil)
+        }
+        let kept = try #require(disk.data(instance: "me.romeos.cc", key: "md|\(web)"))
+        #expect(kept.count < original.count)
+
+        cache.leftForBackground()
+        let relaunched = StoredImageCache(disk: disk)
+        relaunched.reset(instance: "me.romeos.cc")
+        for again in [cache, relaunched] {
+            let image = try await again.load("md|\(web)", maxPixel: 400, keeping: .unchanging) { _ in
+                counter.count += 1
+                return PictureResponse(data: original, etag: nil)
+            }
+            #expect(image.width == shown.width && image.height == shown.height)
+        }
+        #expect(counter.count == 1)
+    }
+
+    /// A project picture is asked about once while the instance is open: a
+    /// row rebuilt after the memory let it go uses the kept copy.
+    @Test func aProjectPictureIsAskedAboutOncePerOpen() async throws {
+        let disk = ImageDiskCache(root: FileManager.default.temporaryDirectory
+            .appending(path: "rome-pictures-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { disk.removeAll() }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { _ in }
+        let cache = StoredImageCache(disk: disk)
+        cache.reset(instance: "me.romeos.cc")
+        var asked: [String?] = []
+        let fetch: (String?) async throws -> PictureResponse = { etag in
+            asked.append(etag)
+            return etag == nil ? PictureResponse(data: png, etag: "\"v1\"") : PictureResponse(data: nil, etag: etag)
+        }
+        _ = try await cache.load("md|project", maxPixel: 600, keeping: .revalidated, fetch: fetch)
+        cache.leftForBackground()
+        _ = try await cache.load("md|project", maxPixel: 600, keeping: .revalidated, fetch: fetch)
+        #expect(asked == [nil])
+        cache.reset(instance: "me.romeos.cc")
+        _ = try await cache.load("md|project", maxPixel: 600, keeping: .revalidated, fetch: fetch)
+        #expect(asked == [nil, "\"v1\""])
+    }
+
+    /// A PNG of random pixels, `side` wide and tall, so it compresses badly.
+    private static func noise(side: Int) -> Data {
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        for index in pixels.indices { pixels[index] = index % 4 == 3 ? 255 : UInt8.random(in: 0...255) }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        return UIImage(cgImage: image).pngData()!
+    }
+
     /// Closing the workspace, as a session renewal does before reopening the
     /// same instance, keeps its pictures on disk.
     @Test func closingTheWorkspaceKeepsThePicturesOnDisk() async throws {

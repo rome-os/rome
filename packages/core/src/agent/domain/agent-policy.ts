@@ -40,17 +40,20 @@ export interface AgentPolicy {
   /**
    * Whether the agent hands its work to other chats rather than doing it, as
    * the Concierge does. Its prompt then leaves out what only an agent doing
-   * the work reads: the command line tools, and the runtime context beyond
-   * where memory and the docs are. Nor does it get `propose_routine`.
+   * the work reads: the installed apps, and the runtime context beyond where
+   * memory and the docs are. It keeps the command line tools, to check live
+   * facts itself. It gets no `propose_routine`, and on Codex, unless it is
+   * `appOnly`, none of ChatGPT's apps.
    */
   delegatesWork: boolean;
   /**
    * Whether the agent serves one app's visitors (docs/domains/chats.md#visitor-chat):
    * in a chat with an app it calls only that app's actions, less those that
-   * need an approval, and reads only that app's skills. It gets no `defer`,
-   * no session tools, and no cards, and its prompt leaves out the guardian's
-   * profile, the command line tools and the other installed apps. In a chat
-   * with no app it calls no action and reads no skill.
+   * need an approval, and reads only that app's skills. Of the session tools
+   * it gets `say`, `react` and `show_card`, and no `defer`. An action's own
+   * card shows as its text. Its prompt leaves out the guardian's profile, the
+   * command line tools and the other installed apps. In a chat with no app it
+   * calls no action and reads no skill.
    */
   appOnly: boolean;
 }

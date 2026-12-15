@@ -16,12 +16,13 @@ import { fetchJson } from "@/lib/fetch-json";
  * refresh this feed periodically. */
 export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
 
-/** How soon the feed is read again while a working GitHub App connection's
- *  installations are unknown, as right after connecting: soon enough that the
- *  card goes on to GitHub's install page about as soon as the count arrives. */
+/** How soon the feed is read again while core is still checking an account
+ *  with its platform (`checking`), as right after Rome's GitHub App connects:
+ *  soon enough that the card goes on to GitHub's install page about as soon as
+ *  GitHub answers. */
 export const INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS = 500;
-/** How long the sooner reads last. A count still unknown by then, as while
- *  GitHub is down, goes back to the usual 30 seconds. */
+/** How long the sooner reads last. An account still being checked by then, as
+ *  while GitHub is down, goes back to the usual 30 seconds. */
 export const INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS = 30_000;
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -113,6 +114,9 @@ export interface ApiConnection extends ConnectionAccountFields {
   display: Record<string, GrantDisplay | null>;
   capabilities: Record<Capability, CapabilityStatus>;
   connect: ConnectHint | null;
+  /** How the guardian connects the kind: signing in on the platform's own
+   *  page, or answering Rome's setup. */
+  connectsThrough: "sign-in" | "setup";
   /** Active-setup discovery: per grant, the id of the live grant
    *  setup (if any). Lets a reopened dashboard re-attach instead of starting
    *  a fresh one. Empty when no setup is in progress. */
@@ -129,6 +133,8 @@ export interface ApiConnection extends ConnectionAccountFields {
    *  it. Null for a placeholder, and for a connection a disconnect kept with
    *  no access. */
   status: ApiConnectionStatus | null;
+  /** Only while core is still asking the platform how the connection stands. */
+  checking?: true;
 }
 
 /** One setting on the platform that stops some or all of what a connection
@@ -152,45 +158,64 @@ export type ApiConnectionStatus =
   | { state: "broken"; reason: BrokenReason };
 
 /**
- * Returns how long until the connections are read again: sooner while a
- * working GitHub App connection's installations are unknown, so its card does
- * not stay green for half a minute before it learns the app reaches no
- * repository. The sooner reads stop 30 seconds into an unknown count, and
- * start again only after GitHub has answered.
+ * Returns how long until the connections are read again: sooner while core
+ * says it is still checking an account with its platform, as right after
+ * Rome's GitHub App connects, so the card does not stay green for half a
+ * minute before it learns the app reaches no repository. The sooner reads
+ * stop 30 seconds into a check, and start again only after the check ends.
  */
 export function connectionsRefreshInterval(
   now: () => number = Date.now,
-): (connections: readonly ApiConnection[] | undefined) => number {
-  let unknownSince: number | null = null;
-  return (connections) => {
-    const installationsUnknown = connections?.some(
-      (connection) =>
-        connection.connectionKind === "github_app" &&
-        connection.state === "working" &&
-        connection.install?.installations === null,
-    );
-    if (!installationsUnknown) {
-      if (connections) unknownSince = null;
+): (kinds: readonly KindEntry[] | undefined) => number {
+  let checkingSince: number | null = null;
+  return (kinds) => {
+    const checking = kinds?.some((kind) => kind.accounts.some((account) => account.checking));
+    if (!checking) {
+      if (kinds) checkingSince = null;
       return CONNECTIONS_REFRESH_INTERVAL_MS;
     }
-    unknownSince ??= now();
-    return now() - unknownSince < INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS
+    checkingSince ??= now();
+    return now() - checkingSince < INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS
       ? INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS
       : CONNECTIONS_REFRESH_INTERVAL_MS;
   };
 }
 
-export async function fetchConnections(): Promise<ApiConnection[]> {
-  const payload = await fetchJson<{ connections: ApiConnection[] }>("/api/connections", {
+/** `GET /api/connections` by kind, as core answers it; the Connections list
+ *  draws one tile per kind. */
+export type {
+  AccountEntry as Account,
+  ConnectStart as Connect,
+  ConnectionStatus as Status,
+  KindEntry as Kind,
+  NeededSetting as Setting,
+} from "@rome/api-types/connection-kinds";
+import type { KindEntry } from "@rome/api-types/connection-kinds";
+
+export interface ConnectionsView {
+  kinds: KindEntry[];
+  connections: ApiConnection[];
+}
+
+export async function fetchConnectionsView(): Promise<ConnectionsView> {
+  return fetchJson<ConnectionsView>("/api/connections", {
     fallback: "Failed to load connections.",
   });
-  return payload.connections;
+}
+
+export async function fetchConnections(): Promise<ApiConnection[]> {
+  return (await fetchConnectionsView()).connections;
 }
 
 /** Structured, non-throwing result from a teardown call. */
 /** A disconnect that ended the connection may carry a warning: the service
  *  may still hold Rome's access, because taking it back there failed. */
 export type TeardownResult = { ok: true; warning?: string } | { ok: false; error: string };
+
+/** Disconnect an account, Rome's own or a Composio one. */
+export async function disconnectAccount(accountId: string): Promise<TeardownResult> {
+  return teardown(`/api/connections/${encodeURIComponent(accountId)}`);
+}
 
 /** Revoke the grant — the registry-native disconnect. The transport relocks
  *  and custody artifacts clear off the transition. The connection ends with
@@ -199,10 +224,14 @@ export async function revokeConnectionGrant(
   connectionId: string,
   grant: string,
 ): Promise<TeardownResult> {
-  const response = await fetch(
+  return teardown(
     `/api/connections/${encodeURIComponent(connectionId)}/grants/${encodeURIComponent(grant)}`,
-    { method: "DELETE" },
   );
+}
+
+async function teardown(url: string): Promise<TeardownResult> {
+  const response = await fetch(url, { method: "DELETE" }).catch(() => null);
+  if (!response) return { ok: false, error: "Failed to disconnect." };
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     return { ok: false, error: payload?.error || "Failed to disconnect." };

@@ -1,13 +1,18 @@
 name: Desktop native helper
 
 # Builds the Computer Use helper of the Mac app and runs its native tests, plus the
-# check that a Node parent reaches it on descriptor 3 as the app does.
+# check that a Node parent reaches it on descriptor 3 as the app does. Also
+# compiles the quick start helper, which carries Point and Chat and shares the
+# Computer Use list of apps it never reads.
 on:
   pull_request:
     paths:
       - packages/desktop/swift/computer-use/**
       - packages/desktop/scripts/build-computer-use.mjs
       - packages/desktop/scripts/test-computer-use.mjs
+      - packages/desktop/swift/QuickStartPanel.swift
+      - packages/desktop/swift/point-chat/**
+      - packages/desktop/scripts/build-quick-start.mjs
       - .github/workflows/desktop-native.yml
   push:
     branches: [main]
@@ -15,6 +20,9 @@ on:
       - packages/desktop/swift/computer-use/**
       - packages/desktop/scripts/build-computer-use.mjs
       - packages/desktop/scripts/test-computer-use.mjs
+      - packages/desktop/swift/QuickStartPanel.swift
+      - packages/desktop/swift/point-chat/**
+      - packages/desktop/scripts/build-quick-start.mjs
       - .github/workflows/desktop-native.yml
 
 permissions:
@@ -32,3 +40,14 @@ jobs:
         with:
           node-version: 24
       - run: node packages/desktop/scripts/test-computer-use.mjs
+  quick-start:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 24
+      - run: node -e 'import("./packages/desktop/scripts/build-quick-start.mjs").then((m) => m.buildQuickStart())'

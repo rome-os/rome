@@ -8,13 +8,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome sends your calendar events to your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply, so your Agent can tell you what's on and when you're free, and adds or changes events when you ask it to."
+            "value" : "Rome sends your calendar events to your Rome and to the AI model it uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply, so your Agent can tell you what's on and when you're free, and adds, changes or deletes events when you ask it to."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rome 会把你的日历事件发送到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT，适用其条款），让你的 Agent 能告诉你有哪些安排、什么时候有空，并在你要求时添加或修改事件。"
+            "value" : "Rome 会把你的日历事件发送到你的 Rome 和它使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT，适用其条款），让你的 Agent 能告诉你有哪些安排、什么时候有空，并在你要求时添加、修改或删除事件。"
           }
         }
       }

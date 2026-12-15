@@ -174,6 +174,50 @@ import Testing
         #expect(store.chat("topic-2")?.unread == 1)
     }
 
+    /// The main chat's count is its Chat row's: the topic list and the folded
+    /// header leave it out, and reading it clears it at once.
+    @Test func theMainChatKeepsItsOwnCount() async {
+        let backend = FakeBackend()
+        backend.mainUnread = 4
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 2)]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        #expect(store.mainUnread == 4)
+        #expect(store.unreadCount == 2)
+        #expect(store.chats.map(\.id) == ["topic-1"])
+        store.markRead(conciergeChatID)
+        #expect(store.mainUnread == 0)
+        #expect(store.chat("topic-1")?.unread == 2)
+        // The next read of the list brings what the server counts.
+        backend.mainUnread = 1
+        store.refresh()
+        await settle()
+        #expect(store.mainUnread == 1)
+    }
+
+    /// The drawer button's dot: a reply unread in any chat of the list, the
+    /// main chat included, but the one on screen.
+    @Test func theDrawerButtonsDotLeavesOutTheChatOnScreen() async {
+        let backend = FakeBackend()
+        backend.mainUnread = 2
+        backend.topicChats = [
+            ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 1),
+            ConciergeChat(id: "topic-2", name: "Notes", main: false, unread: 0),
+        ]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        #expect(store.hasUnread(besides: nil))
+        #expect(store.hasUnread(besides: "topic-1"))
+        #expect(store.hasUnread(besides: conciergeChatID))
+        store.markRead("topic-1")
+        #expect(!store.hasUnread(besides: conciergeChatID))
+        #expect(store.hasUnread(besides: "topic-2"))
+        store.markRead(conciergeChatID)
+        #expect(!store.hasUnread(besides: nil))
+    }
+
     @Test func archiveRemovesTheChatFromTheDrawer() async {
         let backend = FakeBackend()
         backend.topicChats = [

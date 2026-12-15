@@ -97,12 +97,12 @@ describe("ShortcutsGroup", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("says ⌥D belongs to the share shortcut, and when a key does not work", async () => {
+  it("says when a key is another of Rome's, and when a key does not work", async () => {
     const app = bridge();
     await mount();
     await app.push({ ...RECORDING, problem: { reason: "reserved", label: "⌥D" } });
     expect(screen.getByRole("alert").textContent).toBe(
-      "⌥D is Rome's share shortcut. Choose another shortcut.",
+      "⌥D is already one of Rome's shortcuts. Choose another shortcut.",
     );
     await app.push({
       ...ALT_SPACE,
@@ -135,6 +135,32 @@ describe("ShortcutsGroup", () => {
     expect(app.turnOff).toHaveBeenCalledOnce();
     expect(keyButton().textContent).toBe("Off");
     expect(screen.queryByRole("button", { name: "Turn off the shortcut" })).toBeNull();
+  });
+
+  it("shows the Point and Chat key beside the quick start key, each with its own controls", async () => {
+    const quick = bridge();
+    const point = {
+      get: rs.fn(async () => ({ ...ALT_SPACE, accelerator: "Alt+Shift+Space", label: "⌥⇧Space" })),
+      record: rs.fn(async () => RECORDING),
+      turnOff: rs.fn(async () => OFF),
+      onChange: rs.fn(() => () => {}),
+    };
+    Object.assign(window.rome as object, { pointChatShortcut: point });
+    await mount();
+    expect(screen.getByText("Point and Chat")).toBeTruthy();
+    expect(screen.getByText("Point at anything on the screen and ask Milo about it")).toBeTruthy();
+    const pointKey = screen.getByRole("button", { name: "Change the Point and Chat shortcut" });
+    expect(pointKey.textContent).toBe("⌥⇧Space");
+    await act(async () => {
+      fireEvent.click(pointKey);
+    });
+    expect(point.record).toHaveBeenLastCalledWith(true);
+    expect(quick.record).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Turn off the shortcut" }));
+    });
+    expect(quick.turnOff).toHaveBeenCalledOnce();
+    expect(point.turnOff).not.toHaveBeenCalled();
   });
 
   it("shows the share shortcut while it is on, and turns it off with its own ✕", async () => {

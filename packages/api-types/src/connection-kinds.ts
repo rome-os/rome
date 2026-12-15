@@ -2,6 +2,9 @@
 // connection, with its accounts, which the dashboard and the iOS app draw one
 // tile each. The server is packages/core/src/api/routes/connection-kinds.ts.
 // Vocabulary: docs/design/connections.md.
+//
+// Released iOS builds read this shape, so it only ever gains fields: never
+// rename or remove one, or change its type.
 
 /** One setting on the platform that stops some or all of what a connection
  *  does, with where the guardian changes it. */
@@ -16,6 +19,17 @@ export interface NeededSetting {
   /** The platform's page where it is changed, or null when the platform
    *  names none. */
   url: string | null;
+  /** The page's name as `text` says it, such as "Response settings". A
+   *  client links that part of the text, and links all of it without one. */
+  page?: string;
+}
+
+/** A link that opens a chat with the account on its platform, such as LINE's
+ *  add-friend link, with its QR code for a phone to scan. */
+export interface ChatLink {
+  url: string;
+  /** The QR code of `url`, as a `data:` image URL, when Rome could draw it. */
+  qr?: string;
 }
 
 /** Why only reconnecting fixes a broken connection. */
@@ -43,6 +57,16 @@ export interface AccountEntry {
   status: ConnectionStatus;
   /** Only on a broken account: what fixes it. */
   reconnect?: ConnectStart;
+  /** Only while Rome is still asking the platform how the account stands,
+   *  as right after Rome's GitHub App connects and before GitHub says which
+   *  repositories it reaches. Its status may change within seconds, so a
+   *  client showing it reads the list again soon. */
+  checking?: true;
+  /** Settings Rome cannot read on the platform, named with where they are
+   *  changed, for the guardian to make sure of. They never change `status`. */
+  settingsToCheck?: NeededSetting[];
+  /** How to open a chat with the account, where its platform has a link. */
+  chatLink?: ChatLink;
 }
 
 export interface KindEntry {

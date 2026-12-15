@@ -24,6 +24,14 @@ struct ChatScreen: View {
 
     private var store: TranscriptStore { workspace.concierge }
 
+    /// What shows is read: the drawer's Chat row loses its count now, not
+    /// at the list's next read. Only when the store marks it read: on
+    /// screen, with no reply chain in focus.
+    private func clearDrawerCount() {
+        guard store.onScreen, store.threadFocus == nil else { return }
+        workspace.topics.markRead(store.sessionId)
+    }
+
     var body: some View {
         let _ = PerfProbe.count("chatBody")
         VStack(spacing: 0) {
@@ -65,7 +73,10 @@ struct ChatScreen: View {
         // Whether the chat follows the default, read each time it opens.
         .task(id: "\(store.sessionId)|\(visible)") { if visible { await store.readChatSession() } }
         // Also when the main chat's store is replaced by the one with its own id.
-        .onChange(of: "\(store.sessionId)|\(visible)", initial: true) { store.onScreen = visible }
+        .onChange(of: "\(store.sessionId)|\(visible)", initial: true) {
+            store.onScreen = visible
+            clearDrawerCount()
+        }
         .background { ChatLeaveWatch(store: store) }
         .composerDraft(workspace.drafts, chat: workspace.concierge.sessionId, text: $draft, attachments: attachments, transcript: workspace.concierge, onReply: { store.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[conciergeChatID] },
@@ -173,8 +184,8 @@ struct ChatScreen: View {
                 .threadFocus(store: store, tasks: workspace.taskChats, composerFocused: composerFocused)
                 .onTapGesture { composerFocused = false }
                 .overlay(alignment: .bottom) { TranscriptBackToBottom(scroll: transcriptScroll, hidden: store.threadFocus != nil) }
-                .onAppear { store.arrived() }
-                .onChange(of: store.arrivals) { store.arrived() }
+                .onAppear { store.arrived(); clearDrawerCount() }
+                .onChange(of: store.arrivals) { store.arrived(); clearDrawerCount() }
             }
         }
     }
@@ -473,18 +484,33 @@ struct ChatHeader: View {
     /// An app chat's app icon, cut round inside the avatar in place of the
     /// mascot; `name` is then the app's.
     var tile: AnyView? = nil
+    /// Pushed over a page, as an app's chat over its app: Back in place of
+    /// the drawer button, and `onMenu` goes back.
+    var backs = false
+    /// An app chat's app, opened by a tap on the avatar, in place of the
+    /// Agent page, which Tasks and "…" still open. Nil in any other chat, and
+    /// for an app with no page to open: the tap opens the Agent page.
+    var onOpenApp: (() -> Void)? = nil
 
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
         // buttons never move. A status line grows the pill down, past the
         // row, over the transcript, never pushing it.
         HStack(alignment: .center) {
-            GlassCircleButton(accessibilityLabel: "Open navigation", action: onMenu) {
-                MenuGlyph()
+            if backs {
+                GlassCircleButton(accessibilityLabel: "Back", action: onMenu) {
+                    Image(systemName: "chevron.left").romeFont(17, .semibold)
+                }
+                // As wide as the capsule on the right, so the identity stays in the middle.
+                .frame(width: ChatHeaderButtons.width, alignment: .leading)
+            } else {
+                DrawerButton(action: onMenu)
+                // As wide as the capsule on the right, so the identity stays in the middle.
+                .frame(width: ChatHeaderButtons.width, alignment: .leading)
             }
-            // As wide as the capsule on the right, so the identity stays in the middle.
-            .frame(width: ChatHeaderButtons.width, alignment: .leading)
-            ChatIdentity.Slot { ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile) }
+            ChatIdentity.Slot {
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile)
+            }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {
                     Image(systemName: "xmark").romeFont(15, .semibold)
@@ -517,7 +543,7 @@ struct ChatIdentity: View {
 
     /// The avatar the Agent page zooms out of.
     var zoomSource: String? = nil
-    /// After the poke: the Agent page.
+    /// After the poke: the Agent page, or in an app chat its app.
     var onTap: (() -> Void)? = nil
     /// An app's icon, cut round inside the avatar in place of the mascot, as
     /// an app chat shows its app; the name tag stays under it.
@@ -653,6 +679,7 @@ struct ChatIdentity: View {
         .accessibilityLabel(Text(verbatim: status.map { "\(name), \($0)" } ?? name))
         .accessibilityAddTraits(onTap == nil ? .isHeader : [.isHeader, .isButton])
         .accessibilityAction { onTap?() }
+        .accessibilityIdentifier("chat-identity")
         .onChange(of: status) { _, line in
             // Read out politely, as the web's live region is.
             guard let line = Self.announcement(line, announces: announces) else { return }
@@ -853,9 +880,7 @@ struct DrawerPageHeader: View {
 
     var body: some View {
         HStack {
-            GlassCircleButton(accessibilityLabel: "Open navigation", action: onMenu) {
-                MenuGlyph()
-            }
+            DrawerButton(action: onMenu)
             PlainHeaderTitle(title: title)
             // Balances the button, so the title sits in the middle.
             Color.clear.frame(width: 44, height: 44)
@@ -887,6 +912,33 @@ struct PlainHeaderTitle: View {
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The drawer button at the left of a first-level page's header. While the
+/// drawer's list is off screen, a dot in Rome's orange says a reply waits in
+/// one of its chats other than the one on screen; the drawer holds the
+/// counts. The dot looks like the Tasks dot and sits where it does.
+struct DrawerButton: View {
+    let action: () -> Void
+    @Environment(AppModel.self) private var model
+
+    private var dot: Bool {
+        guard let topics = model.workspace?.topics, !topics.shown else { return false }
+        return topics.hasUnread(besides: model.visibleChat)
+    }
+
+    var body: some View {
+        let dot = dot
+        GlassCircleButton(accessibilityLabel: "Open navigation", action: action) {
+            MenuGlyph()
+                .overlay(alignment: .topTrailing) {
+                    if dot {
+                        Circle().fill(Palette.primary).frame(width: 7, height: 7).offset(x: 3, y: -3)
+                    }
+                }
+        }
+        .accessibilityValue(dot ? Text("Unread messages in other chats") : Text(verbatim: ""))
     }
 }
 

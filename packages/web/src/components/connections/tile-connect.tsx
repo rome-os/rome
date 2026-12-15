@@ -8,39 +8,53 @@ import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
 import { isElectronShell } from "@/lib/electron-shell";
 import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
 
 /**
  * Connect, from a tile in Settings › Connections.
  *
- * The tile starts its first account's setup. A setup that hands the guardian
+ * The tile starts the setup at `start`, where core says to connect a new
+ * account or give a broken one access again. A setup that hands the guardian
  * to the platform (a sign-in page, Slack's approve screen) opens that page in
  * a new tab, and the tile shows a spinner and Cancel until the setup ends. A
  * setup that needs nothing from the guardian (email, agents) shows the same
  * spinner. A setup that asks the guardian something here, a form or a QR code,
  * opens a dialog. When the setup connects, a toast says so and the refreshed
- * list moves the card to Connected.
+ * list moves the tile to Connected.
  */
 export function TileConnect({
-  card,
-  slot = card.slots[0],
+  service,
+  name,
+  start,
   again = false,
+  label,
+  onConnected,
+  cancelOnLeave = false,
   onRefresh,
   onFlash,
 }: {
-  card: ConnectionCard;
-  /** The account to connect: the card's first unless named. */
-  slot?: ConnectionSlot;
+  /** The kind of connection: its brand, and how its dialog draws a setup. */
+  service: string;
+  /** The kind's name, as the toast and the dialog say it. */
+  name: string;
+  /** Where core says to start the setup. */
+  start: string;
   /** Gives a connected account's access again: Reconnect, in place of
    *  Connect. */
   again?: boolean;
+  /** The button's words, in place of Connect or Reconnect. */
+  label?: string;
+  /** Called with the account the setup connected, in place of refreshing. */
+  onConnected?: (connectionId: string | null) => void;
+  /** Cancel the setup when the tile goes away, so a new account cannot
+   *  connect after the guardian left the pane that asked for it. */
+  cancelOnLeave?: boolean;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const config = CHANNEL_CONFIGS[card.service];
+  const config = CHANNEL_CONFIGS[service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
   const pageAfter = useRef<Window | null | undefined>(undefined);
@@ -51,19 +65,19 @@ export function TileConnect({
   const [started, setStarted] = useState(false);
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  // Whether the guardian took the other way through the setup's first form.
-  const [other, setOther] = useState(false);
-  const presets = config?.presets;
 
   const setup = useSetup({
-    idOrKind: slot?.connectionId ?? config?.service ?? card.service,
-    grant: slot?.grant ?? config?.defaultGrant ?? "",
-    onDone: () => {
+    idOrKind: service,
+    grant: "",
+    startAt: start,
+    cancelOnLeave,
+    onDone: (connectionId) => {
       setStarted(false);
       setDialog(false);
       setBlockedPage(null);
       announce();
-      onRefresh();
+      if (onConnected) onConnected(connectionId);
+      else onRefresh();
     },
   });
 
@@ -72,8 +86,8 @@ export function TileConnect({
   const announce = () => {
     // One toast per service, though a re-attached tile and a follower both
     // hear the same setup finish.
-    toast.success(t("connections.connectedTo", { name: card.label }), {
-      id: `connected:${card.service}`,
+    toast.success(t("connections.connectedTo", { name }), {
+      id: `connected:${service}`,
     });
     const tab = pageAfter.current;
     pageAfter.current = undefined;
@@ -98,25 +112,19 @@ export function TileConnect({
   useEffect(() => () => follow.current?.(), []);
 
   const state = started ? setup.state : null;
-  // The first form a tile answers by itself, unless the guardian chose the
-  // other way.
-  const presetForm =
-    presets !== undefined && state?.status === "awaiting-input" && state.form.id === presets.form;
-  const answered = useRef<string | null>(null);
-  const { submit } = setup;
-  useEffect(() => {
-    if (!presetForm || other || setup.error || !setup.cid || answered.current === setup.cid) return;
-    answered.current = setup.cid;
-    submit(presets.answers);
-  }, [presetForm, other, setup.error, setup.cid, presets, submit]);
 
   const platformPage = state ? pageOf(state) : null;
   const opened = useRef<string | null>(null);
+  // A start with no setup behind it (a Composio sign-in, Shopify's install
+  // page) has nothing to follow once its page opens.
+  const [handedOff, setHandedOff] = useState(false);
+  const followable = setup.cid !== null;
   useEffect(() => {
     if (!platformPage || opened.current === platformPage) return;
     opened.current = platformPage;
     if (!openPage(platformPage)) setBlockedPage(platformPage);
-  }, [platformPage]);
+    else if (!followable) setHandedOff(true);
+  }, [platformPage, followable]);
 
   const asks = state !== null && asksHere(state);
   useEffect(() => {
@@ -134,8 +142,6 @@ export function TileConnect({
     opened.current = null;
     setStarted(false);
     setDialog(false);
-    setOther(false);
-    answered.current = null;
     setBlockedPage(null);
     reset();
   }, [reset]);
@@ -144,6 +150,13 @@ export function TileConnect({
     if (failure) onFlash(failure);
     close();
   }, [ended, failure, onFlash, close]);
+  // The tile goes back to Connect, and the list reads again when the guardian
+  // returns from the page.
+  useEffect(() => {
+    if (!handedOff) return;
+    setHandedOff(false);
+    close();
+  }, [handedOff, close]);
   // A setup the server lost (a restart, say) leaves the runner empty.
   const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
   useEffect(() => {
@@ -163,7 +176,6 @@ export function TileConnect({
     // a server); Reconnect skips it, as the detail page does.
     if (config?.pageAfterConnect && !again) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
-    setOther(false);
     setBlockedPage(null);
     setStarted(true);
     setup.start(again);
@@ -190,13 +202,13 @@ export function TileConnect({
           {blockedPage ? (
             <Button asChild size="sm" variant="outline">
               <a href={blockedPage} target="_blank" rel="noreferrer">
-                {t("connections.openPlatform", { name: card.label })}
+                {t("connections.openPlatform", { name })}
               </a>
             </Button>
           ) : (
             <Spinner size="sm" label={t("common.connecting")} />
           )}
-          {setup.cid ? (
+          {setup.cid || blockedPage ? (
             <Button type="button" size="sm" variant="outline" onClick={cancel}>
               {t("common.cancel")}
             </Button>
@@ -211,31 +223,28 @@ export function TileConnect({
           onClick={connect}
           disabled={cancelling}
           aria-label={
-            again
-              ? t("connections.reconnectService", { name: card.label })
-              : t("connections.connectService", { name: card.label })
+            label ??
+            (again
+              ? t("connections.reconnectService", { name })
+              : t("connections.connectService", { name }))
           }
         >
-          {again ? t("channels.reconnect") : t("common.connect")}
+          {label ?? (again ? t("channels.reconnect") : t("common.connect"))}
         </Button>
       )}
       <Dialog open={dialog} onClose={cancel} size="sm">
         <DialogHeader onClose={cancel} closeLabel={t("common.close")}>
           <div className="flex items-center gap-3">
-            <ConnectionBrandBadge connection={card.service} />
+            <ConnectionBrandBadge connection={service} />
             <DialogTitle>
               {again
-                ? t("connections.reconnectService", { name: card.label })
-                : t("connections.connectService", { name: card.label })}
+                ? t("connections.reconnectService", { name })
+                : t("connections.connectService", { name })}
             </DialogTitle>
           </div>
         </DialogHeader>
         <DialogBody>
-          {presetForm && !other && !setup.error ? (
-            <div className="flex justify-center py-6">
-              <Spinner label={t("common.connecting")} />
-            </div>
-          ) : setup.state && setup.state.status !== "done" ? (
+          {setup.state && setup.state.status !== "done" ? (
             <SetupRenderer
               state={setup.state}
               busy={setup.busy}
@@ -246,22 +255,6 @@ export function TileConnect({
               renderPresenting={config?.renderPresenting}
               labels={{ submit: t("common.connect") }}
               plain
-              preset={presetForm && other ? presets.other.answers : undefined}
-              aside={
-                presets && !other && asks ? (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    onClick={() => {
-                      setOther(true);
-                      setup.start(true);
-                    }}
-                  >
-                    {t(presets.other.labelKey)}
-                  </Button>
-                ) : undefined
-              }
             />
           ) : null}
         </DialogBody>

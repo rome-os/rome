@@ -71,6 +71,8 @@ const LEGACY_CHAT_PREFIX = "rome:chat-draft:";
 const LEGACY_NEW_CHAT_KEY = "rome:new-chat-draft";
 // How long the page waits for IndexedDB before it starts without saved drafts.
 const LOAD_TIMEOUT_MS = 1_000;
+// How long a change built on a draft's stored parts waits for them to be read.
+const READY_TIMEOUT_MS = 10_000;
 
 // A field a later release no longer reads drops alone, never the draft.
 const skillSchema = z.object({
@@ -108,6 +110,7 @@ const commentSchema = z.object({
       quote: z.string(),
     }),
   ),
+  app: z.object({ appId: z.string(), name: z.string(), page: z.string() }).optional(),
 });
 const workingFolderSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("project"), path: z.string() }),
@@ -835,6 +838,26 @@ export function loadChatDrafts(): Promise<void> {
     loading,
     new Promise<void>((resolve) => setTimeout(resolve, LOAD_TIMEOUT_MS)),
   ]);
+}
+
+/**
+ * Whether every draft has been read, waiting for the read to finish, unlike
+ * {@link loadChatDrafts}, which stops waiting after a second while the read
+ * goes on. A change built on what a draft holds, such as adding a comment
+ * after its others, waits for this, so it never stands in for parts not read
+ * yet. False when the read is still going after ten seconds.
+ */
+export async function chatDraftsRead(): Promise<boolean> {
+  void loadChatDrafts();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    loading,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, READY_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  return loaded;
 }
 
 /** Waits for the writes started so far. */

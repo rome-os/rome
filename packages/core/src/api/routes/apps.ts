@@ -27,6 +27,7 @@ import { purgeAppUserData, resolveTablePrefixForPurge } from "../../apps/user-da
 import { appIdToPathSegment, assertValidAppId } from "../../apps/packaging/index.js";
 import { isPublishableSource, publishAppBundle, publishArtifactRoot } from "../../apps/publish.js";
 import { findUpgradeCandidates } from "../../apps/upgrade-detector.js";
+import { isInLauncher } from "../../apps/launcher.js";
 import { parseSkillFrontmatterResult } from "../../apps/packaging/skill-frontmatter.js";
 import { getProfileAppsDir, getProjectsRoot } from "../../paths.js";
 import {
@@ -104,6 +105,8 @@ function toInstalledAppCard(
   const accessMode = appAccessMode(permission);
   const isPublic = permission.anyoneWithLink;
   const cloudAllowedEmails = [...permission.listedEmails];
+  const href = isActive && hasFrontend ? getEmbeddedAppHref(view.appId) : null;
+  const origin = deriveAppOrigin(view);
 
   return {
     id: view.appId,
@@ -122,7 +125,7 @@ function toInstalledAppCard(
     phase: view.state,
     error: view.lastError?.message,
     hasFrontend,
-    href: isActive && hasFrontend ? getEmbeddedAppHref(view.appId) : null,
+    href,
     fullHref: isActive && hasFrontend ? getFullAppHref(view.appId) : null,
     acceptsSharedText:
       hasFrontend && resolved !== null && appShareTargetRoute(view.appId, resolved) !== null,
@@ -140,6 +143,9 @@ function toInstalledAppCard(
     canUninstall: view.appId !== SYSTEM_APP_ID && !view.firstParty,
     includeSource: view.includeSource === true,
     hideInLauncher: view.hideInLauncher === true,
+    isInLauncher: isInLauncher(view),
+    canRemix: origin === "appstore" && view.state === "installed" && view.includeSource === true,
+    canPin: href !== null,
     canPublish:
       view.state === "installed" &&
       view.appId !== SYSTEM_APP_ID &&
@@ -152,7 +158,7 @@ function toInstalledAppCard(
     iconUrl: view.iconAbsolutePath ? `/api/apps/${appIdToPathSegment(view.appId)}/icon` : null,
     source: view.source,
     projectPath: deriveAppProjectPath(view.source),
-    origin: deriveAppOrigin(view),
+    origin,
     installedAt: view.installedAt ?? null,
     suggestedChannelBindings: resolved?.manifest.suggestedChannelBindings ?? [],
   };

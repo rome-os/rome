@@ -42,11 +42,6 @@ export interface SetupRenderProps {
   /** Shows only what the guardian acts on: the fields, a QR code, links and
    *  the buttons, with no instructions, notes or how-to steps. */
   plain?: boolean;
-  /** Answers given ahead for some of a form's fields: those fields stay
-   *  hidden, and their answers go with the guardian's. */
-  preset?: Record<string, string>;
-  /** Shown under a plain view, above its buttons. */
-  aside?: ReactNode;
 }
 
 /** Generic button/heading labels; server copy carries everything else. */
@@ -185,7 +180,14 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const { t } = useTranslation("settings");
   const form = state.status === "awaiting-input" ? state.form : { fields: [] };
   const error = state.status === "awaiting-input" ? state.error : undefined;
-  const [values, setValues] = useState<Record<string, string>>({});
+  // A field starts at the answer the setup already picked, if any.
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      form.fields.flatMap((field) =>
+        field.value !== undefined ? [[field.name, field.value]] : [],
+      ),
+    ),
+  );
   const uid = useId();
 
   const translateFormText = (subkey: string, fallback: string): string =>
@@ -196,9 +198,9 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const setField = (name: string, value: string): void =>
     setValues((prev) => ({ ...prev, [name]: value }));
 
-  const fields = form.fields.filter((field) => !(props.preset && field.name in props.preset));
+  const fields = form.fields;
   const complete = fields.every((f) => (values[f.name] ?? "").trim().length > 0);
-  const submit = () => props.onSubmit({ ...props.preset, ...values });
+  const submit = () => props.onSubmit(values);
   const { plain } = props;
   const instructions =
     form.instructions && !plain ? translateFormText("instructions", form.instructions) : undefined;
@@ -207,7 +209,7 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   return (
     <div className="space-y-3" data-testid="setup-input">
       {instructions && <p className="text-aux text-muted-foreground">{instructions}</p>}
-      {plain ? null : <StepList steps={form.steps} />}
+      {plain && !form.stepsNeeded ? null : <StepList steps={form.steps} />}
       <LinkList links={form.links} />
       {fields.map((field) => {
         const fieldLabel = translateFormText(`fields.${field.name}.label`, field.label);
@@ -384,7 +386,6 @@ function PlainPresenting(
         </p>
       )}
       <LinkList links={links} />
-      {props.aside}
       {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
       <div className="flex w-full justify-end pt-2">
         <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>
@@ -402,7 +403,7 @@ function StepList({ steps }: { steps?: SetupViewStep[] }): ReactElement | null {
     <ol className="list-inside list-decimal space-y-1 text-aux text-muted-foreground">
       {steps.map((step, i) => (
         <li key={i} className={step.done ? "line-through opacity-60" : undefined}>
-          {step.text}
+          <StepText step={step} />
         </li>
       ))}
     </ol>
@@ -410,6 +411,26 @@ function StepList({ steps }: { steps?: SetupViewStep[] }): ReactElement | null {
 }
 
 const SETUP_LINK_CLASS = "text-info-fg underline underline-offset-2";
+
+/** A step's text, with its link set in the text where the text names it. */
+function StepText({ step }: { step: SetupViewStep }): ReactElement {
+  const { text, link } = step;
+  if (!link) return <>{text}</>;
+  const at = text.indexOf(link.label);
+  if (at < 0)
+    return (
+      <>
+        {text} <SetupLink link={link} />
+      </>
+    );
+  return (
+    <>
+      {text.slice(0, at)}
+      <SetupLink link={link} />
+      {text.slice(at + link.label.length)}
+    </>
+  );
+}
 
 /**
  * Labeled links — shared by presented views and prompt-form preambles.
@@ -431,17 +452,27 @@ function LinkList({ links }: { links?: SetupViewLink[] }): ReactElement | null {
     <ul className="space-y-1 text-aux">
       {links.map((link) => (
         <li key={link.url}>
-          {keepInApp && isInternalHref(link.url) ? (
-            <Link to={toInternalPath(link.url)} className={SETUP_LINK_CLASS}>
-              {link.label}
-            </Link>
-          ) : (
-            <a href={link.url} target="_blank" rel="noreferrer" className={SETUP_LINK_CLASS}>
-              {link.label}
-            </a>
-          )}
+          <SetupLink link={link} keepInApp={keepInApp} />
         </li>
       ))}
     </ul>
+  );
+}
+
+function SetupLink({
+  link,
+  keepInApp = isElectronShell(),
+}: {
+  link: SetupViewLink;
+  keepInApp?: boolean;
+}): ReactElement {
+  return keepInApp && isInternalHref(link.url) ? (
+    <Link to={toInternalPath(link.url)} className={SETUP_LINK_CLASS}>
+      {link.label}
+    </Link>
+  ) : (
+    <a href={link.url} target="_blank" rel="noreferrer" className={SETUP_LINK_CLASS}>
+      {link.label}
+    </a>
   );
 }

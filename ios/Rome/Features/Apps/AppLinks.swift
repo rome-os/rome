@@ -30,6 +30,13 @@ enum AppLinks {
         return URL(string: APIClient.originString(origin) + path)
     }
 
+    /// The app's details page on the dashboard, `/app-details/<id>`: where
+    /// the web's app menu has its access, publish and remix dialogs.
+    static func detailsURL(origin: URL, appId: String) -> URL? {
+        guard let segment = appId.addingPercentEncoding(withAllowedCharacters: segmentAllowed) else { return nil }
+        return URL(string: APIClient.originString(origin) + "/app-details/\(segment)")
+    }
+
     /// Where a link in chat text goes.
     enum ChatLink: Equatable {
         /// One of the instance's apps, in its sheet. `page` is the link on the

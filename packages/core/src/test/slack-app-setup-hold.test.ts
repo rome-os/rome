@@ -5,11 +5,12 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
-import { makeSlackAppSetup } from "../connections/integrations/slack-app.js";
+import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/integrations/slack-app.js";
 import { SLACK_DEPOSIT_HEADER, isSlackFrame } from "../connections/kinds/slack-app/deposit.js";
-import { deliverSlackFrame, SlackSetupHolds } from "../connections/kinds/slack-app/drain.js";
+import { kindReceiver, SetupHolds } from "../connections/mailbox.js";
 import type { SlackAppCloud } from "../connections/kinds/slack-app/rome-cloud.js";
 import { RelayDrainer } from "../relay/drainer.js";
+import { statusOfAnswer } from "../relay/router.js";
 
 /** A relay mailbox holding `events`, recording each ack. */
 function fakeRelay(events: Array<{ seq: number; headers: Record<string, string> }>) {
@@ -93,14 +94,16 @@ describe("a Slack setup's hold on the shared mailbox", () => {
       { seq: 1, headers: { [SLACK_DEPOSIT_HEADER]: "1" } },
       { seq: 2, headers: { "content-type": "application/json" } },
     ]);
-    const holds = new SlackSetupHolds();
-    const registry = { find: () => [], ingest: async () => null };
+    const holds = new SetupHolds();
+    const registry = { find: () => [], receive: async () => null, ingest: async () => null };
     const webhooks: number[] = [];
     drainer = new RelayDrainer(
       [relay.drain],
       async (_drain, event) => {
         if (isSlackFrame(event.headers)) {
-          return deliverSlackFrame(registry, { headers: event.headers, body: event.body }, holds);
+          const receiver = kindReceiver(registry, SLACK_APP_KIND, holds);
+          const answer = await receiver.receive({ headers: event.headers, body: event.body });
+          return statusOfAnswer(answer);
         }
         webhooks.push(event.seq);
         return { status: 200 };

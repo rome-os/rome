@@ -1,8 +1,8 @@
 /**
- * Compiles the quick start box, a native macOS helper, to native/rome-quick-start.
- * The packaged app carries it in Resources/native/ (see electron-builder.yml)
- * and src/main/quick-start starts it. Off macOS, or without the Swift
- * compiler, nothing is built and the app runs without quick start.
+ * Compiles the quick start box and Point and Chat, one native macOS helper, to
+ * native/rome-quick-start. The packaged app carries it in Resources/native/
+ * (see electron-builder.yml) and src/main/quick-start starts it. Off macOS, or
+ * without the Swift compiler, nothing is built and the app runs without either.
  */
 import { spawnSync } from "child_process";
 import { mkdirSync, readdirSync } from "fs";
@@ -10,7 +10,15 @@ import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const QUICK_START_SOURCE = resolve(root, "swift/QuickStartPanel.swift");
+export const QUICK_START_SOURCES = [
+  resolve(root, "swift/QuickStartPanel.swift"),
+  ...readdirSync(resolve(root, "swift/point-chat"))
+    .filter((name) => name.endsWith(".swift"))
+    .sort()
+    .map((name) => resolve(root, "swift/point-chat", name)),
+  // The apps Computer Use never reads are the apps Point and Chat never picks.
+  resolve(root, "swift/computer-use/BlockedApps.swift"),
+];
 export const QUICK_START_BINARY = resolve(root, "native/rome-quick-start");
 
 /** The macOS the app supports (electron-builder.yml `minimumSystemVersion`). */
@@ -59,13 +67,19 @@ export function buildQuickStart() {
     [
       "swiftc",
       "-O",
+      "-swift-version",
+      "5",
+      // QuickStartPanel.swift holds the entry point, as @main.
+      "-parse-as-library",
       "-target",
       target,
       "-framework",
       "AppKit",
+      "-framework",
+      "ScreenCaptureKit",
       "-o",
       QUICK_START_BINARY,
-      QUICK_START_SOURCE,
+      ...QUICK_START_SOURCES,
     ],
     {
       stdio: "inherit",

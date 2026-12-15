@@ -5,12 +5,7 @@ import {
   isComposioAuthenticationError,
   isComposioNotFoundError,
 } from "./composio-client.js";
-import {
-  ensurePinnedProject,
-  livePinDeps,
-  type PinnedProject,
-  readPinnedProject,
-} from "./composio-project.js";
+import { ensurePinnedProject, livePinDeps, type PinnedProject } from "./composio-project.js";
 import { switchProject } from "./composio-project-switch.js";
 import {
   composioWebhookTarget,
@@ -219,7 +214,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
   }
 
   private async loadClient(): Promise<ComposioClient | null> {
-    return loadConnectorClient(this.ctx.db);
+    return loadConnectorClient(this.ctx);
   }
 
   /** The Composio catalog, for Settings › Connections. `romeManaged` marks
@@ -402,7 +397,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
    */
   private async pinAtLogin(apiKey: string): Promise<PinnedProject | null> {
     try {
-      return await ensurePinnedProject(livePinDeps(this.ctx.db, apiKey));
+      return await ensurePinnedProject(livePinDeps(this.ctx, apiKey));
     } catch (err) {
       this.ctx.log.warn("login: composio project pin failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -508,7 +503,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
     const apiKey = await readSessionApiKey();
     if (!apiKey) return jsonError(409, "no_api_key", "Log in to Composio first");
     if (!apiKey.startsWith("uak_")) return Response.json({ fixed: true, items: [] });
-    const deps = livePinDeps(this.ctx.db, apiKey);
+    const deps = livePinDeps(this.ctx, apiKey);
     const [projects, fallback] = await Promise.all([
       deps.listProjects(),
       deps
@@ -519,7 +514,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
     // A pinned project the list no longer has was deleted on Composio's side.
     // The pin stays, nothing is selected, and the guardian picks a project,
     // which also moves the webhook and its secret there.
-    const pinned = await ensurePinnedProject(deps).catch(() => readPinnedProject(deps.store));
+    const pinned = await ensurePinnedProject(deps).catch(() => deps.pin.read());
     return Response.json({
       fixed: false,
       items: projects.map((project) => ({
@@ -540,10 +535,11 @@ class ComposioApiHandler implements RomeAppApiHandler {
     if (!apiKey.startsWith("uak_")) {
       return jsonError(409, "project_fixed", "This Composio key belongs to one project.");
     }
-    const deps = livePinDeps(this.ctx.db, apiKey);
+    const deps = livePinDeps(this.ctx, apiKey);
     try {
       const result = await switchProject(
         {
+          pin: deps.pin,
           store: deps.store,
           orgId: deps.orgId,
           listProjects: listCliProjects,

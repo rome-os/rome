@@ -7,6 +7,21 @@
     "mermaid": "Mermaid 图表",
     "imageNotAvailable": "图片无法显示"
   },
+  "elementPick": {
+    "area": "区域 {{size}}",
+    "fields": {
+      "app": "应用",
+      "window": "窗口",
+      "page": "页面",
+      "url": "网址",
+      "element": "元素",
+      "label": "名称",
+      "value": "值",
+      "text": "文字",
+      "selected_text": "选中的文字",
+      "area": "区域"
+    }
+  },
   "title": "Rome",
   "concierge": {
     "typing": "正在输入",
@@ -23,8 +38,6 @@
       "later": "稍后"
     },
     "openForwardedChat": "打开任务对话：{{title}}",
-    "showFullText": "展开全文",
-    "showLess": "收起",
     "connect": {
       "action": "连接",
       "connecting": "连接中…",
@@ -225,7 +238,8 @@
     "tooManyQuotes": "一条评论最多引用 {{max}} 条消息。",
     "tooManyComments": "一条消息最多带 {{max}} 条评论，先发送这些吧。",
     "close": "关闭",
-    "cancel": "取消"
+    "cancel": "取消",
+    "openApp": "打开 {{name}}"
   },
   "senderGuardian": "守护者",
   "inputState": {

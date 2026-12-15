@@ -1,10 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { appDisplayName } from "@/lib/app-display-name";
+import {
+  APP_ASK_ROME_ADD,
+  APP_ASK_ROME_EVENT,
+  APP_ASK_ROME_OFF,
+  APP_ASK_ROME_ON,
+  APP_ASK_ROME_READY,
+  type AppAskRomeEvent,
+  appPageOf,
+} from "@/components/chat/reply/app-quote";
+import { useAppCatalogEvents } from "@/hooks/use-app-catalog-events";
 import { useAppsList } from "@/hooks/use-apps";
+import { hasSession, useAuthStateSnapshot } from "@/lib/auth-state";
 import { trackWidgetRender } from "@/lib/analytics";
-import { buildFullAppPath } from "./widget-links";
+import { APP_CHANGED_MESSAGE, buildFullAppPath } from "./widget-links";
 import { useWorkspaceContextRegistry } from "./workspace-context";
+import { useWorkspaceEventBus } from "./workspace-event-bus";
 
 // Wire contract with the app-web-sdk global-params channel: the app
 // posts READY once its SDK is live, we answer with the current host context, and
@@ -116,6 +128,61 @@ export function AppWidget({
       window.location.origin,
     );
   }, [globalParams]);
+
+  // Ask Rome on the app's page (docs/domains/chats.md#comment). In a chat's
+  // workspace the tab tells its page that the chat takes comments, and hands
+  // each comment added there to the chat, named by the app and the page. A
+  // chat not made yet takes none: its draft would not keep them. Its first
+  // message makes it, and the page is told then.
+  const eventBus = useWorkspaceEventBus();
+  const takesComments = eventBus !== null && Boolean(sessionId);
+  const takesRef = useRef(takesComments);
+  takesRef.current = takesComments;
+  const nameRef = useRef(frameTitle);
+  nameRef.current = frameTitle;
+  useEffect(() => {
+    if (!eventBus) return;
+    function onMessage(event: MessageEvent) {
+      const frame = iframeRef.current?.contentWindow;
+      if (event.origin !== window.location.origin || !frame || event.source !== frame) return;
+      const data = event.data as { type?: unknown; quote?: unknown; note?: unknown } | null;
+      if (!data || typeof data !== "object" || !takesRef.current) return;
+      if (data.type === APP_ASK_ROME_READY) {
+        frame.postMessage({ type: APP_ASK_ROME_ON }, window.location.origin);
+      } else if (data.type === APP_ASK_ROME_ADD) {
+        if (typeof data.quote !== "string" || !data.quote.trim()) return;
+        eventBus?.emit<AppAskRomeEvent>(APP_ASK_ROME_EVENT, {
+          quote: data.quote,
+          note: typeof data.note === "string" ? data.note : "",
+          app: { appId, name: nameRef.current, page: appPageOf(frame.location) },
+        });
+      }
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [eventBus, appId]);
+  // A chat made, or left for a new one, while the page is up tells it so.
+  const toldRef = useRef(takesComments);
+  useEffect(() => {
+    if (toldRef.current === takesComments) return;
+    toldRef.current = takesComments;
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: takesComments ? APP_ASK_ROME_ON : APP_ASK_ROME_OFF },
+      window.location.origin,
+    );
+  }, [takesComments]);
+
+  // An install or rebuild of this app is passed to its page, which reloads the
+  // app when its web bundle changed. A reconnect passes one too, in case a
+  // change landed while the stream was down. Signed in only: a public-app
+  // visitor renders this tab too, and the backend refuses them this stream.
+  const { bootstrap: auth } = useAuthStateSnapshot();
+  useAppCatalogEvents(appId, hasSession(auth), () => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: APP_CHANGED_MESSAGE },
+      window.location.origin,
+    );
+  });
 
   useEffect(() => {
     if (!registry || !placementId) return;

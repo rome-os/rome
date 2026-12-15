@@ -223,8 +223,16 @@ const FEISHU_MODE_FORM: SetupForm = {
         "tenant automatically; manual pastes an existing custom app's credentials.",
       secret: false,
       options: FEISHU_MODE_OPTIONS,
+      // The QR code creates Rome's app for the guardian, so it is the way in.
+      value: "agent-ready",
     },
-    { name: "domain", label: "Domain", secret: false, options: FEISHU_DOMAIN_OPTIONS },
+    {
+      name: "domain",
+      label: "Domain",
+      secret: false,
+      options: FEISHU_DOMAIN_OPTIONS,
+      value: "feishu",
+    },
   ],
 };
 

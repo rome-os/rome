@@ -19,7 +19,8 @@ import {
 const log = createLogger("agent-loader");
 
 /** An agent's file as the packaging schema reads it: the definition and its local name. */
-type AgentFile = AgentDefinition & { name: string };
+/** An agent file: its definition, its name, and the core agent its prompt starts with. */
+type AgentFile = AgentDefinition & { name: string; promptOf?: string };
 
 /**
  * The agent catalog, loaded from the agents core ships and the agents
@@ -92,7 +93,25 @@ export class AgentLoader implements AgentCatalog {
 
     const agents = new Map<string, Agent>();
     for (const [id, { config, metadata }] of records) {
-      const { name: localName, ...definition } = config;
+      const { name: localName, promptOf, ...definition } = config;
+      if (promptOf) {
+        // Core only: an app's agent prompt is its own.
+        const sourceId = metadata.ownerType === "core" ? installedId(promptOf) : undefined;
+        const source = sourceId
+          ? records.get(sourceId as Parameters<typeof records.get>[0])
+          : undefined;
+        if (!source || source.metadata.ownerType !== "core" || source.config.promptOf) {
+          failures.push({
+            kind: metadata.kind,
+            ownerId: metadata.ownerId,
+            publicName: metadata.publicName,
+            sourcePath: metadata.sourcePath,
+            error: `Agent "${localName}" takes its prompt from "${promptOf}", which is no core agent with a prompt of its own.`,
+          });
+          continue;
+        }
+        definition.systemPromptPrefix = `${source.config.systemPromptPrefix.trimEnd()}\n\n${definition.systemPromptPrefix}`;
+      }
       if (definition.allowedSubagents) {
         const resolution = resolveSubagents(definition, metadata.ownerType, installedId);
         if (!resolution.ok) {

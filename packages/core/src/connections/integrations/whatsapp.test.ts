@@ -99,6 +99,7 @@ function makeDeps(fake: FakeWhatsAppAdapter) {
 const runtimeKit = (persist: RuntimeKit["persist"] = async () => {}): RuntimeKit => ({
   connectionId: "whatsapp-test",
   persist,
+  registerMailboxReader: () => () => {},
   registerIngress: () => () => {},
 });
 
@@ -110,15 +111,6 @@ const sessionCred = (): Credential => ({
 });
 
 describe("whatsapp descriptor shape", () => {
-  it("declares one `session` grant and a talker needing it", () => {
-    const { deps } = makeDeps(new FakeWhatsAppAdapter());
-    const desc = createWhatsAppDescriptor(deps);
-    expect(desc.connectionKind).toBe("whatsapp");
-    expect(desc.grant).toBe("session");
-    expect(desc.capabilities.actor).toBeUndefined();
-    expect(desc.capabilities.watcher).toBeUndefined();
-  });
-
   it("setup-driven scheme: grant throws, renew is fix", async () => {
     const { deps } = makeDeps(new FakeWhatsAppAdapter());
     const scheme = createWhatsAppDescriptor(deps).auth;

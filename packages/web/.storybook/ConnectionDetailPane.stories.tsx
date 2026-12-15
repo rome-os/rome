@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from "storybook-react-rsbuild";
 import { MemoryRouter } from "react-router-dom";
 import "../src/i18n";
-import { ConnectionDetailPane } from "../src/components/ConnectionDetail";
+import { ConnectionBrandBadge } from "../src/components/brand-icons/connection-badges";
+import { ConnectionDetailBody } from "../src/components/ConnectionDetail";
+import { ConnectionHeaderStatus } from "../src/components/connections/connection-header-status";
+import { DetailPane } from "../src/components/connections/detail-pane";
 import type { ConnectionCard } from "../src/lib/connection-cards";
 
 const notConnected: ConnectionCard = {
@@ -27,7 +30,6 @@ const notConnected: ConnectionCard = {
   agent: null,
   linkReported: false,
   link: "own_account",
-  severalAccounts: false,
 };
 
 const connected: ConnectionCard = {
@@ -45,22 +47,31 @@ const connected: ConnectionCard = {
 
 const meta = {
   title: "Dev/Connections/Channel status",
-  component: ConnectionDetailPane,
+  component: ConnectionDetailBody,
   parameters: { layout: "padded" },
   args: {
-    backLabel: "Connections",
     composio: null,
-    onClose: () => undefined,
     onRefresh: () => undefined,
     onFlash: () => undefined,
   },
   argTypes: {
     card: { control: false },
     composio: { control: false },
-    onClose: { control: false },
     onRefresh: { control: false },
     onFlash: { control: false },
   },
+  // The pane the detail opens in, with the status the kind reports.
+  render: (args) => (
+    <DetailPane
+      label={args.card.label}
+      backLabel="Connections"
+      onClose={() => undefined}
+      mark={<ConnectionBrandBadge connection={args.card.service} />}
+      status={<ConnectionHeaderStatus status={args.card.slots[0]?.status ?? null} />}
+    >
+      <ConnectionDetailBody {...args} />
+    </DetailPane>
+  ),
   decorators: [
     (Story) => (
       <MemoryRouter>
@@ -68,7 +79,7 @@ const meta = {
       </MemoryRouter>
     ),
   ],
-} satisfies Meta<typeof ConnectionDetailPane>;
+} satisfies Meta<typeof ConnectionDetailBody>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

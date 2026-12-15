@@ -269,6 +269,7 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
 
   return {
     connectionKind: "email",
+    needsRomeCloud: true,
     label: "Email",
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,

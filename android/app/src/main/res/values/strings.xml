@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English copy follows docs/ui/VOICE.md; every string has its zh-Hans pair in values-b+zh+Hans. -->
+<resources>
+    <string name="sign_in_title">Sign in to open your Rome</string>
+    <string name="continue_with_google">Continue with Google</string>
+    <string name="continue_with_microsoft">Continue with Microsoft</string>
+    <string name="sign_out">Sign out</string>
+    <string name="try_again">Try again</string>
+    <string name="opening_your_rome">Opening your Rome</string>
+    <string name="choose_a_rome">Choose a Rome</string>
+    <string name="rome_stopped">Stopped</string>
+    <string name="no_rome_title">No Rome to open yet</string>
+    <string name="no_rome_hint">Create one in Rome Cloud, then open it here.</string>
+    <string name="stopped_title">Your Rome is stopped</string>
+    <string name="stopped_hint">Start it in Rome Cloud, then open it here.</string>
+
+    <string name="error_cancelled">Sign-in canceled</string>
+    <string name="error_cloud_unauthorized">Rome Cloud sign-in expired</string>
+    <string name="error_not_ready">This Rome is not ready yet</string>
+    <string name="error_access_denied">No access to this Rome</string>
+    <string name="error_not_owner">Sign in to this Rome once in a browser, then try again</string>
+    <string name="error_session_rejected">Sign-in did not finish</string>
+    <string name="error_network">Could not reach Rome Cloud</string>
+    <string name="error_invalid_response">Invalid sign-in response</string>
+    <string name="error_instance_unreachable">Can\'t reach your Rome</string>
+
+    <string name="chat">Chat</string>
+    <string name="topic_chats">Topic chats</string>
+    <string name="new_chat">New chat</string>
+    <string name="open_menu">Open menu</string>
+    <string name="message">Message</string>
+    <string name="send">Send</string>
+    <string name="stop">Stop</string>
+    <string name="working_on_it">Working on it</string>
+    <string name="load_failed">Couldn\'t load this chat</string>
+    <string name="not_sent">Not sent</string>
+    <string name="send_again">Send again</string>
+    <string name="not_sure_sent">Not sure Chat got this. You can send it again.</string>
+    <string name="didnt_finish">Didn\'t finish</string>
+    <string name="didnt_finish_reason">Didn\'t finish: %1$s</string>
+    <string name="shown_only_on_web">Shown only on the web</string>
+</resources>

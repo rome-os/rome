@@ -15,6 +15,9 @@ export interface WidgetHost {
   /** Hears what core said to an event, so the view can read the chat again:
    *  a turn the event started may finish before the view sees it run. */
   onSettled?: (outcome: WidgetEventOutcome) => void;
+  /** Where the widget's events go; `widgetEventPath` when not given. A
+   *  visitor's chat sends them through its own door. */
+  eventPath?: (widgetId: string) => string;
 }
 
 export const WidgetHostContext = createContext<WidgetHost>({ turnFields: () => ({}) });

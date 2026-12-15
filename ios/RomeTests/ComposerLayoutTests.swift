@@ -41,19 +41,6 @@ import UIKit
     }
 }
 
-/// A long reply folds from its first frame.
-@MainActor
-@Suite struct TranscriptEndTests {
-    /// A long reply is held to its folded height before it is measured.
-    @Test func aLongReplyFoldsFromItsFirstFrame() {
-        let long = AgentBubble.foldHeight(for: .large) * 3
-        #expect(AgentBubble.capped(measured: 0, expanded: false, size: .large))
-        #expect(AgentBubble.capped(measured: long, expanded: false, size: .large))
-        #expect(!AgentBubble.capped(measured: long, expanded: true, size: .large))
-        #expect(!AgentBubble.capped(measured: 40, expanded: false, size: .large))
-    }
-}
-
 @Suite struct ComposerHeightTests {
     @Test func expandingGivesLongDraftsMoreRoomWithoutExceedingTheCap() {
         for size in DynamicTypeSize.allCases {

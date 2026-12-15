@@ -38,10 +38,12 @@ extension ImageFetch {
         }
     }
 
-    /// How a thumbnail of `source` is kept: an asset file as it is, any other
-    /// file of the instance with its ETag, when the instance says it.
+    /// How a thumbnail of `source` is kept: an asset file and a picture of
+    /// the open web as they are, any other file of the instance with its
+    /// ETag, when the instance says it.
     static func keeping(_ source: ImageSource, pictures: InstancePictures?) -> StoredImageCache.Keeping {
         if source.isStoredAsset { return .unchanging }
+        if case .external = source { return .unchanging }
         guard pictures != nil, request(source, width: nil) != nil else { return .memory }
         return .revalidated
     }

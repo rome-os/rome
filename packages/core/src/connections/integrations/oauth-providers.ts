@@ -3,20 +3,24 @@
 // Each provider is brokered by Rome Cloud OAuth: the guardian delegates access by
 // clicking Connect, Rome Cloud runs the provider authorization, and the instance
 // redeems a handoff for an OAuthTokenBundle. Grant is route-driven
-// (`romeCloudOAuth` — see schemes.ts). Google, Shopify and Microsoft renew
-// through Cloud.
+// (`romeCloudOAuth` — see schemes.ts). Google, Shopify, Microsoft and Notion
+// renew through Cloud.
 //
 // Google and Microsoft keep mail credentials in Core-only Actors (Gmail,
-// Outlook) so shell tools and apps cannot bypass send approval with a raw token. Other providers keep their
-// token-file consumers. All providers share the registry's grant lifecycle.
+// Outlook) so shell tools and apps cannot bypass send approval with a raw token.
+// Notion's Core-only Actor does the same for trashing and comments. Other
+// providers keep their token-file consumers. All providers share the
+// registry's grant lifecycle.
 //
 // Grant names follow the grant table: grants are about grants, not
 // token count. GitHub, Google and Microsoft each mint one user credential → one `user`
 // grant. Shopify mints one offline token for a store, not a person → one
-// `store` grant.
+// `store` grant. Notion mints one bot in a workspace → one `workspace` grant.
 
+import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { z } from "zod";
 import { createGmailActor } from "../gmail/api.js";
+import { createNotionActor } from "../notion/api.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
   clearGithubShellIntegrationForProvider,
@@ -112,6 +116,23 @@ export const microsoftGrantProfileSchema = z
   .strict();
 export type MicrosoftGrantProfile = z.infer<typeof microsoftGrantProfileSchema>;
 
+/** Notion's grant profile: one authorization is one bot in a workspace. The
+ *  person who authorized it is the display identity, the workspace its handle. */
+export const notionGrantProfileSchema = z
+  .object({
+    /** The integration's `bot_id`, unique to this authorization. */
+    subject: identityField,
+    /** The workspace name, the connection's label in Settings. */
+    login: identityField,
+    /** The authorizing person's name. */
+    displayName: identityField,
+    email: identityField,
+    avatarUrl: identityField,
+    scopes: scopesField,
+  })
+  .strict();
+export type NotionGrantProfile = z.infer<typeof notionGrantProfileSchema>;
+
 export const OAUTH_PROVIDER_PROFILE_SCHEMAS = {
   github: githubGrantProfileSchema,
   // Rome's GitHub App acts for the same GitHub user, so its profile is the same.
@@ -119,6 +140,7 @@ export const OAUTH_PROVIDER_PROFILE_SCHEMAS = {
   google: googleGrantProfileSchema,
   shopify: shopifyGrantProfileSchema,
   microsoft: microsoftGrantProfileSchema,
+  notion: notionGrantProfileSchema,
 } as const;
 
 /** Any kind-specific OAuth grant profile, for OAuth-layer code that fans out
@@ -127,7 +149,8 @@ export type OAuthProviderGrantProfile =
   | GithubGrantProfile
   | GoogleGrantProfile
   | ShopifyGrantProfile
-  | MicrosoftGrantProfile;
+  | MicrosoftGrantProfile
+  | NotionGrantProfile;
 
 /** Validate a record against `provider`'s own schema. Fail-closed: a value that
  *  doesn't match throws (ZodError) — callers never see a partial profile. */
@@ -145,6 +168,7 @@ export const OAUTH_PROVIDER_GRANTS: Record<OAuthProvider, GrantName> = {
   google: "user",
   shopify: "store",
   microsoft: "user",
+  notion: "workspace",
 };
 
 // Pure display mappings: parsed profile (plain data) in, frozen display
@@ -192,6 +216,16 @@ export function toMicrosoftDisplay(profile: MicrosoftGrantProfile): ProfileDispl
   });
 }
 
+export function toNotionDisplay(profile: NotionGrantProfile): ProfileDisplay {
+  return Object.freeze({
+    displayName: profile.displayName,
+    /** The workspace name reads as Notion's handle. */
+    handle: profile.login,
+    email: profile.email,
+    avatarUrl: profile.avatarUrl,
+  });
+}
+
 /** Each connection kind revives a stored record by re-running its OWN parse, then
  *  mapping the parsed plain data through its pure display function. A record
  *  that no longer matches the schema throws instead of displaying sparsely. */
@@ -201,6 +235,7 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
   google: (record) => toGoogleDisplay(googleGrantProfileSchema.parse(record)),
   shopify: (record) => toShopifyDisplay(shopifyGrantProfileSchema.parse(record)),
   microsoft: (record) => toMicrosoftDisplay(microsoftGrantProfileSchema.parse(record)),
+  notion: (record) => toNotionDisplay(notionGrantProfileSchema.parse(record)),
 };
 
 /**
@@ -224,17 +259,12 @@ function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   };
 }
 
-/** Both GitHub connections write GitHub's one token file and `gh` login, so
- *  each excludes the other. */
-const EXCLUDES: Partial<Record<OAuthProvider, readonly OAuthProvider[]>> = {
-  github: ["github_app"],
-  github_app: ["github"],
-};
-
-/** Providers whose grant only a Core-only mail Actor may use. */
-const MAIL_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
+/** Providers whose grant only a Core-only Actor may use, so approval-gated
+ *  operations (mail sends, Notion trash and comments) can't be bypassed. */
+const CORE_ONLY_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Actor>> = {
   google: createGmailActor,
   microsoft: createOutlookActor,
+  notion: createNotionActor,
 };
 
 /** Human-facing provider labels for the setup's success view. */
@@ -244,6 +274,7 @@ const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   google: "Gmail",
   shopify: "Shopify",
   microsoft: "Outlook",
+  notion: "Notion",
 };
 
 /**
@@ -367,7 +398,7 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. Google and Microsoft use Core-only mail
+ * Build one Rome Cloud-OAuth grant. Google, Microsoft and Notion use Core-only
  * Actors; the other providers keep grant-state-driven token-file and shell custody.
  *
  * `setupDeps` attaches the setup (the redirect cutover) to the
@@ -390,7 +421,9 @@ export function makeOAuthProviderDescriptor(
     // Shopify the store.
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
-    ...(EXCLUDES[provider] ? { excludes: EXCLUDES[provider] } : {}),
-    capabilities: MAIL_ACTORS[provider] ? { actor: { build: MAIL_ACTORS[provider] } } : {},
+    ...(KIND_EXCLUDES[provider] ? { excludes: KIND_EXCLUDES[provider] } : {}),
+    capabilities: CORE_ONLY_ACTORS[provider]
+      ? { actor: { build: CORE_ONLY_ACTORS[provider] } }
+      : {},
   };
 }

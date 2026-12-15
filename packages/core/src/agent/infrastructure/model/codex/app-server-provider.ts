@@ -163,7 +163,8 @@ const CODEX_TOOL_SWITCHES: ReadonlyArray<
   // ChatGPT's apps (the `codex_apps` MCP server) open web pages, which
   // `web_search` does not switch off, and reach the accounts linked in
   // ChatGPT. Code mode lists all of them, hundreds of tools, so only an agent
-  // that may fetch the web keeps them: one that only searches does not.
+  // that may fetch the web keeps them: one that only searches does not, and
+  // `chatgptApps: false` takes them from one that fetches (codexToolOverrides).
   ["features.apps", false, ["WebFetch"]],
 ];
 
@@ -188,6 +189,7 @@ const IMAGEGEN_SKILL_ONLY = {
  */
 export function codexToolOverrides(
   builtinTools: readonly string[] | undefined,
+  chatgptApps?: false,
 ): Required<Pick<ThreadConfigurationOverrides, "sandbox" | "config">> {
   const declared = new Set(builtinTools);
   const keeps = (names: readonly string[]) => names.some((name) => declared.has(name));
@@ -195,6 +197,8 @@ export function codexToolOverrides(
   for (const [key, off, keptBy] of CODEX_TOOL_SWITCHES) {
     if (!keeps(keptBy)) config[key] = off;
   }
+  // An agent that hands its work on reads pages with its shell instead.
+  if (chatgptApps === false) config["features.apps"] = false;
   // Written either way, so an isolated fork's no-builtins config overrides it.
   if (declared.has("ImageGeneration")) Object.assign(config, IMAGEGEN_SKILL_ONLY);
   else config["skills.bundled.enabled"] = false;
@@ -206,7 +210,7 @@ function buildThreadConfigurationOverrides(
   params: ModelSessionParams,
   model: string,
 ): ThreadConfigurationOverrides {
-  const tools = codexToolOverrides(params.config.builtinTools);
+  const tools = codexToolOverrides(params.config.builtinTools, params.config.chatgptApps);
   const config: Record<string, unknown> = {
     model_reasoning_summary: "detailed",
     hide_agent_reasoning: false,
