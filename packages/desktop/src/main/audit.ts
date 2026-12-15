@@ -10,7 +10,7 @@ import type { DesktopLocale } from "./locale";
 const AUDIT_PATH = join(homedir(), ".rome-desktop", "audit", "audit.db");
 
 /** What a caller this Mac refused is told to do. */
-const DESKTOP_AUDIT_HINT = "Open Rome → Computer Use Log… on that Mac.";
+const DESKTOP_AUDIT_HINT = "Open Rome → Logs → Computer Use Logs… on that Mac.";
 
 /** The detail view shows this much of a payload. */
 const PREVIEW_BYTES = 256 * 1024;
