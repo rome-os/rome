@@ -763,3 +763,43 @@ export function updateGrant(
 ): Promise<void> {
   return repository.update(id, (current) => ({ ...current, grant: next(current.grant) }));
 }
+
+// A kind that reads its mailbox requests, driven as Connections drives it.
+
+/** A reader of mailbox frames, as a kind's adapter is. */
+interface FrameReader<F> {
+  read(frame: F): Promise<import("./types.js").MailboxRead>;
+}
+
+/**
+ * Gives `adapter` the old drain's face for its tests: `onInbound` names where
+ * its messages go, and `handleFrame` takes a frame as Connections does (runs
+ * its events, then delivers its messages and waits for each) and answers the
+ * status a drain acts on: 200 taken, 400 rejected, 401 not this connection's,
+ * 500 when a read, an event or a delivery failed.
+ */
+export function drainable<F, A extends FrameReader<F>>(
+  adapter: A,
+): A & {
+  onInbound(deliver: (message: connections.Message) => void | Promise<void>): void;
+  handleFrame(frame: F): Promise<{ status: number }>;
+} {
+  let deliver: (message: connections.Message) => void | Promise<void> = () => {};
+  return Object.assign(adapter, {
+    onInbound(next: (message: connections.Message) => void | Promise<void>) {
+      deliver = next;
+    },
+    async handleFrame(frame: F): Promise<{ status: number }> {
+      try {
+        const read = await adapter.read(frame);
+        if (read === "not_mine") return { status: 401 };
+        if (read === "rejected") return { status: 400 };
+        for (const run of read.events ?? []) await run();
+        await Promise.all(read.messages.map(async (message) => deliver(message)));
+        return { status: 200 };
+      } catch {
+        return { status: 500 };
+      }
+    },
+  });
+}

@@ -491,7 +491,6 @@ import type { RomeAppRuntimeServices } from "./apps/context.js";
 import { AppApiDispatcher } from "./app-host/api.js";
 import { appMailboxReceiver } from "./app-host/mailbox-receiver.js";
 import {
-  DELIVERY_ATTEMPTS,
   RelayDrainer,
   buildRelayReplayRequest,
   type DeliverFn,
@@ -2508,7 +2507,6 @@ async function main() {
         const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
         return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
       },
-      deliveryAttempts: DELIVERY_ATTEMPTS,
       claimMailbox: () => mailboxClaims.claim(),
       // A setup's hold ends with the setup; frames held behind it then reach
       // its connection or are dropped.
