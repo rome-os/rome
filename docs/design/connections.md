@@ -75,6 +75,8 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A state names one step.** Working needs none, needs setup needs the named settings changed, and broken needs a reconnect. A disabled connection needs enabling, if the guardian wants it.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
 - **Core answers what a connection is, and the dashboard and the iOS app only show it.** Which kinds Rome offers, what each kind is called, how a connection stands and whether another account can be added come from core. A rule the iOS app would otherwise repeat belongs in core. A frontend keeps only display choices, such as layout and wording.
+- **Two kinds that reach one account show as one, named after the account.** GitHub for the whole account and GitHub by repository are listed as GitHub, whichever of the two is connected, because only one can be.
+- **Core says when it is still checking how a connection stands.** Right after Rome's GitHub App connects, GitHub has not yet said which repositories it reaches, so core marks the account as being checked. A check is not a state: the account shows its state, and a client that shows it reads the list again soon.
 - **Rome Cloud binds an official app installation to a Rome only as [Binding an official app installation to a Rome](official-app-installations.md) says.**
 
 ### Decided against
@@ -97,3 +99,5 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone as the person who pressed Connect, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
 - **Only one GitHub connection at a time.** GitHub for the whole account and GitHub by repository give `gh` and `git` the same token, so a grant to one is refused while the other is connected, and a sign-in through one then grants nothing.
+- **Rome's own Notion connection reaches one workspace at a time.** With two workspaces connected, a Notion call is refused until the guardian keeps one.
+- **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.

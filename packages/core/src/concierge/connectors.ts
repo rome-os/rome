@@ -107,6 +107,14 @@ const WATCHED_AS: Record<string, string> = { github_app: "github" };
 /** The provider source a service listed by the Concierge is followed through. */
 export const watchSourceOf = (service: string): string => WATCHED_AS[service] ?? service;
 
+/**
+ * Connection kinds that share a name with a Composio toolkit whose watch is the
+ * toolkit's own. Rome's Notion connection reads and edits only; following Notion
+ * still runs on Composio's triggers, so the watch stays on the toolkit's entry
+ * and the connection's is left unsupported.
+ */
+const NOT_WATCHED: ReadonlySet<string> = new Set(["notion"]);
+
 const isWatchable = (entry: ConciergeConnectorDto) =>
   entry.capabilities.watch.state !== "unsupported";
 
@@ -125,6 +133,7 @@ export function mergeConnectors(input: {
   // A kind watched under another name takes that service's watch only while
   // connected; until then the watch belongs to the other connection.
   const watchOf = (view: ConnectionView) => {
+    if (NOT_WATCHED.has(view.connectionKind)) return { section: undefined, follows: [] };
     const source = watchSourceOf(view.connectionKind);
     if (source === view.connectionKind) {
       return {

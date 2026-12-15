@@ -119,8 +119,8 @@ export function registerBuiltinConnections(
     const connected = registry.find(other).some((connection) => connection.state() !== null);
     if (!connected) return null;
     return other === "github"
-      ? "GitHub (whole account) is connected. Disconnect it in Settings → Connections, then connect GitHub by repository."
-      : "GitHub (by repository) is connected. Disconnect it in Settings → Connections, then connect GitHub for the whole account.";
+      ? "GitHub (whole account) is connected. Disconnect GitHub in Settings → Connections, then connect it by repository."
+      : "GitHub (by repository) is connected. Disconnect GitHub in Settings → Connections, then connect it for the whole account.";
   };
   for (const provider of OAUTH_PROVIDERS) {
     registry.register(

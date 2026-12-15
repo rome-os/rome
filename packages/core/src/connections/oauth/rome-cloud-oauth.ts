@@ -321,21 +321,28 @@ export async function refreshRomeCloudOAuthGrant(
   // body, a bundle missing its refresh token or expiry) is Rome Cloud not
   // answering properly, not a refusal of the grant. Accepting a partial bundle
   // would replace a renewable credential with one that can never renew.
-  if (data?.provider !== provider || !isCompleteRefreshBundle(data.tokens)) {
+  if (data?.provider !== provider || !isCompleteRefreshBundle(provider, data.tokens)) {
     throw new RenewalUnavailable("Rome Cloud returned an invalid OAuth refresh payload.");
   }
   return data.tokens;
 }
 
+/** Providers that may state no lifetime for an access token. Notion documents
+ *  none for a public integration's token, so a refreshed Notion grant may come
+ *  back without an expiry. Such a grant renews when Notion refuses its token,
+ *  once per grant: a token refused again after that needs a reconnect. */
+const MAY_STATE_NO_EXPIRY: ReadonlySet<string> = new Set(["notion"]);
+
 /** A refreshed grant must carry a new access token, a refresh token for the
- *  next renewal, and the access token's expiry. */
-function isCompleteRefreshBundle(tokens: OAuthTokenBundle | undefined): tokens is OAuthTokenBundle {
+ *  next renewal, and the access token's expiry, unless its provider may state
+ *  none. An expiry that is there must be a date. */
+function isCompleteRefreshBundle(
+  provider: string,
+  tokens: OAuthTokenBundle | undefined,
+): tokens is OAuthTokenBundle {
   const nonEmpty = (value: unknown) => typeof value === "string" && value.trim().length > 0;
-  return (
-    !!tokens &&
-    nonEmpty(tokens.accessToken) &&
-    nonEmpty(tokens.refreshToken) &&
-    nonEmpty(tokens.expiresAt) &&
-    !Number.isNaN(Date.parse(tokens.expiresAt as string))
-  );
+  const expiryOk = nonEmpty(tokens?.expiresAt)
+    ? !Number.isNaN(Date.parse(tokens?.expiresAt as string))
+    : MAY_STATE_NO_EXPIRY.has(provider) && tokens?.expiresAt == null;
+  return !!tokens && nonEmpty(tokens.accessToken) && nonEmpty(tokens.refreshToken) && expiryOk;
 }

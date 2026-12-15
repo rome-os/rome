@@ -46,6 +46,11 @@ export interface AccountEntry {
   status: ConnectionStatus;
   /** Only on a broken account: what fixes it. */
   reconnect?: ConnectStart;
+  /** Only while Rome is still asking the platform how the account stands,
+   *  as right after Rome's GitHub App connects and before GitHub says which
+   *  repositories it reaches. Its status may change within seconds, so a
+   *  client showing it reads the list again soon. */
+  checking?: true;
 }
 
 export interface KindEntry {

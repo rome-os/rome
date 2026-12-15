@@ -398,6 +398,15 @@
           "privacyNote": "你在 Microsoft 上授权访问，随时可以在这里断开。"
         }
       },
+      "notion": {
+        "user": {
+          "title": "你的 Notion 工作区",
+          "bullets": {
+            "work": "读取和编辑你分享给 Rome 的页面；移进回收站和发评论每次都要你批准"
+          },
+          "privacyNote": "你在 Notion 上选择分享哪些页面，随时可以在这里断开。"
+        }
+      },
       "shopify": {
         "user": {
           "title": "你的 Shopify 店铺",

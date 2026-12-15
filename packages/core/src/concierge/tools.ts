@@ -2370,8 +2370,14 @@ export async function buildConciergeTools(
           const named = connectors.filter(
             (entry) => entry.label.toLowerCase() === wanted.toLowerCase(),
           );
+          // Where Rome's own connection and a Composio toolkit share a name
+          // (Notion), the one not yet working is the one to connect, Rome's own
+          // first: following Notion still needs the toolkit once Rome's works.
+          const byService = connectors.filter((entry) => entry.service === wanted);
           const asked =
-            connectors.find((entry) => entry.service === wanted) ??
+            byService.find((entry) => entry.origin === "connection" && entry.state !== "working") ??
+            byService.find((entry) => entry.state !== "working") ??
+            byService[0] ??
             (named.length === 1 ? named[0] : undefined);
           // GitHub connects through Rome's GitHub App, as Settings offers it
           // first, unless Rome's OAuth app is the GitHub connection already there.

@@ -60,13 +60,17 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     let status: ConnectionStatus
     /// What fixes a broken account; nil otherwise.
     let reconnect: ConnectAction?
+    /// The instance is still asking the platform how the account stands, so
+    /// its status may change within seconds.
+    let checking: Bool
 
-    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil) {
+    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false) {
         self.id = id
         self.name = name
         self.handle = handle
         self.status = status
         self.reconnect = reconnect
+        self.checking = checking
     }
 
     init?(json value: JSONValue) {
@@ -76,6 +80,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         handle = value["handle"]?.string
         self.status = status
         reconnect = value["reconnect"].flatMap(ConnectAction.init(json:))
+        checking = value["checking"]?.bool ?? false
     }
 
     /// How a person tells it apart: its handle, else its name.
@@ -88,6 +93,10 @@ enum ConnectionStatus: Equatable, Sendable {
     case working
     case needsSetup([NeededSetting])
     case broken
+    /// A state a newer instance answers that this app does not know. It
+    /// needs the guardian, as every state but working does, and the web
+    /// says what to do.
+    case unknown
 
     /// A setting on the platform that stops some or all of what the
     /// connection does.
@@ -103,9 +112,11 @@ enum ConnectionStatus: Equatable, Sendable {
 
     var needsAttention: Bool { self != .working }
 
-    /// Nil for null and for a state this app does not know.
+    /// Nil for null; `unknown` for a state this app does not know, so an
+    /// account in it still shows.
     init?(json value: JSONValue) {
-        switch value["state"]?.string {
+        guard let state = value["state"]?.string else { return nil }
+        switch state {
         case "working": self = .working
         case "broken": self = .broken
         case "needs-setup":
@@ -115,7 +126,7 @@ enum ConnectionStatus: Equatable, Sendable {
                 for (key, param) in setting["params"]?.object ?? [:] { params[key] = param.string }
                 return NeededSetting(id: id, params: params, text: text, url: setting["url"]?.string.flatMap(URL.init(string:)))
             })
-        default: return nil
+        default: self = .unknown
         }
     }
 }
