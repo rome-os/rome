@@ -98,6 +98,12 @@ export function deriveAppProjectPath(
   return relativePath.split(sep).join("/");
 }
 
+/** Whether the sidebar can hold the app: a running app on the launcher with a page. */
+function canPinApp(view: ReturnType<AppCatalog["list"]>[number]): boolean {
+  const resolved = isResolvedApp(view) ? view : null;
+  return isInLauncher(view) && !!resolved?.web && deriveRuntimeStatusFromView(view) === "active";
+}
+
 function toInstalledAppCard(
   view: ReturnType<AppCatalog["list"]>[number],
   permission: Permission,
@@ -151,7 +157,7 @@ function toInstalledAppCard(
     hideInLauncher: view.hideInLauncher === true,
     isInLauncher: isInLauncher(view),
     canRemix: origin === "appstore" && view.state === "installed" && view.includeSource === true,
-    canPin: href !== null,
+    canPin: canPinApp(view),
     canPublish:
       view.state === "installed" &&
       view.appId !== SYSTEM_APP_ID &&
@@ -879,8 +885,10 @@ export function appsRoutes(deps: ApiDeps): Hono {
     } catch {
       return c.json({ error: "Invalid app id" }, 400);
     }
-    if (pinned && !deps.appCatalog.get(appId)) {
-      return c.json({ error: `App "${appId}" is not installed` }, 404);
+    if (pinned) {
+      const view = deps.appCatalog.get(appId);
+      if (!view) return c.json({ error: `App "${appId}" is not installed` }, 404);
+      if (!canPinApp(view)) return c.json({ error: `App "${appId}" cannot be pinned` }, 409);
     }
     const stored = deps.settingsRepo.update(SIDEBAR_PINS_SETTING_KEY, (current) =>
       withAppPinned(current, appId, pinned),

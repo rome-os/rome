@@ -956,6 +956,17 @@ describe("GET /apps/events", () => {
 });
 
 describe("/app-pins", () => {
+  const webOf = (appId: string) => ({
+    appId,
+    version: "0.0.1",
+    entry: "entry.js",
+    styles: [],
+    assetVersion: "abcdef123456",
+    displayName: appId,
+    manifestPath: "/tmp/unused/web-manifest.json",
+    distPath: "/tmp/unused",
+  });
+
   async function pinsApp(testDb: ReturnType<typeof createTestDb>, stored?: unknown[]) {
     if (stored) {
       testDb.db
@@ -965,7 +976,12 @@ describe("/app-pins", () => {
     }
     const deps = {
       ...(await buildTestDeps(testDb.db)),
-      appCatalog: catalogWith(buildResolvedApp("notes"), buildResolvedApp("tasks")),
+      appCatalog: catalogWith(
+        buildResolvedApp("notes", undefined, { web: webOf("notes") }),
+        buildResolvedApp("tasks", undefined, { web: webOf("tasks") }),
+        buildResolvedApp("no-page"),
+        buildResolvedApp("user-skills", undefined, { web: webOf("user-skills") }),
+      ),
     };
     const app = new Hono().route("/", appsRoutes(deps));
     const storedPins = () => deps.settingsRepo.get<unknown[]>("sidebarPins");
@@ -1044,6 +1060,19 @@ describe("/app-pins", () => {
         { type: "app", id: "tasks" },
       ]);
       expect(await (await app.request("/app-pins")).json()).toEqual({ appIds: ["tasks"] });
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("refuses to pin an app the sidebar cannot hold", async () => {
+    const testDb = createTestDb();
+    try {
+      const { app, storedPins } = await pinsApp(testDb);
+
+      expect((await app.request("/app-pins/no-page", { method: "PUT" })).status).toBe(409);
+      expect((await app.request("/app-pins/user-skills", { method: "PUT" })).status).toBe(409);
+      expect(await storedPins()).toBeNull();
     } finally {
       testDb.close();
     }
