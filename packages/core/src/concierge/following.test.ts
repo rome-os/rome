@@ -180,6 +180,8 @@ const sources = (
 function setup(
   options: {
     refuse?: string;
+    /** The source whose subscription check `refuse` fails; GitHub when not named. */
+    refuseSource?: string;
     gmailStatus?: WatchSource["status"];
     /** The Gmail kinds the connector says are not delivered. */
     gmailUndelivered?: WatchSource["undelivered"];
@@ -338,7 +340,7 @@ function setup(
         };
       }
       if (name === "connector_watch_ensure") {
-        return options.refuse && args.source === "github"
+        return options.refuse && args.source === (options.refuseSource ?? "github")
           ? { status: "error", error: options.refuse }
           : { status: "ok", data: { subscription: args.dryRun ? "inactive" : "created" } };
       }
@@ -2421,6 +2423,27 @@ describe("a retired source", () => {
     const stored = s.settings.get("conciergeFollowing") as { follows: { source: string }[] };
     expect(stored.follows.map((f) => f.source)).toEqual(["gmail"]);
     expect(s.said).toEqual([]);
+    s.stop();
+  });
+});
+
+describe("whether a source can be followed now", () => {
+  it("is ready once the provider says so and its subscription check passes", async () => {
+    const s = setup();
+    expect(await s.following().sourceStatus("gmail")).toBe("ready");
+    expect(await s.following().sourceStatus("nowhere")).toBe("none");
+    s.stop();
+  });
+
+  it("waits while the subscription check fails, as when the mailbox cannot be notified yet", async () => {
+    const s = setup({ refuse: "the gateway is not configured", refuseSource: "gmail" });
+    expect(await s.following().sourceStatus("gmail")).toBe("waiting");
+    s.stop();
+  });
+
+  it("waits while the source is not ready", async () => {
+    const s = setup({ gmailStatus: "no_relay" });
+    expect(await s.following().sourceStatus("gmail")).toBe("waiting");
     s.stop();
   });
 });

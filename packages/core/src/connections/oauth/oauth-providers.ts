@@ -1,6 +1,7 @@
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
 import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
 import { GMAIL_INTRO, GMAIL_SUGGESTION } from "../gmail/suggestion.js";
+import { OUTLOOK_INTRO, OUTLOOK_SUGGESTION } from "../outlook/suggestion.js";
 
 export const OAUTH_PROVIDERS = [
   "google",
@@ -56,6 +57,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     // Named for what it connects: Outlook mail, through Rome's Microsoft app.
     label: "Outlook",
     description: "Read Outlook mail and send messages you approve.",
+    suggestion: OUTLOOK_SUGGESTION,
+    intro: OUTLOOK_INTRO,
   },
   notion: {
     id: "notion",

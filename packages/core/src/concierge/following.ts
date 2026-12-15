@@ -331,9 +331,10 @@ export interface ConciergeFollowing {
   unfollow(source: string, target: string, owner?: ConciergeOwner): Promise<{ removed: boolean }>;
   rules(owner?: ConciergeOwner): Promise<ConciergeFollowRules>;
   /**
-   * Whether `source` can be followed now, read fresh: `ready`, `waiting`
-   * while a provider lists it but it is not ready yet, or `none` when no
-   * provider lists it.
+   * Whether `source` can be followed now, read fresh: `ready` once its
+   * provider says so and, for a source with no target, its subscription
+   * check passes; `waiting` while a provider lists it but it is not ready
+   * yet; `none` when no provider lists it.
    */
   sourceStatus(source: string): Promise<"ready" | "waiting" | "none">;
   /** Whether `owner` follows anything at `source`. */
@@ -1780,7 +1781,18 @@ export function startConciergeFollowing(
     async sourceStatus(name) {
       const source = (await readSources(true)).find((s) => s.source === name);
       if (!source) return "none";
-      return source.status === "ready" ? "ready" : "waiting";
+      if (source.status !== "ready") return "waiting";
+      // Ready once a follow could subscribe there now: the check a follow
+      // runs first, such as whether the mailbox's notifications can start.
+      // A source that needs a target cannot be asked without one.
+      if (source.target !== null) return "ready";
+      const outcome = await run(source.provider, "ensure", {
+        source: source.source,
+        target: source.account ?? "",
+        kinds: source.kinds.filter((k) => k.default).map((k) => k.kind),
+        dryRun: true,
+      }).catch((error: unknown) => ({ status: "error", error: messageOf(error) }));
+      return outcome.status === "ok" ? "ready" : "waiting";
     },
 
     async isFollowing(source, owner) {

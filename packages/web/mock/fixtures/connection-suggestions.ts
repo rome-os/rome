@@ -53,6 +53,22 @@ export const SUGGESTION_HEALTH_ON = card(
   "Apple 健康 已连接",
 );
 
+/** Outlook's card, the same as Gmail's: it shows once the inbox can be watched. */
+export const SUGGESTION_OUTLOOK_OPEN = card(
+  "connection-suggestion:mock-outlook",
+  {
+    title: "Outlook 已连接",
+    note: "开启后我会帮你看 Outlook 收件箱：重要的新邮件马上告诉你，其余的每天 09:00 和 18:00 汇总一次。之后也可以跟我说「只要老板的邮件」。",
+    choices: [
+      { value: "now", label: "重要邮件马上告诉我" },
+      { value: "digest", label: "每天早晚汇总一次" },
+    ],
+    picked: ["now", "digest"],
+    buttons: BUTTONS,
+  },
+  "Outlook 已连接",
+);
+
 /** GitHub's intro, which has no card. */
 export const SUGGESTION_GITHUB_INTRO = {
   type: "text",

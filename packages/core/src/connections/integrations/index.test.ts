@@ -487,10 +487,14 @@ describe("chat rule resolution", () => {
 const BASIS: Record<string, string> = {
   // Gmail's card
   // Gmail's card, in its note
+  // Gmail's and Outlook's cards, in their notes: both mail sources take vipSenders.
   "only my boss's emails": "core:concierge_following_configure vipSenders, and preference",
   "Any important email today?": "a task reads the inbox with core:gmail_read",
   // Gmail's intro
   "Find the contract Alex emailed me last month": "a task searches with core:gmail_read",
+  // Outlook's intro
+  "Any important Outlook mail today?": "a task reads the inbox through the outlook proxy",
+  "Find the quote Alex sent me last week": "a task searches through the outlook proxy",
   // GitHub
   "What's the status of rome-os/rome#3384?": "the Concierge reads it live with gh (rome#3376)",
   "Every morning at 9, sum up my PRs and issues": "chat_start with a schedule; the task runs gh",
@@ -587,13 +591,13 @@ describe("what each registered kind declares once connected", () => {
     expect(Object.keys(BASIS).filter((example) => !examples.has(example))).toEqual([]);
   });
 
-  it("suggests a card only for Gmail this phase; the others send an intro", () => {
+  it("suggests a card only for Gmail and Outlook this phase; the others send an intro", () => {
     const kinds = (has: (d: ConnectionDescriptor) => boolean) =>
       descriptors
         .filter(has)
         .map((d) => d.connectionKind)
         .sort();
-    expect(kinds((d) => d.suggestion !== undefined)).toEqual(["google"]);
+    expect(kinds((d) => d.suggestion !== undefined)).toEqual(["google", "microsoft"]);
     expect(kinds((d) => d.intro !== undefined)).toEqual([
       "agents",
       "discord_app",
@@ -602,6 +606,7 @@ describe("what each registered kind declares once connected", () => {
       "github_app",
       "google",
       "linkedin",
+      "microsoft",
       "slack_app",
       "telegram",
       "whatsapp",
