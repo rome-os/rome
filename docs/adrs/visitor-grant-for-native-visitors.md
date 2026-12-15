@@ -1,6 +1,6 @@
 # Native visitors sign in through the visitor grant, not the owner's
 
-- **Status**: Accepted
+- **Status**: Superseded. A member's sign-in now asks the owner grant for `rome:any_account`, which builds before that scope never send ([rome-os/rome#3385](https://github.com/rome-os/rome/issues/3385)). The visitor grant stays for installed app builds.
 - **Date**: 2026-11-06
 - **Concept**: [Rome Cloud — Instance sign-in](../concepts/rome-cloud.md#instance-sign-in), [Access control — Visitor sign-in](../design/access.md)
 
