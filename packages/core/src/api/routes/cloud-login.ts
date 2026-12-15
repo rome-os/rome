@@ -326,20 +326,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     const redirectUri = new URL(CALLBACK_PATH, instanceOrigin).toString();
     const attempt = createPendingLogin("native", redirectUri);
 
-    return c.json({
-      authorization_request: {
-        response_type: "code",
-        client_id: OAUTH_CLIENT_ID,
-        redirect_uri: redirectUri,
-        scope: "openid",
-        state: attempt.state,
-        code_challenge: attempt.challenge,
-        code_challenge_method: "S256",
-        nonce: attempt.nonce,
-      },
-      origin: instanceOrigin,
-      expires_at: new Date(attempt.expiresAt).toISOString(),
-    });
+    return c.json(nativeRequest(instanceOrigin, redirectUri, "openid", attempt));
   });
 
   // A member's sign-in on the phone. Like a member's in a browser, it does
@@ -358,12 +345,24 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       scope: "dashboard",
       next: SUCCESS_PATH,
     });
-    return c.json({
+    return c.json(
+      nativeRequest(instanceOrigin, redirectUri, `openid ${ANY_ACCOUNT_SCOPE}`, attempt),
+    );
+  }
+
+  // What the phone sends Rome Cloud for a code, and when the attempt ends.
+  function nativeRequest(
+    instanceOrigin: string,
+    redirectUri: string,
+    scope: string,
+    attempt: { state: string; nonce: string; challenge: string; expiresAt: number },
+  ) {
+    return {
       authorization_request: {
         response_type: "code",
         client_id: OAUTH_CLIENT_ID,
         redirect_uri: redirectUri,
-        scope: `openid ${ANY_ACCOUNT_SCOPE}`,
+        scope,
         state: attempt.state,
         code_challenge: attempt.challenge,
         code_challenge_method: "S256",
@@ -371,7 +370,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       },
       origin: instanceOrigin,
       expires_at: new Date(attempt.expiresAt).toISOString(),
-    });
+    };
   }
 
   app.post("/auth/cloud/native/complete", async (c) => {
