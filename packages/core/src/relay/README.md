@@ -1,3 +1,3 @@
 # Relay
 
-The Rome Cloud relay: it drains the webhooks Rome Cloud holds for this instance and hands each to an app's public API.
+The Rome Cloud relay: it drains the requests Rome Cloud's mailbox holds for this instance and hands each to its owner. A request to a named URL goes to the owner the name gives, a kind of connection or an app (`router.ts`); a request to the mailbox's URL with no name is still routed by its headers. The design is issue #3322.
