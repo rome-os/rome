@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
 import {
@@ -60,9 +60,60 @@ function chatTile(sessions?: Array<{ id: string }>) {
 }
 
 describe("the rail's Chat entry", () => {
-  it("opens the main chat in Concierge mode, as before the switch", () => {
+  it("opens the main chat in Concierge mode when no Concierge chat was opened", () => {
     seedChatListMode({ mode: "concierge", lastChat: "mine" });
     expect(chatTile().getAttribute("href")).toBe("/message");
+  });
+
+  describe("in Concierge mode", () => {
+    const TOPIC = { id: "topic-1", agentName: "core:concierge" };
+
+    it("goes back to the Concierge chat last opened while the lists still hold it", () => {
+      seedChatListMode({ mode: "concierge", lastConcierge: "topic-1" });
+      expect(chatTile([TOPIC]).getAttribute("href")).toBe("/chat/topic-1");
+    });
+
+    it("goes back to it on a Rome with Agent only, whatever chat came before", () => {
+      seedChatListMode({ mode: "chat", lastChat: "mine", lastConcierge: "topic-1" });
+      expect(
+        mountRail([TOPIC, { id: "mine" }], SESSIONS_KEY, "agent_only")
+          .tile()
+          .getAttribute("href"),
+      ).toBe("/chat/topic-1");
+    });
+
+    it("goes back to a topic chat only the Concierge's own list holds", () => {
+      seedChatListMode({ mode: "concierge", lastConcierge: "topic-1" });
+      const { queryClient, tile } = mountRail([{ id: "other" }]);
+      act(() =>
+        queryClient.setQueryData(["concierge-chats", "active", "all"], {
+          chats: [{ id: "topic-1", name: "Calendar", main: false, unread: 0 }],
+        }),
+      );
+      expect(tile().getAttribute("href")).toBe("/chat/topic-1");
+    });
+
+    it("goes back to it when no list is loaded to say it is gone", () => {
+      seedChatListMode({ mode: "concierge", lastConcierge: "topic-1" });
+      expect(chatTile().getAttribute("href")).toBe("/chat/topic-1");
+    });
+
+    it("opens the main chat when it was the main chat", async () => {
+      seedChatListMode({ mode: "concierge", lastConcierge: "concierge" });
+      const { queryClient, tile } = mountRail([{ id: "concierge" }]);
+      act(() => queryClient.setQueryData(["concierge-session"], { id: "concierge", unread: 0 }));
+      await waitFor(() => expect(tile().getAttribute("href")).toBe("/message"));
+    });
+
+    it("opens the main chat once the remembered chat is gone from the lists", () => {
+      seedChatListMode({ mode: "concierge", lastConcierge: "topic-1" });
+      const { queryClient, tile } = mountRail([TOPIC, { id: "other" }]);
+      expect(tile().getAttribute("href")).toBe("/chat/topic-1");
+
+      act(() => queryClient.setQueryData(SESSIONS_KEY, [{ id: "other" }]));
+
+      expect(tile().getAttribute("href")).toBe("/message");
+    });
   });
 
   it("opens a blank chat on a device that has not shown a mode", () => {
