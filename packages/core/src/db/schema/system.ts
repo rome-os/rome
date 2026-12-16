@@ -224,8 +224,10 @@ export const members = sqliteTable(
 /**
  * The installations someone trusted, by id, and when. Trust is a decision a
  * person makes, and nothing else holds it (docs/design/access.md, behavior
- * 11). An id is never reused, so a row whose installation Rome has left
- * trusts nothing. Nothing points at a row.
+ * 11). Callers pass only the id Rome Cloud gives each binding, never the
+ * platform's id for the place, so a row whose installation Rome has left
+ * trusts nothing (docs/design/connections.md, Installation). Nothing points
+ * at a row.
  */
 export const trustedInstallations = sqliteTable("trusted_installations", {
   installationId: text("installation_id").primaryKey(),
