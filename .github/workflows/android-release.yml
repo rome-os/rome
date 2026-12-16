@@ -1,0 +1,244 @@
+name: Android Release
+
+# Publishes Rome for Android as a signed APK on a GitHub release. A person
+# pushes an android-vX.Y.Z tag; the build job signs the APK with the release
+# key, and the release job attaches it, with its SHA256SUMS, to the tag's
+# release. A run started by hand builds and signs the same APK from the chosen
+# ref and keeps it as an artifact only, so the key can be checked before a
+# release.
+#
+# The key: secrets ANDROID_KEYSTORE_BASE64 (a PKCS12 keystore with the key
+# "rome") and ANDROID_KEYSTORE_PASSWORD (its store and key password) of the
+# android-release environment, limited to main and android-v* tags.
+
+on:
+  push:
+    tags:
+      - "android-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    # The release key lives in this environment's secrets, which it hands only
+    # to main and android-v* tags.
+    environment: android-release
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The version check compares against every android-v* tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: version
+        run: |
+          set -euo pipefail
+
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            echo "Not a tag build: keeping the app's own version, publishing nothing."
+            exit 0
+          fi
+
+          # No prerelease: a version code has no place for one. Each part stays
+          # under 1000 so the version code (X*1000000 + Y*1000 + Z) keeps growing.
+          version="${GITHUB_REF_NAME#android-v}"
+          if [[ "${GITHUB_REF_NAME}" != android-v* || ! "$version" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo "::error::${GITHUB_REF_NAME} is not an android-vX.Y.Z tag with parts from 0 to 999"
+            exit 1
+          fi
+
+          # The triggering tag is in the list, so being the newest is the check:
+          # Android refuses to install an older version code over a newer one.
+          highest="$(git tag --list 'android-v*' | sed -nE 's/^android-v((0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2}))$/\1/p' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+          if [ "$highest" != "$version" ]; then
+            echo "::error::android tag ${version} is not the newest Android release (${highest} exists)"
+            exit 1
+          fi
+
+          echo "Releasing ${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # A release builds from a clean cache, and leaves nothing behind for
+          # other runs to read.
+          cache-disabled: true
+
+      # Every run signs: an unsigned APK cannot be installed, and a run by hand
+      # is there to check the key.
+      - name: Write release keystore
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64}" ] || [ -z "${ROME_ANDROID_KEYSTORE_PASSWORD}" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD must be set to sign the APK"
+            exit 1
+          fi
+          keystore="${RUNNER_TEMP}/rome-release.p12"
+          printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          chmod 600 "${keystore}"
+          echo "ROME_ANDROID_KEYSTORE=${keystore}" >> "$GITHUB_ENV"
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ROME_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease ${VERSION:+-PromeVersion=$VERSION}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ROME_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+      - name: Remove release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/rome-release.p12"
+
+      - name: Verify APK
+        id: apk
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          apks=(android/app/build/outputs/apk/release/*.apk)
+          if [ "${#apks[@]}" -ne 1 ] || [[ "${apks[0]}" == *-unsigned.apk ]]; then
+            echo "::error::Expected one signed release APK, found: ${apks[*]:-none}"
+            exit 1
+          fi
+          apk="${apks[0]}"
+
+          tools="${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -1)"
+          certs="$("${tools}/apksigner" verify --print-certs "$apk")"
+          echo "$certs"
+          if grep -q 'CN=Android Debug' <<< "$certs"; then
+            echo "::error::The APK is signed with a debug key"
+            exit 1
+          fi
+          fingerprint="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$/\1/p' <<< "$certs")"
+          if [ -z "$fingerprint" ]; then
+            echo "::error::Could not read the signing certificate"
+            exit 1
+          fi
+
+          # sed reads the whole dump: head would close the pipe early, and the
+          # SIGPIPE fails aapt2 under pipefail.
+          badging="$("${tools}/aapt2" dump badging "$apk" | sed -n '1p')"
+          echo "$badging"
+          if [[ "$badging" != "package: name='cc.romeos.mobile' "* ]]; then
+            echo "::error::The APK is not cc.romeos.mobile"
+            exit 1
+          fi
+          name="$(sed -nE "s/.* versionName='([^']*)'.*/\1/p" <<< "$badging")"
+          if [ -n "${VERSION}" ] && [ "$name" != "${VERSION}" ]; then
+            echo "::error::Built version ${name} does not match the tag's ${VERSION}"
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$apk" "dist/Rome-${name}.apk"
+          (cd dist && sha256sum -- "Rome-${name}.apk" > SHA256SUMS)
+          cat dist/SHA256SUMS
+          echo "$fingerprint" > dist/CERT_SHA256
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rome-android-release
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The notes walk history back to the previous Android release's tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: rome-android-release
+          path: dist
+
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::A release for ${TAG} already exists"
+            exit 1
+          fi
+
+          # The highest published Android release below this one. Releases, not
+          # tags: a tag whose build never shipped must not swallow its changes.
+          prev="$(
+            gh api --paginate "repos/${GH_REPO}/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' \
+              | sed -nE 's/^android-v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' \
+              | { cat; printf '%s\n' "$VERSION"; } \
+              | sort -u -t. -k1,1n -k2,2n -k3,3n \
+              | awk -v v="$VERSION" '$0 == v { print p } { p = $0 }'
+          )"
+
+          {
+            echo "Rome for Android. Open \`Rome-${VERSION}.apk\` on the phone to install it, and allow installs from the browser when Android asks. A newer APK installs over this one and keeps its sign-in. Check the download with \`sha256sum -c SHA256SUMS\`."
+            echo
+            echo "Signing certificate SHA-256: \`$(cat dist/CERT_SHA256)\`"
+            echo
+            if [ -z "$prev" ]; then
+              echo "First Rome for Android release on GitHub."
+            else
+              echo "## Changes since ${prev}"
+              echo
+              changes="$(git log --no-merges --format='- %s' "android-v${prev}..${TAG}" -- android)"
+              if [ -n "$changes" ]; then
+                printf '%s\n' "$changes"
+              else
+                echo "No changes in the app."
+              fi
+            fi
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Create release
+        run: |
+          set -euo pipefail
+
+          # Not Latest: that badge stays with the runtime releases. With assets,
+          # gh uploads to a draft and publishes it last, so a failed upload
+          # leaves nothing for a rerun to trip on.
+          gh release create "$TAG" \
+            --verify-tag \
+            --latest=false \
+            --title "Rome for Android ${VERSION}" \
+            --notes-file release-notes.md \
+            "dist/Rome-${VERSION}.apk" \
+            dist/SHA256SUMS
