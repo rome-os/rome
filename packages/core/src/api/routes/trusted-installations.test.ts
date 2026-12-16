@@ -5,7 +5,7 @@ import { runWithSessionActor, type SessionActor } from "../../access/session-act
 import type { KindMount } from "../../connections/kind-mount.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { entryStep } from "../../test/entry-step.js";
-import { trustedInstallationsRoutes } from "./trusted-installations.js";
+import { communities, trustedInstallationsRoutes } from "./trusted-installations.js";
 
 const guardian: SessionActor = { kind: "guardian", userId: "owner", via: "cookie" };
 const member: SessionActor = { kind: "visitor", accountId: "acct-ada", email: "ada@example.com" };
@@ -15,7 +15,7 @@ const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
 const holding = (...ids: string[]): KindMount => ({
   descriptor: null,
-  installations: async () => ids,
+  installations: async () => ids.map((id) => ({ id, name: `Place ${id}` })),
 });
 const unreachable: KindMount = {
   descriptor: null,
@@ -88,5 +88,40 @@ describe("trusting an installation from the dashboard", () => {
     expect((await call(app, "DELETE", "inst-1", crossSite)).status).toBe(403);
     expect((await call(app, "PUT", "inst%201")).status).toBe(400);
     expect(await createAccess(testDb.db).trusted()).toEqual([]);
+  });
+});
+
+describe("listing the communities Rome is in", () => {
+  let testDb: TestDb;
+
+  beforeEach(() => {
+    testDb = createTestDb();
+  });
+
+  afterEach(() => testDb.close());
+
+  it("names each installation every kind lists, with whether it is trusted", async () => {
+    const access = createAccess(testDb.db);
+    await access.trust("inst-discord");
+    await access.trust("inst-gone");
+
+    const listed = await communities({
+      db: testDb.db,
+      connectionKinds: [holding("inst-slack"), { descriptor: null }, holding("inst-discord")],
+    });
+
+    expect(listed).toEqual([
+      { installationId: "inst-slack", name: "Place inst-slack", trusted: false },
+      { installationId: "inst-discord", name: "Place inst-discord", trusted: true },
+    ]);
+  });
+
+  it("answers null when a kind cannot say", async () => {
+    const listed = await communities({
+      db: testDb.db,
+      connectionKinds: [holding("inst-slack"), unreachable],
+    });
+
+    expect(listed).toBeNull();
   });
 });

@@ -341,6 +341,7 @@ import { ConnectOrigins } from "./connections/connect-origins.js";
 import type { GrantAccount } from "./connections/grant.js";
 import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
+import { communities } from "./api/routes/trusted-installations.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
@@ -2144,6 +2145,9 @@ async function main() {
         }),
       registry: connectionRegistry,
       setups: setupManager,
+      // connectionKinds is made later in main, before any turn calls a tool.
+      communities: () => communities({ db, connectionKinds }),
+      trust: createAccess(db),
     },
     // The copy of this instance's telemetry that every Rome process writes.
     telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },

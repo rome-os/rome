@@ -30,7 +30,7 @@ export function discordApp(
     installations: async () =>
       deps.isOn()
         ? (await deps.cloud.bindings()).servers.flatMap((server) =>
-            server.installationId ? [server.installationId] : [],
+            server.installationId ? [{ id: server.installationId, name: server.serverName }] : [],
           )
         : [],
   };

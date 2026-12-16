@@ -5,6 +5,7 @@
 
 import { Hono } from "hono";
 import { createAccess } from "../../access/access.js";
+import type { ListedCommunity } from "../../connections/agent-tools.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import type { ApiDeps } from "../deps.js";
 
@@ -18,10 +19,37 @@ async function holds(deps: Pick<ApiDeps, "connectionKinds">, id: string): Promis
   const answers = await Promise.allSettled(
     deps.connectionKinds.flatMap((kind) => (kind.installations ? [kind.installations()] : [])),
   );
-  if (answers.some((answer) => answer.status === "fulfilled" && answer.value.includes(id))) {
+  if (
+    answers.some(
+      (answer) =>
+        answer.status === "fulfilled" &&
+        answer.value.some((installation) => installation.id === id),
+    )
+  ) {
     return true;
   }
   return answers.some((answer) => answer.status === "rejected") ? null : false;
+}
+
+/** The installations Rome is in now, each with whether it is trusted; null
+ *  when a kind that might list one could not say. */
+export async function communities(
+  deps: Pick<ApiDeps, "db" | "connectionKinds">,
+): Promise<ListedCommunity[] | null> {
+  const answers = await Promise.allSettled(
+    deps.connectionKinds.flatMap((kind) => (kind.installations ? [kind.installations()] : [])),
+  );
+  if (answers.some((answer) => answer.status === "rejected")) return null;
+  const access = createAccess(deps.db);
+  return Promise.all(
+    answers
+      .flatMap((answer) => (answer.status === "fulfilled" ? answer.value : []))
+      .map(async ({ id, name }) => ({
+        installationId: id,
+        name,
+        trusted: await access.isTrusted(id),
+      })),
+  );
 }
 
 export function trustedInstallationsRoutes(deps: Pick<ApiDeps, "db" | "connectionKinds">): Hono {

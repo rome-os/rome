@@ -12,8 +12,8 @@ export interface KindMount {
   descriptor: ConnectionDescriptor | null;
   /** Routes for the dashboard and apps, mounted under /api. */
   routes?: Hono;
-  /** The ids of the installations of an official app that this Rome is in
-   *  now, as Rome Cloud lists them. Rejects when Rome Cloud cannot say. Only
-   *  an official app's kind has this. */
-  installations?: () => Promise<string[]>;
+  /** The installations of an official app that this Rome is in now, by id
+   *  and by the name of their place, as Rome Cloud lists them. Rejects when
+   *  Rome Cloud cannot say. Only an official app's kind has this. */
+  installations?: () => Promise<Array<{ id: string; name: string }>>;
 }
