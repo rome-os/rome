@@ -30,6 +30,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -94,7 +97,10 @@ import {
 type TriggerType = Trigger["type"];
 
 type ViewMode = "timeline" | "calendar" | "table";
-type TableFilter = "all" | "active" | "disabled" | "schedule" | "event-bus" | "manual" | "failing";
+// One pick at a time, from two groups in the menu: by state (all, failing) or by
+// trigger. Paused routines are not a pick: the menu's "Show paused" switch adds
+// them to whichever one is picked.
+type TableFilter = "all" | "failing" | "schedule" | "event-bus" | "manual";
 
 // A routine is "failing" when its most recent run errored.
 function isFailing(r: Routine): boolean {
@@ -141,6 +147,39 @@ function isCompletedOneOff(r: Routine): boolean {
   if (!r.lastFiredAt) return false;
   const status = r.lastRun?.status;
   return status !== "running" && status !== "pending_approval";
+}
+
+// A paused routine is one switched off that is not Done. A run still going on
+// (running or waiting for approval) keeps it in view, as it keeps a fired
+// one-off out of Done.
+function isPaused(r: Routine): boolean {
+  if (r.enabled || isCompletedOneOff(r)) return false;
+  const status = r.lastRun?.status;
+  return status !== "running" && status !== "pending_approval";
+}
+
+// The routines the list's filter and search keep, before paused ones are hidden.
+function filterRoutines(routines: Routine[], filter: TableFilter, search: string): Routine[] {
+  let list = routines;
+  if (filter !== "all") {
+    list = list.filter((r) => {
+      if (filter === "failing") return isFailing(r);
+      if (filter === "schedule") return isSchedule(r);
+      if (filter === "event-bus") return isEventBus(r);
+      if (filter === "manual") return isManual(r);
+      return true;
+    });
+  }
+  const q = search.trim().toLowerCase();
+  if (q) {
+    list = list.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.actionName.toLowerCase().includes(q) ||
+        r.trigger.type.includes(q),
+    );
+  }
+  return list;
 }
 
 function scheduleSubtypeLabel(t: TFunction, trigger: ScheduleTrigger): string {
@@ -701,67 +740,45 @@ function CalendarView({ routines }: { routines: Routine[] }) {
 
 // The friendly replacement for the old data table: every line a guardian reads
 // is derived from mechanism (describeTrigger / describeOutcome / describeRun) so
-// it can't drift from the schedule. Honors the same search + filter the toolbar
-// drives, then groups what's left into "on a schedule" vs "when something
-// happens".
+// it can't drift from the schedule. Takes what the toolbar's filter and search
+// kept, hides paused routines unless the guardian shows them, then groups the
+// rest into "on a schedule" vs "when something happens".
 function RoutineCardsView({
   routines,
-  search,
-  filter,
+  hasActiveFilter,
+  showPaused,
+  onShowPaused,
   onToggle,
   onDelete,
   onError,
 }: {
   routines: Routine[];
-  search: string;
-  filter: TableFilter;
+  hasActiveFilter: boolean;
+  showPaused: boolean;
+  onShowPaused: () => void;
   onToggle: (id: string, enabled: boolean) => void;
   onDelete: (id: string) => void;
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation("routines");
 
-  const filtered = useMemo(() => {
-    let list = routines;
-    if (filter !== "all") {
-      list = list.filter((r) => {
-        if (filter === "active") return r.enabled;
-        if (filter === "disabled") return !r.enabled;
-        if (filter === "failing") return isFailing(r);
-        if (filter === "schedule") return isSchedule(r);
-        if (filter === "event-bus") return isEventBus(r);
-        if (filter === "manual") return isManual(r);
-        return true;
-      });
-    }
-    const q = search.trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        (r) =>
-          r.name.toLowerCase().includes(q) ||
-          r.actionName.toLowerCase().includes(q) ||
-          r.trigger.type.includes(q),
-      );
-    }
-    return list;
-  }, [routines, search, filter]);
+  // Completed one-off tasks leave the live sections and settle under Done, so
+  // past work never crowds what's still scheduled to run.
+  const doneRoutines = routines.filter(isCompletedOneOff);
+  const live = routines.filter((r) => !isCompletedOneOff(r));
+  const hiddenPaused = showPaused ? 0 : live.filter(isPaused).length;
+  const shown = showPaused ? live : live.filter((r) => !isPaused(r));
+  const scheduleRoutines = shown.filter(isSchedule);
+  const eventRoutines = shown.filter(isEventBus);
+  const manualRoutines = shown.filter(isManual);
 
-  if (filtered.length === 0) {
-    const hasActiveFilter = search.trim() !== "" || filter !== "all";
+  if (shown.length === 0 && doneRoutines.length === 0 && hiddenPaused === 0) {
     return (
       <div className="rounded-12 border border-border bg-surface-muted/40 px-4 py-12 text-center text-ui text-subtle-foreground">
         {hasActiveFilter ? t("table.emptyFiltered") : t("table.empty")}
       </div>
     );
   }
-
-  // Completed one-off tasks leave the live sections and settle under Done, so
-  // past work never crowds what's still scheduled to run.
-  const doneRoutines = filtered.filter(isCompletedOneOff);
-  const live = filtered.filter((r) => !isCompletedOneOff(r));
-  const scheduleRoutines = live.filter(isSchedule);
-  const eventRoutines = live.filter(isEventBus);
-  const manualRoutines = live.filter(isManual);
 
   return (
     <div className="space-y-8">
@@ -786,6 +803,14 @@ function RoutineCardsView({
         onDelete={onDelete}
         onError={onError}
       />
+      {hiddenPaused > 0 && (
+        <div className="flex items-center justify-center gap-3 rounded-12 border border-border bg-surface-muted/40 px-4 py-3 text-ui text-muted-foreground">
+          <span>{t("paused.hidden", { count: hiddenPaused })}</span>
+          <Button variant="outline" size="sm" onClick={onShowPaused}>
+            {t("paused.show")}
+          </Button>
+        </div>
+      )}
       <DoneSection
         routines={doneRoutines}
         onToggle={onToggle}
@@ -1009,6 +1034,8 @@ function RoutineCard({
   const isStoppable = routine.lastRun?.status === "running";
   // A Done card never fires again, so it would carry the mark for good (#345).
   const failed = !done && lastRunFailed(routine);
+  // Shown only when the guardian asks for paused routines: drawn faded, marked.
+  const paused = !done && isPaused(routine);
 
   // A routine owned by an app is the app's to remove: the delete control is
   // disabled (and the server refuses it too), so the user can't prune something
@@ -1065,9 +1092,14 @@ function RoutineCard({
           }`}
           aria-hidden
         />
-        <div className="min-w-0">
+        <div className={cn("min-w-0", paused && "opacity-60")}>
           <div className="flex min-w-0 items-center gap-2">
             <p className="truncate text-section text-foreground group-hover:underline">{title}</p>
+            {paused && (
+              <Badge variant="muted" className="shrink-0">
+                {t("status.paused")}
+              </Badge>
+            )}
             {done && (
               <Badge variant="success" className="shrink-0">
                 <Check aria-hidden />
@@ -2089,6 +2121,8 @@ export default function RoutinesPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [tableFilter, setTableFilter] = useState<TableFilter>("all");
   const [tableSearch, setTableSearch] = useState("");
+  // Paused routines stay out of the list until the guardian shows them.
+  const [showPaused, setShowPaused] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   // Every delete path routes through this one id, so the confirmation can't be
   // skipped by whichever view the guardian happens to be on.
@@ -2155,15 +2189,26 @@ export default function RoutinesPage() {
     },
   ];
 
-  const filterOptions: { value: TableFilter; label: string }[] = [
+  const stateOptions: { value: TableFilter; label: string }[] = [
     { value: "all", label: t("filter.all") },
-    { value: "active", label: t("filter.active") },
-    { value: "disabled", label: t("filter.disabled") },
     { value: "failing", label: t("filter.failing") },
+  ];
+  const triggerOptions: { value: TableFilter; label: string }[] = [
     { value: "schedule", label: t("filter.schedule") },
     { value: "event-bus", label: t("filter.eventBus") },
     { value: "manual", label: t("filter.manual") },
   ];
+  const filterLabel = [...stateOptions, ...triggerOptions].find(
+    (o) => o.value === tableFilter,
+  )?.label;
+
+  // The menu's count and the list's "hidden" line read the same routines: what
+  // the filter and search keep, outside Done.
+  const listed = useMemo(
+    () => filterRoutines(routineData ?? [], tableFilter, tableSearch),
+    [routineData, tableFilter, tableSearch],
+  );
+  const pausedCount = listed.filter(isPaused).length;
 
   const nonScheduleSelected =
     view !== "table" && routines.length > 0 && routines.every((r) => !isSchedule(r));
@@ -2237,25 +2282,55 @@ export default function RoutinesPage() {
                       <Button variant="outline" align="between" className="gap-2">
                         <span className="flex items-center gap-2 text-muted-foreground">
                           <Filter className="size-4" aria-hidden />
-                          <span className="text-foreground">
-                            {filterOptions.find((o) => o.value === tableFilter)?.label}
-                          </span>
+                          <span className="text-foreground">{filterLabel}</span>
+                          {showPaused && <Badge variant="muted">{t("filter.withPaused")}</Badge>}
                         </span>
                         <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      {filterOptions.map((opt) => (
-                        <DropdownMenuItem
-                          key={opt.value}
-                          onSelect={() => setTableFilter(opt.value)}
-                          className={
-                            tableFilter === opt.value ? "bg-surface-muted text-foreground" : ""
-                          }
-                        >
-                          {opt.label}
-                        </DropdownMenuItem>
-                      ))}
+                    <DropdownMenuContent align="start" className="min-w-56">
+                      <DropdownMenuRadioGroup
+                        value={tableFilter}
+                        onValueChange={(v) => setTableFilter(v as TableFilter)}
+                      >
+                        <DropdownMenuLabel>{t("filter.stateGroup")}</DropdownMenuLabel>
+                        {stateOptions.map((opt) => (
+                          <DropdownMenuRadioItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </DropdownMenuRadioItem>
+                        ))}
+                        <DropdownMenuLabel>{t("filter.triggerGroup")}</DropdownMenuLabel>
+                        {triggerOptions.map((opt) => (
+                          <DropdownMenuRadioItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                      <DropdownMenuSeparator />
+                      {/* The whole row toggles and the menu stays open, so the switch shows the result. */}
+                      <DropdownMenuItem
+                        role="menuitemcheckbox"
+                        aria-checked={showPaused}
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          setShowPaused((shown) => !shown);
+                        }}
+                        className="justify-between gap-3"
+                      >
+                        <span className="flex flex-col">
+                          <span>{t("filter.showPaused")}</span>
+                          <span className="text-aux text-muted-foreground">
+                            {t("filter.pausedCount", { count: pausedCount })}
+                          </span>
+                        </span>
+                        <Switch
+                          size="sm"
+                          checked={showPaused}
+                          tabIndex={-1}
+                          aria-hidden
+                          className="pointer-events-none"
+                        />
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
 
@@ -2290,9 +2365,10 @@ export default function RoutinesPage() {
             {view === "calendar" && <CalendarView routines={routines} />}
             {view === "table" && (
               <RoutineCardsView
-                routines={routines}
-                search={tableSearch}
-                filter={tableFilter}
+                routines={listed}
+                hasActiveFilter={tableSearch.trim() !== "" || tableFilter !== "all"}
+                showPaused={showPaused}
+                onShowPaused={() => setShowPaused(true)}
                 onToggle={handleToggle}
                 onDelete={setPendingDelete}
                 onError={setActionError}

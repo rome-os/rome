@@ -164,6 +164,15 @@ function DetailProbe() {
   return <div>detail-view:{id}</div>;
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+
+// Paused routines are hidden until the list menu's "Show paused" switch is on.
+async function showPaused(user: User) {
+  await user.click(screen.getByRole("button", { name: /^All routines/ }));
+  await user.click(await screen.findByRole("menuitemcheckbox", { name: /Show paused/ }));
+  await user.keyboard("{Escape}");
+}
+
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -218,14 +227,14 @@ describe("RoutinesPage", () => {
     const browserTzid = Intl.DateTimeFormat().resolvedOptions().timeZone;
     mockBackend({
       routines: [
-        // Disabled so the StatsBar "next up" section doesn't also render the
+        // No next run, so the StatsBar "next up" section doesn't also render the
         // name/action — keeping these assertions scoped to the card itself.
         scheduleRoutine({
           id: "s1",
           name: "GitHub Trending digest",
           actionName: "summon",
           args: { prompt: "scrape trending and email me" },
-          enabled: false,
+          nextRunAt: null,
           trigger: {
             type: "schedule",
             tzid: browserTzid,
@@ -248,12 +257,12 @@ describe("RoutinesPage", () => {
     const browserTzid = Intl.DateTimeFormat().resolvedOptions().timeZone;
     mockBackend({
       routines: [
-        // Disabled to keep the raw action name out of the StatsBar next-up line.
+        // No next run, to keep the raw action name out of the StatsBar next-up line.
         scheduleRoutine({
           id: "s1",
           name: "sentinel_review",
           actionName: "sentinel_review",
-          enabled: false,
+          nextRunAt: null,
           trigger: {
             type: "schedule",
             tzid: browserTzid,
@@ -311,10 +320,13 @@ describe("RoutinesPage", () => {
         scheduleRoutine({ id: "s2", name: "Off", enabled: false }),
       ],
     });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderPage();
 
     // The subline appends "· next run in <value>" only when a future run exists.
     expect(await screen.findByText(/next run in/)).toBeTruthy();
+    await showPaused(user);
+    expect(await screen.findByRole("link", { name: "Off" })).toBeTruthy();
     // Only the enabled card shows an upcoming run; the disabled one shows just
     // its cadence, with no next-run clause.
     expect(screen.getAllByText(/next run/).length).toBe(1);
@@ -343,6 +355,10 @@ describe("RoutinesPage", () => {
       const patch = calls.find((c) => c.url.endsWith("/api/routines/s1") && c.method === "PATCH");
       expect(patch?.body).toEqual({ enabled: false });
     });
+    // Now paused, it leaves the list; the line under the list counts it.
+    expect(await screen.findByText("1 paused routine hidden")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: /Morning tidy/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show" }));
     await waitFor(() =>
       expect(
         screen.getByRole("switch", { name: /Morning tidy/ }).getAttribute("aria-checked"),
@@ -475,7 +491,7 @@ describe("RoutinesPage", () => {
     expect(screen.queryByText(/\d+ failing/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "All routines" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Failing" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Failing" }));
 
     await waitFor(() => expect(screen.queryByText("Morning tidy")).toBeNull());
     expect(screen.getByText("Inventory sync")).toBeTruthy();
@@ -497,10 +513,12 @@ describe("RoutinesPage", () => {
         }),
       ],
     });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderPage();
 
     const failing = await screen.findByRole("link", { name: "Inventory sync, last run failed" });
     expect(within(failing).getByText("Failed")).toBeTruthy();
+    await showPaused(user);
     const paused = screen.getByRole("link", { name: "Old report" });
     expect(within(paused).queryByText("Failed")).toBeNull();
   });
@@ -631,9 +649,12 @@ describe("RoutinesPage", () => {
       routines: [
         // The trigger fired but the run is still in flight — the card stays live
         // (with its Stop control) rather than reading as already done.
+        // The scheduler switched it off when it fired; a run in flight still
+        // keeps it out of the paused routines the list hides.
         scheduleRoutine({
           id: "s1",
           name: "Long export",
+          enabled: false,
           trigger: {
             type: "schedule",
             tzid: "UTC",
@@ -764,7 +785,7 @@ describe("RoutinesPage", () => {
           id: "s1",
           name: "sentinel_review",
           actionName: "sentinel_review",
-          enabled: false,
+          nextRunAt: null,
         }),
       ],
     });
@@ -863,10 +884,11 @@ describe("RoutinesPage", () => {
     expect(await screen.findByRole("radio", { name: "List" })).toBeTruthy();
     expect(screen.queryByRole("radio", { name: "Table" })).toBeNull();
 
-    // The stat cell and the filter beside it use one word for `!enabled`.
+    // The stat cell and the card's mark use one word for `!enabled`.
     expect(screen.getByText("Paused")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: /All routines/ }));
-    expect(await screen.findByRole("menuitem", { name: "Paused" })).toBeTruthy();
+    await showPaused(user);
+    const card = await screen.findByRole("link", { name: "Morning tidy" });
+    expect(within(card).getByText("Paused")).toBeTruthy();
   });
 
   it("labels each calendar dot with its recurrence and legends both hues", async () => {
@@ -902,5 +924,98 @@ describe("RoutinesPage", () => {
     // ...and a legend spells both out as visible text.
     expect(screen.getByText("recurring")).toBeTruthy();
     expect(screen.getByText("one-time")).toBeTruthy();
+  });
+
+  describe("paused routines", () => {
+    const routines = () => [
+      scheduleRoutine({ id: "s1", name: "Morning tidy" }),
+      scheduleRoutine({ id: "s2", name: "Old report", enabled: false, nextRunAt: null }),
+      eventRoutine({
+        id: "e1",
+        name: "Old orders",
+        enabled: false,
+        lastRun: { status: "error", firedAt: new Date().toISOString() },
+      }),
+      // A consumed one-off is Done, never counted as paused.
+      scheduleRoutine({
+        id: "s3",
+        name: "Ship the report",
+        enabled: false,
+        trigger: {
+          type: "schedule",
+          tzid: "UTC",
+          tzMode: "floating",
+          localTime: "09:00",
+          date: "2026-07-20",
+        },
+        lastFiredAt: new Date(Date.now() - 3_600_000).toISOString(),
+        nextRunAt: null,
+        lastRun: { status: "success", firedAt: new Date(Date.now() - 3_600_000).toISOString() },
+      }),
+    ];
+
+    it("hides them until shown, then draws them marked and names the filter", async () => {
+      mockBackend({ routines: routines() });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      renderPage();
+
+      expect(await screen.findByRole("link", { name: "Morning tidy" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Old report" })).toBeNull();
+      expect(screen.queryByRole("link", { name: /Old orders/ })).toBeNull();
+      // The Done section stays as it was.
+      expect(screen.getByRole("button", { name: /Done/ })).toBeTruthy();
+
+      await user.click(screen.getByRole("button", { name: "All routines" }));
+      const toggle = await screen.findByRole("menuitemcheckbox", { name: /Show paused/ });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(within(toggle).getByText("2 paused")).toBeTruthy();
+      await user.keyboard("{Escape}");
+
+      await user.click(screen.getByRole("button", { name: "Show" }));
+
+      const card = await screen.findByRole("link", { name: "Old report" });
+      expect(within(card).getByText("Paused")).toBeTruthy();
+      expect(screen.getByRole("link", { name: /Old orders/ })).toBeTruthy();
+      expect(screen.queryByText(/paused routines? hidden/)).toBeNull();
+      expect(screen.getByRole("button", { name: /^All routines\s*\+ Paused$/ })).toBeTruthy();
+    });
+
+    it("counts them within the picked filter and adds them to it", async () => {
+      mockBackend({ routines: routines() });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      renderPage();
+
+      expect(await screen.findByText("2 paused routines hidden")).toBeTruthy();
+
+      await user.click(screen.getByRole("button", { name: "All routines" }));
+      await user.click(await screen.findByRole("menuitemradio", { name: "Event" }));
+      expect(await screen.findByText("1 paused routine hidden")).toBeTruthy();
+
+      // Failing keeps a paused routine whose last run failed, once shown.
+      await user.click(screen.getByRole("button", { name: "Event" }));
+      await user.click(await screen.findByRole("menuitemradio", { name: "Failing" }));
+      expect(await screen.findByText("1 paused routine hidden")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Failing" }));
+      const toggle = await screen.findByRole("menuitemcheckbox", { name: /Show paused/ });
+      expect(within(toggle).getByText("1 paused")).toBeTruthy();
+      await user.click(toggle);
+      // The menu stays open, so the switch shows the result.
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await user.keyboard("{Escape}");
+
+      expect(await screen.findByRole("link", { name: /Old orders/ })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Old report" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Morning tidy" })).toBeNull();
+    });
+
+    it("says how many are hidden when nothing else is left to show", async () => {
+      mockBackend({
+        routines: [scheduleRoutine({ id: "s1", name: "Old report", enabled: false })],
+      });
+      renderPage();
+
+      expect(await screen.findByText("1 paused routine hidden")).toBeTruthy();
+      expect(screen.queryByText("No routines")).toBeNull();
+    });
   });
 });
