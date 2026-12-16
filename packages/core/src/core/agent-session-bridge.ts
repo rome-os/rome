@@ -263,7 +263,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The person the calling action acts for, as the IPC boundary captured
         // it: the turn's tool calls act for them too.
         const actor = ctx.callerActionContext?.actor;
-        const opening = await this.turnOpening?.({
+        const setup = await this.turnOpening?.({
           agentName: req.key.agentName,
           romeSessionId,
           channel: req.init?.threadContext?.channel,
@@ -271,6 +271,9 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           session.release();
           throw err;
         });
+        // The chat's model, which its next turn runs.
+        if (setup) session.selectModel(setup.model);
+        const opening = setup?.opening;
         const handle = await session.submit(req.input, {
           ...(opening ? { opening } : {}),
           priority: "after",

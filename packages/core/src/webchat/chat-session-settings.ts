@@ -1,5 +1,5 @@
-// Reads what a chat set for its sessions: the model and the effort a web chat,
-// or a chat on a connection, saved, from the web chat side.
+// Reads what a chat set for its sessions: the model and the effort a web chat
+// saved, from the web chat side.
 
 import type { WebChatRepository } from "./repository.js";
 import { findOwnWebChat } from "../core/session-conversation.js";
@@ -14,10 +14,7 @@ import { REASONING_EFFORT_VALUES } from "@rome-os/app-runtime";
 
 export interface ChatSessionSettingsDeps {
   /** Absent, no web chat has a saved model or effort. */
-  webchatRepo?: Pick<
-    WebChatRepository,
-    "continuityKeyOfSession" | "getSession" | "agentOfSession" | "findChatIdByAddress"
-  >;
+  webchatRepo?: Pick<WebChatRepository, "continuityKeyOfSession" | "getSession">;
   /**
    * The model a chat Rome chose a model for runs now: the default provider's
    * of the same strength. Absent, the saved model stays.

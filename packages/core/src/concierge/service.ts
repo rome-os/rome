@@ -987,6 +987,28 @@ export class ConciergeService {
   }
 
   /**
+   * What a Concierge turn in chat on a connection `chatId` takes from the
+   * chat: its header (`connectionTurnHeader`), and the model it runs, chosen
+   * as a topic chat's is: the strong model of the provider the chat runs on,
+   * which is the default's unless a change of the default kept the chat's
+   * conversation where it was, stored on the chat as Rome's choice. It is
+   * read again on every turn, so it follows the default, and a session that
+   * opens anew runs it too. Null for any other chat.
+   */
+  async connectionTurnSetup(
+    chatId: string,
+  ): Promise<{ opening: string | null; model: ModelSelectionId | null } | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (chat?.type !== "channel") return null;
+    const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
+    const model = this.taskModel("strong", held);
+    if (chat.largeModelSelection !== model || chat.largeModelSelectionBy !== "auto") {
+      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, model, "auto");
+    }
+    return { opening: await this.connectionTurnHeader(chatId), model };
+  }
+
+  /**
    * The open questions of chat `chatId` that are due a follow-up line, as a
    * `<follow_up_due>` block, or null for none: each task of the chat that
    * waits on the guardian's answer, unless one of the chat's last
@@ -1980,10 +2002,9 @@ export class ConciergeService {
       );
     if (next === stored) return null;
     await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-    const agentName =
-      chat.type === "channel" ? CONCIERGE_AGENT_ID : (chat.agentName ?? CONCIERGE_AGENT_ID);
+    const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;
     this.deps.agentSessionManager
-      .find({ agentName, channelThreadKey: chatSessionKey(chat) })
+      .find({ agentName, channelThreadKey: webchatSessionKey(chatId) })
       ?.selectModel(next);
     const from = MODEL_SELECTIONS[stored].providerId;
     const to = MODEL_SELECTIONS[next].providerId;

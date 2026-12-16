@@ -7572,7 +7572,7 @@ describe("AgentRunner", () => {
         keepAliveAcrossTurns: true,
         stickyHeaders: ["chat_instructions"],
         turnOpening: async ({ romeSessionId }) =>
-          romeSessionId === conversation.id ? opening : null,
+          romeSessionId === conversation.id ? { opening, model: null } : null,
       });
       for (const prompt of ["fares?", "thanks"]) {
         await collectMessages(

@@ -6,10 +6,8 @@ import { toast } from "sonner";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import type { AgentIdentity } from "@/components/chat/chat-view";
-import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
 import { ReadOnlySessionChat, useLiveSessionTurn } from "@/components/chat/ReadOnlySessionChat";
 import { SlotContent, SlotOutlet } from "@/components/slot";
-import { useSignedInProviders } from "@/hooks/use-default-provider";
 import {
   markConciergeChatReadInCache,
   useConciergeName,
@@ -20,9 +18,7 @@ import {
   listSessionMessages,
   markSessionRead,
   pinSession,
-  updateSessionModel,
 } from "@/lib/chat-api";
-import { DEFAULT_LARGE_MODEL_SELECTION } from "@/lib/chat-constants";
 import type { ChatMessage } from "@/lib/chat-types";
 import { platformName } from "@/lib/connection-chat";
 import { emitSessionsChanged } from "@/lib/session-events";
@@ -47,7 +43,7 @@ const connectionChatKey = (chatId: string) => ["connection-chat", chatId] as con
 /**
  * A chat on a connection the Concierge answers, as the dashboard shows it
  * (docs/domains/chats.md#chat-on-a-connection): its messages and its tasks,
- * read only, its settings, its model and its pin for the owner who keeps
+ * read only, its settings, and its pin for the owner who keeps
  * them, and no composer, since its people speak on their platform. Nothing
  * here sends anything there.
  */
@@ -66,7 +62,6 @@ export function ConnectionChat({
   const queryClient = useQueryClient();
   const refreshTopics = useRefreshTopicChats();
   const conciergeName = useConciergeName();
-  const signedIn = useSignedInProviders();
   const session = useQuery({
     queryKey: connectionChatKey(chatId),
     queryFn: () => getSession(chatId),
@@ -79,7 +74,6 @@ export function ConnectionChat({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const taskList = useTaskList(chatId);
 
   const reloadMessages = useCallback(async () => {
@@ -123,12 +117,6 @@ export function ConnectionChat({
     void session.refetch();
     refreshTopics();
     emitSessionsChanged();
-  };
-  const pickModel = (next: string) => {
-    updateSessionModel(chatId, next).then(
-      (saved) => queryClient.setQueryData(connectionChatKey(chatId), { ...chat, ...saved }),
-      () => toast.error(t("modelSelector.saveFailed")),
-    );
   };
 
   const menu: HeaderMenu = {
@@ -177,24 +165,14 @@ export function ConnectionChat({
       }
     />
   );
+  // No model picker: the chat runs the model Rome chooses for it, as a topic
+  // chat does before its owner picks one.
   const actions: ReactNode = (
-    <>
-      {owns ? (
-        <ModelSelectorMenu
-          open={modelMenuOpen}
-          onOpenChange={setModelMenuOpen}
-          value={chat?.largeModelSelection ?? DEFAULT_LARGE_MODEL_SELECTION}
-          onChange={pickModel}
-          disabled={false}
-          signedIn={signedIn}
-        />
-      ) : null}
-      <ChatHeaderActions
-        floating={!navbarSlot}
-        tasks={{ needsYou: false, open: () => taskList.open() }}
-        menu={menu}
-      />
-    </>
+    <ChatHeaderActions
+      floating={!navbarSlot}
+      tasks={{ needsYou: false, open: () => taskList.open() }}
+      menu={menu}
+    />
   );
 
   const header = navbarSlot ? (

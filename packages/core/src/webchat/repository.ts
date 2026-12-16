@@ -1921,15 +1921,6 @@ export class WebChatRepository {
     );
   }
 
-  /** The agent an agent session's stored row runs, or null when no row has the id. */
-  async agentOfSession(sessionId: string): Promise<string | null> {
-    const rows = await this.db
-      .select({ agentName: sessions.agentName })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId));
-    return rows[0]?.agentName ?? null;
-  }
-
   /** The continuity key an agent session's stored row holds, or null when no row has the id or it holds none. */
   async continuityKeyOfSession(sessionId: string): Promise<string | null> {
     const rows = await this.db

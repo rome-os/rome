@@ -309,11 +309,14 @@ export class AgentRunner {
     // chat's own work waits in its input queue, which steers messages into
     // it. Its id is allocated by AgentSession and surfaced on the stream's
     // turn_start event.
-    const opening = await this.turnOpening?.({
+    const setup = await this.turnOpening?.({
       agentName,
       romeSessionId,
       channel: threadContext?.channel,
     });
+    // The chat's model, which its next turn runs.
+    if (setup) session.selectModel(setup.model);
+    const opening = setup?.opening;
     if (params.shouldRun && !params.shouldRun()) return;
     const receipt = session.submit(
       {

@@ -1,9 +1,7 @@
 import type { RomeSessionRef, RomeSessionType } from "@rome-os/app-runtime";
 import type { WebChatRepository } from "../webchat/repository.js";
 import { createLogger } from "../logger.js";
-import { walkToRoot } from "../agent/index.js";
-import { isConciergeAgent } from "../webchat/privacy.js";
-import { parseSessionKey, webchatConversationOfKey } from "./agent-session-key.js";
+import { webchatConversationOfKey } from "./agent-session-key.js";
 
 const log = createLogger("session-conversation");
 
@@ -59,31 +57,18 @@ export async function findChat(
 }
 
 /**
- * The chat whose own session this is, asked by the session's id, while that
- * chat still exists: a web chat's, decided from the key the web chat side
- * minted for it, or a chat on a connection's Concierge session, under that
- * chat's address (docs/domains/chats.md#chat-on-a-connection). A subagent's
- * or a fork's session under either is not the chat's own, nor is another
- * agent's session on a connection, which runs by its own settings.
+ * The web chat whose own session this is, asked by the session's id, while
+ * that chat still exists. The web chat side decides it from the key it minted
+ * for the chat's session, so a subagent's or a fork's session under a web
+ * chat is not that chat's own.
  */
 export async function findOwnWebChat(
-  webchatRepo: Pick<
-    WebChatRepository,
-    "continuityKeyOfSession" | "getSession" | "agentOfSession" | "findChatIdByAddress"
-  >,
+  webchatRepo: Pick<WebChatRepository, "continuityKeyOfSession" | "getSession">,
   sessionId: string,
 ): Promise<Awaited<ReturnType<WebChatRepository["getSession"]>>> {
   const key = await webchatRepo.continuityKeyOfSession(sessionId);
-  if (!key) return null;
-  const chatId = webchatConversationOfKey(key);
-  if (chatId) return await webchatRepo.getSession(chatId);
-  const root = walkToRoot(key);
-  const parsed = parseSessionKey(root);
-  if (root.hasParent || parsed.kind !== "channel") return null;
-  if (!isConciergeAgent(await webchatRepo.agentOfSession(sessionId))) return null;
-  const found = await webchatRepo.findChatIdByAddress(parsed.channel, parsed.threadId);
-  const chat = found ? await webchatRepo.getSession(found) : null;
-  return chat?.type === "channel" ? chat : null;
+  const chatId = key ? webchatConversationOfKey(key) : undefined;
+  return chatId ? await webchatRepo.getSession(chatId) : null;
 }
 
 /**

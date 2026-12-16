@@ -11,7 +11,7 @@ import {
   startUsageLimitContinuation,
   usageLimitContinuationTakes,
 } from "./webchat/usage-limit-continuation.js";
-import { chatSessionKey, webchatSessionKey } from "./core/agent-session-key.js";
+import { webchatSessionKey } from "./core/agent-session-key.js";
 import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
 import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
@@ -1821,26 +1821,21 @@ async function main() {
     settings: settingsRepo,
     currentDefault: () => defaultProviders.current(),
     ranSince: (since) => sessionRepository.continuityKeysSince(since),
-    selectModel: (_chatId, agentName, selection, key) =>
+    selectModel: (chatId, agentName, selection) =>
       agentSessionManager
-        .find({ agentName: agentName ?? "main", channelThreadKey: key })
+        .find({ agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) })
         ?.selectModel(selection),
-    lastModel: async (_chatId, agentName, key) => {
+    lastModel: async (chatId, agentName) => {
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
-      const session = await sessionRepository.current(key, agent);
+      const session = await sessionRepository.current(webchatSessionKey(chatId), agent);
       return session?.provider && session.model
         ? { providerId: session.provider, model: session.model }
         : null;
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
     romeModel: (chat) => concierge.romeModel(chat),
-    // A chat on a connection runs its Concierge's session under its address.
-    sessionOf: (chat) =>
-      chat.type === "channel"
-        ? { key: chatSessionKey(chat), agentName: CONCIERGE_AGENT_ID }
-        : { key: webchatSessionKey(chat.id), agentName: chat.agentName ?? null },
-    forgetModel: async (_chatId, agentName, channelThreadKey) => {
-      const key = { agentName: agentName ?? "main", channelThreadKey };
+    forgetModel: async (chatId, agentName) => {
+      const key = { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) };
       const live = agentSessionManager.find(key);
       if (live?.forgetModel) return live.forgetModel();
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
@@ -1866,10 +1861,11 @@ async function main() {
     );
   };
   // A Concierge turn in a chat on a connection opens with that chat's
-  // settings, as a dashboard Concierge chat's turns do.
+  // settings, and runs the model Rome chose for it, as a dashboard Concierge
+  // chat's turns do.
   const conciergeConnectionOpening: TurnOpening = async ({ agentName, romeSessionId, channel }) =>
     channel && channel !== WEBCHAT_CHANNEL && isConciergeAgent(agentName)
-      ? concierge.connectionTurnHeader(romeSessionId)
+      ? concierge.connectionTurnSetup(romeSessionId)
       : null;
   const agentSessionBridge = new AgentSessionBridge(
     agentSessionManager,

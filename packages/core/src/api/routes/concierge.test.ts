@@ -968,6 +968,25 @@ describe("chats on connections", () => {
     expect(header).toContain("notes: Tell me less.");
     expect(await concierge.connectionTurnHeader("concierge")).toBeNull();
   });
+
+  it("runs each turn there on the default's strong model, stored as Rome's choice, as a topic chat's", async () => {
+    const concierge = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo,
+      tasks: { repo: { listForConciergeChat: async () => [] } },
+      sessionRepository: { current: async () => null },
+      defaults: { current: () => "anthropic" },
+      accounts: { read: () => ({}) },
+    } as unknown as ConciergeDeps);
+    const setup = await concierge.connectionTurnSetup(thread);
+    expect(setup?.model).toBe(concierge.taskModel("strong"));
+    expect(setup?.model).not.toBeNull();
+    const row = await webchatRepo.getSession(thread);
+    expect(row).toMatchObject({ largeModelSelection: setup?.model, largeModelSelectionBy: "auto" });
+    expect(setup?.opening).toContain(`<chat_instructions chat="${thread}"`);
+    // A dashboard chat takes nothing from it.
+    expect(await concierge.connectionTurnSetup("concierge")).toBeNull();
+  });
 });
 
 describe("without the Concierge service", () => {
