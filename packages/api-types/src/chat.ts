@@ -238,29 +238,30 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
  * at a line's start; emphasis runs that touch a word; code marks, escapes and
  * table pipes. What is left is the reading text a selection of rendered
  * Markdown and its source have in common. Literal text, such as `2 ** 3` or
- * `>5`, keeps its marks. */
-function readingText(text: string): string {
+ * `>5`, keeps its marks. With `lineMarks` false, a line's start keeps what
+ * reads like a marker there. */
+function readingText(text: string, lineMarks = true): string {
   // No pattern can scan the same run twice: a link's text stops at the next
   // bracket, and each line pattern has a mark between its blanks.
+  const blocks = text
+    // A code fence's lines, language tag included, show no text. A backtick
+    // fence's tag holds no backtick, so ```foo``` stays inline code.
+    .replace(/^[ \t]*(?:`{3,}[^`\n]*|~{3,}.*)$/gm, " ")
+    // Links read as their text: inline ones with a title or a bracketed
+    // URL, autolinks, and reference links with their definitions.
+    .replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:[ \t]+"[^"\n]*")?\)/g, "$1")
+    .replace(/<((?:https?|mailto):[^<>\s]*)>/g, "$1")
+    // A definition is a label, one destination and maybe a title; any other
+    // `[label]:` line, a footnote's included, shows as text and stays.
+    .replace(
+      /^[ \t]*\[(?!\^)[^[\]\n]+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/gm,
+      " ",
+    )
+    // A reference never follows a word, so `grid[r][c]` stays as written.
+    .replace(/(?<![\w\]])\[([^[\]]*)\]\[[^[\]]*\]/g, "$1")
+    .replace(/^(?=[ \t|:]*-)[ \t|:-]+$/gm, " ");
   return collapse(
-    text
-      // A code fence's lines, language tag included, show no text. A backtick
-      // fence's tag holds no backtick, so ```foo``` stays inline code.
-      .replace(/^[ \t]*(?:`{3,}[^`\n]*|~{3,}.*)$/gm, " ")
-      // Links read as their text: inline ones with a title or a bracketed
-      // URL, autolinks, and reference links with their definitions.
-      .replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:[ \t]+"[^"\n]*")?\)/g, "$1")
-      .replace(/<((?:https?|mailto):[^<>\s]*)>/g, "$1")
-      // A definition is a label, one destination and maybe a title; any other
-      // `[label]:` line, a footnote's included, shows as text and stays.
-      .replace(
-        /^[ \t]*\[(?!\^)[^[\]\n]+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/gm,
-        " ",
-      )
-      // A reference never follows a word, so `grid[r][c]` stays as written.
-      .replace(/(?<![\w\]])\[([^[\]]*)\]\[[^[\]]*\]/g, "$1")
-      .replace(/^(?=[ \t|:]*-)[ \t|:-]+$/gm, " ")
-      .replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d{1,9}[.)])[ \t]+/gm, "")
+    (lineMarks ? blocks.replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d{1,9}[.)])[ \t]+/gm, "") : blocks)
       .replace(/(?<=[^\s*_~])[*_~]+|(?<![*_~])[*_~]+(?=[^\s*_~])/g, "")
       .replace(/\\(?=[^\s\w])|`+/g, "")
       .replace(/\|/g, " "),
@@ -271,13 +272,18 @@ function readingText(text: string): string {
  * the message's Markdown: as it is once blanks are collapsed, or once
  * Markdown's syntax is gone as well, so a selection across bold text, links,
  * list items or a table matches while its words, numbers and punctuation
- * must. */
+ * must. A quote's line can start with text that reads like a marker, such as
+ * `10. ` from the source's `**10. …**`, so it is also read with that kept.
+ * Each reading takes the whole quote, so one quote cannot mix a list marker
+ * written into its text with such a line. */
 export function quoteIsPartOf(source: string, quote: string): boolean {
   const exact = collapse(quote);
   if (!exact) return false;
   if (collapse(source).includes(exact)) return true;
-  const read = readingText(quote);
-  return read.length > 0 && readingText(source).includes(read);
+  const reading = readingText(source);
+  return [readingText(quote), readingText(quote, false)].some(
+    (read) => read.length > 0 && reading.includes(read),
+  );
 }
 
 /** Host-written notice of the Concierge chat's subscription quota failover. */
