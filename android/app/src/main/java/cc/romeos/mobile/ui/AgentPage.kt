@@ -139,8 +139,9 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
                 Box(Modifier.fillMaxSize()) {
                     when (AgentTab.entries[page]) {
-                        AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) }
-                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) }
+                        // A new chat's blank page has neither yet.
+                        AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) } ?: Empty(R.string.no_tasks, R.string.no_tasks_hint)
+                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) } ?: Empty(R.string.no_outputs, R.string.no_outputs_hint)
                     }
                 }
             }

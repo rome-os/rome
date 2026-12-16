@@ -159,6 +159,14 @@ class DraftStore(
     /** The server took the message: its slot goes. */
     fun delivered(chat: String, inputId: String) {
         unsettled -= inputId
+        handedOver(chat, inputId)
+    }
+
+    /**
+     * A blank page's message went on to the chat made for it, which keeps it in a slot of its
+     * own now (written first): the blank page's slot goes, while the message is still going.
+     */
+    fun handedOver(chat: String, inputId: String) {
         val folder = folder(chat)
         onDisk {
             File(folder, SENDING + safe(inputId)).deleteRecursively()
