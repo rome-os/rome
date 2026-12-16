@@ -59,7 +59,13 @@ export function accountEntry(deps: AccountEntryDeps) {
     return { kind: "entered", person: { kind: "visitor", accountId, email } };
   };
 
-  return async (account: { platform: string; id: string }): Promise<AccountEntry> => {
+  // `installation` is the one the platform says the sender belongs to, absent
+  // for none. No answer reads it yet.
+  return async (account: {
+    platform: string;
+    id: string;
+    installation?: string;
+  }): Promise<AccountEntry> => {
     const { platform, id } = account;
     if (!platform || !id.trim()) return REFUSED;
     if (platform === "email" && id.trim().toLowerCase().startsWith(UNVERIFIED_EMAIL))

@@ -925,10 +925,11 @@ async function main() {
     if (!(await heardAccountCode(connectionId, connectionKind, message))) return false;
     return heardInChat(connectionId, connectionKind, message);
   };
-  const entryOf: MessageEntry = (connectionId, message) =>
+  const entryOf: MessageEntry = (connectionId, message, installation) =>
     entrance.message({
       platform: senderPlatformOf(connectionId, message),
       id: message.senderId,
+      installation,
     });
   // How app actions — here and, over RPC, in workers — send and read on
   // channels by name. The channel list is built further down, and the connection kind
