@@ -205,3 +205,65 @@ describe("proactive brief installation and exits", () => {
     expect(await s.mail.owedToDigest()).toEqual([]);
   });
 });
+
+it("delivers a retired source's queued items only with its saved delivery permission, and respects revocation", async () => {
+  const s = await setup();
+  s.settings.set("conciergeRetiredDelivery", {
+    follows: [
+      {
+        source: "github",
+        target: "acme/app",
+        owner: "guardian",
+        kinds: ["review_requested"],
+        delivery: { now: false, digest: true },
+      },
+    ],
+  });
+  await s.mail.add(
+    [
+      {
+        eventId: "retired-review",
+        source: "github",
+        target: "acme/app",
+        kind: "review_requested",
+        decision: "important",
+        reason: "asked to review",
+        line: "A pending review",
+      },
+    ],
+    new Date(),
+  );
+  const { briefFingerprint } = await import("./brief.js");
+  s.pool.choice = [
+    {
+      id: "mail:retired-review",
+      fingerprint: briefFingerprint({
+        title: "review_requested",
+        facts: "A pending review",
+        url: undefined,
+      }),
+      text: "Your pending review still needs attention.",
+    },
+  ];
+  await s.fire();
+  expect(s.messages.size).toBe(1);
+  const off = await setup();
+  off.settings.set("conciergeRetiredDelivery", { follows: [] });
+  await off.mail.add(
+    [
+      {
+        eventId: "retired-review",
+        source: "github",
+        target: "acme/app",
+        kind: "review_requested",
+        decision: "important",
+        reason: "asked to review",
+        line: "A pending review",
+      },
+    ],
+    new Date(),
+  );
+  await off.fire();
+  expect(off.messages.size).toBe(0);
+  expect(off.turns).toHaveLength(0);
+});

@@ -1456,6 +1456,20 @@ export function startConciergeFollowing(
     const stored = await readStored();
     const ending = stored.follows.filter((follow) => retiredOf(follow));
     if (ending.length === 0) return;
+    // Retiring a source ends collection, not the delivery permissions of its queued items.
+    const retiredDelivery = (await deps.settings.get("conciergeRetiredDelivery")) as {
+      follows?: FollowRecord[];
+    } | null;
+    const retained = (retiredDelivery?.follows ?? []).filter(
+      (old) =>
+        !ending.some(
+          (follow) =>
+            old.source === follow.source &&
+            old.target === follow.target &&
+            ownerOfFollow(old) === ownerOfFollow(follow),
+        ),
+    );
+    await deps.settings.set("conciergeRetiredDelivery", { follows: [...retained, ...ending] });
     // Stored first: a routine left behind finds no follow and does nothing.
     await writeStored({ ...stored, follows: stored.follows.filter((f) => !ending.includes(f)) });
     for (const follow of ending) {
@@ -1805,9 +1819,32 @@ export function startConciergeFollowing(
           f.source === sourceName && (f.target === target || (!target && f.target === f.account)),
       );
       const followed = existing?.target ?? target;
+      const retiredDelivery = (await deps.settings.get("conciergeRetiredDelivery")) as {
+        follows?: FollowRecord[];
+      } | null;
+      if (
+        retiredDelivery?.follows?.some(
+          (follow) =>
+            follow.source === sourceName &&
+            ownerOfFollow(follow) === owner &&
+            (!target || follow.target === target),
+        )
+      ) {
+        revokedRetired = true;
+        await deps.settings.set("conciergeRetiredDelivery", {
+          follows: retiredDelivery.follows.filter(
+            (follow) =>
+              !(
+                follow.source === sourceName &&
+                ownerOfFollow(follow) === owner &&
+                (!target || follow.target === target)
+              ),
+          ),
+        });
+      }
       // Another person's follow of the same target keeps the routines it needs.
       const others = othersOn(stored, sourceName, followed, owner);
-      let removed = false;
+      let removed = revokedRetired;
       if (others.length > 0) {
         const source = (await readSources().catch(() => [])).find((s) => s.source === sourceName);
         if (source) await syncRoutines(source, { source: sourceName, target: followed }, others);

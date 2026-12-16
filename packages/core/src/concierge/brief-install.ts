@@ -106,7 +106,8 @@ export async function prepareConciergeBriefs(
                 delivery?: { now: boolean; digest: boolean };
               }[];
             } | null;
-            const follow = stored?.follows?.find(
+            const retired = (await deps.settings.get("conciergeRetiredDelivery")) as typeof stored;
+            const follow = [...(stored?.follows ?? []), ...(retired?.follows ?? [])].find(
               (item) =>
                 item.source === source &&
                 item.target === target &&

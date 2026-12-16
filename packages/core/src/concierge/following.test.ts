@@ -2436,6 +2436,9 @@ describe("a retired source", () => {
     catalog.current = retired([{ source: "github", label: "GitHub" }]);
     await s.following().reconcile();
     expect(githubKeys(s)).toEqual([]);
+    expect(
+      (s.settings.get("conciergeRetiredDelivery") as { follows: unknown[] }).follows,
+    ).toHaveLength(3);
     const list = await s.following().list();
     expect(watchIn(list, "gmail")?.follows).toHaveLength(1);
     // One notice for the main chat's two follows, one for the topic chat's.
@@ -2554,5 +2557,22 @@ it("cannot recreate a migrated owner's paused digest or bypass the new ledger th
   const before = s.turns.length;
   await s.action("core:concierge_digest").execute({ owner: "guardian" }, {} as never);
   expect(s.turns.length).toBe(before);
+  s.stop();
+});
+
+it("explicitly revokes a retired backlog permission without touching another owner's snapshot", async () => {
+  const s = setup();
+  s.settings.set("conciergeRetiredDelivery", {
+    follows: [
+      { source: "github", target: "acme/widgets", owner: "guardian" },
+      { source: "github", target: "acme/widgets", owner: "visitor:ann" },
+    ],
+  });
+  expect(await s.following().unfollow("github", "acme/widgets")).toMatchObject({ removed: true });
+  expect(
+    (s.settings.get("conciergeRetiredDelivery") as { follows: { owner: string }[] }).follows.map(
+      (f) => f.owner,
+    ),
+  ).toEqual(["visitor:ann"]);
   s.stop();
 });
