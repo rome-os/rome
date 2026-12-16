@@ -196,8 +196,8 @@ describe("OrderedAdmission", () => {
     const hear = async (message: ChannelMessage) => {
       heard.push(message.messageId);
     };
-    const stuck = admission.deliver(connection, inbound("stuck"), hear);
-    const next = admission.deliver(connection, inbound("next"), hear);
+    const stuck = admission.deliver(connection, inbound("stuck"), hear, undefined);
+    const next = admission.deliver(connection, inbound("next"), hear, undefined);
     await expect(stuck).rejects.toBeInstanceOf(AdmissionTimedOut);
     await expect(next).resolves.toBeUndefined();
     expect(heard).toEqual(["next"]);
@@ -209,18 +209,28 @@ describe("OrderedAdmission", () => {
     const admission = new OrderedAdmission(
       async (_id, _kind, message) => message.messageId !== "left-out",
       {},
-      async (connectionId, message) => {
-        asked.push(`${connectionId}/${message.messageId}`);
+      async (connectionId, message, installation) => {
+        asked.push(`${connectionId}/${message.messageId}/${installation}`);
         return message.messageId === "ada" ? ADA : { kind: "unknown" };
       },
     );
     const heard: unknown[] = [];
-    for (const id of ["ada", "sam", "left-out"]) {
-      await admission.deliver(connection, inbound(id), async (message, entry) => {
-        heard.push([message.messageId, entry]);
-      });
+    for (const [id, installation] of [
+      ["ada", "inst-1"],
+      ["sam", undefined],
+      ["left-out", "inst-1"],
+    ] as const) {
+      await admission.deliver(
+        connection,
+        inbound(id),
+        async (message, entry) => {
+          heard.push([message.messageId, entry]);
+        },
+        installation,
+      );
     }
-    expect(asked).toEqual(["conn-1/ada", "conn-1/sam"]);
+    // The entry hears the sender's installation as given, and none when absent.
+    expect(asked).toEqual(["conn-1/ada/inst-1", "conn-1/sam/undefined"]);
     expect(heard).toEqual([
       ["ada", ADA],
       ["sam", { kind: "unknown" }],
@@ -231,9 +241,14 @@ describe("OrderedAdmission", () => {
     const admission = new OrderedAdmission(async () => false);
     const heard: string[] = [];
     await expect(
-      admission.deliver(connection, inbound("refused"), async (message) => {
-        heard.push(message.messageId);
-      }),
+      admission.deliver(
+        connection,
+        inbound("refused"),
+        async (message) => {
+          heard.push(message.messageId);
+        },
+        undefined,
+      ),
     ).resolves.toBeUndefined();
     expect(heard).toEqual([]);
   });

@@ -120,7 +120,7 @@ export class OrderedAdmission {
     connection: { id: string; connectionKind: string },
     message: ChannelMessage,
     hear: (message: ChannelMessage, entry: Entry | undefined) => Promise<unknown>,
-    installation?: string,
+    installation: string | undefined,
   ): Promise<void> {
     if (!this.admit && !this.entry) {
       await hear(message, undefined);
