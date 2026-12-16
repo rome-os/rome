@@ -10,31 +10,15 @@ function agent(file: string): { tools: string[]; actions: string[] } {
   return parse(readFileSync(join(here, file), "utf8"));
 }
 
-// Chats on Rome's accounts and the guardian's connected services are other
-// people's words. The memory agent reads them and has every builtin tool, like
-// the main agent that reads the same services: a service read too large for the
-// model comes back as a saved file, which it opens with Read or Bash, and it can
-// read GitHub with gh. The tool and action lists are what core enforces (it
-// ignores permissionMode). The practice and checkout agents do not read Rome's
-// account chats.
 describe("dream agents", () => {
-  it("gives the memory agent every builtin tool and its reading actions", () => {
+  it("limits memory analysis to Read and unified source actions", () => {
     const memory = agent("dream.yaml");
     expect(memory.actions).toContain("dream:get_account_chats");
-    expect(memory.tools).toEqual([
-      "Read",
-      "Write",
-      "Edit",
-      "Bash",
-      "Glob",
-      "Grep",
-      "WebSearch",
-      "WebFetch",
-      "TodoWrite",
-      "Task",
-    ]);
+    expect(memory.tools).toEqual(["Read"]);
     expect(memory.actions).toEqual([
       "dream:get_webchat_conversations",
+      "dream:get_source_records",
+      "core:source_record_detail",
       "dream:get_account_chats",
       "dream:get_action_logs",
       "dream:search_chats",
@@ -43,11 +27,7 @@ describe("dream agents", () => {
       "dream:write_memory_file",
       "dream:edit_memory_file",
       "system:read_connections",
-      "connector:connector_watch_sources",
       "core:personal_data_catalog",
-      "core:gmail_read",
-      "system:fetch_channel_history",
-      "connector:connector_proxy",
       "core:personal_data_query",
     ]);
   });

@@ -10,8 +10,12 @@ export const FOLLOW_KEY_PREFIX = "concierge-follow:";
 export function isSyncedRoutineKey(key: string | undefined): boolean {
   return (
     key !== undefined &&
-    [TASK_SCHEDULE_KEY_PREFIX, DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX, "concierge-brief:"].some(
-      (prefix) => key.startsWith(prefix),
-    )
+    [
+      TASK_SCHEDULE_KEY_PREFIX,
+      DIGEST_KEY_PREFIX,
+      FOLLOW_KEY_PREFIX,
+      "source-collector:",
+      "concierge-brief:",
+    ].some((prefix) => key.startsWith(prefix))
   );
 }

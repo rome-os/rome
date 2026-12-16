@@ -17,6 +17,7 @@ export type BriefSource = (typeof BRIEF_SOURCES)[number];
 export type BriefSlot = "morning" | "evening";
 
 export interface BriefCandidate {
+  recordKey?: string;
   id: string;
   owner: string;
   source: BriefSource;

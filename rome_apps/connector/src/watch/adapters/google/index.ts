@@ -22,6 +22,7 @@ import {
 
 export const GOOGLE_WATCHABLE: Watchable = {
   source: GOOGLE_PROVIDER,
+  collection: "mail",
   label: "Gmail",
   target: null,
   kinds: [

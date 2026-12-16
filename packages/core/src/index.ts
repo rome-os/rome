@@ -1,3 +1,5 @@
+import { SourceRecordsRepository } from "./db/repositories/source-records.js";
+import { registerSourceRecordActions, collectMailRecord } from "./source-records/index.js";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
@@ -808,11 +810,18 @@ async function main() {
   };
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
+  const sourceRecords = new SourceRecordsRepository(db);
+  let mailCollectionChanged = () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
     onEvent: (tx, event) => {
       const { connection } = event;
+      if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
+        if (event.kind === "disconnected") sourceRecords.deleteConnection(connection.id, tx);
+        if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
+          queueMicrotask(() => mailCollectionChanged());
+      }
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
@@ -2221,7 +2230,13 @@ async function main() {
         timeZone: context.timeZone ?? (await ownerTimezone(context.owner)),
       }),
   });
+  registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
   startConciergeFollowing(concierge, {
+    collectMail: (source, account, event) =>
+      collectMailRecord(sourceRecords, connectionRegistry, source, account, event),
+    onCollectorReady: (reconcile) => {
+      mailCollectionChanged = reconcile;
+    },
     timezoneMoved: async (owner, timezone) => {
       await taskSchedules.rezone(owner, timezone);
       await briefs.rezone(owner, timezone);

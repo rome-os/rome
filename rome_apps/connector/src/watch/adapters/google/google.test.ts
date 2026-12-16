@@ -290,6 +290,7 @@ describe("Google deposits", () => {
 describe("normalizeGoogleMail", () => {
   const message = {
     id: "m1",
+    internalDate: "1797350400000",
     threadId: "t1",
     labelIds: ["INBOX", "CATEGORY_UPDATES"],
     snippet: "Your order &amp; receipt &#39;123&#39;",
@@ -314,6 +315,10 @@ describe("normalizeGoogleMail", () => {
       event: {
         id: `google:${ME}:m1`,
         source: "google",
+        connectionId: "google-1",
+        messageId: "m1",
+        threadId: "t1",
+        occurredAt: 1797350400000,
         kind: "new_mail",
         actor: "Shop <orders@shop.example>",
         subject: "Order shipped",

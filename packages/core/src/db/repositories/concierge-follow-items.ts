@@ -8,6 +8,7 @@ export type FollowItemDecision = ConciergeFollowItemRow["decision"];
 
 export interface FollowItemInput {
   eventId: string;
+  recordKey?: string | null;
   source: string;
   kind: string;
   target: string;
@@ -39,6 +40,7 @@ export class ConciergeFollowItemsRepository {
         items.map((item) => ({
           id: randomUUID(),
           eventId: item.eventId,
+          recordKey: item.recordKey ?? null,
           source: item.source,
           kind: item.kind,
           target: item.target,

@@ -70,7 +70,7 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
-This feature does not change Dream, implement a shared Concierge/Dream source layer, add urgent polling, or infer mail read/replied state. Those require separate design decisions.
+Mail collection and Dream reads follow the [source-record contract](source-records.md). Brief candidates still come from owner-scoped follow items. This feature adds no urgent polling and infers no mail read/replied state.
 
 
 ## Review hardening
@@ -79,7 +79,7 @@ Private publications reconcile owner-wide staged outbox receipts before selectio
 
 Slack/Discord immediate notifications keep their original destination and legacy sending path. Their platform message IDs are not compared with private-webchat staged IDs. Third-party receipts, ambiguous crash recovery and external exactly-once delivery are explicitly outside this feature.
 
-Mail sampling is SQL bounded (oldest/newest 100 each). Stale ordinary or already offered mail expires after 14 days; unoffered important mail does not. Actual recently delivered mail remains permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. No Dream or shared-source-layer changes.
+Mail sampling is SQL bounded (oldest/newest 100 each). Stale ordinary or already offered mail expires after 14 days; unoffered important mail does not. Actual recently delivered mail remains permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. Mail metadata retention follows the separate [source-record contract](source-records.md).
 
 
 Brief configuration requires a morning occurrence; an evening-only request is rejected rather than silently losing overnight items or changing the agreed daytime-only evening policy. Existing paused evening-only plans cannot be resumed without choosing a morning occurrence. Immediate runs never infer that non-mail facts have become inactive; scheduled pruning also skips ledger expiration when a source read fails. Postponement state has its own publication version, and a send attempt fences same-turn retries until owner-wide recovery. Owner-wide receipt reconciliation is the sole recovery policy; the journal stores no candidate-pool snapshot. Spent quiet-hours one-offs are swept on subsequent runs/startup, only when no run remains active.
