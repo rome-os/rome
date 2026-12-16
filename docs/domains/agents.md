@@ -178,6 +178,8 @@ Anything else shows one of three **cards**, by what the guardian has to do:
 
 Every card, an account card included, also offers "Retry", which runs the stopped turn where it ran.
 
+"Switch to {other account}" names the model the switch runs this chat on, such as "Switch to ChatGPT (GPT-6.3 Astra)": the chat's own model at the same [strength](#model-strength) there, an owner's pick included. The card stores it as `alternativeModels` when it is written. A card written before that, or where the model is not known yet, names the account alone.
+
 A card's switch asks in a dialog. It moves this chat only (it becomes [pinned](#pinned-chat) to that provider), unless the guardian ticks "Also make default". That changes the default as AI Tools does, with the same "Move existing chats too", checked, shown while another chat would move. Checked, every existing chat moves at its next run, kept ones included. Unchecked, the other chats stay where they run. "Use Rome credits" makes them the default, for every chat, and names the balance. It asks no "Move existing chats too": the card offers it only when no account can run, so no chat has anywhere else to stay. An owner's pick stays theirs, at its strength on the credits.
 
 A card's options stay as it wrote them. Clicking one that does not work now, such as a switch to an account whose login has expired, writes a fresh card with the options that work now, and runs nothing.

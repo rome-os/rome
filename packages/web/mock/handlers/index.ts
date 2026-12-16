@@ -1123,6 +1123,19 @@ transcripts[PROVIDER_CARDS_CHAT_ID] = [
       alternatives: ["anthropic"],
     }),
   ]),
+  // Claude's limit, with ChatGPT logged in: the switch names the model it runs.
+  ...turn(PROVIDER_CARDS_CHAT_ID, 11, "2026-08-08T09:00:30.000Z", "Wrap up the release.", [
+    providerCard({
+      provider: "anthropic",
+      reason: "quota",
+      card: "wait",
+      until: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      continues: true,
+      followsDefault: true,
+      alternatives: ["openai"],
+      alternativeModels: { openai: "gpt-6.3-astra" },
+    }),
+  ]),
   // A weekly limit the usage-limit continuation will not take: no promise.
   ...turn(PROVIDER_CARDS_CHAT_ID, 8, "2026-08-08T09:01:00.000Z", "Plan the Osaka leg.", [
     providerCard({
