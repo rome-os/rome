@@ -230,7 +230,8 @@ export async function markConciergeChatReadInCache(
     return {
       ...data,
       chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
-      ...(data.unreadTotal === undefined
+      // A chat on a connection's count is its row's alone, never in the total.
+      ...(data.unreadTotal === undefined || read.connection
         ? {}
         : { unreadTotal: Math.max(0, data.unreadTotal - read.unread) }),
     };

@@ -2044,13 +2044,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     );
     // Only the shown user messages are read, so a page costs the same however long the chat is.
     const userIds = messages.flatMap((m) => (m.role === "user" ? [m.id] : []));
-    if (userIds.length === 0) return withTraces;
+    // On a connection a person's message that started no turn reads as a
+    // notification: it is theirs all the same.
+    const heardIds = messages.flatMap((m) => (m.role === "notification" ? [m.id] : []));
+    if (userIds.length === 0 && heardIds.length === 0) return withTraces;
     const actors = await deps.webchatRepo.getUserMessageActors(sessionId, userIds);
     const sources = await deps.webchatRepo.getUserMessageSources(sessionId, userIds);
     const senders = await resolveChatSenders(deps, actors, sources);
     // On a connection, a person said it on the platform: by the name it gave
-    // (docs/domains/chats.md#chat-on-a-connection).
-    const unnamed = userIds.filter((id) => !senders.has(id));
+    // (docs/domains/chats.md#chat-on-a-connection). None on the dashboard.
+    const unnamed = [...userIds.filter((id) => !senders.has(id)), ...heardIds];
+    const heard = new Set<string>();
     if (unnamed.length > 0) {
       for (const [id, speaker] of await deps.webchatRepo.getConnectionSpeakers(
         sessionId,
@@ -2062,12 +2066,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           name: speaker.name,
           avatarUrl: null,
         });
+        if (heardIds.includes(id)) heard.add(id);
       }
     }
     if (senders.size === 0) return withTraces;
     return withTraces.map((message) => {
       const sender = senders.get(message.id);
-      return sender ? { ...message, sender } : message;
+      if (!sender) return message;
+      // A person's words, drawn as theirs, never as the agent's.
+      return heard.has(message.id) ? { ...message, role: "user" as const, sender } : { ...message, sender };
     });
   };
 
