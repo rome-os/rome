@@ -26,11 +26,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -38,12 +35,14 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,7 +95,9 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
     val name by workspace.agentName.collectAsStateWithLifecycle()
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
+    val notices = LocalNotices.current
     Scaffold(
+        snackbarHost = { SnackbarHost(notices) },
         topBar = {
             TopAppBar(
                 title = {},
@@ -167,13 +168,9 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
             }
         }
     }
-    state.notice?.let { failed ->
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
-            Surface(color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(8.dp)) {
-                Text(stringResource(failedText(failed)), color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-            }
-        }
-    }
+    val notices = LocalNotices.current
+    val failedNotice = state.notice?.let { stringResource(failedText(it)) }
+    LaunchedEffect(failedNotice) { failedNotice?.let { notices.showSnackbar(it) } }
     confirm?.let { (row, action) ->
         val (title, body) = when (row) {
             is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, row.target) to stringResource(R.string.confirm_unfollow_body)
@@ -261,22 +258,21 @@ private fun TaskRowItem(row: TaskRow, pending: TaskAction?, onOpenChat: (String)
                 onLongClick = { if (actions.isNotEmpty() && pending == null) menu = true },
             ),
         )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            row.createdAt?.let { created ->
-                DropdownMenuItem(text = { Text(stringResource(R.string.created_at, dateText(created)), style = MaterialTheme.typography.labelMedium) }, onClick = {}, enabled = false)
-                HorizontalDivider()
-            }
-            for (action in actions) {
-                val red = action == TaskAction.Stop || action == TaskAction.Delete
-                DropdownMenuItem(
-                    text = { Text(stringResource(actionText(action)), color = if (red) MaterialTheme.colorScheme.error else Color.Unspecified) },
-                    onClick = {
-                        menu = false
-                        onAction(action)
+        RomeMenu(
+            expanded = menu,
+            onDismiss = { menu = false },
+            sections = listOf(
+                MenuSection(
+                    label = row.createdAt?.let { stringResource(R.string.created_at, dateText(it)) },
+                    actions = actions.map { action ->
+                        MenuAction(
+                            stringResource(actionText(action)),
+                            destructive = action == TaskAction.Stop || action == TaskAction.Delete,
+                        ) { onAction(action) }
                     },
-                )
-            }
-        }
+                ),
+            ),
+        )
     }
 }
 
@@ -535,11 +531,12 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
             }
         }
     }
-    notice?.let {
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
-            Surface(color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(8.dp)) {
-                Text(stringResource(it), color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-            }
+    val notices = LocalNotices.current
+    val noticeText = notice?.let { stringResource(it) }
+    LaunchedEffect(noticeText) {
+        noticeText?.let {
+            notices.showSnackbar(it)
+            notice = null
         }
     }
 }
@@ -593,15 +590,13 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
                 onLongClick = { if (output.from != null) menu = true },
             ),
         )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.open_task_chat)) },
-                onClick = {
-                    menu = false
-                    output.from?.chatId?.let(openChat)
-                },
-            )
-        }
+        RomeMenu(
+            expanded = menu,
+            onDismiss = { menu = false },
+            sections = listOf(
+                MenuSection(actions = listOf(MenuAction(stringResource(R.string.open_task_chat)) { output.from?.chatId?.let(openChat) })),
+            ),
+        )
     }
 }
 

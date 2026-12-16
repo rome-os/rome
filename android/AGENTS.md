@@ -10,6 +10,8 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 - When adding text, put it in `res/values/strings.xml` in English, following [`docs/ui/VOICE.md`](../docs/ui/VOICE.md), and its Simplified Chinese in `res/values-b+zh+Hans/strings.xml`. Call the main conversation Chat, never Concierge, in zh-Hans too.
 - When adding a color, set it on the Material roles in `ui/Theme.kt`, light and dark, from the iOS `Palette`.
 - When adding a dependency, add it to `gradle/libs.versions.toml`.
+- When adding a menu, use `RomeMenu` (`ui/RomeMenu.kt`), Material 3 Expressive's grouped menu; a long-press menu uses `PressMenu`, which opens where the finger went down.
+- When telling the guardian something short (a file that would not open, an action that failed), show it through `LocalNotices` as a Snackbar, never a `Toast`.
 
 ## Traps
 

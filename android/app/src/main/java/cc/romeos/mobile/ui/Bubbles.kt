@@ -23,8 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -94,11 +92,12 @@ fun TimeLine(at: Instant) {
 @Composable
 fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit, onSendAgain: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val press = rememberPressPoint()
     val images = row.uploads.filter(Upload::isImage)
     val files = row.uploads.filterNot(Upload::isImage)
     val openViewer = LocalPictureViewer.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Box {
+        Box(Modifier.notePress(press)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -135,6 +134,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                 }
             }
             MessageMenu(
+                point = press,
                 expanded = menu,
                 onDismiss = { menu = false },
                 text = row.text,
@@ -163,6 +163,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
 @Composable
 fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val press = rememberPressPoint()
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
     val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
@@ -177,7 +178,7 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
         }
     }
     // As wide as its words, up to most of the row.
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().notePress(press)) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = shape,
@@ -194,6 +195,7 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             }
         }
         MessageMenu(
+            point = press,
             expanded = menu,
             onDismiss = { menu = false },
             text = row.text,
@@ -206,34 +208,18 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
     }
 }
 
-/** A long press opens the message's menu. */
+/** A long press opens the message's menu, where the finger is. */
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.pressMenu(open: () -> Unit) = combinedClickable(onClick = {}, onLongClick = open)
 
 @Composable
-private fun MessageMenu(expanded: Boolean, onDismiss: () -> Unit, text: String, reply: (() -> Unit)?) {
+private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, text: String, reply: (() -> Unit)?) {
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (reply != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.reply)) },
-                leadingIcon = { Icon(RomeIcons.Reply, contentDescription = null) },
-                onClick = {
-                    onDismiss()
-                    reply()
-                },
-            )
-        }
-        if (text.isNotBlank()) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.copy)) },
-                onClick = {
-                    onDismiss()
-                    clipboard.setText(AnnotatedString(text))
-                },
-            )
-        }
+    val actions = buildList {
+        if (reply != null) add(MenuAction(stringResource(R.string.reply), RomeIcons.Reply, onClick = reply))
+        if (text.isNotBlank()) add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(text)) })
     }
+    PressMenu(point, expanded, onDismiss, listOf(MenuSection(actions = actions)))
 }
 
 /** A reply's quote: one line of what it answers; a tap goes there. */

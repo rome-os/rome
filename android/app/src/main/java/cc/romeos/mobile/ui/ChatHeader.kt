@@ -26,11 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -256,7 +254,7 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 
 /**
  * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
- * guardian, and "…", which holds Outputs under the topic chat's name.
+ * guardian, and ⋮, which holds Outputs under the topic chat's name.
  */
 @Composable
 fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit) {
@@ -283,29 +281,18 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
-                    Icon(RomeIcons.More, contentDescription = stringResource(R.string.more_options))
+                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (topic != null) {
-                        Text(
-                            topic,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                        HorizontalDivider()
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.outputs)) },
-                        leadingIcon = { Icon(RomeIcons.Document, contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onAgent(AgentTab.Outputs)
-                        },
-                    )
-                }
+                RomeMenu(
+                    expanded = menu,
+                    onDismiss = { menu = false },
+                    sections = listOf(
+                        MenuSection(
+                            label = topic,
+                            actions = listOf(MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) }),
+                        ),
+                    ),
+                )
             }
         }
     }

@@ -1,7 +1,8 @@
 package cc.romeos.mobile.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -54,7 +55,12 @@ private val Dark = darkColorScheme(
     error = Color(0xFFFF6056),
 )
 
+/** Material 3 Expressive with Rome's colors: its components' current shapes and its springier motion. */
 @Composable
 fun RomeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+    MaterialExpressiveTheme(
+        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+        motionScheme = MotionScheme.expressive(),
+        content = content,
+    )
 }
