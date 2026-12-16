@@ -44,6 +44,9 @@ export interface MessageSender {
   /** The platform says an app posted it, whichever account it posted as.
    *  Absent where the platform does not tell. */
   readonly viaApp?: boolean;
+  /** The id of the installation the platform says the sender belongs to.
+   *  Absent for none. When it is set: docs/design/connections.md item 9. */
+  readonly installation?: string;
 }
 
 /** What a message says. */
