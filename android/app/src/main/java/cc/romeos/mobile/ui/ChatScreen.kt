@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -460,6 +461,14 @@ private fun Transcript(
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
     val bottomKey = rows.firstOrNull()?.key
     LaunchedEffect(bottomKey) { if (scroll.following && !covered) list.animateScrollToItem(0) }
+    // The rows the chat opens on lay out whole in its first frame, as on iOS. Parsed a few
+    // frames later, as rows that come in afterwards are, the replies would first draw empty
+    // and short, with more rows squeezed in between, and then grow and push them away.
+    val opening = remember { FirstFrame() }
+    LaunchedEffect(opening) {
+        withFrameNanos { }
+        opening.passed = true
+    }
 
     LazyColumn(
         state = list,
@@ -471,8 +480,9 @@ private fun Transcript(
         // Under a reply chain each row fades on its own, so a row that glides stays whole.
         val fade = Modifier.graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) }
         items(rows, key = { it.key }) { row ->
+            val parseNow = remember { !opening.passed }
             Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
-                TranscriptRowView(row, store, workspace, onReply, onQuote)
+                TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
             }
         }
         if (state.loadingOlder) item(key = "older") {
@@ -481,10 +491,15 @@ private fun Transcript(
     }
 }
 
+/** Whether a list's first frame has been drawn; read without recomposing anything when it has. */
+private class FirstFrame {
+    var passed = false
+}
+
 /**
  * One row of a chat or of a reply chain over it. `onQuote` null: quotes are plain text. In
- * the chain (`inLayer`), cards keep taps on blank space inside them from closing it, and
- * replies lay out whole in their first frame, so the chain never shows an empty bubble.
+ * the chain (`inLayer`), cards keep taps on blank space inside them from closing it. There,
+ * and with `parseNow`, replies lay out whole in their first frame, so no empty bubble shows.
  */
 @Composable
 private fun TranscriptRowView(
@@ -494,6 +509,7 @@ private fun TranscriptRowView(
     onReply: (Quote) -> Unit,
     onQuote: ((String, String?, String) -> Unit)?,
     inLayer: Boolean = false,
+    parseNow: Boolean = inLayer,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
@@ -511,7 +527,7 @@ private fun TranscriptRowView(
             canReply = store.concierge,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
-            parseNow = inLayer,
+            parseNow = parseNow,
         )
         is TranscriptRow.Error -> Line(
             text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),

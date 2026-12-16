@@ -175,7 +175,8 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
 /**
  * An agent reply: a bubble on the left. Bubbles of one run share their inner corners.
  * `parseNow` lays its words out in the first frame instead of a few frames later, for a
- * bubble that must show whole the moment it appears, as in a reply chain opening.
+ * bubble that must show whole the moment it appears: in a reply chain opening, or among the
+ * rows a chat opens on.
  */
 @Composable
 fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, parseNow: Boolean = false) {
