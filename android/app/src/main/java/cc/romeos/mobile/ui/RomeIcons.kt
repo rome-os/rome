@@ -35,6 +35,7 @@ object RomeIcons {
     val MoreVert @Composable get() = icon(R.drawable.ic_more_vert)
     val Page @Composable get() = icon(R.drawable.ic_web)
     val Photo @Composable get() = icon(R.drawable.ic_image)
+    val Refresh @Composable get() = icon(R.drawable.ic_refresh)
     val Repeat @Composable get() = icon(R.drawable.ic_repeat)
     val Reply @Composable get() = icon(R.drawable.ic_reply)
     val Schedule @Composable get() = icon(R.drawable.ic_schedule)

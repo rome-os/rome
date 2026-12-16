@@ -39,9 +39,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cc.romeos.mobile.ImageAuth
+import cc.romeos.mobile.chat.PictureSet
+import cc.romeos.mobile.chat.Pictures
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
 import com.mikepenz.markdown.compose.LocalMarkdownTypography
 import com.mikepenz.markdown.compose.MarkdownElement
+import com.mikepenz.markdown.compose.components.CurrentComponentsBridge
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.compose.components.markdownComponents
@@ -58,6 +62,8 @@ import com.mikepenz.markdown.model.MarkdownDimens
 import com.mikepenz.markdown.model.MarkdownPadding
 import com.mikepenz.markdown.model.MarkdownTypography
 import com.mikepenz.markdown.model.State
+import com.mikepenz.markdown.utils.resolveImageAlt
+import com.mikepenz.markdown.utils.resolveImageLink
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
 import org.intellij.markdown.MarkdownElementTypes
@@ -177,7 +183,26 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
     heading4 = { Header(it) { it.typography.h4 } },
     heading5 = { Header(it) { it.typography.h5 } },
     heading6 = { Header(it) { it.typography.h6 } },
-    codeFence = { MarkdownCodeFence(it.content, it.node, block = { code, _, _ -> CodePanel(code) }) },
+    codeFence = { model ->
+        val set = remember(model.node, model.content) { pictureSetOf(model) }
+        if (set != null) {
+            ReplyPictureSet(set)
+        } else {
+            MarkdownCodeFence(model.content, model.node, block = { code, _, _ -> CodePanel(code) })
+        }
+    },
+    paragraph = { model ->
+        val pictures = remember(model.node, model.content) { picturesOnly(model.node, model.content) }
+        if (pictures == null) {
+            CurrentComponentsBridge.paragraph(model)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(BlockSpacing)) {
+                for ((link, alt) in pictures) ReplyPicture(link, alt)
+            }
+        }
+    },
+    // A picture the library lifts out of a line of text once it knows it is tall.
+    image = { model -> imageOf(model.node, model.content)?.let { (link, alt) -> ReplyPicture(link, alt) } },
     codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, _, _ -> CodePanel(code) }) },
     orderedList = { ChatList(it, ordered = true) },
     unorderedList = { ChatList(it, ordered = false) },
@@ -185,6 +210,30 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
     horizontalRule = { Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(hairline())) },
     table = { Table(it) },
 )
+
+/** The address and alt text of the Markdown image `node`. */
+private fun imageOf(node: ASTNode, content: String): Pair<String, String?>? {
+    val link = node.resolveImageLink(content, null)?.trim()?.removePrefix("<")?.removeSuffix(">")?.trim()
+    return link?.takeIf { it.isNotEmpty() }?.let { it to node.resolveImageAlt(content) }
+}
+
+/** The pictures of a paragraph that holds only pictures, one under another; null for one with any text. */
+private fun picturesOnly(node: ASTNode, content: String): List<Pair<String, String?>>? {
+    val parts = node.children.filter { it.type != MarkdownTokenTypes.EOL && it.type != MarkdownTokenTypes.WHITE_SPACE }
+    if (parts.isEmpty() || parts.any { it.type != MarkdownElementTypes.IMAGE }) return null
+    return parts.map { imageOf(it, content) ?: return null }
+}
+
+/** The pictures of a ```pictures fence, or null for any other fence. */
+private fun pictureSetOf(model: MarkdownComponentModel): PictureSet? {
+    val lines = model.content.substring(model.node.startOffset, model.node.endOffset).lines()
+    val opener = lines.firstOrNull()?.trimStart() ?: return null
+    val marker = opener.takeWhile { it == '`' || it == '~' }
+    if (marker.length < 3) return null
+    // The body runs to the closing fence, or to the end while the reply is still being written.
+    val body = lines.drop(1).let { rest -> if (rest.lastOrNull()?.trim()?.startsWith(marker) == true) rest.dropLast(1) else rest }
+    return Pictures.pictureSet(opener.removePrefix(marker), body.joinToString("\n"), ImageAuth.session?.origin)
+}
 
 /** A heading, 2 dp lower than the block above it leaves room for. */
 @Composable
