@@ -30,7 +30,7 @@ The plugin exposes no window subscription in this interface. [OpenAI describes p
 
 ## Decision
 
-Return only the newly bound session or the session the caller names. Keep device discovery separate so it never discloses another session's ID, window selections or trees.
+Return only the newly bound session or the session the caller names. Keep device discovery separate so it never discloses another session's ID, window selections or trees. Treat each session as one continuous interaction. Track the last complete tree and a numeric revision separately for each selected window.
 
 ## Alternatives
 
@@ -38,6 +38,7 @@ Return only the newly bound session or the session the caller names. Keep device
 - **Infer a session from the connection and window ID.** A second agent on that connection can learn the window ID from discovery. A read would give it the first agent's tree and session ID even after bind refused the app.
 - **Verify the originating chat on every call.** A shell with Core's credentials can name any chat. The Mac cannot verify that claim. [Local programs can also use the Mac app's grants directly](computer-use-runs-inside-the-mac-app.md#consequences).
 - **Read every tree after every action.** A click in Notes would also read Finder and repeat its contents in the agent's input. Codex shows how to combine input and a targeted read in one round trip.
+- **Require a revision map on every request.** This would let the host detect a lost reply before choosing the next output. It would also require the agent to maintain and resend a map across CLI calls. Instead, revisions travel only in replies. A caller that takes over the session requests a full refresh.
 - **Push every window change to the agent.** This needs an event channel and a way to route events to an active turn. Returning state with each call lets the agent discover a new window without a subscription.
 
 ## Consequences
@@ -60,8 +61,10 @@ Skipping the read of B saves work on the Mac. Omitting B's tree saves tokens. Ne
 
 ### Changes since a read
 
-The Codex examples rely on a REPL that remembers the last read. A Rome CLI process can exit after one command. Another caller can hold the same session ID. A diff against whatever the device sent last would leave that caller guessing. A caller sends the opaque revision for each window it remembers. An empty map (`since: {}`) starts or restores that context, so Rome needs no separate switch to disable diffs. Each eligible read issues a fresh revision, even when the tree matches. A lost reply, handoff or missing revision leads to full lines.
+The Codex REPL remembers the last read. A Rome CLI process may exit after one command, but the session on the Mac survives. The host compares each new read with that window's last complete tree automatically. The first revision is 1. A change advances it by one. A fresh read of the same tree keeps it, even with `full: true`. A summary neither reads nor advances the tree.
 
-The host retains at most one complete tree per selected window, up to 256 KiB of tree text per session. It compares a baseline for at most 15 seconds. Deselection, missing windows, failed reads, partial trees and session teardown invalidate it. The helper uses `truncated` for both shortened text and omitted nodes. Either can hide a change, so the host issues no revision for that window. Only a fresh comparison can yield `unchanged`.
+A caller with revision 2 can use a diff at 3 or an unchanged reply at 2. A diff at 4 or an unchanged reply at 3 reveals a missed update. After a gap, handoff or uncertain action, call `computer.refresh` with `full: true` before sending more input. A full reply replaces the caller's view regardless of its revision. Sharing a session also shares its history. This check detects gaps on receipt and cannot prevent an action already sent with stale context.
+
+The host compares one tree per selected window for up to 15 seconds and retains at most 256 KiB of tree text per session. Expiration, eviction, deselection, a missing window, read errors and partial reads discard the affected baseline. An interrupted action can invalidate the entire session's history. Counters survive until the session ends. Once the baseline is lost, the next complete read starts a new revision with full lines. The helper uses `truncated` for both shortened text and omitted nodes. Neither can establish a baseline.
 
 The [device reply](../rome-node.md#screen-control-on-macos) uses the observed Codex markers for changes (`~`) and additions (`+`). Rome reserves two columns before each element's indentation for the marker and a space. Context lines leave both columns blank so siblings line up. Each surface lists removed IDs by range. After a run of additions the diff includes the next sibling, if any, so the agent can tell an insertion from an append. Moves, reordering, ambiguous sibling edits and diffs at least as large as full output fall back to full lines.

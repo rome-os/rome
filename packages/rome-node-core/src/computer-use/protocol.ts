@@ -462,23 +462,6 @@ export function sessionId(input: unknown) {
   return input.session;
 }
 
-export type Revisions = Record<string, string>;
-
-export function treeRequest(input: unknown) {
-  if (!isObject(input)) throw new ComputerUseError("invalid_request");
-  const { since, ...params } = input;
-  if (
-    since !== undefined &&
-    (!isObject(since) ||
-      Object.keys(since).length > 64 ||
-      !Object.entries(since).every(
-        ([id, value]) => isWindowId(Number(id)) && String(Number(id)) === id && isId(value),
-      ))
-  )
-    throw new ComputerUseError("invalid_request");
-  return { params, since: since as Revisions | undefined };
-}
-
 export function selectionParams(input: unknown) {
   if (
     !isObject(input) ||

@@ -826,54 +826,66 @@ it.each([
   expect(helper.unbind).not.toHaveBeenCalled();
 });
 
-it("issues per-window revisions only on request and forgets them after interrupted or partial reads", async () => {
+it("tracks changes across calls and recovers without a caller-supplied revision", async () => {
   const helper = fakeHelper();
   const complete = ["window", tree, "menuBar", "popups"].join("\n");
   const sample = { ...(await helper.get(nativeId, { window: 1 })), tree: complete };
+  helper.bind.mockResolvedValueOnce({
+    ...boundApp(app(1)),
+    windows: [{ window: 1, title, tree: complete, truncated: false }],
+  });
   helper.get.mockResolvedValue(sample);
+  helper.readWindows.mockResolvedValue({
+    binding: nativeId,
+    windows: [{ window: 1, title, tree: complete, truncated: false }],
+  });
   mock.launch.mockResolvedValue(helper);
   const f = executor();
   const session = await f.bind();
   const target = { session, windowId: 1 };
-  async function read(extra: object) {
-    const reply = await f.json("computer.refresh", { ...target, ...extra });
-    const app = (
-      reply?.result as unknown as {
-        apps: [{ windows: [{ axTree: { type: string; revision: string } }] }];
-      }
-    ).apps[0];
-    return app.windows[0].axTree;
-  }
-  const first = await read({ since: {} });
-  const since = { 1: first.revision };
-  expect(await read({ since })).toMatchObject({ type: "unchanged", baseRevision: first.revision });
-  expect(await read({ since })).toMatchObject({ type: "full" });
-  expect(await read({})).toEqual({ type: "full", lines: complete.split("\n") });
-  const next = await read({ since: {} });
-  const selected = await read({ since: {} });
-  expect(selected).toMatchObject({ type: "full", revision: expect.any(String) });
-  expect(selected.revision).not.toBe(next.revision);
+  const refresh = (args: object = target) => f.json("computer.refresh", args);
+  const result = (type: string, revision: number) => ({
+    result: { apps: [{ windows: [{ axTree: { type, revision } }] }] },
+  });
+  expect(await refresh()).toMatchObject(result("unchanged", 1));
+  helper.act.mockResolvedValueOnce({
+    ...sample,
+    settled: true,
+    dispatched: true,
+    completedSteps: 1,
+  });
+  expect(await f.json("computer.act", input(session))).toMatchObject(result("unchanged", 1));
+  expect(await refresh({ session, full: true })).toMatchObject(result("full", 1));
+  expect(await refresh({ ...target, full: true })).toMatchObject(result("full", 1));
+  expect(await refresh({ session })).toMatchObject(result("unchanged", 1));
   await f.json("computer.observe", { session, windows: [] });
-  expect(await read({ since: { 1: selected.revision } })).not.toHaveProperty("revision");
-  await f.json("computer.observe", { session, windows: [1] });
-  expect(await read({ since: { 1: selected.revision } })).toMatchObject({ type: "full" });
-  const previous = await read({ since: {} });
-  helper.act.mockRejectedValueOnce(new ComputerUseError("action_outcome_unknown"));
-  expect(
-    await f.json("computer.act", { ...input(session), since: { 1: previous.revision } }),
-  ).toMatchObject(error("action_outcome_unknown"));
-  const recovered = await read({ since: { 1: previous.revision } });
-  expect(recovered.type).toBe("full");
+  const unselected = await refresh();
+  expect(unselected).toMatchObject({ ok: true });
+  expect(unselected?.result).not.toHaveProperty("apps.0.windows.0.axTree.revision");
+  expect(await f.json("computer.observe", { session, windows: [1] })).toMatchObject(
+    result("full", 2),
+  );
   helper.get.mockResolvedValueOnce({ ...sample, truncated: true });
-  expect(await read({ since: { 1: recovered.revision } })).not.toHaveProperty("revision");
-  expect(await read({ since: { 1: recovered.revision } })).toMatchObject({ type: "full" });
-  for (const since of [null, 13, [], { "01": "opaque" }, { 1: 12 }, { 1: "" }, { 0: "id" }])
-    expect(await f.json("computer.act", { ...input(session), since })).toMatchObject(
+  const partial = await refresh();
+  expect(partial).toMatchObject({ ok: true });
+  expect(partial?.result).not.toHaveProperty("apps.0.windows.0.axTree.revision");
+  expect(await refresh()).toMatchObject(result("full", 3));
+  helper.act.mockRejectedValueOnce(new ComputerUseError("action_outcome_unknown"));
+  expect(await f.json("computer.act", input(session))).toMatchObject(
+    error("action_outcome_unknown"),
+  );
+  expect(await refresh()).toMatchObject(result("full", 4));
+  for (const args of [
+    { ...target, since: {} },
+    { session, full: 1 },
+    { ...target, full: null },
+  ])
+    expect(await refresh(args)).toMatchObject(error("invalid_request"));
+  for (const extra of [{ since: {} }, { full: true }, { disableDiffing: true }])
+    expect(await f.json("computer.act", { ...input(session), ...extra })).toMatchObject(
       error("invalid_request"),
     );
-  const invalid = { ...input(session), disableDiffing: true };
-  expect(await f.json("computer.act", invalid)).toMatchObject(error("invalid_request"));
-  expect(helper.act).toHaveBeenCalledTimes(1);
+  expect(helper.act).toHaveBeenCalledTimes(2);
 });
 
 it("replaces a selection, reads additions once and refreshes only the selected windows", async () => {

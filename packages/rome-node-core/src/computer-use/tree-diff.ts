@@ -1,5 +1,4 @@
-import { randomBytes } from "node:crypto";
-import { JSON_LIMIT, type Results, type Revisions } from "./protocol.js";
+import { JSON_LIMIT, type Results } from "./protocol.js";
 
 interface Row {
   id: number;
@@ -102,10 +101,11 @@ export function changes(before: string[], after: string[]) {
   return lines;
 }
 
-type Snapshot = { revision: string; tree: string; expires: number };
+type Snapshot = { tree: string; expires: number };
 
-/** At most one complete read per selected window, with a shared byte limit per session. */
+/** Counters last for the session so a lost baseline cannot reuse an old revision. */
 export class TreeHistory {
+  private readonly revisions = new Map<number, number>();
   private readonly saved = new Map<number, Snapshot>();
   constructor(private readonly now: () => number) {}
 
@@ -120,27 +120,28 @@ export class TreeHistory {
     this.saved.clear();
   }
 
-  read(id: number, tree: string, since?: Revisions) {
+  read(id: number, tree: string, mode: "auto" | "full" | "partial" = "auto") {
     const previous = this.saved.get(id);
     this.saved.delete(id);
     const full = { type: "full", lines: tree.split("\n") };
-    if (!since || full.lines[0] !== "window") return full;
+    if (mode === "partial" || full.lines[0] !== "window") return full;
     const now = this.now();
-    const revision = randomBytes(12).toString("base64url");
-    this.saved.set(id, { tree, revision, expires: now + 15_000 });
+    this.saved.set(id, { tree, expires: now + 15_000 });
     let bytes = 0;
     for (const [key, entry] of [...this.saved].reverse()) {
       if (entry.expires > now) bytes += Buffer.byteLength(entry.tree);
       if (entry.expires <= now || bytes > JSON_LIMIT) this.saved.delete(key);
     }
     if (!this.saved.has(id)) return full;
+    const baseline = previous && now < previous.expires ? previous.tree : undefined;
+    const revision = (this.revisions.get(id) ?? 0) + (baseline === tree ? 0 : 1);
+    this.revisions.set(id, revision);
     const snapshot = { ...full, revision };
-    if (!previous || now >= previous.expires || since[id] !== previous.revision) return snapshot;
-    const baseRevision = previous.revision;
-    if (previous.tree === tree) return { type: "unchanged", baseRevision, revision };
-    const lines = changes(previous.tree.split("\n"), full.lines);
+    if (mode === "full" || !baseline) return snapshot;
+    if (baseline === tree) return { type: "unchanged", revision };
+    const lines = changes(baseline.split("\n"), full.lines);
     if (!lines?.length) return snapshot;
-    const diff = { type: "diff", baseRevision, revision, lines };
+    const diff = { type: "diff", revision, lines };
     return Buffer.byteLength(JSON.stringify(diff)) < Buffer.byteLength(JSON.stringify(snapshot))
       ? diff
       : snapshot;

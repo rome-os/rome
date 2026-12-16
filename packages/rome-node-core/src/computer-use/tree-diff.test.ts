@@ -67,33 +67,46 @@ it("falls back on ambiguous edits, moves, reordering and changed roots", () => {
     expect(changes(frame(label, save), rows)).toBeUndefined();
 });
 
-it("bounds revisions by window, bytes, age and what the caller received", () => {
-  let now = 0;
-  const history = new TreeHistory(() => now);
+it("numbers changes per window, including missed replies, and recovers with full", () => {
+  const h = new TreeHistory(() => 0);
   const tree = frame(label, save, ...group).join("\n");
-  const read = (token = "", value = tree, id = 1) =>
-    history.read(id, value, { [id]: token }) as { type: string; revision: string };
-  const initial = read();
-  expect(initial.type).toBe("full");
-  const same = read(initial.revision);
-  expect(same).toMatchObject({ type: "unchanged", baseRevision: initial.revision });
-  const diff = read(same.revision, tree.replace(label, edit));
-  expect(diff).toMatchObject({
+  const edited = tree.replace(label, edit);
+  expect(h.read(1, tree)).toEqual({ type: "full", revision: 1, lines: tree.split("\n") });
+  expect(h.read(1, tree)).toEqual({ type: "unchanged", revision: 1 });
+  expect(h.read(1, edited)).toEqual({
     type: "diff",
-    baseRevision: same.revision,
+    revision: 2,
     lines: ["window", contextRoot, "~ " + edit],
   });
-  expect(read(diff.revision, tree, 2).type).toBe("full");
-  const reset = read(same.revision);
-  expect(reset.type).toBe("full");
+  expect(h.read(2, tree)).toMatchObject({ type: "full", revision: 1 });
+  expect(h.read(1, edited)).toEqual({ type: "unchanged", revision: 2 });
+  expect(h.read(1, edited, "full")).toEqual({
+    type: "full",
+    revision: 2,
+    lines: edited.split("\n"),
+  });
+  expect(h.read(1, tree, "full")).toMatchObject({ type: "full", revision: 3 });
+  expect(h.read(1, tree)).toEqual({ type: "unchanged", revision: 3 });
+  expect(h.read(2, tree)).toEqual({ type: "unchanged", revision: 1 });
+});
+
+it("bounds history by bytes and age and never reuses a lost baseline's number", () => {
+  let now = 0;
+  const h = new TreeHistory(() => now);
+  const tree = frame(label).join("\n");
+  h.read(1, tree);
   now += 15_000;
-  expect(read(reset.revision).type).toBe("full");
-  const small = frame(label).join("\n");
-  expect(read(read("", small).revision, small.replace("Alice", "x".repeat(16000))).type).toBe(
-    "full",
-  );
+  expect(h.read(1, tree)).toMatchObject({ type: "full", revision: 2 });
+  expect(h.read(1, label)).not.toHaveProperty("revision");
+  expect(h.read(1, tree)).toMatchObject({ type: "full", revision: 3 });
   const big = tree.replace("Alice", "x".repeat(JSON_LIMIT / 2));
-  const old = read("", big);
-  read("", big, 2);
-  expect(read(old.revision, big).type).toBe("full");
+  expect(h.read(1, big)).toMatchObject({ revision: 4 });
+  h.read(2, big);
+  expect(h.read(1, big)).toMatchObject({ type: "full", revision: 5 });
+  expect(new TreeHistory(() => now).read(1, big)).toMatchObject({ revision: 1 });
+  h.read(3, "window\n" + root);
+  expect(h.read(3, 'window\n1 AXWindow {"title":"x"}')).toMatchObject({
+    type: "full",
+    revision: 2,
+  });
 });

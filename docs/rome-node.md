@@ -1198,7 +1198,7 @@ rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 | `computer.getApps` | Optional `application` filters by name or bundle ID. Returns an array of apps with `appName`, `bundleId`, `instanceId` when needed and window summaries. Discovery omits sessions, selections and trees. |
 | `computer.bind` | `{bundleId, instanceId?, windows?}` reserves a running instance. Multiple matches give `ambiguous_app`. A second bind gives `app_in_use`. |
 | `computer.observe` | `{session, windows}` replaces the selection with up to 64 distinct IDs. It reads only the additions. Pass `[]` to clear the selection and keep the session. |
-| `computer.refresh` | `{session}` reads all listed windows in the selection. `{session, windowId, element?, screenshot?}` reads one window. Pass an element number to read its subtree. |
+| `computer.refresh` | `{session, full?}` reads all listed windows in the selection. `{session, windowId, full?, element?, screenshot?}` reads one window. Use `full: true` for all available lines. Pass an element number to read its subtree. |
 | `computer.act` | Pass `session`, `windowId` and either `action` with its fields or `steps` with 1–32 steps. The reply includes `dispatched`, `completedSteps` and `settled`. The helper waits up to five seconds for stability. |
 | `computer.unbind` | `{session}` releases the reservation and returns `{apps: [], released: true}`. |
 
@@ -1227,15 +1227,17 @@ Suppose window 9 is selected and a click opens 12. Call `computer.observe` with 
 
 `observed` records the current selection. `axTree` holds only what the helper read on this call. The `full` format lists numbered lines. Check `truncated` before assuming the tree covers the whole window. A targeted refresh and act return a tree for the target even when `observed` is false. Neither changes the selection. Both accept `screenshot: true` with `--output FILE`.
 
-On a device whose guide lists `since`, opt into changes with `since: {}` on bind, observe, refresh or act. A complete read of a selected window can include an opaque `axTree.revision`. Keep it with that window's tree. For example, after reading window 9, send `{"session":"s1","windowId":9,"since":{"9":"<revision>"}}` to `computer.refresh`. A batch can carry one revision per window. Omit `since` for the original full replies.
+The session tracks a numeric `axTree.revision` for each selected window. Bind and newly selected windows start with a full tree. Act and refresh compare each fresh read with the previous one automatically. A summary leaves the version alone. Revisions only appear in replies.
 
 | `axTree.type` | How to read the result |
 | --- | --- |
-| `full` | Read `lines` as usual. A window with `truncated: true` loses its previous revision and gets no new one. Even one text value longer than the preview limit of 160 Unicode scalars can trigger this. |
-| `diff` | `baseRevision` identifies the previous read. Under `window`, `menuBar` or `popups`, `~` shows a changed line and `+` a new line. Context lines start with two spaces so sibling IDs line up. Each group of new siblings precedes the next sibling shown at that depth or comes last under its parent. Discard numbers in `Removed element IDs: 4-6, 10`. |
-| `unchanged` | The helper read the tree again and it matched `baseRevision`. There are no lines. |
+| `full` | Replace your view with the numbered `lines`. The first complete read starts at revision 1. A forced read of the same current tree keeps its revision. |
+| `diff` | Expect your revision plus one. Under `window`, `menuBar` or `popups`, `~` marks changes and `+` additions. Context lines start with two spaces so siblings line up. A new group precedes the next sibling shown or comes last. Discard IDs in `Removed element IDs: 4-6, 10`. |
+| `unchanged` | The helper read the tree again. There are no lines. The revision must match yours. |
 
-Keep the new `revision` even for `unchanged`. After a handoff or uncertain input, call `computer.refresh` with `since: {}` for full lines. Check the result before retrying input. Element numbers expire after 15 seconds.
+If you have revision 2 and receive `diff` at 4 or `unchanged` at 3, you missed a change. Before sending more input, call `computer.refresh` with `{"session":"s1","windowId":9,"full":true}`. Omit `windowId` to refresh the selection. Do the same after a handoff or an uncertain action. Check the result before retrying input.
+
+Subtree reads, unselected windows and truncated reads return available lines without a revision. Even a text preview cut at 160 Unicode scalars can set `truncated`. The next complete read of that selected window returns a fresh full tree. Element numbers expire after 15 seconds.
 
 Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
 
