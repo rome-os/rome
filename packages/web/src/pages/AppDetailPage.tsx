@@ -21,7 +21,7 @@ import {
 } from "@rome-os/ui/layout-form";
 import type { AppArtifactDetails, AppReadmeResponse, InstalledAppCard } from "@rome/api-types/apps";
 import Markdown from "@/components/markdown";
-import { AppRemixDialog, canRemixApp } from "@/components/app-remix-dialog";
+import { AppRemixDialog } from "@/components/app-remix-dialog";
 import { TileIcon, getStatusDot } from "@/components/app-tile-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -320,7 +320,7 @@ export default function AppDetailPage() {
 
   const renderHeaderActions = (app: InstalledAppCard) => {
     const targetHref = app.hasFrontend && app.href ? app.href : null;
-    const remixable = canRemixApp(app);
+    const remixable = app.canRemix;
     if (!targetHref && !app.fullHref && !remixable) return null;
     return (
       // PageActions keeps its intrinsic width so it does not shrink beside the

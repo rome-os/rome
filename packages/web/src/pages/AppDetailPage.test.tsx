@@ -46,6 +46,9 @@ function installedCard(
     isPublic: false,
     cloudAllowedEmails: [],
     canManagePublicAccess: false,
+    isInLauncher: true,
+    canRemix: false,
+    canPin: true,
     source: { mode: "bundle", path: "/seeds/x" },
     projectPath: null,
     origin: "local",
@@ -265,7 +268,7 @@ describe("AppDetailPage", () => {
           href: `/apps/${encodeURIComponent(sourceId)}`,
           origin: "appstore",
           source: { mode: "appstore", listingId: "@alice/calendar", version: "1.2.3" },
-          includeSource: true,
+          canRemix: true,
         }),
       ],
     });
@@ -305,7 +308,7 @@ describe("AppDetailPage", () => {
           href: "/apps/calendar",
           origin: "appstore",
           source: { mode: "appstore", listingId: "@alice/calendar", version: "1.2.3" },
-          includeSource: false,
+          canRemix: false,
         }),
       ],
     });

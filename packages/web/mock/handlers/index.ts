@@ -2249,6 +2249,14 @@ export const handlers = [
     Object.assign(settings, (await request.json()) as SettingsMap);
     return HttpResponse.json(settings);
   }),
+  // Pins or unpins one app and keeps every other pin, as core does.
+  http.get("/api/sidebar", () => HttpResponse.json({ pins: mockSidebarPins() })),
+  http.put("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), true),
+  ),
+  http.delete("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), false),
+  ),
   // The auth gate reports the browser timezone once per load; adopt it only
   // while no zone is stored, as core does.
   http.post("/api/settings/guardian-timezone/detected", async ({ request }) => {
@@ -2513,3 +2521,23 @@ export const strictE2eHandlers = [
     ),
   ),
 ];
+
+function setMockSidebarPin(type: string, id: string, pinned: boolean) {
+  const stored = mockSidebarPins();
+  const isThisPin = (pin: { type: string; id: string }) => pin.type === type && pin.id === id;
+  const others = stored.filter((pin) => !isThisPin(pin));
+  settings.sidebarPins = !pinned
+    ? others
+    : stored.some(isThisPin)
+      ? stored
+      : [...others, { type, id }];
+  return HttpResponse.json({ pins: mockSidebarPins() });
+}
+
+function mockSidebarPins(): { type: string; id: string }[] {
+  const stored = Array.isArray(settings.sidebarPins) ? settings.sidebarPins : [];
+  return stored.flatMap((pin) => {
+    const { type, id } = (pin ?? {}) as { type?: unknown; id?: unknown };
+    return (type === "app" || type === "builtin") && typeof id === "string" ? [{ type, id }] : [];
+  });
+}

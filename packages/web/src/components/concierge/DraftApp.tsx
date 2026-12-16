@@ -16,7 +16,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { canChatWithApp } from "@/hooks/use-app-lifecycle";
 import { useAppsList } from "@/hooks/use-apps";
 import { useAppLastOpened } from "@/hooks/use-recent-apps";
-import { isHiddenInLauncher } from "@/lib/chat-helpers";
 
 function AppIcon({ app }: { app: Pick<InstalledAppCard, "iconUrl"> | undefined }) {
   return app?.iconUrl ? (
@@ -51,7 +50,7 @@ export function DraftApp({
   const offered = useMemo(() => {
     const opened = (app: InstalledAppCard) => Date.parse(lastOpened[app.id] ?? "") || 0;
     return (apps ?? [])
-      .filter((app) => canChatWithApp(app) && app.status === "active" && !isHiddenInLauncher(app))
+      .filter((app) => canChatWithApp(app) && app.status === "active" && app.isInLauncher)
       .sort((a, b) => opened(b) - opened(a) || a.displayName.localeCompare(b.displayName));
   }, [apps, lastOpened]);
 

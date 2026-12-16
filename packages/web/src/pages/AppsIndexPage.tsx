@@ -28,7 +28,6 @@ import { AppStoreSheet } from "@/components/AppStoreSheet";
 import { SlotContent, useSlotOutlet } from "@/components/slot";
 import { getBuiltinAppIcon } from "@/lib/builtin-app-icons";
 import { TileIcon } from "@/components/app-tile-icon";
-import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import { cn } from "@/lib/utils";
 import { ListToolbar } from "@rome-os/ui/layout-list";
@@ -342,8 +341,7 @@ export default function AppsIndexPage() {
   // `null` while the installed list is still loading — kept distinct from the
   // empty array so the skeleton (loading) and the empty state (no matches) don't
   // collide. Filtering applies live once the list lands.
-  // Carriers (e.g. user-skills) and apps that opt out are not destinations.
-  const launcherApps = apps === null ? null : apps.filter((app) => !isHiddenInLauncher(app));
+  const launcherApps = apps === null ? null : apps.filter((app) => app.isInLauncher);
   const visibleApps = launcherApps === null ? null : launcherApps.filter(matchesApp);
   // The grid is sectioned by the server-derived provenance (`AppOrigin`):
   // apps built on this instance, App Store installs, and the built-in group,

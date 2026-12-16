@@ -8,11 +8,11 @@ import { WidgetPicker } from "./WidgetPicker";
 // Built once in the factory rather than per call, so the array identity stays
 // stable across renders and the memo downstream does not rebuild every frame.
 rs.mock("@/hooks/use-apps", () => {
-  const app = (id: string, displayName: string, hasFrontend = true, hideInLauncher = false) => ({
+  const app = (id: string, displayName: string, hasFrontend = true, isInLauncher = true) => ({
     id,
     displayName,
     hasFrontend,
-    hideInLauncher,
+    isInLauncher,
     status: "active",
     // Given so each row's text is its display name alone. Without one the row
     // draws the initial as a letter tile, which lands in `textContent` too.
@@ -23,8 +23,7 @@ rs.mock("@/hooks/use-apps", () => {
     app("notes", "Notes"),
     // Filtered out before the list is built, so none of these may appear.
     app("headless", "Headless", false),
-    app("user-skills", "User Skills"),
-    app("quiet", "Quiet App", true, true),
+    app("quiet", "Quiet App", true, false),
   ];
   return { useAppsList: () => ({ apps }) };
 });

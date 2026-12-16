@@ -117,13 +117,13 @@ export interface InstalledAppCard {
   hideInLauncher?: boolean;
   /**
    * The app shows on the launcher: the Apps page, the sidebar, search and the
-   * app picker. Missing on an instance that predates the field.
+   * app picker. The iOS app meets instances that predate the field.
    */
-  isInLauncher?: boolean;
-  /** The app menu offers Remix. Missing on an instance that predates the field. */
-  canRemix?: boolean;
-  /** The app menu offers Pin or Unpin. Missing on an instance that predates the field. */
-  canPin?: boolean;
+  isInLauncher: boolean;
+  /** The app menu offers Remix. */
+  canRemix: boolean;
+  /** The app menu offers Pin or Unpin. */
+  canPin: boolean;
   /** UI capability hint only; the publish endpoint still enforces store policy. */
   canPublish: boolean;
   accessMode: AppAccessMode;

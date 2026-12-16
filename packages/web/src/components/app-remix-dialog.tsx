@@ -19,10 +19,6 @@ function parseRemixName(value: string): { name: string; appId: string } | null {
   return { name, appId };
 }
 
-export function canRemixApp(app: InstalledAppCard): boolean {
-  return app.origin === "appstore" && app.phase === "installed" && app.includeSource === true;
-}
-
 export function appRemixDraft(
   app: InstalledAppCard,
   target: { name: string; appId: string },
