@@ -84,6 +84,10 @@ function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+function booleanField<K extends string>(key: K, value: unknown): { [P in K]?: boolean } {
+  return (typeof value === "boolean" ? { [key]: value } : {}) as { [P in K]?: boolean };
+}
+
 function timeout(signal?: AbortSignal): AbortSignal {
   return signal
     ? AbortSignal.any([signal, AbortSignal.timeout(SLACK_API_TIMEOUT_MS)])
@@ -282,8 +286,15 @@ export function createSlackAppWebApi(
             team_id?: unknown;
             enterprise_user?: { teams?: unknown };
             profile?: { display_name?: unknown };
+            is_restricted?: unknown;
+            is_ultra_restricted?: unknown;
+            is_bot?: unknown;
+            deleted?: unknown;
           }
         | undefined;
+      const restricted = [user?.is_restricted, user?.is_ultra_restricted].filter(
+        (mark): mark is boolean => typeof mark === "boolean",
+      );
       return {
         displayName: stringField(user?.profile?.display_name) ?? stringField(user?.real_name),
         username: stringField(user?.name),
@@ -295,6 +306,9 @@ export function createSlackAppWebApi(
               ),
             }
           : {}),
+        ...(restricted.length > 0 ? { guest: restricted.includes(true) } : {}),
+        ...booleanField("bot", user?.is_bot),
+        ...booleanField("deleted", user?.deleted),
       };
     },
     async conversationHistory(teamId, input, signal) {
