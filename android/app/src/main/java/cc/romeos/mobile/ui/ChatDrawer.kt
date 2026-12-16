@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -532,11 +533,18 @@ private fun PinCorner(selected: Boolean, modifier: Modifier = Modifier) {
 /** How many replies wait unread, in the web sidebar's unread red. */
 @Composable
 private fun UnreadBadge(count: Int) {
+    // 20 dp tall whatever the text's line height (the theme's body style has 24 sp lines), and at
+    // least as wide: one digit makes a circle, more a capsule, as on iOS and the web.
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.sizeIn(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape).background(drawerColors().unread).padding(horizontal = 6.dp),
+        modifier = Modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(drawerColors().unread).padding(horizontal = 6.dp),
     ) {
-        Text("$count", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            "$count",
+            color = Color.White,
+            style = TextStyle(fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
     }
 }
 
