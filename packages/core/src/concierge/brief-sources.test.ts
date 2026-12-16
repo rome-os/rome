@@ -291,3 +291,62 @@ it("does not confuse an old digest-only offer marker with a delivered message", 
   s.fixture.policy.nowAllowed = false;
   expect((await s.collect()).map((item) => item.id)).toEqual(["mail:legacy-digest-only"]);
 });
+
+it("collects only mail for an immediate batch, without scanning local tasks, connections or history", async () => {
+  const s = setup();
+  let otherReads = 0;
+  s.deps.connections = async () => {
+    otherReads++;
+    return [];
+  };
+  s.deps.service.deps.tasks.repo.listForAgent = async () => {
+    otherReads++;
+    return [];
+  };
+  s.deps.service.deps.messages.recent = async () => {
+    otherReads++;
+    return { messages: [], older: null };
+  };
+  await s.mail.add(
+    [
+      {
+        eventId: "instant",
+        source: "google",
+        kind: "new_mail",
+        target: "me",
+        decision: "important",
+        reason: "urgent",
+        line: "A request",
+      },
+    ],
+    new Date(NOW),
+  );
+  expect((await s.collect({ ...context, slot: "now" })).map((item) => item.id)).toEqual([
+    "mail:instant",
+  ]);
+  expect(otherReads).toBe(0);
+});
+it("stops spoken-date paging at the seven-day boundary even with fewer than thirty owner messages", async () => {
+  const s = setup();
+  let olderReads = 0;
+  s.fixture.messages = [
+    {
+      id: "old",
+      direction: "toRome",
+      saidBy: { account: { id: "guardian" } },
+      at: new Date(NOW - 8 * 86400000),
+      body: { text: "A stale date" },
+    },
+  ];
+  const messages = s.deps.service.deps.messages;
+  messages.recent = async () => ({
+    messages: s.fixture.messages as never,
+    older: { at: new Date(NOW - 8 * 86400000), id: "old" },
+  });
+  messages.before = async () => {
+    olderReads++;
+    return { messages: [], older: null };
+  };
+  expect(await s.collect()).toEqual([]);
+  expect(olderReads).toBe(0);
+});

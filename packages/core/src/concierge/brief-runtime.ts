@@ -71,6 +71,7 @@ export class ConciergeBriefRuntime {
     context: BriefContext,
     options: { chatId?: string; runKey?: string; candidateIds?: ReadonlySet<string> },
   ): Promise<{ items: number; ran: boolean }> {
+    await this.reconcile(context);
     const at = new Date(this.now());
     const runKey =
       options.runKey ?? JSON.stringify([context.owner, context.localDate, context.slot]);
@@ -191,6 +192,40 @@ export class ConciergeBriefRuntime {
     }
   }
 
+  async reconcile(context: BriefContext): Promise<void> {
+    await this.inOwnerQueue(context.owner, () => this.recoverOwner(context));
+  }
+
+  private async recoverOwner(context: BriefContext, currentRun?: string): Promise<void> {
+    for (;;) {
+      const pending = (await this.deps.repository.pending(context.owner)).filter(
+        (row) => row.id !== currentRun,
+      );
+      if (!pending.length) return;
+      for (const row of pending) {
+        if (!row.draft?.length || !row.chatId || !row.messageId) {
+          if (!(await this.deps.repository.cancelDraft(row, new Date(this.now()))))
+            throw new Error("Pending publication changed during recovery");
+          continue;
+        }
+        if (await this.deps.messageExists(row.chatId, row.messageId)) {
+          const at = new Date(this.now());
+          if (
+            !(await this.deps.repository.stage(row, row.draft, row.chatId, row.messageId, at)) ||
+            !(await this.deps.repository.published(row, row.slot === "now" ? "now" : "brief", at))
+          )
+            throw new Error("Could not reconcile an owner's sent publication");
+          await this.settleSources(
+            { ...context, owner: row.ownerKey, slot: row.slot, localDate: row.localDate },
+            row.draft,
+          );
+        } else if (!(await this.deps.repository.cancelDraft(row, new Date(this.now())))) {
+          throw new Error("Could not fence an owner's unsent draft");
+        }
+      }
+    }
+  }
+
   private async settleSources(context: BriefContext, items: BriefDraftItem[]): Promise<void> {
     try {
       await this.deps.onPublished?.(context, items);
@@ -222,6 +257,7 @@ export class ConciergeBriefRuntime {
     if (!scope || scope.chatId !== chatId)
       throw new Error("No brief publication for this chat and turn");
     return this.inOwnerQueue(scope.context.owner, async () => {
+      await this.recoverOwner(scope.context, scope.lease.id);
       if (scope.published) throw new Error("This brief already published or chose silence");
       if (scope.superseded) throw new Error("Source facts changed; restart this proactive run");
       const limit = scope.context.slot === "now" ? MAX_IMPORTANT_LINES : 6;

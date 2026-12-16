@@ -1,5 +1,6 @@
+import type { SaidMessage } from "../chats/message.js";
 import type { ConciergeService } from "./service.js";
-import { latestSaid, taskChatPlace } from "./task-chat.js";
+import { taskChatPlace } from "./task-chat.js";
 import { isAppMainChat } from "./main-chat.js";
 import { type BriefCandidate, type BriefContext, briefFingerprint } from "./brief.js";
 import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
@@ -107,6 +108,7 @@ export async function collectBriefSources(
       });
     }
   });
+  if (context.slot === "now") return candidates;
   await read("tasks", async () => {
     const { tasks, webchatRepo } = deps.service.deps;
     const listed = (await tasks.repo.listForAgent(true)).filter(
@@ -239,14 +241,26 @@ export async function collectBriefSources(
       if (places.size >= 10) break;
     }
     for (const chatId of places) {
-      const recent = await latestSaid(
-        deps.service.deps.messages,
-        taskChatPlace(chatId),
-        30,
-        (message) =>
-          message.direction === "toRome" && message.at.getTime() >= context.now - 7 * DAY,
-      );
-      for (const message of recent) {
+      const recent: SaidMessage[] = [];
+      const cutoff = context.now - 7 * DAY;
+      const via = { channel: "webchat" };
+      const place = taskChatPlace(chatId);
+      let page = await deps.service.deps.messages.recent(place, 30, via);
+      for (let pages = 0; pages < 10; pages++) {
+        recent.unshift(
+          ...page.messages.filter(
+            (message) => message.direction === "toRome" && message.at.getTime() >= cutoff,
+          ),
+        );
+        if (
+          recent.length >= 30 ||
+          !page.older ||
+          page.messages.some((message) => message.at.getTime() < cutoff)
+        )
+          break;
+        page = await deps.service.deps.messages.before(place, page.older, 30, via);
+      }
+      for (const message of recent.slice(-30)) {
         const sender = message.saidBy?.account;
         if (!sender || sender.id !== context.owner) continue;
         add({

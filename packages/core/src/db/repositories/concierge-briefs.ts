@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, inArray, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, lt, or } from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
 import { conciergeBriefRuns, conciergeTold } from "../schema.js";
 import {
@@ -54,6 +54,40 @@ export class ConciergeBriefsRepository {
       )
       .returning();
     return resumed[0] ?? null;
+  }
+
+  async pending(owner: string): Promise<BriefRun[]> {
+    return this.db
+      .select()
+      .from(conciergeBriefRuns)
+      .where(
+        and(
+          eq(conciergeBriefRuns.ownerKey, owner),
+          inArray(conciergeBriefRuns.phase, ["draft", "failed"]),
+          isNotNull(conciergeBriefRuns.draft),
+          isNotNull(conciergeBriefRuns.messageId),
+        ),
+      )
+      .orderBy(asc(conciergeBriefRuns.createdAt))
+      .limit(100);
+  }
+
+  /** An unsent local draft is superseded; its stale worker cannot publish it later. */
+  async cancelDraft(lease: BriefLease, at: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(conciergeBriefRuns)
+      .set({
+        phase: "failed",
+        draft: null,
+        messageId: null,
+        chatId: null,
+        leaseToken: randomUUID(),
+        leaseUntil: at,
+        updatedAt: at,
+      })
+      .where(and(this.owns(lease), inArray(conciergeBriefRuns.phase, ["draft", "failed"])))
+      .returning({ id: conciergeBriefRuns.id });
+    return rows.length === 1;
   }
 
   async settled(runKey: string, owner: string): Promise<boolean> {

@@ -71,8 +71,8 @@ function setup() {
     output: (value: unknown) => {
       output = value;
     },
-    failAfterSend: () => {
-      failAfterSend = true;
+    failAfterSend: (enabled = true) => {
+      failAfterSend = enabled;
     },
   };
 }
@@ -292,4 +292,42 @@ it("restarts instead of silently settling now-only mail when its facts or prefer
   s.output({ items: [{ ...selected(), fingerprint: "new-preference" }] });
   await s.runtime.run({ ...context, slot: "now" });
   expect(s.messages.size).toBe(1);
+});
+
+it("reconciles a sent morning draft before an evening key without retrying the morning key", async () => {
+  const s = setup();
+  s.failAfterSend();
+  await expect(s.runtime.run(context)).rejects.toThrow("crashed");
+  s.failAfterSend(false);
+  await s.runtime.run({ ...context, slot: "evening" });
+  expect(s.messages.size).toBe(1);
+  expect(s.turns).toHaveLength(1);
+  expect(await s.repository.told("guardian", new Date(0))).toEqual(new Set(['["mail","v1"]']));
+});
+it("reconciles an earlier immediate batch before a retry whose new mail changes the batch key", async () => {
+  const s = setup();
+  s.failAfterSend();
+  await expect(s.runtime.run({ ...context, slot: "now" }, { runKey: "batch-a" })).rejects.toThrow(
+    "crashed",
+  );
+  s.failAfterSend(false);
+  s.pool.current.push(candidate("new"));
+  s.output({ items: [{ ...selected("new"), text: "A new request arrived." }] });
+  await s.runtime.run({ ...context, slot: "now" }, { runKey: "batch-a-plus-new" });
+  expect(s.messages.size).toBe(2);
+  expect(s.turns).toHaveLength(2);
+  const prompt = JSON.parse(s.turns[1]!.split("\n\n").at(-1)!);
+  expect(prompt.candidates.map((item: { id: string }) => item.id)).toEqual(["new"]);
+});
+it("fences an unsent old draft before another exit and leaves its facts eligible for selection", async () => {
+  const s = setup();
+  const old = await s.repository.reserve(
+    { runKey: "old-key", owner: "guardian", slot: "morning", localDate: context.localDate },
+    new Date(100),
+  );
+  await s.repository.stage(old!, [selected()], "main", "unsent", new Date(100));
+  await s.runtime.run({ ...context, slot: "evening" });
+  expect(s.messages.size).toBe(1);
+  expect(s.messages.has("unsent")).toBe(false);
+  expect(await s.repository.stage(old!, [selected()], "main", "stale", new Date(200))).toBe(false);
 });
