@@ -860,6 +860,7 @@ function decodeProjectSessionCursor(cursor: string | undefined): ProjectSessionC
 }
 
 export class WebChatRepository {
+  private readonly backendMessageWrites = new Map<string, Promise<StoredWebchatMessage>>();
   private messageInsertedListeners = new Set<WebchatMessageInsertedListener>();
   private sessionNameChangedListeners = new Set<WebchatSessionNameChangedListener>();
 
@@ -2602,16 +2603,35 @@ export class WebChatRepository {
     sessionId: string,
     turnId: string,
     parts: TranscriptPart[],
-    options: { replyTo?: string } = {},
+    options: { replyTo?: string; id?: string } = {},
   ): Promise<StoredWebchatMessage> {
-    return this.insertBackendMessage(
-      sessionId,
-      turnId,
-      "assistant",
-      parts,
-      undefined,
-      options.replyTo,
-    );
+    const insert = () =>
+      this.insertBackendMessage(sessionId, turnId, "assistant", parts, options.id, options.replyTo);
+    if (!options.id) return insert();
+    const key = JSON.stringify([sessionId, options.id]);
+    const content = JSON.stringify(parts);
+    const check = (message: StoredWebchatMessage) => {
+      if (
+        message.role !== "assistant" ||
+        message.content !== content ||
+        message.sessionId !== sessionId
+      ) {
+        throw new Error("Backend message id already belongs to different content");
+      }
+      return message;
+    };
+    const pending = this.backendMessageWrites.get(key);
+    if (pending) return check(await pending);
+    const write = (async () => {
+      const previous = await this.getReplyTarget(sessionId, options.id as string);
+      return previous ? check(previous) : insert();
+    })();
+    this.backendMessageWrites.set(key, write);
+    try {
+      return await write;
+    } finally {
+      if (this.backendMessageWrites.get(key) === write) this.backendMessageWrites.delete(key);
+    }
   }
 
   /**

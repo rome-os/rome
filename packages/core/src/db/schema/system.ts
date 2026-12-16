@@ -840,6 +840,9 @@ export const taskChats = sqliteTable("task_chats", {
    * the task's late result by it. Null: none was written.
    */
   spokenName: text("spoken_name"),
+  putOffWaitSince: integer("put_off_wait_since"),
+  putOffAt: integer("put_off_at", { mode: "timestamp_ms" }),
+  putOffUntil: integer("put_off_until", { mode: "timestamp_ms" }),
   /**
    * When the task was stopped. Cleared when new words take the task up again
    * (`resume`).

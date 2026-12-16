@@ -24,6 +24,25 @@ describe("ConciergeTasksRepository: a task is its task chat", () => {
   });
   afterEach(() => testDb.close());
 
+  it("keeps putOff's problem version, actual time and explicit due date across repository restarts", async () => {
+    await make({ id: "put-off", title: "Later" });
+    const at = new Date("2026-12-15T17:00:00Z");
+    const until = new Date("2026-12-18T17:00:00Z");
+    await repo.putOff("put-off", null, until, at);
+    const reopened = new ConciergeTasksRepository(testDb.db);
+    expect((await reopened.getWithChat("put-off"))?.row).toMatchObject({
+      putOffWaitSince: null,
+      putOffAt: at,
+      putOffUntil: until,
+    });
+    await reopened.putOff("put-off", 123, null, at);
+    expect((await repo.getWithChat("put-off"))?.row).toMatchObject({
+      putOffWaitSince: 123,
+      putOffAt: at,
+      putOffUntil: null,
+    });
+  });
+
   it("reads the task's id, name, owner and archive state from its chat", async () => {
     const task = await make({ id: "chat-1", title: "Book flights", ownerKey: "visitor:ann" });
     expect(task).toMatchObject({

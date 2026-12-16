@@ -345,7 +345,24 @@ export class ConnectionSuggestions {
     const suggestion = account.suggestion;
     const key = `mailAutoFollow:${owner}:${account.connectionId}`;
     return this.#exclusive(async () => {
-      if (await this.#deps.settings.get(key)) return "none";
+      const previous = (await this.#deps.settings.get(key)) as {
+        pending?: boolean;
+        chatId?: string;
+        content?: string;
+        messageId?: string;
+      } | null;
+      if (previous) {
+        if (previous.pending && previous.chatId && previous.content && previous.messageId) {
+          await this.#deps.service.sayAsRome(
+            previous.chatId,
+            { type: "text", content: previous.content },
+            previous.messageId,
+          );
+          await this.#deps.settings.set(key, { ...previous, pending: false });
+          return "intro";
+        }
+        return "none";
+      }
       const existingOffers = await this.#read();
       if (
         existingOffers.some(
@@ -363,6 +380,9 @@ export class ConnectionSuggestions {
       const language = await this.#deps.service.language().catch(() => null);
       const ready = await this.#offerable(suggestion, account, owner);
       let enabled = false;
+      // Admission is durable before subscribing: a crash must not grant the same
+      // connection fresh consent after its owner turned it off.
+      await this.#deps.settings.set(key, { outcome: "preparing" });
       if (ready) {
         const following = this.#deps.following();
         if (
@@ -402,11 +422,17 @@ export class ConnectionSuggestions {
               (example) => `- ${quote(example, language)}`,
             ),
           ].join("\n");
-      const messageId = await this.#deps.service.sayAsRome(chatId, { type: "text", content: text });
-      await this.#deps.settings.set(key, {
+      const messageId = `mail-intro:${uuidv7()}`;
+      const posted = {
         outcome: enabled ? "enabled" : "unavailable",
         messageId,
-      });
+        chatId,
+        content: text,
+        pending: true,
+      };
+      await this.#deps.settings.set(key, posted);
+      await this.#deps.service.sayAsRome(chatId, { type: "text", content: text }, messageId);
+      await this.#deps.settings.set(key, { ...posted, pending: false });
       return "intro";
     });
   }

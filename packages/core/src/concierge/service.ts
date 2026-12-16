@@ -482,6 +482,7 @@ export interface Milestone {
 }
 
 export interface SystemTurnOptions {
+  sharedContext?: Record<string, unknown>;
   quiet?: boolean;
   inputLabel?: string;
   /** Who sent the input, when something sent it into the chat (RunParams.inputSource). */
@@ -798,8 +799,14 @@ export class ConciergeService {
   async sayAsRome(
     chatId: string,
     part: Parameters<WebChatRepository["addBackendMessage"]>[2][number],
+    messageId?: string,
   ): Promise<string> {
-    const { id } = await this.deps.webchatRepo.addBackendMessage(chatId, uuidv7(), [part]);
+    const { id } = await this.deps.webchatRepo.addBackendMessage(
+      chatId,
+      uuidv7(),
+      [part],
+      messageId ? { id: messageId } : {},
+    );
     return id;
   }
 
@@ -899,7 +906,7 @@ export class ConciergeService {
     const due = waiting.filter(
       (task) =>
         !named(task.row.sessionId as string) &&
-        !this.isPutOff(task.row.id, status.get(task.row.id)?.waitingSince ?? null),
+        !this.isPutOff(task.row, status.get(task.row.id)?.waitingSince ?? null),
     );
     if (due.length === 0) return null;
     return [
@@ -1914,6 +1921,15 @@ export class ConciergeService {
    * false when no runtime could be found or opened, and when the turn errored
    * or was stopped.
    */
+  briefPublisher: {
+    publish(
+      runId: string,
+      chatId: string,
+      draft: unknown,
+      send: (text: string, messageId: string) => Promise<string>,
+    ): Promise<{ items: number; messageId?: string }>;
+  } | null = null;
+
   async runSystemTurn(
     chatId: string,
     prompt: string,
@@ -2355,23 +2371,23 @@ export class ConciergeService {
     else this.starts.set(key, taken - 1);
   }
 
-  /** The wait each task's question was put off at, by task id: its `waitingSince`. */
-  private readonly putOffs = new Map<string, number | null>();
-
-  /**
-   * The guardian put off the question task `taskId` waits on since
-   * `waitingSince`: no follow-up names it until the task waits on something
-   * new. Kept in memory: a restart forgets it.
-   */
-  putOff(taskId: string, waitingSince: number | null): void {
-    this.putOffs.set(taskId, waitingSince);
+  async putOff(
+    taskId: string,
+    waitingSince: number | null,
+    until: Date | null = null,
+  ): Promise<void> {
+    await this.deps.tasks.repo.putOff(taskId, waitingSince, until);
   }
 
-  private isPutOff(taskId: string, waitingSince: number | null): boolean {
-    if (!this.putOffs.has(taskId)) return false;
-    if (this.putOffs.get(taskId) === waitingSince) return true;
-    this.putOffs.delete(taskId);
-    return false;
+  private isPutOff(
+    task: { putOffAt?: Date | null; putOffWaitSince?: number | null; putOffUntil?: Date | null },
+    waitingSince: number | null,
+  ): boolean {
+    return (
+      task.putOffAt != null &&
+      (task.putOffWaitSince ?? null) === waitingSince &&
+      (task.putOffUntil == null || task.putOffUntil.getTime() > Date.now())
+    );
   }
 
   /** How often each task request went back for what was missing, by task id and start message. */

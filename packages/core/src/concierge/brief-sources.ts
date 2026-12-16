@@ -1,0 +1,192 @@
+import type { ConciergeService } from "./service.js";
+import { latestSaid, taskChatPlace } from "./task-chat.js";
+import { isAppMainChat } from "./main-chat.js";
+import { type BriefCandidate, type BriefContext, briefFingerprint } from "./brief.js";
+import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
+import type { RoutinesRepository } from "../db/repositories/routines.js";
+import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
+import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("concierge-brief");
+const DAY = 86_400_000;
+export interface BriefSourceDeps {
+  service: ConciergeService;
+  mail: Pick<ConciergeFollowItemsRepository, "owedToDigest">;
+  routines: Pick<RoutinesRepository, "findAll">;
+  routineRuns: Pick<RoutineRunsRepository, "findByRoutineId">;
+  connections(): Promise<
+    { id: string | null; state: string | null; kindLabel: string; connectionKind: string }[]
+  >;
+  calendar(context: BriefContext): Promise<BriefCandidate[]>;
+  mailAllowed(source: string, target: string, owner: string): Promise<boolean>;
+  legacyCutoff: number;
+}
+
+/** Reads this feature's candidates from existing stores, not from a new shared data-source layer. */
+export async function collectBriefSources(
+  deps: BriefSourceDeps,
+  context: BriefContext,
+): Promise<BriefCandidate[]> {
+  const candidates: BriefCandidate[] = [];
+  const add = (
+    item: Omit<BriefCandidate, "owner" | "fingerprint" | "firstObservedAt"> & {
+      at?: number;
+      version?: unknown;
+    },
+  ) => {
+    const { at, version, ...fields } = item;
+    candidates.push({
+      ...fields,
+      owner: context.owner,
+      firstObservedAt: at ?? context.now,
+      fingerprint: briefFingerprint(
+        version ?? { title: item.title, facts: item.facts, url: item.url },
+      ),
+    });
+  };
+  const read = async (source: string, work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch {
+      log.warn("brief source unavailable", { source });
+    }
+  };
+  await read("mail", async () => {
+    const rows = await deps.mail.owedToDigest(context.owner);
+    for (const row of rows.slice(-100)) {
+      if (row.createdAt.getTime() < context.now - 14 * DAY) continue;
+      if (row.offeredAt && row.createdAt.getTime() < deps.legacyCutoff) continue;
+      const uncertain =
+        row.reason === "triage failed" ||
+        row.reason === "triage gave no decision" ||
+        row.line.startsWith("Not classified:");
+      add({
+        id: `mail:${row.eventId}`,
+        source: uncertain ? "uncertain_mail" : "important_mail",
+        at: row.createdAt.getTime(),
+        title: row.kind,
+        facts: row.line.slice(0, 700),
+        url: row.url ?? undefined,
+        allowed: await deps.mailAllowed(row.source, row.target, context.owner),
+      });
+    }
+  });
+  await read("tasks", async () => {
+    const { tasks, webchatRepo } = deps.service.deps;
+    const listed = (await tasks.repo.listForAgent(true)).filter(
+      (task) => task.owner === context.owner && !task.conciergeChat.onConnection,
+    );
+    const rows = [];
+    for (const task of listed) {
+      const chat = await webchatRepo.getSession(task.conciergeChat.id);
+      if (chat && isAppMainChat(chat)) continue;
+      rows.push(task.row);
+    }
+    const statuses = await tasks.statusOf(rows);
+    for (const row of rows) {
+      const status = statuses.get(row.id);
+      const url = `#rome-task=${row.id}`;
+      const held =
+        row.putOffAt != null && (row.putOffWaitSince ?? null) === (status?.waitingSince ?? null);
+      if (status?.status === "needs_you") {
+        const facts = JSON.stringify({ title: row.title, question: status.openWait });
+        add({
+          id: `task:${row.id}:wait:${status.waitingSince}`,
+          source: held ? "put_off" : "waiting_task",
+          title: row.title,
+          facts: facts.slice(0, 1000),
+          url,
+          allowed: true,
+          at: held ? row.putOffAt!.getTime() : (status.waitingSince ?? row.createdAt.getTime()),
+          ...(held && row.putOffUntil ? { putOffDueAt: row.putOffUntil.getTime() } : {}),
+        });
+      }
+      if (row.noResponseUnlisted)
+        add({
+          id: `task:${row.id}:no_response`,
+          source: "ended_task",
+          title: row.title,
+          facts: "This task ended because its question received no response. It can be resumed.",
+          url,
+          allowed: true,
+          at: row.endedAt?.getTime() ?? context.now,
+        });
+      if (row.lastOutcome === "failed" && (row.reportGivenUp || row.outcomeUnsaid))
+        add({
+          id: `task:${row.id}:failed:${row.updatedAt.getTime()}`,
+          source: "failed_routine",
+          title: row.title,
+          facts: "The task's latest work failed and its outcome has not been reported.",
+          url,
+          allowed: true,
+          at: row.updatedAt.getTime(),
+        });
+    }
+  });
+  await read("routines", async () => {
+    for (const row of await deps.routines.findAll()) {
+      if (
+        row.managedBy ||
+        row.key?.startsWith("concierge-") ||
+        row.actionName === "core:concierge_brief"
+      )
+        continue;
+      const actorOwner = row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : null;
+      const chatOwner = row.chatId ? await deps.service.ownerOfChat(row.chatId) : null;
+      if ((actorOwner ?? chatOwner) !== context.owner) continue;
+      if (row.trigger && (row.trigger as { type?: string }).type !== "schedule") continue;
+      const [run] = await deps.routineRuns.findByRoutineId(row.id, { limit: 1 });
+      if (!run || run.status !== "error" || run.firedAt.getTime() < context.now - 7 * DAY) continue;
+      add({
+        id: `routine:${row.id}:${run.id}`,
+        source: "failed_routine",
+        title: row.name,
+        facts: "The latest scheduled run failed. Check its run history for details.",
+        url: `/routines/${row.id}`,
+        allowed: true,
+        at: run.firedAt.getTime(),
+      });
+    }
+  });
+  await read("connections", async () => {
+    for (const view of await deps.connections()) {
+      if (!view.id || view.state !== "broken") continue;
+      add({
+        id: `connection:${view.id}:broken`,
+        source: "broken_connection",
+        title: view.kindLabel,
+        facts: `${view.kindLabel} needs its connection repaired.`,
+        url: `/settings/connections/${view.connectionKind}`,
+        allowed: true,
+      });
+    }
+  });
+  if (context.owner === "guardian")
+    await read("calendar", async () => {
+      candidates.push(...(await deps.calendar(context)));
+    });
+  await read("spoken_dates", async () => {
+    const main = await deps.service.findChatId(context.owner);
+    if (!main) return;
+    const recent = await latestSaid(
+      deps.service.deps.messages,
+      taskChatPlace(main),
+      30,
+      (message) => message.direction === "toRome" && message.at.getTime() >= context.now - 7 * DAY,
+    );
+    for (const message of recent) {
+      const sender = message.saidBy?.account;
+      if (!sender || sender.id !== context.owner) continue;
+      add({
+        id: `date:${message.id}`,
+        source: "spoken_date",
+        title: "A date the owner mentioned",
+        facts: `Owner-authored message, not a confirmed commitment. Mention a date only if explicitly stated and still applicable: ${message.body.text.slice(0, 1000)}`,
+        at: message.at.getTime(),
+        allowed: true,
+      });
+    }
+  });
+  return candidates;
+}

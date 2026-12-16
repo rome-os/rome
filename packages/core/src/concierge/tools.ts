@@ -976,10 +976,19 @@ export async function buildConciergeTools(
 
   // Says `parts`. A message that replies to `replyTo` shows its quote
   // (docs/domains/chats.md#chat-thread), and joins its thread.
+  const briefRunId = () => {
+    const value = context.getTurnSharedContext?.()?.conciergeBriefRun;
+    return typeof value === "string" ? value : undefined;
+  };
+
   const addMessage = async (
     parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
     replyTo?: { id: string; role: "user" | "assistant"; content: string; senderId?: string | null },
+    publishedBrief?: { runId: string; messageId: string },
   ) => {
+    if (briefRunId() && publishedBrief?.runId !== briefRunId()) {
+      throw new Error("Publish this brief with brief_publish, not say or a card");
+    }
     // On a connection the platform draws only text: the parts' text goes there.
     if (onConnection) {
       const text = parts
@@ -997,7 +1006,10 @@ export async function buildConciergeTools(
       chatId,
       turnId,
       quote ? [quote, ...parts] : parts,
-      replyTo ? { replyTo: replyTo.id } : {},
+      {
+        ...(replyTo ? { replyTo: replyTo.id } : {}),
+        ...(publishedBrief ? { id: publishedBrief.messageId } : {}),
+      },
     );
     return id;
   };
@@ -1293,6 +1305,45 @@ export async function buildConciergeTools(
   };
 
   const tools: RomeTool[] = [
+    {
+      name: "brief_publish",
+      description:
+        "Publish this proactive brief after choosing and ranking zero to six candidate facts. This works only in a code-started brief turn. Use the ids and fingerprints supplied, and plain factual text without URLs. The code adds source links and checks permissions, duplicate facts and the six-item limit. Empty items means silence.",
+      inputSchema: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            maxItems: 6,
+            items: {
+              type: "object",
+              required: ["id", "fingerprint", "text"],
+              properties: {
+                id: { type: "string" },
+                fingerprint: { type: "string" },
+                text: { type: "string", maxLength: 1000 },
+              },
+            },
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("brief_publish", input, async (args) => {
+          const runId = briefRunId();
+          if (!runId || !service.briefPublisher)
+            throw new Error("No active proactive brief in this turn");
+          const { chatId, turnId } = currentTurn();
+          return service.briefPublisher.publish(runId, chatId, args, async (text, messageId) => {
+            const id = await addMessage([{ type: "text", content: text }], undefined, {
+              runId,
+              messageId,
+            });
+            said(chatId, turnId, text);
+            return id;
+          });
+        }),
+    },
     {
       name: "say",
       description: onConnection
@@ -1936,6 +1987,11 @@ export async function buildConciergeTools(
               "What you keep for your later self about the task. The guardian never sees it.",
           },
           archived: { type: "boolean", description: "Archive the task chat, or bring it back." },
+          putOffUntil: {
+            type: "string",
+            description:
+              "Only with putOff true and only when the guardian named when to resume: an ISO date and time with timezone. Never invent a three-day delay.",
+          },
           putOff: {
             type: "boolean",
             description:
@@ -2011,11 +2067,20 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
+          if (args.putOffUntil !== undefined && args.putOff !== true)
+            throw new Error("putOffUntil requires putOff true");
           if (args.putOff === true) {
             if (status?.status !== "needs_you") {
               throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
             }
-            service.putOff(chatId, status.waitingSince ?? null);
+            const until = optionalString(args, "putOffUntil");
+            const date = until ? new Date(until) : null;
+            if (
+              date &&
+              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
+            )
+              throw new Error("putOffUntil must be an ISO date with a timezone");
+            await service.putOff(chatId, status.waitingSince ?? null, date);
           }
           return {
             chatId,
