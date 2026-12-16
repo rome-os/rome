@@ -554,9 +554,15 @@ export async function buildConciergeTools(
 
   // Whose a task started this turn is: on a connection, the member whose
   // message started the turn (`actor`), as on the dashboard; the guardian's
-  // for a turn no person started.
+  // for a turn no person started. A task chat is a person's, so a community
+  // account, which is no person, starts none: it would otherwise be the
+  // guardian's, and a community account's work never is
+  // (docs/product/access/between-concepts.md, requirement 6).
   const starterHere = async (actor: SessionActor | undefined) => {
     if (!onConnection) return ownerHere();
+    if (actor?.kind === "community") {
+      throw new Error("Not started: a task belongs to a person, and a community account is none.");
+    }
     return isPerson(actor) ? sessionOwnerKey(actor) : GUARDIAN_OWNER;
   };
 
