@@ -293,19 +293,9 @@ struct Composer: View {
             matching: .images
         )
         .onChange(of: picked) { _, items in
-            guard !items.isEmpty, let attachments else { return }
+            guard !items.isEmpty else { return }
             picked = []
-            // The slots are held before loading: a spinner shows, the + and
-            // Send wait, and nothing picked is dropped.
-            let taken = attachments.reserve(items.count)
-            guard taken > 0 else { return }
-            Task {
-                var files: [Data] = []
-                for item in items.prefix(taken) {
-                    if let data = try? await item.loadTransferable(type: Data.self) { files.append(data) }
-                }
-                await attachments.fill(reserved: taken, data: files)
-            }
+            addFromLibrary(items.map { item in { try? await item.loadTransferable(type: Data.self) } })
         }
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in
@@ -480,6 +470,12 @@ struct Composer: View {
             }
             .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
             Button {
+                #if DEBUG
+                if let photo = Self.libraryStandIn {
+                    addFromLibrary([{ photo }])
+                    return
+                }
+                #endif
                 choosingPhotos = true
             } label: {
                 Label("Choose from library", systemImage: "photo.on.rectangle")
@@ -495,6 +491,38 @@ struct Composer: View {
         .disabled(attachments.isFull || voice.active || callHere)
         .accessibilityLabel("Add photos")
     }
+
+    /// Adds the photos picked from the library, one loader each. The slots
+    /// are held before loading: a spinner shows, the + and Send wait, and
+    /// nothing picked is dropped.
+    private func addFromLibrary(_ loaders: [() async -> Data?]) {
+        guard let attachments else { return }
+        let taken = attachments.reserve(loaders.count)
+        guard taken > 0 else { return }
+        Task {
+            var files: [Data] = []
+            for load in loaders.prefix(taken) {
+                if let data = await load() { files.append(data) }
+            }
+            await attachments.fill(reserved: taken, data: files)
+        }
+    }
+
+    #if DEBUG
+    /// With ROME_LIBRARY_PHOTO=1, Choose from library adds this photo instead
+    /// of opening the system picker. The picker runs in another process and
+    /// fails now and then on a busy CI simulator, so the UI tests that check
+    /// the + use this; ComposerLibraryPickerTests keeps the real picker.
+    private static let libraryStandIn: Data? = {
+        guard ProcessInfo.processInfo.environment["ROME_LIBRARY_PHOTO"] == "1" else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format).jpegData(withCompressionQuality: 0.9) { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+    }()
+    #endif
 }
 
 /// A new topic chat's blank page, for a voice conversation started on it:
