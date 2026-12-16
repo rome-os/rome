@@ -29,17 +29,13 @@
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
 
-import type { TalkFeatures } from "../types.js";
-import {
-  EMAIL_SETTINGS_KEY,
-  EmailAdapter,
-  type EmailInboxCoordinates,
-} from "../kinds/email/email.js";
-import type { SettingsRepository } from "../../db/repositories/settings.js";
-import type { MailProvider } from "../kinds/email/rome-cloud-mail.js";
+import type { TalkFeatures } from "../../types.js";
+import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
+import type { SettingsRepository } from "../../../db/repositories/settings.js";
+import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
-import type { SetupFn } from "../setup/types.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
+import type { SetupFn } from "../../setup/types.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -47,7 +43,7 @@ import type {
   ProfileDisplay,
   ProfileRecord,
   Talker,
-} from "../types.js";
+} from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 // The `inbox` grant's profile — the non-secret provisioned identity (the

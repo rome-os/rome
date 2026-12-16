@@ -20,21 +20,21 @@ import { credentialFromBundle, grantProfileFromBundle } from "../providers-impor
 import type { ConnectionRegistry } from "../registry.js";
 import type { Commands } from "../command.js";
 import { makeAgentsDescriptor } from "./agents.js";
-import { makeDiscordDescriptor } from "./discord.js";
-import { makeEmailDescriptor } from "./email.js";
-import { makeTelegramDescriptor } from "./telegram.js";
-import { makeTelegramUserDescriptor } from "./telegram-user.js";
+import { makeDiscordDescriptor } from "../kinds/discord/descriptor.js";
+import { makeEmailDescriptor } from "../kinds/email/descriptor.js";
+import { makeTelegramDescriptor } from "../kinds/telegram/descriptor.js";
+import { makeTelegramUserDescriptor } from "../kinds/telegram-user/descriptor.js";
 import { makeOAuthProviderDescriptor } from "./oauth-providers.js";
 import { makeSlackAppDescriptor, type SlackAppDescriptorDeps } from "./slack-app.js";
-import { createWhatsAppDescriptor } from "./whatsapp.js";
+import { createWhatsAppDescriptor } from "../kinds/whatsapp/descriptor.js";
 import type { ChatSettingsPort } from "../types.js";
 
-export { makeTelegramDescriptor, isTelegramAuthError } from "./telegram.js";
-export { makeDiscordDescriptor, isDiscordAuthError } from "./discord.js";
-export { makeTelegramUserDescriptor } from "./telegram-user.js";
-export { makeEmailDescriptor } from "./email.js";
+export { makeTelegramDescriptor, isTelegramAuthError } from "../kinds/telegram/descriptor.js";
+export { makeDiscordDescriptor, isDiscordAuthError } from "../kinds/discord/descriptor.js";
+export { makeTelegramUserDescriptor } from "../kinds/telegram-user/descriptor.js";
+export { makeEmailDescriptor } from "../kinds/email/descriptor.js";
 export { makeAgentsDescriptor } from "./agents.js";
-export { createWhatsAppDescriptor } from "./whatsapp.js";
+export { createWhatsAppDescriptor } from "../kinds/whatsapp/descriptor.js";
 export { makeOAuthProviderDescriptor, OAUTH_PROVIDER_GRANTS } from "./oauth-providers.js";
 export { makeSlackAppDescriptor, SLACK_APP_KIND } from "./slack-app.js";
 

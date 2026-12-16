@@ -9,17 +9,17 @@
 //      end-to-end over the real ConnectionRegistry.
 
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../chats/connected-accounts/connection-ports.js";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
+import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import { Bot, type Transformer } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
-import { createTestDb } from "../../test/db.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { ConnectionRegistry } from "../registry.js";
-import type { Connection, StreamFault, Talker } from "../types.js";
-import { makeTelegramDescriptor } from "./telegram.js";
+import { createTestDb } from "../../../test/db.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { DrizzleConnectionsRepository } from "../../repository-db.js";
+import { ConnectionRegistry } from "../../registry.js";
+import type { Connection, StreamFault, Talker } from "../../types.js";
+import { makeTelegramDescriptor } from "./descriptor.js";
 
 // A fresh drizzle-backed connections repository per test;
 // opened DBs are closed after each test.

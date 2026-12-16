@@ -1,6 +1,6 @@
 // Telegram user-account connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Unlike the bot channel (integrations/telegram.ts), this is a *user* session:
+// Unlike the bot channel (kinds/telegram/descriptor.ts), this is a *user* session:
 // a single `session` grant holding a GramJS StringSession plus the account
 // identity fields (apiId/apiHash/phoneNumber/userId/…). There is no interactive
 // `obtain()`. The grant comes from the setup coroutine (`makeTelegramUserSetup`
@@ -35,16 +35,16 @@
 // epoch and the old epoch's in-flight probe fault is discarded).
 
 import { z } from "zod";
-import type { TalkDirectory, TalkFeatures } from "../types.js";
+import type { TalkDirectory, TalkFeatures } from "../../types.js";
 import {
   isTelegramUserSessionRejected,
   openTelegramUserLogin,
   TelegramUserAdapter,
   type TelegramUserLoginHandle,
   type TelegramUserSettings,
-} from "../kinds/telegram-user/telegram-user.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import type { SetupFn } from "../setup/types.js";
+} from "./telegram-user.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -53,8 +53,8 @@ import type {
   ProfileRecord,
   SecretRecord,
   Talker,
-} from "../types.js";
-import { directoryCursorOffset, directoryPage } from "./talk-features.js";
+} from "../../types.js";
+import { directoryCursorOffset, directoryPage } from "../../integrations/talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 // The `session` grant's profile — the non-secret half of the user-account login

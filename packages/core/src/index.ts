@@ -473,7 +473,7 @@ import { ConnectionRegistry, DrizzleConnectionsRepository } from "./connections/
 import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
 import { SetupManager } from "./connections/setup/manager.js";
 import { AGENTS_KIND, ownAccountAgentOf } from "./connections/integrations/agents.js";
-import { autoConnectEmail } from "./connections/integrations/email.js";
+import { autoConnectEmail } from "./connections/kinds/email/descriptor.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";

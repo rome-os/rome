@@ -13,15 +13,15 @@
 //      through the generic SetupManager surface.
 
 import { describe, expect, it, rs } from "@rstest/core";
-import { SetupManager, type SetupRegistry } from "../setup/manager.js";
-import { SetupSession } from "../setup/session.js";
-import type { SetupGrant } from "../setup/types.js";
-import type { Connection } from "../types.js";
+import { SetupManager, type SetupRegistry } from "../../setup/manager.js";
+import { SetupSession } from "../../setup/session.js";
+import type { SetupGrant } from "../../setup/types.js";
+import type { Connection } from "../../types.js";
 import {
   createWhatsAppDescriptor,
   makeWhatsAppSetup,
   type WhatsAppPairingHandle,
-} from "./whatsapp.js";
+} from "./descriptor.js";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;

@@ -21,8 +21,8 @@ import type {
   SignalDataTypeMap,
   proto,
 } from "@whiskeysockets/baileys";
-import type { SecretRecord } from "../types.js";
-import { requireOnFirstUse } from "../../lib/require-on-first-use.js";
+import type { SecretRecord } from "../../types.js";
+import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 
 // Baileys loads when WhatsApp is first used, not with every boot.
 const baileys =

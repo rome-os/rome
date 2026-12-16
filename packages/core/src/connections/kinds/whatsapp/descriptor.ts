@@ -26,11 +26,11 @@
 // → CredentialRejected{ grant: "session" }; any other terminal → Disconnected.
 
 import { z } from "zod";
-import type { TalkFeatures } from "../types.js";
-import { WhatsAppAdapter, type WhatsAppAuthProvider } from "../kinds/whatsapp/whatsapp.js";
-import type { WhatsAppSyncSink } from "../kinds/whatsapp/whatsapp-sync.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import type { SetupFn, SetupView } from "../setup/types.js";
+import type { TalkFeatures } from "../../types.js";
+import { WhatsAppAdapter, type WhatsAppAuthProvider } from "./whatsapp.js";
+import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import type { SetupFn, SetupView } from "../../setup/types.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -41,9 +41,9 @@ import type {
   RuntimeKit,
   SecretRecord,
   Talker,
-} from "../types.js";
-import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./whatsapp-auth-state.js";
-import { addressIsConversationFeature } from "./talk-features.js";
+} from "../../types.js";
+import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
+import { addressIsConversationFeature } from "../../integrations/talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
