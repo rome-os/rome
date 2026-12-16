@@ -4318,14 +4318,14 @@ class AgentSessionImpl implements AgentSession {
       let userPrompt = input.prompt;
       // The opener's own headers, which no one wrote, stand apart from the
       // prompt, so what the turn catches up on never wraps them.
-      let opening = sink.opening ?? "";
+      let settingsOpening = sink.opening ?? "";
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {
-        const openingKept = opening
-          ? withoutRepeatedHeaders(opening, stickyHeaders, this.sentHeaders)
+        const openingKept = settingsOpening
+          ? withoutRepeatedHeaders(settingsOpening, stickyHeaders, this.sentHeaders)
           : null;
-        if (openingKept) opening = openingKept.prompt.trim();
+        if (openingKept) settingsOpening = openingKept.prompt.trim();
         const kept = withoutRepeatedHeaders(
           userPrompt,
           stickyHeaders,
@@ -4424,7 +4424,7 @@ class AgentSessionImpl implements AgentSession {
         (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
       // Owed until a turn that carries them returns a result.
       if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
-      if (opening) userPrompt = `${opening}\n\n${userPrompt}`;
+      if (settingsOpening) userPrompt = `${settingsOpening}\n\n${userPrompt}`;
       const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
