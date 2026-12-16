@@ -78,6 +78,7 @@ import { syncRoutes } from "./routes/sync.js";
 import { publicAccessRoutes } from "./routes/public-access.js";
 import { dashboardAccessRoutes } from "./routes/dashboard-access.js";
 import { teamInvitesRoutes } from "./routes/team-invites.js";
+import { trustedInstallationsRoutes } from "./routes/trusted-installations.js";
 import { accountCodesRoutes } from "./routes/account-codes.js";
 import { desktopProxyRoutes } from "./routes/desktop-proxy.js";
 import { appAssetsRoutes } from "./routes/app-assets.js";
@@ -192,6 +193,7 @@ export function buildApp(
   api.route("/", publicAccessRoutes(deps));
   api.route("/", dashboardAccessRoutes(deps));
   api.route("/", teamInvitesRoutes(deps));
+  api.route("/", trustedInstallationsRoutes(deps));
   api.route("/", accountCodesRoutes(deps));
   api.route("/", aiToolsRoutes(deps));
   api.route("/", actionsRoutes(deps));

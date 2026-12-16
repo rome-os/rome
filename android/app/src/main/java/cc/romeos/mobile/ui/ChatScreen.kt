@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.ImageAuth
@@ -103,6 +104,9 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
+    // The keyboard would stay up over the drawer, as iOS has it too.
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
 
     ModalNavigationDrawer(
@@ -166,7 +170,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                                 FloatingChatHeader(
                                     name = agentDisplayName(agentName),
                                     line = ActivityLine.of(activity[current.sessionId]),
-                                    topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                    topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
                                     needsYou = needsYou,
                                     onMenu = { scope.launch { drawer.open() } },
                                     onAgent = workspace::openAgentPage,

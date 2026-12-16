@@ -296,6 +296,72 @@ class ChatStoreTest {
         assertEquals("m0", draft.replyTo?.messageId)
     }
 
+    /** A new chat's blank page, whose `make` answers the store of chat c1 once it is made (`failures` times it fails first). */
+    private fun blank(drafts: DraftStore?, made: MutableList<ChatStore>, failures: Int = 0): ChatStore {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        var left = failures
+        return ChatStore(Workspace.NEW_CHAT, api, LiveEvents(api, scope), scope, drafts = drafts, make = {
+            if (left-- > 0) error("no chat")
+            store(drafts).also { made += it }
+        })
+    }
+
+    @Test fun aBlankPageReadsNothingAndItsFirstSendMakesTheChat() = runBlocking {
+        val drafts = drafts()
+        val made = CopyOnWriteArrayList<ChatStore>()
+        val page = blank(drafts, made)
+        page.start()
+        // Shown at once, empty, with no request: nothing exists on the server yet.
+        assertTrue(page.state.value.loaded)
+        assertTrue(page.state.value.rows.isEmpty())
+        delay(100)
+        assertTrue(requests.isEmpty())
+
+        page.send("plan the trip")
+        waitFor { sends().size == 1 }
+        assertEquals(1, made.size)
+        assertTrue(sends()[0].body!!.utf8().contains("plan the trip"))
+        // The message is the chat's now: the blank page keeps no copy of it.
+        waitFor {
+            runBlocking { drafts.flush() }
+            !File(dir, "Drafts/rome/${Workspace.NEW_CHAT}").exists()
+        }
+        page.stop()
+        assertNull(drafts.open(Workspace.NEW_CHAT))
+        drafts.flush()
+    }
+
+    @Test fun aChatThatCouldNotBeMadeIsMadeByTheRetryWithEverySend() = runBlocking {
+        val drafts = drafts()
+        val made = CopyOnWriteArrayList<ChatStore>()
+        val page = blank(drafts, made, failures = 1)
+        page.start()
+        page.send("first")
+        waitFor { page.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        assertTrue(sends().isEmpty())
+
+        page.send("second")
+        waitFor { sends().size == 2 }
+        assertEquals(1, made.size)
+        // Both go to the one chat.
+        val bodies = sends().map { it.body!!.utf8() }
+        assertTrue(bodies.any { it.contains("first") })
+        assertTrue(bodies.any { it.contains("second") })
+        drafts.flush()
+    }
+
+    @Test fun aFirstSendWhoseChatCouldNotBeMadeComesBackOnTheNextBlankPage() = runBlocking {
+        val drafts = drafts()
+        val page = blank(drafts, CopyOnWriteArrayList(), failures = 1)
+        page.start()
+        page.send("plan the trip")
+        waitFor { page.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        page.stop()
+        assertEquals("plan the trip", drafts.open(Workspace.NEW_CHAT)?.text)
+        // Its adoption is written before the test's folder goes.
+        drafts.flush()
+    }
+
     private val chain = """{"messages":[
         {"id":"a","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:00:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Which day?\"}]"},
         {"id":"x","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:01:00Z","chatThreadId":"x","content":"[{\"type\":\"text\",\"content\":\"Other\"}]"},

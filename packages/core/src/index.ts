@@ -45,6 +45,7 @@ import { createVoiceInputSource } from "./voice-input/index.js";
 import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
 import { createOverSpeechJudge } from "./voice-conversation/over-speech.js";
+import { createAccess } from "./access/access.js";
 import { resolveCloudAuthEnabled } from "./access/cloud-auth-gate.js";
 import { createLogger } from "./logger.js";
 import {
@@ -2743,6 +2744,7 @@ async function main() {
         connectionRegistry
           .all()
           .some((connection) => connection.connectionKind === DISCORD_APP_KIND),
+      isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accountLinked: (link) => teamDiscordAccounts.linked(link),
       accounts: {
@@ -2760,6 +2762,7 @@ async function main() {
       requester: requestRomeCloudAccount,
       isOn: () =>
         connectionRegistry.all().some((connection) => connection.connectionKind === SLACK_APP_KIND),
+      isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accounts: {
         of: (personId, teamId) => teamSlackAccounts.of(personId, teamId),

@@ -204,6 +204,7 @@
     "POST /api/vault/grants",
     "POST /api/vault/pin",
     "POST /api/voice-conversation/preview",
+    "PUT /api/access/trusted-installations/:installationId",
     "PUT /api/ai-tools/anthropic-compatible-credentials",
     "PUT /api/ai-tools/default",
     "PUT /api/app-connection-access/connections/:connectionId/policies",
