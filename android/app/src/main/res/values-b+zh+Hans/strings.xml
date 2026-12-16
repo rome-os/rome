@@ -94,6 +94,7 @@
     <string name="reply_to">回复：%1$s</string>
     <string name="cancel_reply">取消回复</string>
     <string name="copy">复制</string>
+    <string name="select_text">选择文字</string>
     <string name="today_at">今天 %1$s</string>
     <string name="yesterday_at">昨天 %1$s</string>
 

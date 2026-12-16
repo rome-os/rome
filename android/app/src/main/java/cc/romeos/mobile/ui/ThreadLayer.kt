@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -208,6 +209,10 @@ fun ThreadLayer(
 ) {
     val list = rememberLazyListState()
     val density = LocalDensity.current
+    // The chain's own select mode; the chat's, under it, ends as the chain opens.
+    val selection = remember { TextSelection() }
+    LaunchedEffect(Unit) { TextSelection.current.end() }
+    var pressedSelecting by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = constraints.maxHeight
         // A screen of room above and below, so the tapped row can keep its place at either end of a short chain.
@@ -284,11 +289,14 @@ fun ThreadLayer(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = room, bottom = room),
             modifier = Modifier
                 .fillMaxSize()
-                // Rows take their own taps; one on blank space closes the chain.
-                .pointerInput(Unit) { detectTapGestures { onClose() } },
+                .endsTextSelectionOnTap(selection)
+                // Rows take their own taps; one on blank space closes the chain, or ends select mode first.
+                .pointerInput(Unit) { detectTapGestures(onPress = { pressedSelecting = selection.isActive }) { if (!pressedSelecting) onClose() } },
         ) {
             items(view.rows, key = { it.key }) { item ->
-                Box(Modifier.padding(top = rowGap(item)).graphicsLayer { alpha = handoff.alpha(item.key, inLayer = true) }.handoff(handoff, item.key, inLayer = true)) { row(item) }
+                Box(Modifier.padding(top = rowGap(item)).graphicsLayer { alpha = handoff.alpha(item.key, inLayer = true) }.handoff(handoff, item.key, inLayer = true)) {
+                    CompositionLocalProvider(LocalTextSelection provides selection) { row(item) }
+                }
             }
         }
         if (view.read == ThreadRead.Failed) {

@@ -465,7 +465,7 @@ private fun Transcript(
         state = list,
         reverseLayout = true,
         userScrollEnabled = !covered,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().endsTextSelectionOnTap(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp + bottom),
     ) {
         // Under a reply chain each row fades on its own, so a row that glides stays whole.

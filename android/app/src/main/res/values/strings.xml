@@ -96,6 +96,7 @@
     <string name="reply_to">Reply to %1$s</string>
     <string name="cancel_reply">Cancel reply</string>
     <string name="copy">Copy</string>
+    <string name="select_text">Select text</string>
     <string name="today_at">Today %1$s</string>
     <string name="yesterday_at">Yesterday %1$s</string>
 

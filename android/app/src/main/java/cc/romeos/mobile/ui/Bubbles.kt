@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -95,6 +96,8 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     val images = row.uploads.filter(Upload::isImage)
     val files = row.uploads.filterNot(Upload::isImage)
     val openViewer = LocalPictureViewer.current
+    val selection = LocalTextSelection.current
+    val selecting = selection.isSelecting(row.key, row.text)
     // 56 dp clear of the row's start, as on iOS.
     Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
         Box(Modifier.notePress(press)) {
@@ -111,16 +114,21 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(BubbleRadius),
-                        modifier = Modifier.clip(RoundedCornerShape(BubbleRadius)).pressMenu { menu = true },
+                        modifier = Modifier.clip(RoundedCornerShape(BubbleRadius)).pressMenu(!selecting) { menu = true },
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             row.quote?.let { QuoteLine(it, onPrimary = true, onJump = onJump) }
                             if (row.text.isNotBlank()) {
-                                Text(
-                                    row.text,
-                                    style = ChatTextStyle,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f),
-                                )
+                                // A white highlight on the coral bubble, as on iOS; the handles in the text's color, seen on the bubble and off it.
+                                val onPrimary = MaterialTheme.colorScheme.onPrimary
+                                val handles = MaterialTheme.colorScheme.onSurface
+                                SelectableMessage(row.key, row.text, TextSelectionColors(handleColor = handles, backgroundColor = onPrimary.copy(alpha = 0.35f))) {
+                                    Text(
+                                        row.text,
+                                        style = ChatTextStyle,
+                                        color = onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f),
+                                    )
+                                }
                             }
                             for (file in files) FileChip(file.name, onPrimary = true)
                         }
@@ -142,6 +150,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                 expanded = menu,
                 onDismiss = { menu = false },
                 text = row.text,
+                select = { selection.begin(row.key, row.text) },
                 reply = if (canReply && row.messageId != null && row.state == SendState.Sent) {
                     { onReply(Quote(row.messageId, "guardian", null, row.text)) }
                 } else {
@@ -177,6 +186,8 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
     val content = ImageAuth.absolute(row.text)
     val openViewer = LocalPictureViewer.current
+    val selection = LocalTextSelection.current
+    val selecting = selection.isSelecting(row.key, row.text)
     val imageName = stringResource(R.string.image)
     // A tap on a picture opens the viewer there, among the reply's pictures.
     val images = remember(content, openViewer, imageName) {
@@ -190,25 +201,27 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = shape,
-            modifier = Modifier.clip(shape).pressMenu { menu = true },
+            modifier = Modifier.clip(shape).pressMenu(!selecting) { menu = true },
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
                 val taskLinks = rememberTaskLinkMarkdown(content)
-                Markdown(
-                    markdownState = rememberMarkdownState(content, immediate = parseNow),
-                    colors = chatMarkdownColors(),
-                    typography = chatMarkdownTypography(),
-                    padding = chatMarkdownPadding(),
-                    dimens = chatMarkdownDimens(),
-                    components = remember { chatMarkdownComponents() },
-                    success = ChatMarkdownBlocks,
-                    imageTransformer = images,
-                    annotator = taskLinks?.annotator ?: markdownAnnotator(),
-                    inlineContent = taskLinks?.inlineContent ?: markdownInlineContent(),
-                    extendedSpans = taskLinks?.extendedSpans ?: markdownExtendedSpans(),
-                    modifier = Modifier,
-                )
+                SelectableMessage(row.key, row.text) {
+                    Markdown(
+                        markdownState = rememberMarkdownState(content, immediate = parseNow),
+                        colors = chatMarkdownColors(),
+                        typography = chatMarkdownTypography(),
+                        padding = chatMarkdownPadding(),
+                        dimens = chatMarkdownDimens(),
+                        components = remember { chatMarkdownComponents() },
+                        success = ChatMarkdownBlocks,
+                        imageTransformer = images,
+                        annotator = taskLinks?.annotator ?: markdownAnnotator(),
+                        inlineContent = taskLinks?.inlineContent ?: markdownInlineContent(),
+                        extendedSpans = taskLinks?.extendedSpans ?: markdownExtendedSpans(),
+                        modifier = Modifier,
+                    )
+                }
             }
         }
         MessageMenu(
@@ -216,6 +229,7 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             expanded = menu,
             onDismiss = { menu = false },
             text = row.text,
+            select = { selection.begin(row.key, row.text) },
             reply = if (canReply) {
                 { onReply(Quote(row.messageId, "agent", null, row.text)) }
             } else {
@@ -225,16 +239,19 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
     }
 }
 
-/** A long press opens the message's menu, where the finger is. */
+/** A long press opens the message's menu, where the finger is. In select mode it selects text instead. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.pressMenu(open: () -> Unit) = combinedClickable(onClick = {}, onLongClick = open)
+private fun Modifier.pressMenu(enabled: Boolean, open: () -> Unit) = if (enabled) combinedClickable(onClick = {}, onLongClick = open) else this
 
 @Composable
-private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, text: String, reply: (() -> Unit)?) {
+private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, text: String, select: () -> Unit, reply: (() -> Unit)?) {
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     val actions = buildList {
         if (reply != null) add(MenuAction(stringResource(R.string.reply), RomeIcons.Reply, onClick = reply))
-        if (text.isNotBlank()) add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(text)) })
+        if (text.isNotBlank()) {
+            add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(text)) })
+            add(MenuAction(stringResource(R.string.select_text), RomeIcons.SelectText, onClick = select))
+        }
     }
     PressMenu(point, expanded, onDismiss, listOf(MenuSection(actions = actions)))
 }
