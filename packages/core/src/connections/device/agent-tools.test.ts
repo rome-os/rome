@@ -390,9 +390,16 @@ describe("the Devices page's tools", () => {
     });
 
     it("asks no one to approve removing a device", async () => {
-      const card = await approvalOf(removeDevice, deps, { deviceId: "dev-phone" }, MEMBER_TURN);
+      for (const actor of [MEMBER_TURN.actor, { kind: "anonymous" as const }]) {
+        const card = await approvalOf(
+          removeDevice,
+          deps,
+          { deviceId: "dev-phone" },
+          { ...MEMBER_TURN, actor },
+        );
 
-      expect(card).toBeUndefined();
+        expect(card).toBeUndefined();
+      }
     });
   });
 

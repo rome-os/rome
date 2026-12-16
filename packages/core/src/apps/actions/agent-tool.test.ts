@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { z } from "zod";
-import { approvalOf, callTool } from "./agent-tool-contract.js";
+import { approvalOf, callTool, GUARDIAN_TURN } from "./agent-tool-contract.js";
 import { agentToolsOf, toolError } from "./agent-tool.js";
 import { decidesApprovalPerCall } from "./types.js";
 
@@ -135,5 +135,52 @@ describe("an agent tool's action", () => {
     });
 
     await expect(approvalOf(broken, deps(), { thingId: "t-1" })).rejects.toThrow("no such thing");
+  });
+});
+
+describe("a guardian-only agent tool", () => {
+  const runs: string[] = [];
+  const renameOwnThing = agentTool({
+    name: "system:rename_own_thing",
+    description: "Rename one of the guardian's things",
+    sideEffects: "write",
+    guardianOnly: true,
+    input: z.object({ thingId: z.string(), name: z.string() }),
+    approval: ({ name }) => ({ title: "Rename", summary: name }),
+    run: async (input) => {
+      runs.push(input.thingId);
+      return input;
+    },
+  });
+  const input = { thingId: "t-1", name: "New" };
+  const card = { kind: "generic", title: "Rename", summary: "New" };
+
+  it.each([
+    ["the guardian's turn", GUARDIAN_TURN],
+    ["work no person started", { channelContext: GUARDIAN_TURN.channelContext }],
+  ] as const)("runs for %s and shows its card", async (_, turn) => {
+    runs.length = 0;
+
+    expect(await approvalOf(renameOwnThing, deps(), input, turn)).toEqual(card);
+    expect(await callTool(renameOwnThing, deps(), input, turn)).toEqual({
+      status: "ok",
+      data: input,
+    });
+    expect(runs).toEqual(["t-1"]);
+  });
+
+  it.each([
+    ["a member", { kind: "visitor" as const, accountId: "lin", email: "lin@example.test" }],
+    ["someone signed in as no one", { kind: "anonymous" as const }],
+  ] as const)("refuses a turn for %s, with no card, and runs nothing", async (_, actor) => {
+    runs.length = 0;
+    const turn = { ...GUARDIAN_TURN, actor };
+
+    expect(await approvalOf(renameOwnThing, deps(), input, turn)).toBeUndefined();
+    expect(await callTool(renameOwnThing, deps(), input, turn)).toEqual({
+      status: "error",
+      error: expect.stringMatching(/^guardian_only:/),
+    });
+    expect(runs).toEqual([]);
   });
 });
