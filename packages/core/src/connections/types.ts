@@ -15,6 +15,7 @@ import type {
   ChannelInboundMedia,
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
+import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
 import type { ChatLink, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
@@ -549,6 +550,11 @@ export interface ConnectionDescriptor {
    *  a connection already made keeps working until it is disconnected.
    *  Vocabulary: docs/design/connections.md. */
   deprecated?: boolean;
+  /** True when the Connections list (`GET /connections`'s `kinds`) leaves
+   *  this kind out, with any account of it, while a connection already made
+   *  keeps working. Clients draw the list as core answers it and filter
+   *  nothing. Vocabulary: docs/design/connections.md. */
+  unlisted?: boolean;
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
    *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */
@@ -597,6 +603,14 @@ export interface ConnectionDescriptor {
    *  declares `{ offers: [] }`, so every rule runs at its default.
    *  Vocabulary: docs/domains/chats.md#chat-rule. */
   chatRules?: KindChatRules;
+  /** The one thing the kind suggests turning on once an account of it is
+   *  connected, shown as a card in the Concierge chat. Absent, it suggests
+   *  nothing. Vocabulary: docs/design/connections.md#suggestion. */
+  suggestion?: ConnectionSuggestion;
+  /** Things the guardian can say once an account of the kind is connected:
+   *  drawn into the suggestion's card, or sent as a message of its own when
+   *  no card shows. Vocabulary: docs/design/connections.md#intro. */
+  intro?: ConnectionIntro;
   capabilities: Partial<{
     talker: {
       build(cred: Credential, kit: RuntimeKit): Talker;

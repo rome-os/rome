@@ -257,7 +257,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func connectors() async throws -> [ConnectorState]
     /// `POST /api/oauth/<provider>/start`: starts connecting `provider` with
     /// this app's session, and answers the page where the guardian gives access.
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String
+    /// `chatId` names the chat the connect card is in, where the Rome tells
+    /// the Concierge once it is connected.
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String
     /// `GET /api/routines`: the guardian's routines. A visitor gets an error.
     func routines() async throws -> [RoutineRef]
     /// `POST /api/routines`: makes a routine and turns it on, as a routine
@@ -693,8 +695,9 @@ final class LiveBackend: RomeBackend {
         return (body["connectors"]?.array ?? []).compactMap(ConnectorState.init(json:))
     }
 
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
-        let query = reconnect ? [URLQueryItem(name: "reconnect", value: "1")] : []
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String {
+        var query = reconnect ? [URLQueryItem(name: "reconnect", value: "1")] : []
+        if let chatId { query.append(URLQueryItem(name: "chatId", value: chatId)) }
         let body: JSONValue = try await client.post("/oauth/\(escape(provider))/start", query: query, as: JSONValue.self)
         guard let redirect = body["redirectUrl"]?.string else { throw APIError.decoding }
         return redirect
@@ -953,7 +956,7 @@ extension RomeBackend {
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }
     /// Test doubles start no OAuth.
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
     func linkedFile(_ file: LinkedFile) async throws -> URL { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }

@@ -15,6 +15,10 @@ import {
   OUTLOOK_SEND_ACTION,
   registerOutlookActions,
 } from "../connections/outlook/actions.js";
+import {
+  OUTLOOK_WATCH_ACTION,
+  registerOutlookWatchActionProxy,
+} from "../connections/outlook/watch.js";
 
 const METHOD = "mail.execute";
 const paramsSchema = z
@@ -25,6 +29,7 @@ const paramsSchema = z
       GMAIL_WATCH_ACTION,
       OUTLOOK_READ_ACTION,
       OUTLOOK_SEND_ACTION,
+      OUTLOOK_WATCH_ACTION,
     ]),
     args: z.record(z.string(), z.unknown()),
     approvalId: z.string().min(1).optional(),
@@ -51,6 +56,9 @@ export function registerMailActionProxies(
     call(METHOD, { name: GMAIL_WATCH_ACTION, args }, { timeoutMs: 65_000 }),
   );
   registerOutlookActions(actions, undefined, options);
+  registerOutlookWatchActionProxy(actions, (args) =>
+    call(METHOD, { name: OUTLOOK_WATCH_ACTION, args }, { timeoutMs: 65_000 }),
+  );
 }
 
 /** Only a native mail action's body reaches the credential-bearing main implementation. */

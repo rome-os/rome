@@ -39,4 +39,74 @@
     <string name="didnt_finish">Didn\'t finish</string>
     <string name="didnt_finish_reason">Didn\'t finish: %1$s</string>
     <string name="shown_only_on_web">Shown only on the web</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="type_own">Or type your own…</string>
+    <string name="add_own">Add your own…</string>
+    <string name="type_answer">Type your answer…</string>
+    <string name="optional">optional</string>
+    <string name="connect">Connect</string>
+    <string name="not_now">Not now</string>
+    <string name="device_connect_note">So your Rome can read the data you allow.</string>
+    <string name="share_location_title">Share your location?</string>
+    <string name="share_location">Share</string>
+    <string name="stat_low">Low</string>
+    <string name="stat_high">High</string>
+    <string name="stat_normal">Normal</string>
+    <string name="stat_usual">Usual %1$s</string>
+
+    <string name="task_chat">Task chat</string>
+    <string name="task">Task</string>
+    <string name="task_working">Working</string>
+    <string name="task_needs_you">Needs you</string>
+    <string name="open_task_to_answer">Open the task chat to answer</string>
+    <string name="back">Back</string>
+
+    <string name="approval">Approval</string>
+    <string name="approve">Approve</string>
+    <string name="reject">Reject</string>
+    <string name="loading_approval">Loading approval…</string>
+    <string name="approved">Approved</string>
+    <string name="approved_running">Approved · Running</string>
+    <string name="rejected">Rejected</string>
+    <string name="approved_failed">Approved, but didn\'t finish</string>
+    <string name="turned_down_no_answer">Turned down: no answer within a day</string>
+    <string name="turned_down_task_stopped">Turned down: task stopped</string>
+    <string name="approve_on_web">This needs your vault PIN. Approve it on the web.</string>
+    <string name="field_channel">Channel</string>
+    <string name="field_app">App</string>
+    <string name="field_connection">Connection</string>
+    <string name="field_operations">Operations</string>
+
+    <string name="answered">Answered</string>
+    <string name="answered_with">Answered: %1$s</string>
+    <string name="dismissed">Dismissed</string>
+
+    <string name="reply">Reply</string>
+    <string name="reply_to">Reply to %1$s</string>
+    <string name="cancel_reply">Cancel reply</string>
+    <string name="copy">Copy</string>
+    <string name="today_at">Today %1$s</string>
+    <string name="yesterday_at">Yesterday %1$s</string>
+
+    <string name="attachment">Attachment</string>
+    <string name="add_photos">Add photos</string>
+    <string name="files">Files</string>
+    <string name="remove">Remove</string>
+    <string name="too_large">Too large to send</string>
+
+    <string name="start_voice_input">Start voice input</string>
+    <string name="stop_voice_input">Stop voice input</string>
+    <string name="listening">Listening</string>
+    <string name="voice_error">Listening stopped after an error</string>
+    <string name="voice_time_limit">Listening stopped after 10 minutes</string>
+    <string name="voice_no_speech">Listening stopped after 30 seconds without speech</string>
+    <string name="voice_mic_blocked">Microphone blocked. Allow it in Settings</string>
+    <string name="voice_mic_failed">Microphone could not start. Listening stopped</string>
+    <string name="voice_connection_lost">Connection to Rome lost. Listening stopped</string>
+    <string name="voice_service_unavailable">Rome Cloud could not be reached. Listening stopped</string>
+    <string name="voice_credits">Not enough Rome credits for voice input. Listening stopped</string>
+    <string name="voice_rate_limited">Too many voice inputs in the last minute. Try again shortly</string>
+    <string name="voice_not_configured">Rome Cloud has not set up voice input yet. Listening stopped</string>
+    <string name="file_unreadable">Couldn\'t read this file</string>
+    <string name="card_press_failed">Couldn\'t send this. Try again.</string>
 </resources>

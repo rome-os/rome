@@ -1,6 +1,7 @@
 import { isWidgetAppPath } from "@rome-os/app-runtime";
 import { type Context, Hono } from "hono";
 import { currentChatOwner, currentSessionActor, memberEmail } from "../../access/session-actor.js";
+import type { ConnectionSuggestions } from "../../concierge/suggestions.js";
 import type { WebChatRepository } from "../../webchat/repository.js";
 import { privateOwnerOf } from "../../webchat/privacy.js";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
@@ -48,6 +49,8 @@ export interface SetupStartRequest {
   force?: boolean;
   /** The dashboard origin the card was pressed on, as the setup route takes it. */
   returnOrigin?: string;
+  /** The chat the card is in, where Rome tells of the connect once it lands. */
+  fromChat?: string;
 }
 
 type CoreHandler = (context: Record<string, unknown>, io: CoreIo) => Promise<CoreReply>;
@@ -278,6 +281,11 @@ export interface WidgetEventDeps {
    *  Connect. Absent, the connect card's Connect starts none and says so. */
   startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
   /**
+   * Connections' suggestion cards, which core posts with no agent waiting on
+   * them: a press turns the suggestion on or skips it, and the card settles.
+   */
+  suggestions?: Pick<ConnectionSuggestions, "owns" | "press">;
+  /**
    * Admits a visitor to app `appId`'s visitor chat (api/routes/visitor-chat.ts),
    * answering the chat, or the refusal to send. Absent, a visitor answers no card.
    */
@@ -382,6 +390,12 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
         { ...(isObject(c.env) ? c.env : {}), [WIDGET_EVENT]: true },
       );
 
+    // A connection's suggestion card waits on no agent: core acts on the
+    // press itself and settles the card in place.
+    if (widget.appId === "core" && !widget.waits && deps.suggestions?.owns(widget.toolUseId)) {
+      const pressed = await deps.suggestions.press(widgetId, name, context, await callerOwner());
+      return pressed.ok ? c.json({}) : c.json({ error: pressed.error }, pressed.status);
+    }
     if (widget.appId === "core") {
       const handle = CORE_WIDGETS[widget.componentId ?? ""]?.[STORED_EVENT_NAMES[name] ?? name];
       if (!handle) return c.json({ error: "This widget declares no such event" }, 400);
@@ -395,7 +409,11 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
         startSetup: async (request) => {
           const returnOrigin = returnOriginOf(c.req.header("origin"), body?.returnOrigin);
           return deps.startSetup
-            ? deps.startSetup({ ...request, ...(returnOrigin ? { returnOrigin } : {}) })
+            ? deps.startSetup({
+                ...request,
+                ...(returnOrigin ? { returnOrigin } : {}),
+                fromChat: message.chatId,
+              })
             : { status: "refused", code: 409, error: "Connect it in Settings › Connections." };
         },
         sameOrigin: isSameOriginMutationRequest(c.req.raw),

@@ -123,8 +123,8 @@ struct ConnectRunner {
                 return .connected(account: fresh.account)
             }
             // The saved entry only draws the card: a sign-in done since must not be undone.
-            let connectedAlready = try await start(fresh.connect ?? .dashboard)
-            if connectedAlready {
+            let started = try await start(fresh.connect ?? .dashboard, chatId: chatId)
+            if started.connected {
                 await tell(chatId, service)
                 return .connected(account: await readConnector()?.account)
             }
@@ -132,7 +132,8 @@ struct ConnectRunner {
                 await sleep(interval)
                 if Task.isCancelled { return .idle }
                 if let now = await readConnector(), now.working {
-                    await tell(chatId, service)
+                    // The Rome tells the chat of a connect its own start carried the chat on.
+                    if !started.romeTells { await tell(chatId, service) }
                     return .connected(account: now.account)
                 }
             }
@@ -151,9 +152,10 @@ struct ConnectRunner {
         return list.first { $0.service == service && (origin == nil || $0.origin == origin) }
     }
 
-    /// Sends the guardian where they connect. True when the service turns out
-    /// connected already.
-    private func start(_ entry: MessagePart.ConnectEntry) async throws -> Bool {
+    /// Sends the guardian where they connect. `connected` when the service
+    /// turns out connected already; `romeTells` when the start named the
+    /// card's chat, so the Rome tells the Concierge there itself.
+    private func start(_ entry: MessagePart.ConnectEntry, chatId: String?) async throws -> (connected: Bool, romeTells: Bool) {
         switch entry {
         case .romeOAuth(let url, let available, let reason):
             guard available, let link = Self.webURL(url, origin: origin) else {
@@ -165,7 +167,7 @@ struct ConnectRunner {
             if let start = Self.oauthStart(link, origin: origin) {
                 let redirect: String
                 do {
-                    redirect = try await backend.startOAuth(provider: start.provider, reconnect: start.reconnect)
+                    redirect = try await backend.startOAuth(provider: start.provider, reconnect: start.reconnect, chatId: chatId)
                 } catch {
                     throw Failure.reason(String(localized: "Connection did not start"))
                 }
@@ -173,10 +175,10 @@ struct ConnectRunner {
                     throw Failure.reason(String(localized: "Connection did not start"))
                 }
                 browser.open(page)
-                return false
+                return (false, chatId != nil)
             }
             browser.open(link)
-            return false
+            return (false, false)
         case .composio(let method, let path, let body, let needsLogin, let login):
             if needsLogin {
                 guard let login else { throw Failure.reason(String(localized: "This sign-in cannot start here")) }
@@ -186,15 +188,15 @@ struct ConnectRunner {
                 throw Failure.reason(String(localized: "This connection cannot start here"))
             }
             let started = try await backend.connectCall(method: method, apiPath: apiPath, body: body)
-            if started.body["alreadyConnected"]?.bool == true { return true }
+            if started.body["alreadyConnected"]?.bool == true { return (true, false) }
             guard started.ok, let link = Self.linkOf(started.body, origin: origin) else {
                 throw Failure.reason(Self.errorOf(started.body, fallback: String(localized: "Connection did not start")))
             }
             browser.open(link)
-            return false
+            return (false, false)
         case .dashboard:
             if let origin { openDashboard(origin.appending(path: String(Self.settingsConnectionsPath.dropFirst()))) }
-            return false
+            return (false, false)
         }
     }
 

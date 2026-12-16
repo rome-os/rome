@@ -1,4 +1,6 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
+import type { ConnectOrigins } from "../connections/connect-origins.js";
+import type { ConnectionSuggestions } from "../concierge/suggestions.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
@@ -117,6 +119,10 @@ export interface ApiDeps {
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;
+  /** Where each connect started: who pressed Connect, and in which chat. */
+  connectOrigins?: ConnectOrigins;
+  /** What Rome posts once an account is connected, and its cards' presses. */
+  connectionSuggestions?: ConnectionSuggestions;
   /** The channels this Rome has, by name. */
   channelsService: ChannelsService;
   chatSettings: DashboardChatSettings;

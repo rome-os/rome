@@ -2,6 +2,12 @@
   "entries": [
     {
       "tier": "background",
+      "reason": "A connect card's own OAuth start names its chat (POST /api/oauth/:provider/start?chatId=) and leaves telling the Concierge to the instance, which instances do only from #3436; the capability report carries suggestion and intro",
+      "pr": 3436,
+      "server": "#3436"
+    },
+    {
+      "tier": "background",
       "reason": "The app menu reads isInLauncher, canRemix and canPin from GET /api/apps (#3406), and pins apps through GET /api/sidebar and PUT/DELETE /api/sidebar/pins/app/:id (#3412); older instances get today's rules",
       "pr": 3426,
       "server": "#3412"

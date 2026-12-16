@@ -40,6 +40,8 @@ struct CalendarCapability: NodeCapability {
             ),
         ]
     }
+    /// The same chats its page shows.
+    var introExamples: [LocalizedStringResource] { examples.map(\.request) }
     let personal = true
     let needsPermission = true
     var syncSource: String? { CalendarSync.sourceId }

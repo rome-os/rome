@@ -1,0 +1,148 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.net.OutgoingFile
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class ChatStoreTest {
+    private val server = MockWebServer()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
+    /** What a POST to a path answers; GETs answer an empty page. */
+    private val answers = mutableMapOf<String, ArrayDeque<MockResponse>>()
+
+    @Before fun start() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                val path = request.url.encodedPath
+                answers[path]?.removeFirstOrNull()?.let { return it }
+                return when {
+                    path.endsWith("/messages") -> json("""{"messages":[]}""")
+                    path.endsWith("/turns") && request.method == "GET" -> json("[]")
+                    else -> json("{}")
+                }
+            }
+        }
+        server.start()
+    }
+
+    @After fun stop() {
+        scope.cancel()
+        server.close()
+    }
+
+    private fun json(body: String, code: Int = 200) = MockResponse.Builder().code(code).body(body).build()
+
+    private fun answer(path: String, vararg responses: MockResponse) {
+        answers.getOrPut(path) { ArrayDeque() }.addAll(responses)
+    }
+
+    private fun store(): ChatStore {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        return ChatStore("c1", api, LiveEvents(api, scope), scope)
+    }
+
+    private fun waitFor(check: () -> Boolean) = runBlocking { withTimeout(5_000) { while (!check()) delay(20) } }
+
+    private fun sends() = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/c1/turns" }
+
+    @Test fun everyPressGoesToCoreByTheCardsMessage() = runBlocking {
+        answer("/api/chat/widgets/m1/events", json("""{"answered":true}"""))
+        val reply = store().cardEvent("m1", "meals/42/eaten", JsonObject(mapOf("n" to JsonPrimitive(1))))
+        assertTrue(reply.answered)
+        val press = requests.first { it.method == "POST" }
+        assertEquals("/api/chat/widgets/m1/events", press.url.encodedPath)
+        assertEquals("""{"name":"meals/42/eaten","context":{"n":1}}""", press.body!!.utf8())
+        assertTrue(requests.none { it.url.encodedPath.startsWith("/api/apps/") })
+    }
+
+    @Test fun aLinkLeavesTheCardOpenAndARefusalSaysWhy() = runBlocking {
+        answer("/api/chat/widgets/m1/events", json("""{"open":"https://romeos.cc/connect"}"""), json("""{"error":"No location was sent."}""", 400))
+        val link = store().cardEvent("m1", "connect", null)
+        assertEquals(CardReply(ok = true, answered = false, open = "https://romeos.cc/connect"), link)
+        val refused = store().cardEvent("m1", "share", null)
+        assertEquals(CardReply(ok = false, error = "No location was sent."), refused)
+    }
+
+    @Test fun aCardAnsweredElsewhereIsDone() = runBlocking {
+        answer("/api/chat/widgets/m1/events", json("""{"error":"This card was already answered"}""", 400))
+        assertTrue(store().cardEvent("m1", "send", null).answered)
+    }
+
+    @Test fun aFailedSendGoesAgainWhole() {
+        answer("/api/chat/sessions/c1/turns", json("{}", 500))
+        val store = store()
+        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
+        assertEquals("m0", failed.quote?.messageId)
+
+        store.retry(failed.key)
+        waitFor { sends().size == 2 }
+        val again = sends()[1].body!!.utf8()
+        assertTrue(again.contains("name=\"files\"; filename=\"photo-1.jpg\""))
+        assertTrue(again.contains("name=\"replyToMessageId\""))
+        assertTrue(again.contains("m0"))
+        assertTrue(again.contains("look"))
+        // The failed bubble gives way to the one going out.
+        waitFor { store.state.value.rows.none { it is Row.UserText && it.state == SendState.Failed } }
+    }
+
+    @Test fun aSendOfFilesAloneGoesAgainToo() {
+        answer("/api/chat/sessions/c1/turns", json("{}", 500))
+        val store = store()
+        store.send("", listOf(PickedFile(OutgoingFile("notes.pdf", "application/pdf", byteArrayOf(9)), "content://docs/1")))
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
+        assertEquals(listOf("notes.pdf"), failed.uploads.map { it.name })
+        store.retry(failed.key)
+        waitFor { sends().size == 2 }
+        assertTrue(sends()[1].body!!.utf8().contains("filename=\"notes.pdf\""))
+    }
+
+    @Test fun aStoredFailedMessageGoesAgainWithItsFilesAndGivesWay() {
+        val asset = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        val stored = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"reply_to\",\"messageId\":\"m0\",\"author\":\"agent\",\"text\":\"Where?\"},{\"type\":\"text\",\"content\":\"here\\n\\n- File 1: [map.png](<$asset>)\"}]"}]}"""
+        answer("/api/chat/sessions/c1/messages", json(stored), json(stored), json(stored))
+        answer(asset, MockResponse.Builder().code(200).body("PNG").build())
+        val store = store()
+        store.refresh()
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val failed = store.state.value.rows.first { it is Row.UserText } as Row.UserText
+        assertEquals("u1", failed.messageId)
+
+        store.retry(failed.key)
+        waitFor { sends().size == 1 }
+        val again = sends()[0].body!!.utf8()
+        assertTrue(again.contains("filename=\"map.png\""))
+        assertTrue(again.contains("PNG"))
+        assertTrue(again.contains("m0"))
+        // The stored message gives way to its copy, so it never shows twice.
+        waitFor { store.state.value.rows.none { it is Row.UserText && it.messageId == "u1" } }
+        assertFalse(requests.any { it.url.encodedPath.startsWith("/api/apps/") })
+    }
+}

@@ -91,6 +91,15 @@ export class ConciergeFollowItemsRepository {
       .orderBy(asc(conciergeFollowItems.createdAt));
   }
 
+  /** The owners with an item no digest has included yet. */
+  async ownersOwedToDigest(): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ ownerKey: conciergeFollowItems.ownerKey })
+      .from(conciergeFollowItems)
+      .where(isNull(conciergeFollowItems.digestedAt));
+    return rows.map((row) => row.ownerKey);
+  }
+
   /** Moves the items of Concierge chat `from` to its owner's main chat `to` (null for the guardian's). */
   async moveToMainChat(from: string, to: string | null = null): Promise<void> {
     await this.db

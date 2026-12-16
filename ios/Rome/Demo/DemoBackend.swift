@@ -1195,7 +1195,7 @@ final class DemoBackend: RomeBackend {
         return png
     }
 
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String {
         try await pause(0.4)
         // The demo's Rome Cloud: the service works a few seconds after its page opens.
         Task {

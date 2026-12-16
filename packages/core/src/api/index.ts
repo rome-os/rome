@@ -28,7 +28,7 @@ import { errorHandler } from "./middleware/error-handler.js";
 import { computerUseRoutes } from "./routes/computer-use.js";
 import { defaultApiCacheControl } from "./middleware/cache-control.js";
 import { requireEntry } from "../access/require-entry.js";
-import { sessionActorMiddleware } from "../access/session-actor.js";
+import { currentChatOwner, sessionActorMiddleware } from "../access/session-actor.js";
 import { needsNoEntry } from "./ways-in.js";
 import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
@@ -213,7 +213,13 @@ export function buildApp(
   api.route("/", chatTaskListRoutes(deps));
   api.route("/", devicesRoutes(deps));
   api.route("/", personalDataRoutes(deps));
-  api.route("/", deviceConnectionRoutes(deps));
+  api.route(
+    "/",
+    deviceConnectionRoutes({
+      ...deps,
+      language: async () => (deps.concierge ? deps.concierge.language() : null),
+    }),
+  );
   api.route("/", appKeysRoutes(deps));
   api.route("/", vaultRoutes(deps));
   api.route("/", routinesRoutes(deps));
@@ -274,10 +280,16 @@ export function buildApp(
             registry: requireConnectionRegistry(deps),
             manager: requireSetupManager(deps),
             offered: kindOffered,
+            ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
           },
-          { ...request, ...(startedBy ? { startedBy } : {}) },
+          {
+            ...request,
+            ...(startedBy ? { startedBy } : {}),
+            owner: await currentChatOwner().catch(() => null),
+          },
         );
       },
+      ...(deps.connectionSuggestions ? { suggestions: deps.connectionSuggestions } : {}),
     }),
   );
   // The backend-turn orchestrator is the single holder of the webchat runtime

@@ -531,11 +531,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (!composioRead) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
     const composio = await composioRead;
+    // Which kinds the list shows is decided here, not in the dashboard or
+    // the iOS app, which draw `kinds` as given (docs/design/connections.md).
     const kinds = [
       ...kindEntries(connections, {
         excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
         offers: (kind) => offersKind(registry, kind),
-      }),
+      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(composio ? composioKindEntries(composio) : []),
     ];
     return c.json({ kinds, connections });

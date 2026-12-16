@@ -19,4 +19,10 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **The server sends every message list in its final order.** `ChatStore` never sorts: a page is held as it came, an older page goes above, and a live message goes last or replaces the held one with its id (`Transcript.mergeLatest`, `mergeLive`, `prepend`).
 
+**A stored `approval_card` part always says `pending`.** `ApprovalCard` reads `GET /approvals/:id` before it offers Approve and Reject.
+
+**A task's question or approval in the Chat comes from its `task_chat` part's `card`, which the server fills on each read.** Only the newest card of a task takes an answer, and `chat_card_settled` makes the chat read its page again.
+
+**Every press on a card goes to core, by the message that holds the card** (`POST /chat/widgets/<messageId>/events`), never by its `toolUseId` and never straight to an app's API. Core checks the card declares the event and calls the app; only a card's `bind` reads the app's API itself. A card locks only when core's reply says `answered`; a reply with `open` (Connect) leaves it open.
+
 **A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` unless a stored error part of the same turn already says it.

@@ -51,7 +51,7 @@ A core or app agent may declare how a chat treats its turns in an optional `poli
 | `loadMemory` | Whether a core agent's system prompt carries the memory index, project summaries, and runtime paths. | `true` for `main` only |
 | `freshSessionOnSetupChange` | Whether a session opened by continuity key is replaced by a fresh one when the agent's [setup](sessions.md#setup) changed since it opened. | `false` |
 | `handoffOnRenewal` | Whether a renewed session starts from a [handoff](sessions.md#handoff). | `false` |
-| `delegatesWork` | Whether the agent hands its work to other chats rather than doing it. Its system prompt then leaves out the installed apps and the runtime context beyond where memory and the docs are, but keeps the command line tools, so it checks live facts itself. Its sessions carry no `propose_routine`, and on Codex, unless it is also `appOnly`, it gets none of ChatGPT's apps. | `false` |
+| `delegatesWork` | Whether the agent hands its work to other chats rather than doing it. Its system prompt then leaves out the installed apps and the runtime context beyond where memory and the docs are, but keeps the command line tools, so it checks live facts itself. Its sessions carry no `propose_routine`, and on Codex it gets none of ChatGPT's apps. | `false` |
 | `appOnly` | Whether the agent serves the visitors of one app, in their [visitor chat](../domains/chats.md#visitor-chat). In a chat with an app it calls that app's actions, except those that need an approval, and reads that app's skills, in place of its `actions`. Of the session tools it gets `say`, `react` and `show_card`, and it gets no `defer`. An action's own card shows as its text. Its system prompt leaves out the opener's context, the command line tools and the installed apps. In a chat with no app it calls no action and reads no skill. | `false` |
 
 ## Own turns
@@ -75,7 +75,7 @@ Both providers use one set of names: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `G
 - Codex offers its patch tool on every thread. An agent with no `Write`, `Edit`, or shell name runs in Codex's read-only sandbox, which rejects every patch.
 - Some Codex models carry collaboration tools that spawn Codex agents, and no setting removes them. A spawned Codex agent gets the same builtin tools as the agent that spawned it.
 - Codex's plan tool stays on for every agent, because Rome renders plan updates from it. `TodoWrite` grants nothing on Codex.
-- ChatGPT's apps open web pages and reach the accounts linked in ChatGPT, so only `WebFetch` grants them. An agent that declares `WebSearch` alone gets Codex's search and none of the apps. The Concierge, whose policy has `delegatesWork` without `appOnly`, gets none of them even with `WebFetch`: Codex lists hundreds of app tools on every turn, and it reads pages with its shell.
+- ChatGPT's apps open web pages and reach the accounts linked in ChatGPT, so only `WebFetch` grants them. An agent that declares `WebSearch` alone gets Codex's search and none of the apps. An agent whose policy has `delegatesWork` or `appOnly` gets none of them even with `WebFetch`: the Concierge reads pages with its shell, and a visitor's agent must not reach the guardian's ChatGPT-linked accounts.
 - Codex's bundled skills are off, so an agent sees only Rome's [skills](skills.md). The exception is `imagegen`, Codex's guide to its image tool, which an agent that declares `ImageGeneration` gets too.
 
 | Declared on Codex | Codex capability |
@@ -84,7 +84,7 @@ Both providers use one set of names: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `G
 | `Read` | Viewing a local image |
 | `Write`, `Edit`, `Read`, `Glob`, `Grep`, or `Bash` | Patches that write files |
 | `WebSearch` | Web search |
-| `WebFetch` | ChatGPT's apps, which open web pages and reach the accounts linked in ChatGPT, except for the Concierge |
+| `WebFetch` | ChatGPT's apps, which open web pages and reach the accounts linked in ChatGPT, except for the Concierge and a visitor's agent |
 | `Task` | Codex's multi-agent tools, on models without collaboration tools |
 | `ImageGeneration` | Image generation, and Codex's `imagegen` skill |
 

@@ -63,6 +63,27 @@ struct CapabilityExample: Sendable {
     let reply: LocalizedStringResource
 }
 
+/// What a capability suggests turning on once it is connected: a task that
+/// runs each day, as Rome's own connections declare one
+/// (`@rome/api-types/connection-suggestions`). The report carries its words
+/// in every language the app has, so the card reads in the guardian's.
+struct CapabilitySuggestion: Sendable {
+    /// `<capability>.<name>`, such as `apple_health.daily_summary`.
+    let id: String
+    let title: LocalizedStringResource
+    /// What turning it on does, in a line or two, and at most one thing to
+    /// say once it is on: a card lists no examples of its own.
+    let note: LocalizedStringResource
+    /// The task's name.
+    let name: LocalizedStringResource
+    /// What each run asks the task, in English, for the agent.
+    let brief: String
+    /// "HH:MM" in the guardian's time zone.
+    let at: String
+    /// `every_run`, or `when_it_matters`.
+    let report: String
+}
+
 protocol NodeCapability: Sendable {
     /// The connection's id, the same on every phone: `apple_health`, `device`.
     var id: String { get }
@@ -81,6 +102,11 @@ protocol NodeCapability: Sendable {
     var summary: LocalizedStringResource { get }
     /// "What your Rome can do" on its page: two or three short chats.
     var examples: [CapabilityExample] { get }
+    /// What it suggests turning on once connected; nil for nothing.
+    var suggestion: CapabilitySuggestion? { get }
+    /// What the guardian can say once it is connected, sent as a message when
+    /// no suggestion card shows: two or three, or none for no message.
+    var introExamples: [LocalizedStringResource] { get }
     /// Reads the guardian's personal data: refused in a shared chat by the
     /// `rome-node` CLI.
     var personal: Bool { get }
@@ -137,6 +163,10 @@ extension NodeCapability {
     func activityDetail(_ entry: NodeAuditEntry, formatter: NodeActivityFormatter) -> String? { nil }
 
     var cardIcon: String? { nil }
+
+    var suggestion: CapabilitySuggestion? { nil }
+
+    var introExamples: [LocalizedStringResource] { [] }
 
     func requestPermission() async {}
 

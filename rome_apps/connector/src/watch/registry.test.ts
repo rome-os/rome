@@ -2,7 +2,15 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import { parse as parseYaml } from "yaml";
-import { ADAPTERS, adapterForEvent, adapterOf } from "./registry.js";
+import {
+  ADAPTERS,
+  adapterForEvent,
+  adapterOf,
+  followedAdapterOf,
+  followedAdapters,
+  isRetired,
+  retiredSources,
+} from "./registry.js";
 import { eventNameOf } from "./shared/event.js";
 
 const WATCHABLES = ADAPTERS.map((adapter) => adapter.catalog);
@@ -57,6 +65,16 @@ describe("the watch catalog", () => {
     ]);
   });
 
+  it("declares Outlook's new mail from Rome's own connection", async () => {
+    const outlook = (await declaredSources()).filter((s) => s.events.includes(":microsoft."));
+    expect(outlook).toEqual([
+      {
+        events: "provider:event:microsoft.outlook_new_message",
+        ensureAction: "connector_event_ensure",
+      },
+    ]);
+  });
+
   it("declares exactly the Composio events each source's kinds listen on, each by name", async () => {
     const sources = await declaredSources();
     for (const { catalog: watchable } of exact) {
@@ -95,6 +113,30 @@ describe("the watch catalog", () => {
   it("names each source once", () => {
     const sources = ADAPTERS.map((a) => a.source);
     expect(new Set(sources).size).toBe(sources.length);
+  });
+});
+
+describe("retired sources", () => {
+  it("lets only Gmail be followed, and lists the rest as retired with their labels", () => {
+    const followed = followedAdapters().map((a) => a.source);
+    expect(followed).toContain("google");
+    expect(followed.filter((source) => isRetired(source))).toEqual([]);
+    expect(retiredSources()).toEqual([
+      { source: "github", label: "GitHub" },
+      { source: "googlecalendar", label: "Google Calendar" },
+      { source: "linear", label: "Linear" },
+      { source: "notion", label: "Notion" },
+      { source: "stripe", label: "Stripe" },
+    ]);
+    expect(followedAdapterOf("github")).toBeUndefined();
+    expect(followedAdapterOf("google")?.source).toBe("google");
+    expect(isRetired("nowhere")).toBe(false);
+  });
+
+  it("keeps a retired source's events reaching a defer", () => {
+    // defer subscribes through the adapter that delivers the event, retired or not.
+    expect(adapterForEvent("provider:event:github.workflow_run")?.source).toBe("github");
+    for (const { source } of retiredSources()) expect(adapterOf(source)).toBeDefined();
   });
 });
 

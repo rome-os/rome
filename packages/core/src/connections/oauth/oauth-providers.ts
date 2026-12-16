@@ -1,3 +1,8 @@
+import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
+import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
+import { GMAIL_INTRO, GMAIL_SUGGESTION } from "../gmail/suggestion.js";
+import { OUTLOOK_INTRO, OUTLOOK_SUGGESTION } from "../outlook/suggestion.js";
+
 export const OAUTH_PROVIDERS = [
   "google",
   "github",
@@ -13,6 +18,11 @@ export interface OAuthProviderDescriptor {
   id: OAuthProvider;
   label: string;
   description: string;
+  /** What the connection suggests turning on once connected. Vocabulary:
+   *  docs/design/connections.md#suggestion. */
+  suggestion?: ConnectionSuggestion;
+  /** What the guardian can say once it is connected. */
+  intro?: ConnectionIntro;
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
@@ -21,17 +31,21 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     // Named for what it connects: Gmail, through Rome's Google app.
     label: "Gmail",
     description: "Read Gmail and send messages you approve.",
+    suggestion: GMAIL_SUGGESTION,
+    intro: GMAIL_INTRO,
   },
   github: {
     id: "github",
     label: "GitHub",
     description: "Repositories, pull requests, issues, and GitHub identity.",
+    intro: GITHUB_INTRO,
   },
   github_app: {
     id: "github_app",
     label: "GitHub (by repository)",
     description:
       "Only the repositories where you install Rome's GitHub App, with access that expires every 8 hours and renews by itself.",
+    intro: GITHUB_APP_INTRO,
   },
   shopify: {
     id: "shopify",
@@ -43,6 +57,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     // Named for what it connects: Outlook mail, through Rome's Microsoft app.
     label: "Outlook",
     description: "Read Outlook mail and send messages you approve.",
+    suggestion: OUTLOOK_SUGGESTION,
+    intro: OUTLOOK_INTRO,
   },
   notion: {
     id: "notion",

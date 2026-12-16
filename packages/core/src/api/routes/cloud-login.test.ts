@@ -2091,6 +2091,22 @@ describe("/api/auth/cloud/native — a member's sign-in", () => {
     expect(body).toEqual({ error: "not_allowed" });
   });
 
+  it("answers a stale attempt as stale where the guardian signs in with a password", async () => {
+    const app = await memberApp(memberRomeCloud({ sub: "M", email: "lin@example.com" }), {
+      members: ["lin@example.com"],
+      cloudAuth: false,
+    });
+
+    const res = await app.request("/api/auth/cloud/native/complete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ state: "gone", code: "one-time-code", iss: ISSUER }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_state" });
+  });
+
   it("fails when Rome Cloud sends nothing to sign the member in with", async () => {
     const { res, body } = await memberSignIn(
       memberRomeCloud({ sub: "M", email: "lin@example.com" }, null),

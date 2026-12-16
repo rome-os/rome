@@ -9,7 +9,7 @@ export const OUTLOOK_READ_ACTION = "core:outlook_read";
 export const OUTLOOK_SEND_ACTION = "core:outlook_send";
 
 /** Microsoft reports Graph scopes either bare or with the Graph resource prefix. */
-function hasScope(scopes: unknown, scope: string): boolean {
+export function hasScope(scopes: unknown, scope: string): boolean {
   return (
     Array.isArray(scopes) &&
     scopes.some(
@@ -20,10 +20,20 @@ function hasScope(scopes: unknown, scope: string): boolean {
   );
 }
 
+/** Graph's own error code, such as `syncStateNotFound`, when its body names one. */
+function graphErrorCode(data: unknown): string | null {
+  const code = (data as { error?: { code?: unknown } } | null)?.error?.code;
+  return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : null;
+}
+
 function response(result: unknown, connectionId: string): ActionResult {
   const reply = result as OutlookResponse;
   if (reply.status < 200 || reply.status >= 300) {
-    return { status: "error", error: `Microsoft Graph returned HTTP ${reply.status}.` };
+    const code = graphErrorCode(reply.data);
+    return {
+      status: "error",
+      error: `Microsoft Graph returned HTTP ${reply.status}${code ? ` (${code})` : ""}.`,
+    };
   }
   return { status: "ok", data: { ...reply, connectionId } };
 }
@@ -38,7 +48,7 @@ export function registerOutlookActions(
       name: OUTLOOK_READ_ACTION,
       type: "system",
       description:
-        "Read the mailbox of Rome's Outlook connection through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages. Query options: $select, $filter, $search, $top, $skip, $orderby, $count. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs are not available. outlook_not_connected means Outlook is not connected, or not with read permission: ask the guardian to connect it, with connect_service kind microsoft (the Outlook card) where offered, else in Settings → Connections.",
+        "Read the mailbox of Rome's Outlook connection through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages, /v1.0/me/mailFolders/{id}/messages/delta. Query options: $select, $filter, $search, $top, $skip, $orderby, $count, and for the delta $deltatoken, $skiptoken and changeType. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs are not available. outlook_not_connected means Outlook is not connected, or not with read permission: ask the guardian to connect it, with connect_service kind microsoft (the Outlook card) where offered, else in Settings → Connections.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",

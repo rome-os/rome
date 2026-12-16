@@ -54,6 +54,7 @@ export interface TriageDecision {
   decision: TriageDecisionKind;
   reason: string;
   line: string;
+  uncertain?: boolean;
 }
 
 /** Event and follow kinds are catalog labels, or ids when no label is known. */
@@ -123,6 +124,7 @@ export function parseTriage(output: unknown, events: FollowEvent[]): TriageDecis
       decision: item.decision,
       reason: typeof item.reason === "string" ? oneLine(item.reason) : "",
       line: typeof item.line === "string" ? oneLine(item.line) : "",
+      ...(item.uncertain === true ? { uncertain: true } : {}),
     });
   }
   return events.map((event) => {
@@ -132,6 +134,7 @@ export function parseTriage(output: unknown, events: FollowEvent[]): TriageDecis
         id: event.id,
         decision: "digest",
         reason: "triage gave no decision",
+        uncertain: true,
         line: fallbackLine(event),
       };
     }
