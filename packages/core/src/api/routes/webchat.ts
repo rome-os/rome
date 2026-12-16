@@ -3614,7 +3614,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in lookup) return lookup.response;
     // A fork chat promoted to a chat runs on its branch's thread; picking a
     // model for it waits on the fork-chat review (#1384).
-    if (lookup.session.parentSessionId) {
+    // A platform thread's row names its channel's row as its parent, and
+    // runs its own session: it is no fork.
+    if (!onConnection && lookup.session.parentSessionId) {
       return c.json({ error: "A fork chat keeps the model it branched with" }, 409);
     }
     const body = await c.req.json<unknown>().catch(() => undefined);

@@ -2392,6 +2392,19 @@ export async function buildConciergeTools(
               "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
             );
           }
+          // On a connection anyone in the chat may write, and a working
+          // folder is where its tasks work: only a member of this Rome, in a
+          // message of their own, changes the folders there, as only members
+          // change them on the dashboard.
+          if (
+            onConnection &&
+            (args.addWorkingFolders !== undefined || args.removeWorkingFolders !== undefined) &&
+            !isPerson(actor)
+          ) {
+            throw new Error(
+              "Not changed: on a connection, only a member of this Rome, in their own message, can change the working folders. Nothing was changed.",
+            );
+          }
           if (
             args.notes === undefined &&
             args.addDecisions === undefined &&

@@ -296,6 +296,14 @@ export interface SendTurnOptions {
   /** The Concierge task the turn reports on, which no message of the owner started (TurnFacts.reportedTask). */
   reportedTask?: string;
   /**
+   * Header blocks the turn's input opens with, which its opener reads from
+   * the chat rather than from anyone's words, such as a chat on a
+   * connection's settings (core/turn-opening.ts). They go before what the
+   * turn catches up on, never inside the message of who wrote the prompt,
+   * and a sticky one the thread already read is left out.
+   */
+  opening?: string;
+  /**
    * The guardian asked for this turn just now, with a message or a card's
    * Retry: it may run to check a usage limit the account could not confirm
    * (ModelResolutionRequest.unconfirmedLimit).
@@ -2313,6 +2321,8 @@ interface TurnSink {
   pushLevel?: PushLevel;
   actor?: TurnActor;
   reportedTask?: string;
+  /** SendTurnOptions.opening. */
+  opening?: string;
   askedByGuardian?: true;
   /** Ends the check of an unconfirmed usage limit this turn runs, if it runs one. */
   endLimitCheck?: () => void;
@@ -4127,6 +4137,7 @@ class AgentSessionImpl implements AgentSession {
       pushLevel: options?.pushLevel,
       actor: options?.actor,
       reportedTask: options?.reportedTask,
+      ...(options?.opening ? { opening: options.opening } : {}),
       ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
       lifecycleFinishDispatched: false,
       lifecycleInterrupted: false,
@@ -4305,10 +4316,21 @@ class AgentSessionImpl implements AgentSession {
       // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
       // that path means Rome isn't usable yet, so the loss is benign.
       let userPrompt = input.prompt;
+      // The opener's own headers, which no one wrote, stand apart from the
+      // prompt, so what the turn catches up on never wraps them.
+      let opening = sink.opening ?? "";
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {
-        const kept = withoutRepeatedHeaders(userPrompt, stickyHeaders, this.sentHeaders);
+        const openingKept = opening
+          ? withoutRepeatedHeaders(opening, stickyHeaders, this.sentHeaders)
+          : null;
+        if (openingKept) opening = openingKept.prompt.trim();
+        const kept = withoutRepeatedHeaders(
+          userPrompt,
+          stickyHeaders,
+          openingKept?.headers ?? this.sentHeaders,
+        );
         userPrompt = kept.prompt;
         sink.sentHeaders = kept.headers;
         // Until the turn returns a result, the thread is known to have read
@@ -4402,6 +4424,7 @@ class AgentSessionImpl implements AgentSession {
         (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
       // Owed until a turn that carries them returns a result.
       if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
+      if (opening) userPrompt = `${opening}\n\n${userPrompt}`;
       const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;

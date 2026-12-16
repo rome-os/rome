@@ -804,6 +804,7 @@ describe("chats on connections", () => {
   let parent: string;
   let slack: string;
   let old: string;
+  let stored: string;
   beforeEach(async () => {
     testDb = createTestDb();
     webchatRepo = new ChatsWebChatRepository(testDb.db);
@@ -865,6 +866,17 @@ describe("chats on connections", () => {
     ranConcierge(thread, "discord_app:301");
     ranConcierge(slack, "slack_app:C1");
     ranConcierge(old, "old_app:9");
+    // Gone too, though its row stored the Concierge as its routed agent.
+    stored = (
+      await webchatRepo.ensureChannelChat({
+        channel: "old_app",
+        threadId: "10",
+        threadName: "ops",
+        threadType: "group",
+        agentName: "core:concierge",
+      })
+    ).id;
+    ranConcierge(stored, "old_app:10");
   });
   afterEach(() => testDb.close());
 
@@ -880,7 +892,12 @@ describe("chats on connections", () => {
     const listed = await list("?includeChannelChats=1");
     expect(parent).not.toBe("");
     // Not the channel row a thread's made, nor a chat Slack's main answers.
-    expect(listed.map((chat) => chat.id).sort()).toEqual(["concierge", dm, old, thread].sort());
+    expect(listed.map((chat) => chat.id).sort()).toEqual(
+      ["concierge", dm, old, stored, thread].sort(),
+    );
+    expect(listed.find((chat) => chat.id === stored)).toMatchObject({
+      connection: { reachable: false },
+    });
     expect(listed.find((chat) => chat.id === dm)).toMatchObject({
       name: "Direct message",
       connection: {

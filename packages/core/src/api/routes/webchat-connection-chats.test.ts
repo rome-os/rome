@@ -12,6 +12,7 @@ describe("a chat on a connection on the chat routes", () => {
   let testDb: TestDb;
   let deps: TestDeps;
   let chatId: string;
+  let threadId: string;
   const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
   const ann: SessionActor = { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" };
 
@@ -25,6 +26,7 @@ describe("a chat on a connection on the chat routes", () => {
         threadId: string;
         threadName?: string;
         threadType?: "private" | "group";
+        parentThreadId?: string;
         agentName: string;
       }): Promise<{ id: string }>;
     };
@@ -51,8 +53,20 @@ describe("a chat on a connection on the chat routes", () => {
       activityAt: new Date(),
       pinnedAt: null,
     };
+    // A platform thread in that channel, whose row names the channel's as its parent.
+    threadId = (
+      await repo.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "302",
+        parentThreadId: "301",
+        threadName: "dates",
+        threadType: "group",
+        agentName: "main",
+      })
+    ).id;
     deps.concierge = {
-      conciergeConnectionChat: async (id: string) => (id === chatId ? chat : null),
+      conciergeConnectionChat: async (id: string) =>
+        id === chatId ? chat : id === threadId ? { ...chat, id: threadId, threadId: "302" } : null,
       deps: {},
     } as unknown as ConciergeService;
   });
@@ -98,6 +112,11 @@ describe("a chat on a connection on the chat routes", () => {
     expect(
       (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
     ).toBe(403);
+    // A platform thread is no fork: its owner picks its model too.
+    const thread = `/chat/sessions/${encodeURIComponent(threadId)}/model`;
+    expect(
+      (await request(guardian, thread, json("PATCH", { largeModelSelection: "auto" }))).status,
+    ).toBe(200);
     // It is never renamed, archived or deleted here.
     expect((await request(guardian, at("/name"), json("PATCH", { name: "Plans" }))).status).toBe(
       404,

@@ -39,7 +39,7 @@ import {
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import { openedPrompt, type TurnOpening } from "./turn-opening.js";
+import type { TurnOpening } from "./turn-opening.js";
 import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
 import {
   findSessionChat,
@@ -271,10 +271,8 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           session.release();
           throw err;
         });
-        const input = opening
-          ? { ...req.input, prompt: openedPrompt(req.input.prompt, opening) }
-          : req.input;
-        const handle = await session.submit(input, {
+        const handle = await session.submit(req.input, {
+          ...(opening ? { opening } : {}),
           priority: "after",
           initiatedBy: "system",
           ...(actor ? { actor } : {}),

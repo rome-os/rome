@@ -38,7 +38,7 @@ import {
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import { openedPrompt, type TurnOpening } from "./turn-opening.js";
+import type { TurnOpening } from "./turn-opening.js";
 
 const log = createLogger("agent-runner");
 
@@ -317,7 +317,7 @@ export class AgentRunner {
     if (params.shouldRun && !params.shouldRun()) return;
     const receipt = session.submit(
       {
-        prompt: openedPrompt(params.prompt, opening),
+        prompt: params.prompt,
         images: params.images,
         ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       },
@@ -334,6 +334,7 @@ export class AgentRunner {
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
+        ...(opening ? { opening } : {}),
         ...(params.askedByGuardian ? { askedByGuardian: true as const } : {}),
       },
     );

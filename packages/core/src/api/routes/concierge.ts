@@ -100,9 +100,14 @@ export function conciergeRoutes(
     const allTopics = scope === "all";
     const connections = c.req.query("includeChannelChats") === "1";
     const rows = await concierge.listChatRows(owner, allTopics, connections);
-    // Counted once: the rows' counts and the total the app icons show.
+    // Counted once: the rows' counts and the total the app icons show. A chat
+    // on a connection counts on its own row only, as the pushed badge leaves
+    // it out (ConciergeService.unreadTotal).
     const ownRows = rows.filter((row) => !row.ownerKey || row.ownerKey === owner);
-    const { unread, total: unreadTotal } = await unreadOfChats(ownRows, deps.webchatRepo);
+    const { unread } = await unreadOfChats(ownRows, deps.webchatRepo);
+    const unreadTotal = ownRows
+      .filter((row) => !row.connection)
+      .reduce((total, row) => total + (unread.get(row.id) ?? 0), 0);
     const active = rows.map((row) => ({
       ...row,
       unread: unread.get(row.id) ?? 0,

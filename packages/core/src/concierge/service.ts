@@ -1521,7 +1521,8 @@ export class ConciergeService {
       connectionKind: account?.connectionKind ?? null,
       place,
       direct,
-      reachable: answers,
+      // A gone account reaches no one, whatever agent its row stored.
+      reachable: answers && !gone,
       owner: ownerOf(row),
       activityAt: row.activityAt,
       pinnedAt: row.pinnedAt ?? null,
