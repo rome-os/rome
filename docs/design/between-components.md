@@ -58,7 +58,7 @@ Why: the people of a community use Rome there without being let in one by one, a
 - Participation hands that report to Access as Connections made it. It never puts the installation of the chat in the place of the sender's.
 - Identity answers nobody for the account `identity.1`.
 - Access answers community account only when Identity answered nobody and the reported installation is trusted `access.2`, `access.11`.
-- Check: No check yet.
+- Check: `packages/core/src/test/community-entry.test.ts`, through the Slack app connection.
 
 True only of the whole:
 
