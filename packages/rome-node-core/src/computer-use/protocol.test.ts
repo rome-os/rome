@@ -39,7 +39,7 @@ const params: RequestParams = {
     locale: "ja-JP",
     includeAccess: true,
     promptCode: true,
-    sessionApi: 7,
+    sessionApi: 8,
   },
   access_status: { afterRevision: 1 },
   recheck_access: undefined,
@@ -58,7 +58,7 @@ const state = {
   truncated: false,
 };
 const results = {
-  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 7 },
+  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 8 },
   access_status: { revision: 2, status: "authorized" },
   recheck_access: {
     revision: 1,
@@ -150,6 +150,11 @@ const invalidResults = {
     { binding, window },
     { ...results.bind, binding: "not-uuid" },
     { ...results.bind, windows: [{ window: 7, title: "", tree: 1 }] },
+    { ...results.bind, windows: [{ window: 7, title: "", readError: "other" }] },
+    {
+      ...results.bind,
+      windows: [{ window: 7, title: "", tree, truncated: false, readError: "capture_failed" }],
+    },
   ],
   unbind: [{ binding, released: false }],
   get: [
@@ -449,8 +454,9 @@ it("reads focused window metadata and a shared integer index space across the wi
 });
 
 it("maps a single action to one native step and rejects mixed addressing", () => {
-  const target = { windowId: 7, action: "perform", name: "AXShowMenu", element: 2 };
+  const target = { session: "s1", windowId: 7, action: "perform", name: "AXShowMenu", element: 2 };
   expect(sessionParams("act", target)).toEqual({
+    session: "s1",
     window: 7,
     steps: [{ type: "perform", action: "AXShowMenu", element: 2 }],
   });
@@ -459,7 +465,8 @@ it("maps a single action to one native step and rejects mixed addressing", () =>
     { ...target, type: "click" },
     { ...target, window: 7 },
     { ...target, binding },
-    { windowId: 7, action: "click", element: 1, steps: [] },
+    { windowId: 7, action: "click", element: 1 },
+    { session: "s1", windowId: 7, action: "click", element: 1, steps: [] },
     { session: "s1", window: 7, steps: [{ type: "click", element: 1 }] },
   ]) {
     expect(() => sessionParams("act", args)).toThrow("invalid_request");

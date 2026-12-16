@@ -61,7 +61,8 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-type HandshakeMode = "normal" | "v6" | "legacy" | "stall" | "drop";
+type Projection = { apps: [{ session: string }] };
+type HandshakeMode = "normal" | "v7" | "legacy" | "stall" | "drop";
 type LaunchOptions = Parameters<typeof ComputerUseBridge.launch>[0];
 
 /** A private run folder like the one the helper keeps for its socket. */
@@ -112,7 +113,7 @@ function mockHelper(
             reply(request, {
               ...(options.handshake === "legacy"
                 ? {}
-                : { sessionApi: options.handshake === "v6" ? 6 : 7 }),
+                : { sessionApi: options.handshake === "v7" ? 7 : 8 }),
               instance,
               helperPid: process.pid,
               locale: "en",
@@ -200,7 +201,11 @@ async function hostsOnSharedWorker() {
   });
   async function run(method: string, args: JsonObject) {
     const slot = host.prepare(
-      method === "windows" ? "computer.getApps" : `computer.${method}`,
+      method === "windows"
+        ? "computer.getApps"
+        : method === "get"
+          ? "computer.refresh"
+          : `computer.${method}`,
       instance,
       args,
     )!;
@@ -216,7 +221,7 @@ async function hostsOnSharedWorker() {
     helper.reply(await nextBind, initial(id, nativeBinding));
     const response = await bound;
     if (!response.ok) throw new Error(response.error.code);
-    return (response.result as { session: string }).session;
+    return (response.result as Projection).apps[0].session;
   }
   return { helper, first, host, run, bind };
 }
@@ -228,7 +233,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.connect).toHaveBeenCalledTimes(1);
     expect(helper.received[0]).toMatchObject({
       method: "hello",
-      params: { sessionApi: 7, promptCode: true },
+      params: { sessionApi: 8, promptCode: true },
     });
     expect(helper.received[0].params).not.toHaveProperty("nonce");
     expect(helper.received[0].params).not.toHaveProperty("proof");
@@ -273,7 +278,7 @@ describe("Computer Use Unix socket bridge", () => {
 
   it.each([
     "legacy",
-    "v6",
+    "v7",
   ] as const)("refuses a %s helper before using a window", async (handshake) => {
     const helper = mockHelper({ handshake });
     await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
@@ -335,6 +340,27 @@ describe("Computer Use Unix socket bridge", () => {
           : observation,
     );
     await failed;
+  });
+
+  it("accepts a failed selected tree and rejects missing or unsolicited tree results", async () => {
+    const failure = { window: 2, title: "B", readError: "budget_exhausted" };
+    const first = initial(1);
+    const result = { ...first, windows: [...first.windows, failure] };
+    for (const windows of [[1, 2], [1], [2]]) {
+      const helper = mockHelper();
+      const bridge = await helper.start();
+      const next = helper.next("bind");
+      const binding = bridge.bind({ ...bindParams(1), windows });
+      helper.reply(await next, result);
+      if (windows.length === 2) await expect(binding).resolves.toEqual(result);
+      else await expect(binding).rejects.toMatchObject({ code: "invalid_frame" });
+    }
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const next = helper.next("bind");
+    const binding = bridge.bind(bindParams(1));
+    helper.reply(await next, { ...first, windows: [{ window: 1, title: "A" }] });
+    await expect(binding).rejects.toMatchObject({ code: "invalid_frame" });
   });
 
   it("requests occluder metadata and retains it on an action failure", async () => {
@@ -675,7 +701,9 @@ describe("Computer Use Unix socket bridge", () => {
       helper.reply(await nextRead, { ...observation, binding: witnessBinding });
       expect(await read).toMatchObject({
         ok: true,
-        result: { session: witness, windows: [{ axTree: [tree] }] },
+        result: {
+          apps: [{ session: witness, windows: [{ axTree: { type: "full", lines: [tree] } }] }],
+        },
       });
     } finally {
       host.disconnect();
@@ -748,7 +776,9 @@ describe("Computer Use Unix socket bridge", () => {
       helper.reply(frame, { ...observation, binding: siblingBinding });
       expect(await read).toMatchObject({
         ok: true,
-        result: { session: sibling, windows: [{ axTree: [tree] }] },
+        result: {
+          apps: [{ session: sibling, windows: [{ axTree: { type: "full", lines: [tree] } }] }],
+        },
       });
       expect(helper.received.filter(({ method }) => method === "unbind")).toHaveLength(1);
       const peerRead = helper.next("get");
@@ -834,7 +864,9 @@ describe("Computer Use Unix socket bridge", () => {
       helper.reply(await nextBind, initial(1));
       const bound = await bind;
       if (!bound.ok) throw new Error(bound.error.code);
-      const { session } = bound.result as { session: string };
+      const {
+        apps: [{ session }],
+      } = bound.result as Projection;
       rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       const nextFirst = helper.next("act");
       const busy = first.act(action, { timeoutMs: 45_000 });
@@ -906,7 +938,7 @@ describe("Computer Use Unix socket bridge", () => {
       const nextBind = helper.next("bind");
       const bound = run("computer.bind", bindParams(1));
       helper.reply(await nextBind, initial(1));
-      const session = ((await bound) as { result: { session: string } }).result.session;
+      const session = ((await bound) as { result: Projection }).result.apps[0].session;
       rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const nextAct = helper.next("act");
       const act = run("computer.act", { session, windowId: 1, steps: action.steps });
@@ -918,7 +950,7 @@ describe("Computer Use Unix socket bridge", () => {
       await snapshot;
       const queued = run("computer.getApps", {});
       await rs.advanceTimersByTimeAsync(3_000);
-      const observe = run("computer.get", { windowId: 1, session });
+      const observe = run("computer.refresh", { windowId: 1, session });
       await rs.advanceTimersByTimeAsync(42_000);
       expect(await queued).toMatchObject({ error: { code: "request_timeout" } });
       expect(helper.received.some(({ method }) => method === "windows")).toBe(false);
@@ -934,7 +966,7 @@ describe("Computer Use Unix socket bridge", () => {
       expect(await observe).toMatchObject({ error: { kind: "stale", code: "session_expired" } });
       // Only this host's connection closes. The shared helper ends its sessions, not itself.
       await helper.closed();
-      expect(await run("computer.get", { windowId: 1, session })).toMatchObject({
+      expect(await run("computer.refresh", { windowId: 1, session })).toMatchObject({
         error: { kind: "stale" },
       });
       expect(
@@ -1010,15 +1042,15 @@ describe("Computer Use Unix socket bridge", () => {
     const nextBind = helper.next("bind");
     const bound = run("computer.bind", bindParams(1));
     helper.reply(await nextBind, initial(1));
-    const session = ((await bound) as { result: { session: string } }).result.session;
+    const session = ((await bound) as { result: Projection }).result.apps[0].session;
     const next = helper.next(method);
     const running =
       method === "act"
         ? run("computer.act", { session, windowId: 1, steps: action.steps })
-        : run("computer.get", { windowId: 1, session, screenshot: true }, new Uint8Array());
+        : run("computer.refresh", { windowId: 1, session, screenshot: true }, new Uint8Array());
     helper.end(end((await next).id));
     expect(await running).toMatchObject({ ok: false, error: { kind, code, details: { code } } });
-    expect(await run("computer.get", { windowId: 1, session })).toMatchObject({
+    expect(await run("computer.refresh", { windowId: 1, session })).toMatchObject({
       error: { kind: "stale" },
     });
   });

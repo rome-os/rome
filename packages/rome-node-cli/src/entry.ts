@@ -457,7 +457,7 @@ async function main(): Promise<void> {
   if (computer) {
     if (!isRecord(args)) return refuse("invalid_request", "Pass a JSON object to --args.");
     if (
-      (action === "computer.get" || action === "computer.act") &&
+      (action === "computer.refresh" || action === "computer.act") &&
       args.screenshot === true &&
       (!values.output || values.output === "-")
     ) {
@@ -484,7 +484,7 @@ async function main(): Promise<void> {
       if (output === "-") await write(process.stdout, body);
       else if (
         response.ok &&
-        (action === "computer.get" || action === "computer.act") &&
+        (action === "computer.refresh" || action === "computer.act") &&
         isRecord(response.result) &&
         response.result.screenshot
       )

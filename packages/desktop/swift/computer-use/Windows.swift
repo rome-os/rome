@@ -896,13 +896,14 @@ final class Windows: @unchecked Sendable {
         return ["windows": try windowList(application: application, owner: owner), "appBindings": held]
     }
 
-    private func inventory(_ session: AppSession) throws -> [[String: Any]] {
-        let windows = try windowList(application: nil, owner: session.owner, instance: session.identity)
+    private func inventory(_ session: AppSession, found: (Match) -> Void = { _ in }) throws -> [[String: Any]] {
+        let windows = try windowList(application: nil, owner: session.owner, instance: session.identity, found: found)
         try session.identity.verify()
         return windows
     }
 
-    private func windowList(application: String?, owner: String?, instance: ProcessIdentity? = nil) throws -> [[String: Any]] {
+    private func windowList(application: String?, owner: String?, instance: ProcessIdentity? = nil,
+                            found: (Match) -> Void = { _ in }) throws -> [[String: Any]] {
         let rows = Self.standardRows(try rawRows())
         let seconds = instance == nil ? 0.7 : Self.appLookupSeconds
         let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + seconds)
@@ -937,6 +938,7 @@ final class Windows: @unchecked Sendable {
                     if let focus = focusedRoot(AXUIElementCreateApplication(row.pid)), CFEqual(focus, match.root) {
                         summary["focused"] = true
                     }
+                    found(match)
                     windows.append(summary)
                     continue
                 }
@@ -982,8 +984,9 @@ final class Windows: @unchecked Sendable {
         guard !apps.values.contains(where: { $0.identity == identity }) else { throw Failure("app_in_use") }
         guard bindingCount < 32 else { throw Failure("busy") }
         let session = AppSession(identity, owner: owner)
-        var windows = try inventory(session)
-        let ids = windows.compactMap { $0["window"] as? CGWindowID }
+        var matches: [Match] = []
+        var windows = try inventory(session) { matches.append($0) }
+        let ids = matches.map { $0.row.id }
         guard !ids.isEmpty, ids.count == windows.count else { throw Failure("window_unavailable") }
         let selected = Set(requested ?? ids)
         guard selected.isSubset(of: ids) else { throw Failure("window_unavailable") }
@@ -993,15 +996,9 @@ final class Windows: @unchecked Sendable {
         monitor.resume()
         session.exit = monitor
         do {
-            // A bind shares a single frame and deadline across the requested trees.
-            let budget = (Wire.metadataLimit - 72 * 1024) / max(1, selected.count)
-            for (index, window) in ids.enumerated() where selected.contains(window) {
-                try checkDeadline()
-                let target = try select(window, in: session)
-                let (state, _) = try get(target, element: nil, screenshot: false, treeLimit: budget)
-                windows[index]["tree"] = state["tree"]
-                windows[index]["truncated"] = state["truncated"]
-            }
+            try initialTrees(session, matches: matches, selected: selected, windows: &windows)
+            try requireRecording()
+            try requireAccessibility()
             try live()
             try identity.verify()
             var result: [String: Any] = ["binding": key, "bundleId": bundle, "windows": windows]
@@ -1014,6 +1011,47 @@ final class Windows: @unchecked Sendable {
         } catch {
             if let target = session.selected { bindings.remove(target) }
             throw error
+        }
+    }
+
+    // Leave time to return the session and keep the first window's element numbers usable.
+    private func initialTrees(_ session: AppSession, matches: [Match], selected: Set<CGWindowID>,
+                              windows: inout [[String: Any]]) throws {
+        let outer = requestDeadline
+        requestDeadline = min(outer - 0.5, ProcessInfo.processInfo.systemUptime + 10)
+        defer { requestDeadline = outer }
+        let budget = (Wire.metadataLimit - 72 * 1024) / max(1, selected.count)
+        for (index, match) in matches.enumerated() where selected.contains(match.row.id) {
+            let window = match.row.id
+            let fields = try Self.initialTree {
+                try live()
+                try requireRecording()
+                let current = try checkedMatch(match)
+                let elements = WindowElements(current.root)
+                // The stream shows the indicator. Reading AX for a sibling needs no new stream.
+                if session.selected == nil {
+                    session.selected = try start(current, owner: session.owner, numbers: session.numbers, elements: elements)
+                }
+                let (state, _) = try readTree(current, numbers: session.numbers, refs: elements,
+                                              element: nil, treeLimit: budget, image: { nil })
+                session.elements[window] = elements
+                return state
+            }
+            windows[index].merge(fields) { _, new in new }
+        }
+    }
+
+    static func initialTree(_ read: () throws -> [String: Any]) throws -> [String: Any] {
+        do {
+            let state = try read()
+            return state.filter { $0.key == "tree" || $0.key == "truncated" }
+        } catch let failure as Failure {
+            switch failure.code {
+            case "window_unavailable", "binding_unavailable": return ["readError": "window_unavailable"]
+            case "capture_failed", "capture_limit": return ["readError": "capture_failed"]
+            case "request_timeout": return ["readError": "budget_exhausted"]
+            default: throw failure
+            }
         }
     }
 
@@ -1149,15 +1187,15 @@ final class Windows: @unchecked Sendable {
         }
     }
 
-    private func checkedMatch(_ value: Binding) throws -> Match {
-        let match = try sameWindow(value.context.match)
+    private func checkedMatch(_ previous: Match) throws -> Match {
+        let match = try sameWindow(previous)
         try requireAllowed(match)
         try live()
         return match
     }
 
     private func revalidate(_ value: Binding) throws -> Match {
-        try validate(value) { try checkedMatch(value) }
+        try validate(value) { try checkedMatch(value.context.match) }
     }
 
     private func surfaces(_ match: Match, near hit: AXUIElement? = nil,
@@ -1246,9 +1284,9 @@ final class Windows: @unchecked Sendable {
         return minimum.doubleValue...maximum.doubleValue
     }
 
-    private func get(_ id: String, element: Int?, screenshot: Bool, treeLimit: Int = Wire.metadataLimit - 72 * 1024) throws -> ([String: Any], Wire.Image?) {
+    private func get(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         let binding = try resume(id)
-        return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot, treeLimit: treeLimit) }
+        return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
     }
 
     private func getCurrent(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
@@ -1256,16 +1294,24 @@ final class Windows: @unchecked Sendable {
         return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
     }
 
-    private func readObservation(_ value: Binding, element: Int?, screenshot: Bool, treeLimit: Int = Wire.metadataLimit - 72 * 1024) throws -> ([String: Any], Wire.Image?) {
-        let match = try checkedMatch(value)
+    private func readObservation(_ value: Binding, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
+        let match = try checkedMatch(value.context.match)
+        return try readTree(match, numbers: value.context.numbers, refs: value.context.elements,
+                            element: element, treeLimit: Wire.metadataLimit - 72 * 1024) {
+            screenshot ? try capture(value) : nil
+        }
+    }
+
+    private func readTree(_ match: Match, numbers: ElementNumbers, refs saved: WindowElements,
+                          element: Int?, treeLimit: Int, image: () throws -> Wire.Image?) throws -> ([String: Any], Wire.Image?) {
         let now = ProcessInfo.processInfo.systemUptime
         let scope = try whileCurrent { surfaces(match, until: requestDeadline) }
         try checkDeadline()
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
-        let previous = value.context.elements.expires > now ? value.context.elements.refs : [:]
+        let previous = saved.expires > now ? saved.refs : [:]
         let root = try element.map { ref in
             try whileCurrent {
-                try observedElement(ref, in: previous, expires: value.context.elements.expires, at: now, belongs: scope.contains)
+                try observedElement(ref, in: previous, expires: saved.expires, at: now, belongs: scope.contains)
             }
         } ?? match.root
         var refs: [Int: AXUIElement] = [:], listed: [Int: [String]] = [:]
@@ -1283,7 +1329,7 @@ final class Windows: @unchecked Sendable {
                 if !popupRoots.contains(node) { popupRoots.append(node) }
                 return []
             }
-            let index = previous.first(where: { CFEqual($0.value, node) })?.key ?? value.context.numbers.allocate()
+            let index = previous.first(where: { CFEqual($0.value, node) })?.key ?? numbers.allocate()
             let actions = nativeActions(node)
             var fields: [String: Any] = ["actions": actions]
             if canSetValue(node, role: role) { fields["settable"] = true }
@@ -1338,11 +1384,11 @@ final class Windows: @unchecked Sendable {
             readingPopups = true
             for popup in popupRoots { try visit(popup, depth: 0) }
         }
-        let image = screenshot ? try capture(value) : nil
-        _ = try checkedMatch(value)
-        value.context.elements.refs = refs
-        value.context.elements.listed = listed
-        value.context.elements.expires = ProcessInfo.processInfo.systemUptime + 15
+        let image = try image()
+        _ = try checkedMatch(match)
+        saved.refs = refs
+        saved.listed = listed
+        saved.expires = ProcessInfo.processInfo.systemUptime + 15
         return (["window": metadata(match), "tree": lines.joined(separator: "\n"), "truncated": truncated], image)
     }
 
@@ -1627,7 +1673,7 @@ final class Windows: @unchecked Sendable {
             } else {
                 var retrying = false
                 try validate(value) {
-                    if retrying { target = try checkedMatch(value).row }
+                    if retrying { target = try checkedMatch(value.context.match).row }
                     retrying = true
                     try validateBatch(at: nil, target: target, events: events)
                 }

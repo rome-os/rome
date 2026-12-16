@@ -205,6 +205,57 @@ async function until(predicate: () => boolean) {
 }
 
 describe("CLI and JavaScript clients sharing one caller daemon", () => {
+  it("carries the session from bind into a targeted refresh through the shared daemon", async () => {
+    const bundleId = "dev.rome.Example";
+    const session = "s1";
+    const window = { windowId: 9, title: "A", observed: false };
+    const target = {
+      ...window,
+      axTree: { type: "full", lines: ["1 AXWindow {}"] },
+      truncated: false,
+    };
+    const f = await fixture(false, (action, args) => {
+      if (action === "computer.bind" && args.bundleId === bundleId)
+        return {
+          type: "response",
+          ok: true,
+          result: { apps: [{ session, bundleId, windows: [window] }] },
+        };
+      if (
+        action === "computer.refresh" &&
+        args.session === session &&
+        args.windowId === window.windowId
+      )
+        return {
+          type: "response",
+          ok: true,
+          result: { windowId: window.windowId, apps: [{ session, bundleId, windows: [target] }] },
+        };
+    });
+    const bind = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.bind",
+      "--args",
+      JSON.stringify({ bundleId, windows: [] }),
+    );
+    expect(bind.code).toBe(0);
+    const [app] = JSON.parse(bind.stdout).result.apps;
+    const refresh = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.refresh",
+      "--args",
+      JSON.stringify({ session: app.session, windowId: app.windows[0].windowId }),
+    );
+    expect(refresh.code).toBe(0);
+    expect(JSON.parse(refresh.stdout).result.apps).toEqual([
+      { session, bundleId, windows: [target] },
+    ]);
+  }, 30000);
+
   it("runs window calls through the CLI and preserves structured refusals", async () => {
     const details = { missing: ["screen_recording"], guideOpened: true };
     const bundleId = "com.example.Editor";
@@ -221,7 +272,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     const f = await fixture(false, (action) => {
       if (action === "computer.getApps") return apps;
       if (action === "computer.bind") return refusal;
-      if (action === "computer.get")
+      if (action === "computer.refresh")
         return {
           type: "response",
           ok: false,
@@ -243,9 +294,9 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       "device",
       "run",
       "target",
-      "computer.get",
+      "computer.refresh",
       "--args",
-      JSON.stringify({ windowId: 1 }),
+      JSON.stringify({ session: "s1", windowId: 1 }),
     );
     expect(older.code).toBe(1);
     expect(JSON.parse(older.stdout).error).toMatchObject({

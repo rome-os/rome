@@ -115,7 +115,7 @@ export type Step =
       | Point
       | { element: number }
     ));
-export const SESSION_API = 7;
+export const SESSION_API = 8;
 export type GetParams = { binding: string; window: number; element?: number; screenshot?: boolean };
 export type ActParams = GetParams & { steps: Step[] };
 
@@ -196,7 +196,11 @@ export interface Results {
     binding: string;
     bundleId: string;
     instanceId?: string;
-    windows: (AppWindow & { tree?: string; truncated?: boolean })[];
+    windows: (AppWindow & {
+      tree?: string;
+      truncated?: boolean;
+      readError?: "window_unavailable" | "capture_failed" | "budget_exhausted";
+    })[];
   };
   unbind: { binding: string; released: true };
   get: AppState & { screenshot?: ScreenshotDescriptor };
@@ -448,9 +452,20 @@ function isAppWindows(windows: unknown, initial = false): boolean {
     windows.every(
       (w) =>
         isObject(w) &&
-        hasOnlyKeys(w, "window", "title", "focused", ...(initial ? ["tree", "truncated"] : [])) &&
-        ((w.tree === undefined && w.truncated === undefined) ||
-          (isTree(w.tree) && typeof w.truncated === "boolean")) &&
+        hasOnlyKeys(
+          w,
+          "window",
+          "title",
+          "focused",
+          ...(initial ? ["tree", "truncated", "readError"] : []),
+        ) &&
+        (w.tree === undefined
+          ? w.truncated === undefined &&
+            (w.readError === undefined ||
+              w.readError === "window_unavailable" ||
+              w.readError === "capture_failed" ||
+              w.readError === "budget_exhausted")
+          : isTree(w.tree) && typeof w.truncated === "boolean" && w.readError === undefined) &&
         isWindowId(w.window) &&
         isString(w.title) &&
         (w.focused === undefined || w.focused === true),
@@ -515,16 +530,14 @@ const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
 };
 
 type DeviceParams<M extends WindowMethod> = Omit<RequestParams[M], "binding"> & {
-  session?: string;
+  session: string;
 };
 
 export function sessionParams<M extends WindowMethod>(method: M, input: unknown): DeviceParams<M> {
-  if (!isObject(input) || (input.session !== undefined && !isId(input.session)))
-    throw new ComputerUseError("invalid_request");
+  if (!isObject(input) || !isId(input.session)) throw new ComputerUseError("invalid_request");
   const { session, windowId, ...fields } = input;
   if (method === "unbind") {
-    if (!isId(session) || !hasOnlyKeys(input, "session"))
-      throw new ComputerUseError("invalid_request");
+    if (!hasOnlyKeys(input, "session")) throw new ComputerUseError("invalid_request");
     return { session } as DeviceParams<M>;
   }
   if (!isWindowId(windowId) || Object.hasOwn(fields, "binding") || Object.hasOwn(fields, "window"))

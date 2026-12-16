@@ -6,14 +6,15 @@
 
 ## Concepts
 
-**What does a session hold?** An app **session** reserves one running instance. Windows share the app's menu bar. Sheets and popovers stay with their window. Binding returns a list of the app's windows and, by default, the **window state** for each. The agent can request fewer trees. Each read and action names one window.
+**What does a session hold?** An app **session** reserves one running instance. Windows share the app's menu bar. Sheets and popovers stay with their window. Binding selects all listed windows by default. A **projection** shows one session's windows and the **window state** the helper read on this call. A read or action names the session and one window.
 
 **Who controls access?** The **device switch** controls remote actions on the Mac. The Rome Mac app needs **macOS permissions** to read the window and send input, and the person grants them in the app. A window call never asks for them. While a session's capture runs, macOS shows a capture indicator. The indicator is only a notice: the person can choose **Stop Sharing** there to hide it, and the agent's calls go on. The indicator and Stop Sharing still need verification on a real Mac. Partly checked.
 
 | Word | What it is |
 | --- | --- |
 | Session | An exclusive reservation on one running instance of an app. |
-| Window state | A window ID, title, focus when known, numbered accessibility tree and truncation flag. A read or action can also request a screenshot. |
+| Projection | The app and windows in one session, including each window's selection and any tree or read error from this call. |
+| Window state | A window ID, title, focus when known, selection and, for a successful read, a numbered accessibility tree and truncation flag. A read or action can also request a screenshot. |
 | Covering window | A window of another process, a system dialog included, that lies above the target window and overlaps it. Not yet true. |
 | Device switch | The Mac app's **Let Rome use this Mac** setting. Rome Node hosts offer no window control; their **Allow remote execution** setting (`rome-node execution`) covers commands and files. |
 | macOS permissions | Accessibility and Screen Recording grants for the Rome Mac app. Its helper runs as the app's child and uses them. |
@@ -24,7 +25,7 @@
 
 - **An app session excludes any other binding on the same process.** The helper checks process identity across calls. Two instances of the same app can each have a session. The Mac app can hold eight sessions. An expired session keeps its slot until the helper releases it.
 - **Element numbers belong to one window.** The agent uses numbers from that window's latest tree for up to 15 seconds. Switching windows stops the previous capture. Its numbers remain valid for the same window until they expire or a new read replaces them. The helper checks focus again before a menu command such as Save. Uncertain focus blocks the command.
-- **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call. For a list, bind, unbind or get, the host reserves three seconds for execution when setting the helper queue deadline. If the worker is still busy, the helper answers `queue_timeout` and the sessions stay open.
+- **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call. For a list, bind, unbind or refresh, the host reserves three seconds for execution when setting the helper queue deadline. If the worker is still busy, the helper answers `queue_timeout` and the sessions stay open.
 - **Background idle release does not hold the host queue.** It uses a 60-second deadline and leaves the host queue once sent so it does not stall other calls. At the host limit a bind waits for a slot within its 45-second deadline.
 - **The capture only shows the indicator.** Reading the accessibility tree, sending input, screenshots, waiting for the window to settle and occlusion checks never read the capture's frames and never stop when it ends. A session captures only its selected window until the target changes, the session ends or a capture end stops it. A call on a session whose capture stopped starts it again first, so the indicator shows while the call runs. Tests cover calls that go on after a capture end. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
 - **Only the person at the Mac can turn the device switch on.** Turning it off takes effect without a restart, ends active app sessions and blocks commands and files. See [Rome Node](../rome-node.md#screen-control-on-macos).
@@ -35,9 +36,9 @@
 1. **Any caller of the Mac can run window actions.** The device switch and the macOS permissions decide access, as they do for remote execution.
 2. **The Mac tells the agent how to control its windows.** The system prompt only points the agent to `rome-node device describe`. The host's reply carries each window action's usage and a guide to sessions, screenshots, refusals and permissions, and `rome-node help device run` prints the same text. The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
 3. **A screenshot goes to a PNG file through binary output.** The helper limits its longest edge to 1568 pixels so the agent can read it directly.
-4. **An agent can bind a known app directly.** `computer.bind({bundleId})` returns a session and the app's windows. Each entry includes `windowId`, `title`, focus when known and `axTree`. Pass `windows: [12]` to read only window 12 or `windows: []` for summaries alone. The selection affects only the initial read. A second bind on the same running instance gives `app_in_use` without revealing the session ID or extending its lifetime.
+4. **An agent can bind a known app directly.** `computer.bind({bundleId})` returns one entry in `apps`. Keep its `session`. Omit `windows` to select all listed windows, pass `windows: [12]` for just window 12 or pass `windows: []` for summaries alone. Each window keeps its `observed` flag for the session. A second bind gives `app_in_use` without revealing the ID or extending the session.
 5. **Discovery lists apps and windows without reading trees.** `computer.getApps()` groups eligible windows by running app. When several instances share a bundle ID, the agent also passes the chosen `instanceId` to bind. Otherwise the helper returns `ambiguous_app`. Discovery has a time limit and can miss windows.
-6. **Each read and action names a window.** The caller that bound the app can use `windowId` alone. The host looks up the session from windows the Mac has reported. Any caller with the session ID can pass it explicitly. The helper verifies the window against the reserved process. Focus never selects the target. A click in A can report a new window B alongside A's updated tree. A single `computer.get({windowId: B})` reads B. Another read of A can find a window that appeared later.
+6. **Each read and action names a session and a window.** The helper checks that the window belongs to the reserved process. Focus never selects the target. An action in A can report a new window B with `observed: false`. Use `computer.refresh({session, windowId: B})` to read B. Both operations read only their target and return summaries for its siblings. Neither changes the selection.
 7. **An act runs its steps in order and reads the result.** The helper waits for about 0.3 seconds of stability, up to five seconds. It shortens the wait to leave time for the tree, window list and any requested screenshot. The reply says whether the target settled. If the read fails, the refusal reports the completed steps so the agent can avoid replaying them.
 8. **Closing a document leaves the app session open.** The old window becomes unavailable. The agent can read a reopened document by its new window ID. Unbinding, three idle minutes, process exit or helper shutdown releases the reservation. A relaunch needs a fresh bind.
 9. **Stopping a turn leaves its sessions open.** A later turn can use a session ID from an earlier turn or unbind it. The agent releases the session when it is done.
@@ -58,6 +59,9 @@
 
 ### Chosen
 
+- **The session ID determines the projection.** Several agents can share a connection and discover the same window IDs. The host never infers a reservation from either. See [the session ID decision](../adrs/computer-use-scopes-state-by-session-id.md).
+- **One slow initial read leaves the other windows usable.** Bind shares a time and size budget across the selected windows. A successful read has `axTree.type` set to `full`, `axTree.lines` and a `truncated` flag. A failed or deferred read has `readError`. The agent can refresh it separately. A summary alone makes no claim about tree changes.
+
 - **The agent uses the same Rome Node command for window control as for other device actions.** Its shell can run that command directly. Core keeps no session table or approval cards. The Mac owns the app sessions.
 - **The Mac host publishes the Computer Use guide with its action usage.** The system prompt points agents to `rome-node device describe` only, so agents load the rules on demand and match the connected host.
 - **The app owns shared controls and the window identifies the document.** See [the decision and alternatives](../adrs/computer-use-reserves-a-running-app.md). Global surfaces such as the Dock, menu bar extras, Spotlight and Notification Center stay out of reach. Agents open or switch apps through remote execution.
@@ -71,7 +75,7 @@
 - **Routing window calls through a Core tool would duplicate the device command.** A check on the chat, turn or role in that tool could be bypassed through the command. The command also supports binary output for screenshots.
 - **Deferring a turn until the Mac becomes available would leave it waiting for an event.** An offline Mac or a missing permission returns a refusal that the agent can handle in the current turn.
 
-- **A session ID can pass between callers.** The host uses the caller's identity to find an implicit session. It cannot identify the originating chat. The agent's shell runs as Core's Unix user with the instance credentials, so code there can name any chat.
+- **A session ID can pass between callers.** The host cannot identify the originating chat. The agent's shell runs as Core's Unix user with the instance credentials, so code there can name any chat.
 - **Offering window actions only to instance callers would not narrow access.** A caller that may run programs on the Mac can start a local program that drives the helper.
 
 - **Asking the person to approve each chat or app would add a second approval on the Mac.** The device switch and macOS grants express the person's choice for remote access.

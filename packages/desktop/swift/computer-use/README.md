@@ -40,7 +40,7 @@ connection. When the connection ends, its bindings end and the helper exits.
 
 ### Session
 
-`hello` requires `sessionApi: 7`. It accepts optional `locale`,
+`hello` requires `sessionApi: 8`. It accepts optional `locale`,
 `includeAccess` and `promptCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 Other connections receive `console_unavailable`. A successful reply
@@ -202,10 +202,10 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `sessionApi: 7`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 8`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
-| `bind` | `bundleId`, optional `instanceId` and `windows` array of IDs | `binding` UUID, `bundleId`, optional `instanceId` and `windows` with the requested trees |
+| `bind` | `bundleId`, optional `instanceId` and `windows` array of IDs | `binding` UUID, `bundleId`, optional `instanceId` and `windows` with trees or `readError` for selected windows |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
 | `get` | `binding`, `window`, optional `element` and `screenshot` | `binding`, `window` record, `tree`, `truncated`, `windows` and any requested screenshot |
 | `act` | `binding`, `window`, `steps` array (1–32), optional `element` and `screenshot` | Same state as get, plus `dispatched:true`, `completedSteps` and `settled` |
@@ -230,15 +230,18 @@ must also supply the instance ID from discovery. The helper pins the process
 identity and refuses another bind on that instance with `app_in_use`.
 
 Bind returns up to 64 summaries with `window`, `title` and `focused` when
-known. Without a selector each entry also includes `tree` and `truncated`.
-An array of distinct IDs selects just those trees. An empty array skips
-the reads. If a selected ID is absent or a read fails, the helper releases
-the reservation. The trees share the frame size limit and deadline.
+known. Omit the selector to request every listed tree. An array of distinct
+IDs selects just those trees. An empty array skips the reads. A missing
+requested ID fails the bind. Initial reads share a size budget and up to
+ten seconds. The first available window supplies the capture indicator.
+Reading sibling trees does not switch the stream. A selected window carries
+`tree` and `truncated` or a `readError` of `window_unavailable`,
+`capture_failed` or `budget_exhausted`. Losing permissions fails the call.
 
 Both `get` and `act` require the binding and one `window` ID. They return
-that window's tree and the app's summaries. The host exposes `windowId`
-and puts the target's tree lines in its `axTree`. It can look up the
-binding for a window the binding caller has already seen. Switching
+that window's tree and the app's summaries. The public host maps
+`computer.refresh` to `get`. It requires `session` and `windowId` for reads
+and actions and places the tree in `apps[0].windows[].axTree.lines`. Switching
 targets stops the previous capture. Each window retains its own recent
 references while its Accessibility root matches. Losing a target returns
 `window_unavailable` while its app binding stays valid.

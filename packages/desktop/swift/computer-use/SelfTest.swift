@@ -860,6 +860,18 @@ final class SelfTest {
         try expect(Windows.permits("AXShowMenu", listed: ["AXShowMenu"], current: ["AXShowMenu"]) &&
                    !Windows.permits("AXPress", listed: [], current: ["AXPress"]) &&
                    !Windows.permits("AXPress", listed: ["AXPress"], current: []), "perform requires the listed and current action")
+        let initial = try Windows.initialTree { ["tree": "A", "truncated": true, "window": 5] }
+        try expect(initial["tree"] as? String == "A" && initial["truncated"] as? Bool == true && initial["window"] == nil,
+                   "initial trees keep the summary's window number")
+        for (code, expected) in [("capture_failed", "capture_failed"), ("window_unavailable", "window_unavailable"),
+                                 ("binding_unavailable", "window_unavailable"), ("request_timeout", "budget_exhausted")] {
+            let summary = try Windows.initialTree { throw Failure(code) }
+            try expect(summary.count == 1 && summary["readError"] as? String == expected,
+                       "one initial tree can fail without losing the app")
+        }
+        for code in ["screen_recording_permission_required", "accessibility_permission_required", "session_stopped", "app_blocked"] {
+            try rejects(code) { _ = try Windows.initialTree { throw Failure(code) } }
+        }
         let line = try Windows.treeLine(index: 17, role: "AXButton", fields: ["title": "hello\n2 AXWindow\u{2028}"], depth: 1)
         try expect(line.hasPrefix("  17 AXButton ") && line.components(separatedBy: .newlines).count == 1, "user text occupies one element line")
         func settle(_ sample: (Double) -> Int?) -> (Bool, Double) {
@@ -3455,7 +3467,7 @@ final class SelfTest {
         }
 
         func hello(_ fd: Int32, _ options: [String: Any], method: String = "hello") throws -> [String: Any] {
-            let reply = try rpc(fd, method, options.merging(["sessionApi": 7]) { _, required in required })
+            let reply = try rpc(fd, method, options.merging(["sessionApi": 8]) { _, required in required })
             if let result = reply["result"] as? [String: Any] {
                 try expect(result["helperPid"] as? pid_t == getpid() && result["instance"] is String &&
                            result["helperProof"] == nil, "hello needs no launch secret")
@@ -3822,7 +3834,7 @@ final class SelfTest {
             try rpc("act", ["binding": session, "window": window, "steps": press])["ok"] as? Bool == true
         }
 
-        try expect(rpc("hello", ["sessionApi": 7, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
+        try expect(rpc("hello", ["sessionApi": 8, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
                    "the app's connection says hello")
         let windows = try require(fake, "fake windows")
         let first = try binding(rpc("bind", ["bundleId": "test.1", "windows": [1]]))
@@ -3912,7 +3924,7 @@ final class SelfTest {
             foreignAdmission.terminate()
             _ = foreign.done.wait(timeout: .now() + .seconds(3))
         }
-        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 7]]))
+        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 8]]))
         var event = pollfd(fd: foreign.client, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
         try expect(poll(&event, 1, 2_000) > 0 && recv(foreign.client, &byte, 1, 0) <= 0, "a foreign uid gets no reply")
@@ -3970,7 +3982,7 @@ final class SelfTest {
             try expect((reply["error"] as? [String: String])?["code"] == "invalid_request", "the first request must be hello")
             try closed("a connection that skips hello closes")
         } else {
-            let reply = try rpc("hello", params: ["sessionApi": 7])
+            let reply = try rpc("hello", params: ["sessionApi": 8])
             let result = try require(reply["result"] as? [String: Any], "hello result")
             try expect(result["helperPid"] as? Int32 == pid && result["build"] == nil && result["helperProof"] == nil,
                        "hello needs no secret and reports the helper process")

@@ -48,7 +48,7 @@ it.each([
 ] as const)("explains and accepts window commands for every caller on %s", (platform) => {
   const help = run(["help", "device", "run"], platform, personal);
   expect(help.status).toBe(0);
-  for (const op of ["getApps", "bind", "get", "act", "unbind"])
+  for (const op of ["getApps", "bind", "refresh", "act", "unbind"])
     expect(help.stdout).toContain(`computer.${op}`);
   for (const term of [
     "when done",
@@ -63,7 +63,7 @@ it.each([
     "stale",
     "blocked",
     "unavailable",
-    "action_outcome_unknown, call computer.get",
+    "action_outcome_unknown, call computer.refresh",
     "--output window.png",
     '"action":"click","element":3',
     "needs_system_permission",
@@ -74,7 +74,7 @@ it.each([
   expect(help.stdout).toContain(COMPUTER_USE_GUIDE.replace(/^/gm, "  "));
   for (const usage of Object.values(COMPUTER_USE_USAGE)) expect(help.stdout).toContain(usage);
   // This error comes before any device connection.
-  for (const action of ["computer.get", "computer.act"]) {
+  for (const action of ["computer.refresh", "computer.act"]) {
     const params = {
       session: "s1",
       windowId: 9,

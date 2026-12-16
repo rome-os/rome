@@ -231,7 +231,10 @@ export class ComputerUseBridge {
         !ids.size ||
         ids.size !== bound.windows.length ||
         params.windows?.some((id) => !ids.has(id)) ||
-        bound.windows.some((w) => (w.tree !== undefined) !== (wanted?.has(w.window) ?? true))
+        bound.windows.some(
+          (w) =>
+            (w.tree !== undefined || w.readError !== undefined) !== (wanted?.has(w.window) ?? true),
+        )
       )
         throw new ComputerUseError("invalid_frame");
     });

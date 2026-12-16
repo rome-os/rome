@@ -17,7 +17,7 @@ export const AUDIT_PUSH_BYTES = 10 * 1024 * 1024;
 const RETRY_MS = 5000;
 const PRUNE_MS = 60 * 60 * 1000;
 const COMPUTER_USE_GRANT_WHERE = `kind = 'end' AND outcome = 'ok' AND start_seq IS NOT NULL
-  AND action IN ('computer.windows', 'computer.getApps', 'computer.bind', 'computer.observe', 'computer.get', 'computer.act')`;
+  AND action IN ('computer.windows', 'computer.getApps', 'computer.bind', 'computer.observe', 'computer.get', 'computer.refresh', 'computer.act')`;
 
 export type AuditKind = "host" | "start" | "end" | "prune";
 export type AuditOutcome = "ok" | "exit_nonzero" | "error" | "interrupted";
@@ -282,7 +282,7 @@ CREATE TABLE content (
 PRAGMA user_version = ${AUDIT_SCHEMA_VERSION};
 COMMIT;`);
         }
-        db.exec(`CREATE INDEX IF NOT EXISTS idx_events_cu_grant_v7 ON events(action, kind, outcome, start_seq)
+        db.exec(`CREATE INDEX IF NOT EXISTS idx_events_cu_grant_v8 ON events(action, kind, outcome, start_seq)
           WHERE ${COMPUTER_USE_GRANT_WHERE}`);
         // SQLite opens a read-only file without an error, so a rolled-back write proves access.
         db.exec(`BEGIN IMMEDIATE; PRAGMA user_version = ${AUDIT_SCHEMA_VERSION}; ROLLBACK;`);

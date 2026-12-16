@@ -46,6 +46,7 @@ const window = {
   bundleId: "app.example",
   bounds: [0, 0, 2, 2],
 } as const;
+type Projection = { apps: [{ session: string }] };
 const state: Results["get"] = {
   binding: nativeId,
   window: { ...window, bounds: [...window.bounds] },
@@ -192,7 +193,7 @@ function executor(
     await exec.receive({ id, from, payload: { type: "request", action, args } });
     return replies.get(id)?.payload as
       | {
-          result: { session: string; [field: string]: unknown };
+          result: Projection;
           error?: { code: string; message: string; details?: unknown };
           ok: boolean;
         }
@@ -215,7 +216,7 @@ function executor(
     expect(await json("computer.getApps", {}, from)).toMatchObject({ ok: true });
   };
   const bind = async (from = peer, windowId = 1) =>
-    (await json("computer.bind", app(windowId), from))!.result.session;
+    (await json("computer.bind", app(windowId), from))!.result.apps[0].session;
   return { exec, json, binary, bind, start };
 }
 
@@ -250,7 +251,9 @@ it("keeps app binds exclusive across windows without naming or renewing the held
   try {
     const first = await bind(1);
     if (!first.ok) throw new Error(first.error.code);
-    const { session } = first.result as { session: string };
+    const {
+      apps: [{ session }],
+    } = first.result as Projection;
     await rs.advanceTimersByTimeAsync(600);
     helper.bind.mockRejectedValueOnce(new ComputerUseError("app_in_use"));
     const duplicate = await bind(2);
@@ -260,7 +263,7 @@ it("keeps app binds exclusive across windows without naming or renewing the held
     expect(await bind(3)).toMatchObject({ ok: true });
     await rs.advanceTimersByTimeAsync(401);
     expect(helper.unbind).toHaveBeenCalledWith(nativeId, expect.anything());
-    expect(await runHost(host, "computer.get", { session, windowId: 1 })).toMatchObject(
+    expect(await runHost(host, "computer.refresh", { session, windowId: 1 })).toMatchObject(
       error("session_expired"),
     );
   } finally {
@@ -285,13 +288,14 @@ it("groups discovery by app instance without exposing native ownership or readin
   expect((await f.json("computer.getApps"))?.result).toEqual([
     {
       ...app(1),
+      appName: "App",
       instanceId: "100-1",
       windows: [
         { windowId: 1, title },
         { windowId: 3, title },
       ],
     },
-    { ...app(1), instanceId: "101-1", windows: [{ windowId: 2, title }] },
+    { ...app(1), appName: "App", instanceId: "101-1", windows: [{ windowId: 2, title }] },
   ]);
   expect(helper.bind).not.toHaveBeenCalled();
 });
@@ -321,23 +325,89 @@ it.each([
   expect(reply).toMatchObject({ ok: true });
   const result = reply!.result;
   expect(helper.bind).toHaveBeenLastCalledWith(params, expect.anything());
+  const observed = (id: number) => windows?.includes(id) ?? true;
   expect(result).toEqual({
-    session: expect.any(String),
-    ...app(1),
-    instanceId: "100-1",
-    windows: [a, b].map((w) => ({
-      windowId: w.window,
-      title: w.title,
-      ...(!windows || windows.includes(w.window)
-        ? { axTree: [tree, "  2 AXButton {}"], truncated: false }
-        : {}),
-    })),
+    apps: [
+      {
+        session: expect.any(String),
+        ...app(1),
+        instanceId: "100-1",
+        windows: [a, b].map((w) => ({
+          windowId: w.window,
+          title: w.title,
+          observed: observed(w.window),
+          ...(observed(w.window)
+            ? { axTree: { type: "full", lines: [tree, "  2 AXButton {}"] }, truncated: false }
+            : {}),
+        })),
+      },
+    ],
   });
-  expect(await f.json("computer.get", { windowId: 1 })).toMatchObject({ ok: true });
-  expect(await f.json("computer.unbind", { session: result.session })).toMatchObject({ ok: true });
+  const session = result.apps[0].session;
+  helper.get.mockResolvedValueOnce({ ...state, binding: nativeId, windows: [a, b] });
+  const read = await f.json("computer.refresh", { session, windowId: 1 });
+  expect(read?.result).toEqual({
+    windowId: 1,
+    apps: [
+      {
+        session,
+        ...app(1),
+        instanceId: "100-1",
+        windows: [
+          {
+            windowId: 1,
+            title,
+            observed: observed(1),
+            axTree: { type: "full", lines: [tree] },
+            truncated: false,
+          },
+          { windowId: 2, title: "B", observed: observed(2) },
+        ],
+      },
+    ],
+  });
+  expect(await f.json("computer.unbind", { session })).toMatchObject({
+    result: { apps: [], released: true },
+  });
 });
 
-it("routes a new window to the binding caller and never follows focus", async () => {
+it("keeps failed and deferred initial reads selected without inventing a tree", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  helper.bind.mockResolvedValueOnce({
+    ...app(1),
+    binding: nativeId,
+    windows: [
+      { window: 1, title, readError: "window_unavailable" },
+      { window: 2, title: "B", readError: "budget_exhausted" },
+      { window: 3, title: "C", tree, truncated: true },
+    ],
+  });
+  const result = (await f.json("computer.bind", app(1)))!.result;
+  expect(result.apps[0]).toEqual({
+    ...app(1),
+    session: expect.any(String),
+    windows: [
+      { windowId: 1, title, observed: true, readError: "window_unavailable" },
+      { windowId: 2, title: "B", observed: true, readError: "budget_exhausted" },
+      {
+        windowId: 3,
+        title: "C",
+        observed: true,
+        axTree: { type: "full", lines: [tree] },
+        truncated: true,
+      },
+    ],
+  });
+  expect(
+    await f.json("computer.refresh", { session: result.apps[0].session, windowId: 1 }),
+  ).toMatchObject({
+    result: { apps: [{ windows: [{ observed: true, axTree: { type: "full", lines: [tree] } }] }] },
+  });
+});
+
+it("reports a new window without selecting it or reading it during the action", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
@@ -350,52 +420,83 @@ it("routes a new window to the binding caller and never follows focus", async ()
     completedSteps: 1,
     settled: true,
   });
-  expect(await f.json("computer.act", { windowId: 1, action: "click", element: 3 })).toMatchObject({
-    result: {
-      session,
-      windowId: 1,
-      windows: [
-        { windowId: 1, axTree: [tree] },
-        { windowId: 2, title: "B", focused: true },
-      ],
-    },
+  const act = await f.json("computer.act", { session, windowId: 1, action: "click", element: 3 });
+  expect(act?.result).toEqual({
+    windowId: 1,
+    dispatched: true,
+    completedSteps: 1,
+    settled: true,
+    apps: [
+      {
+        session,
+        ...app(1),
+        windows: [
+          {
+            windowId: 1,
+            title,
+            observed: true,
+            axTree: { type: "full", lines: [tree] },
+            truncated: false,
+          },
+          { windowId: 2, title: "B", focused: true, observed: false },
+        ],
+      },
+    ],
   });
   expect(helper.act).toHaveBeenCalledWith(
     { binding: nativeId, window: 1, steps: [{ type: "click", element: 3 }] },
     expect.anything(),
   );
-  expect(await f.json("computer.get", { windowId: 2 }, other)).toMatchObject(
-    error("session_expired"),
-  );
-  expect(await f.json("computer.get", { windowId: 2 })).toMatchObject({
-    result: { session, windowId: 2 },
+  expect(helper.get).not.toHaveBeenCalled();
+  expect(await f.json("computer.refresh", { session, windowId: 2 })).toMatchObject({
+    result: {
+      apps: [
+        {
+          session,
+          windows: [
+            { windowId: 2, observed: false, axTree: { type: "full" } },
+            { windowId: 1, observed: true },
+          ],
+        },
+      ],
+    },
   });
   expect(helper.get).toHaveBeenCalledWith(nativeId, expect.objectContaining({ window: 2 }));
   expect(helper.windows).not.toHaveBeenCalled();
   expect(helper.bind).toHaveBeenCalledTimes(1);
-  await f.json("computer.unbind", { session });
-  expect(await f.json("computer.get", { windowId: 2 })).toMatchObject(error("session_expired"));
 });
 
-it("keeps known IDs when discovery is partial and routes documents opened later", async () => {
+it("never infers a session from a shared peer, even for a window in discovery", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
-  const session = await f.bind();
+  const a = await f.bind();
+  const b = await f.bind(peer, 2);
   helper.windows.mockResolvedValueOnce({
-    windows: [{ ...state.window, window: 7, ownership: "mine", binding: nativeId }],
+    windows: [{ ...state.window, binding: nativeId, ownership: "mine" }],
   });
-  await f.json("computer.getApps");
-  expect(await f.json("computer.get", { windowId: 1 })).toMatchObject({ result: { session } });
-  expect(await f.json("computer.get", { windowId: 7 })).toMatchObject({
-    result: { session, windowId: 7 },
-  });
-  helper.windows.mockResolvedValueOnce({
-    windows: [{ ...state.window, window: 7, ownership: "free" }],
-  });
-  await f.json("computer.getApps");
-  expect(await f.json("computer.get", { windowId: 7 })).toMatchObject(error("session_expired"));
-  expect(helper.get).toHaveBeenCalledTimes(2);
+  await f.start();
+  for (const [action, args] of [
+    ["computer.refresh", { windowId: 1 }],
+    ["computer.act", { windowId: 1, action: "click", element: 3 }],
+    ["computer.unbind", {}],
+    ["computer.act", { session: a, steps: [{ type: "click", element: 1 }] }],
+  ] as const) {
+    const denied = await f.json(action, args);
+    expect(denied).toMatchObject(error("invalid_request"));
+    expect(JSON.stringify(denied)).not.toContain(a);
+  }
+  expect(helper.get).not.toHaveBeenCalled();
+  expect(helper.act).not.toHaveBeenCalled();
+  expect(helper.unbind).not.toHaveBeenCalled();
+  helper.get.mockRejectedValueOnce(new ComputerUseError("window_unavailable"));
+  expect(await f.json("computer.refresh", { session: b, windowId: 1 })).toMatchObject(
+    error("window_unavailable"),
+  );
+  const reply = await f.json("computer.refresh", { session: b, windowId: 7 });
+  expect(reply).toMatchObject({ result: { apps: [{ session: b }], windowId: 7 } });
+  expect(JSON.stringify(reply)).not.toContain(a);
+  expect(helper.bind).toHaveBeenCalledTimes(2);
 });
 
 it("reclaims a full host slot after app exit without exposing native binding IDs", async () => {
@@ -411,7 +512,7 @@ it("reclaims a full host slot after app exit without exposing native binding IDs
   for (let i = 2; i <= 9; i++) expect(await open(i)).toMatchObject({ ok: true });
   expect(await f.json("computer.getApps")).toMatchObject({ result: [] });
   expect(
-    await f.json("computer.get", { session: first!.result.session, windowId: 1 }),
+    await f.json("computer.refresh", { session: first!.result.apps[0].session, windowId: 1 }),
   ).toMatchObject(error("session_expired"));
 });
 
@@ -424,14 +525,14 @@ it("ends an app session on process exit or helper shutdown and rejects obsolete 
   );
   expect(helper.bind).not.toHaveBeenCalled();
   const open = async (window: number) =>
-    (await f.json("computer.bind", app(window)))!.result.session;
+    (await f.json("computer.bind", app(window)))!.result.apps[0].session;
   const session = await open(2);
   expect(await f.json("computer.act", { ...input(session), observe: true })).toMatchObject(
     error("invalid_request"),
   );
   expect(helper.act).not.toHaveBeenCalled();
   helper.get.mockRejectedValueOnce(new ComputerUseError("binding_unavailable"));
-  const read = () => f.json("computer.get", { session, windowId: 2 });
+  const read = () => f.json("computer.refresh", { session, windowId: 2 });
   expect(await read()).toMatchObject(error("session_expired"));
   const nextHelper = fakeHelper();
   mock.launch.mockResolvedValue(nextHelper);
@@ -439,7 +540,7 @@ it("ends an app session on process exit or helper shutdown and rejects obsolete 
   expect(fresh).not.toBe(session);
   expect(await read()).toMatchObject(error("session_expired"));
   nextHelper.close();
-  expect(await f.json("computer.get", { session: fresh, windowId: 2 })).toMatchObject(
+  expect(await f.json("computer.refresh", { session: fresh, windowId: 2 })).toMatchObject(
     error("session_expired"),
   );
 });
@@ -459,18 +560,18 @@ it("starts the helper on the first window call once the person set Computer Use 
     ["helperPath", "includeAccess", "locale", "startupTimeoutMs"].sort(),
   );
   const session = await f.bind();
-  expect(await f.json("computer.get", { windowId: 1, session })).toMatchObject({
+  expect(await f.json("computer.refresh", { windowId: 1, session })).toMatchObject({
     ok: true,
-    result: { session, windows: [{ axTree: [tree] }] },
+    result: { apps: [{ session, windows: [{ axTree: { type: "full", lines: [tree] } }] }] },
   });
   expect(await f.json("computer.act", input(session))).toMatchObject({
-    result: { session, dispatched: true },
+    result: { apps: [{ session }], dispatched: true },
   });
   expect(await f.json("computer.unbind", { session })).toMatchObject({
-    result: { session, released: true },
+    result: { apps: [], released: true },
   });
   for (const [action, args] of [
-    ["computer.get", { windowId: 1, session }],
+    ["computer.refresh", { windowId: 1, session }],
     ["computer.act", input(session)],
     ["computer.unbind", { session }],
   ] as const)
@@ -591,7 +692,7 @@ it("counts an expired session against the host limit until the helper releases i
     for (let window = 2; window <= 8; window++) {
       const bound = await bind(window);
       if (!bound.ok) throw new Error(bound.error.code);
-      active.push({ windowId: window, session: (bound.result as { session: string }).session });
+      active.push({ windowId: window, session: (bound.result as Projection).apps[0].session });
     }
     const releaseFailure = new ComputerUseError("internal_error");
     helper.unbind.mockRejectedValueOnce(releaseFailure).mockRejectedValueOnce(releaseFailure);
@@ -600,7 +701,7 @@ it("counts an expired session against the host limit until the helper releases i
     expect(await bind(9)).toMatchObject(error("too_many_sessions"));
     await rs.advanceTimersByTimeAsync(250);
     for (const target of active)
-      expect(await runHost(host, "computer.get", target)).toMatchObject({ ok: true });
+      expect(await runHost(host, "computer.refresh", target)).toMatchObject({ ok: true });
     await rs.advanceTimersByTimeAsync(750);
     expect(helper.unbind).toHaveBeenCalledTimes(3);
     expect(await bind(10)).toMatchObject({ ok: true });
@@ -616,8 +717,8 @@ it("lets any caller with a session ID use it and lists windows without ownership
   const f = executor();
   const bind = async (window: number, from = peer) =>
     (await f.json("computer.bind", app(window), from))!;
-  const a = (await bind(1)).result.session;
-  const b = (await bind(2)).result.session;
+  const a = (await bind(1)).result.apps[0].session;
+  const b = (await bind(2)).result.apps[0].session;
   expect(b).not.toBe(a);
   helper.bind.mockRejectedValueOnce(new ComputerUseError("app_in_use"));
   expect(await bind(1, other)).toMatchObject(error("app_in_use"));
@@ -635,15 +736,15 @@ it("lets any caller with a session ID use it and lists windows without ownership
     .windows;
   for (const field of ["ownership", "binding", "session"])
     expect(listedWindow).not.toHaveProperty(field);
-  expect(await f.json("computer.get", { windowId: 1, session: a }, other)).toMatchObject({
+  expect(await f.json("computer.refresh", { windowId: 1, session: a }, other)).toMatchObject({
     ok: true,
   });
   expect(await f.json("computer.act", input(a), other)).toMatchObject({ ok: true });
   expect(await f.json("computer.unbind", { session: a }, other)).toMatchObject({ ok: true });
-  expect(await f.json("computer.get", { windowId: 1, session: a })).toMatchObject(
+  expect(await f.json("computer.refresh", { windowId: 1, session: a })).toMatchObject(
     error("session_expired"),
   );
-  expect(await f.json("computer.get", { windowId: 1, session: b })).toMatchObject({ ok: true });
+  expect(await f.json("computer.refresh", { windowId: 1, session: b })).toMatchObject({ ok: true });
 });
 
 it("answers status without starting the shared helper", async () => {
@@ -664,11 +765,11 @@ it("ends a session whose window the helper no longer holds", async () => {
   const f = executor();
   const session = await f.bind();
   helper.get.mockRejectedValueOnce(new ComputerUseError("binding_unavailable"));
-  expect(await f.json("computer.get", { windowId: 1, session })).toMatchObject(
+  expect(await f.json("computer.refresh", { windowId: 1, session })).toMatchObject(
     error("session_expired"),
   );
   expect(helper.closed).toBe(true);
-  expect(await f.json("computer.get", { windowId: 1, session })).toMatchObject(
+  expect(await f.json("computer.refresh", { windowId: 1, session })).toMatchObject(
     error("session_expired"),
   );
 });
@@ -676,7 +777,7 @@ it("ends a session whose window the helper no longer holds", async () => {
 it.each([
   {
     steps: [{ type: "perform", element: 17, action: "AXPress" }],
-    progress: { failedPhase: "get" },
+    progress: { failedPhase: "refresh" },
   },
   {
     steps: [
@@ -703,8 +804,8 @@ it.each([
       details: { completedSteps: 1, ...progress },
     },
   });
-  expect(await f.json("computer.get", { windowId: 1, session })).toMatchObject({
-    result: { session, windows: [{ axTree: [tree] }] },
+  expect(await f.json("computer.refresh", { windowId: 1, session })).toMatchObject({
+    result: { apps: [{ session, windows: [{ axTree: { type: "full", lines: [tree] } }] }] },
   });
   expect(helper.get.mock.calls[0][0]).toBe(nativeId);
   expect(helper.act).toHaveBeenCalledTimes(1);
@@ -715,11 +816,17 @@ it.each([
 it("advertises only the window operations, with their usage and the guide", async () => {
   const info = await makeHost().info();
   expect(info.actions.sort()).toEqual(
-    ["computer.act", "computer.bind", "computer.get", "computer.unbind", "computer.getApps"].sort(),
+    [
+      "computer.act",
+      "computer.bind",
+      "computer.refresh",
+      "computer.unbind",
+      "computer.getApps",
+    ].sort(),
   );
   expect(Object.keys(info.usage).sort()).toEqual(info.actions);
   expect(info.capability.guide).toBe(COMPUTER_USE_GUIDE);
-  expect(info.capability.sessionApi).toBe(7);
+  expect(info.capability.sessionApi).toBe(8);
   expect(info.capability).not.toHaveProperty("sessionScopes");
 });
 
@@ -752,10 +859,10 @@ it("runs calls from two Rome instances one after the other, with no busy", async
     f.json("computer.bind", app(1), other),
   ]);
   expect(listed).toMatchObject({ ok: true });
-  expect(bound).toMatchObject({ ok: true, result: { session: expect.any(String) } });
+  expect(bound).toMatchObject({ ok: true, result: { apps: [{ session: expect.any(String) }] } });
   expect(order).toEqual(["windows:start", "windows:end", "bind:start", "bind:end"]);
   expect(mock.launch).toHaveBeenCalledTimes(1);
-  const session = bound!.result.session;
+  const session = bound!.result.apps[0].session;
   expect(await f.json("computer.act", input(session), other)).toMatchObject({ ok: true });
 });
 
@@ -806,7 +913,7 @@ it("closes a helper launched after disconnect and refuses every call waiting for
   expect(stale.bind).not.toHaveBeenCalled();
   expect(stale.accessStatus).not.toHaveBeenCalled();
   expect(
-    await runHost(host, "computer.get", { windowId: 1, session: nativeId }, other),
+    await runHost(host, "computer.refresh", { windowId: 1, session: nativeId }, other),
   ).toMatchObject(error("session_expired"));
 });
 
@@ -822,13 +929,15 @@ it("keeps the reconnected session when the previous connection's launch finishes
   host.disconnect();
   const bound = await runHost(host, "computer.bind", app(1), other);
   if (!bound.ok) throw new Error(bound.error.code);
-  const { session } = bound.result as { session: string };
+  const {
+    apps: [{ session }],
+  } = bound.result as Projection;
   finish(stale);
 
   expect(await windows).toMatchObject(error("connection_closed"));
   expect(stale.close).toHaveBeenCalledTimes(1);
   expect(stale.windows).not.toHaveBeenCalled();
-  expect(await runHost(host, "computer.get", { windowId: 1, session }, other)).toMatchObject({
+  expect(await runHost(host, "computer.refresh", { windowId: 1, session }, other)).toMatchObject({
     ok: true,
   });
   expect(fresh.get).toHaveBeenCalledTimes(1);
@@ -838,7 +947,7 @@ it("keeps the reconnected session when the previous connection's launch finishes
 
 it("refuses a session call before the helper started with session_expired", async () => {
   const f = executor();
-  expect(await f.json("computer.get", { windowId: 1, session: nativeId })).toMatchObject(
+  expect(await f.json("computer.refresh", { windowId: 1, session: nativeId })).toMatchObject(
     error("session_expired"),
   );
   expect(mock.launch).not.toHaveBeenCalled();
@@ -1037,7 +1146,7 @@ it("returns stale for revoked sessions without rechecking the grants", async () 
   });
   await settle();
   for (const [operation, args] of [
-    ["computer.get", { windowId: 1, session }],
+    ["computer.refresh", { windowId: 1, session }],
     ["computer.act", input(session)],
     ["computer.unbind", { session }],
   ] as const)
@@ -1120,20 +1229,20 @@ it("clears dead sessions when permissions revoke and recover between watches", a
   const sessions: string[] = [];
   for (let w = 1; w <= 8; w += 1) {
     const bound = await f.json("computer.bind", app(w));
-    sessions.push((bound as { result: { session: string } }).result.session);
+    sessions.push((bound as { result: Projection }).result.apps[0].session);
   }
   expect(await f.json("computer.bind", app(9))).toMatchObject({
     error: { code: "too_many_sessions", kind: "unavailable" },
   });
   notify({ status: "authorized", revision: 3 });
   await settle();
-  expect(await f.json("computer.get", { windowId: 1, session: sessions[0] })).toMatchObject({
+  expect(await f.json("computer.refresh", { windowId: 1, session: sessions[0] })).toMatchObject({
     error: { code: "session_expired", kind: "stale" },
   });
   expect(helper.get).not.toHaveBeenCalled();
   expect(await f.json("computer.bind", app(9))).toMatchObject({
     ok: true,
-    result: { windows: [{ windowId: 9 }] },
+    result: { apps: [{ windows: [{ windowId: 9 }] }] },
   });
 });
 
@@ -1220,13 +1329,13 @@ it("sends a screenshot only as a binary frame and audits only metadata", async (
   };
   const f = executor(audit);
   const session = await f.bind();
-  expect(await f.json("computer.get", { windowId: 1, session, screenshot: true })).toMatchObject(
-    error("screenshot_requires_binary"),
-  );
-  const observed = await f.binary("computer.get", { windowId: 1, session, screenshot: true });
+  expect(
+    await f.json("computer.refresh", { windowId: 1, session, screenshot: true }),
+  ).toMatchObject(error("screenshot_requires_binary"));
+  const observed = await f.binary("computer.refresh", { windowId: 1, session, screenshot: true });
   expect(observed.response).toMatchObject({
     ok: true,
-    result: { session, screenshot: { mimeType: "image/png", bytes: png.length } },
+    result: { apps: [{ session }], screenshot: { mimeType: "image/png", bytes: png.length } },
   });
   expect(observed.body).toEqual(png);
   expect(await f.json("computer.act", input(session))).toMatchObject({ ok: true });
@@ -1307,14 +1416,16 @@ it("discards oversized screenshots and tells the agent to read state after an un
       png: oversize,
     },
   });
-  expect(await f.binary("computer.get", { windowId: 1, session, screenshot: true })).toMatchObject({
+  expect(
+    await f.binary("computer.refresh", { windowId: 1, session, screenshot: true }),
+  ).toMatchObject({
     response: error("output_too_large"),
     body: Buffer.alloc(0),
   });
   helper.act.mockRejectedValueOnce(new ComputerUseError("action_outcome_unknown"));
   expect(await f.json("computer.act", input(session))).toMatchObject({
     ok: false,
-    error: { code: "action_outcome_unknown", message: expect.stringContaining("computer.get") },
+    error: { code: "action_outcome_unknown", message: expect.stringContaining("computer.refresh") },
   });
   expect(await f.json("computer.act", input(session))).toMatchObject({ ok: true });
   expect(helper.act).toHaveBeenCalledTimes(2);
@@ -1354,7 +1465,7 @@ it("names the occluding app in the device response and carries its metadata", as
   const f = executor();
   const session = await f.bind();
   const code = "window_occluded";
-  const recovery = "Ask the person to clear the covering window, then call computer.get again.";
+  const recovery = "Ask the person to clear the covering window, then call computer.refresh again.";
   const occluder = {
     pid: 123,
     bundleId: "com.apple.accessibility.universalAccessAuthWarn",
@@ -1396,7 +1507,7 @@ it("names the occluding app in the device response and carries its metadata", as
   expect(await f.json("computer.act", input(session))).toMatchObject({
     error: {
       message:
-        'Ask the person to move the covering window from "TextEdit", then call computer.get again.',
+        'Ask the person to move the covering window from "TextEdit", then call computer.refresh again.',
       details: { code, occluder: other },
     },
   });
@@ -1416,14 +1527,16 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
     const host = makeHost();
     cleanups.push(() => host.disconnect());
     const bound = async (window: number) =>
-      ((await runHost(host, "computer.bind", app(window))) as { result: { session: string } })
-        .result.session;
+      ((await runHost(host, "computer.bind", app(window))) as { result: Projection }).result.apps[0]
+        .session;
     const first = await bound(1);
     const second = await bound(2);
     await rs.advanceTimersByTimeAsync(2 * 60_000);
-    expect(await runHost(host, "computer.get", { windowId: 1, session: second })).toMatchObject({
-      ok: true,
-    });
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: second })).toMatchObject(
+      {
+        ok: true,
+      },
+    );
     await rs.advanceTimersByTimeAsync(60_000);
     expect(await runHost(host, "computer.act", input(first))).toMatchObject(
       error("session_expired"),
@@ -1434,7 +1547,7 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
     expect(helper.closed).toBe(false);
     await rs.advanceTimersByTimeAsync(1);
     expect(helper.closed).toBe(true);
-    expect(await runHost(host, "computer.get", { windowId: 1, session: second })).toMatchObject(
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: second })).toMatchObject(
       error("session_expired"),
     );
   } finally {
@@ -1451,7 +1564,7 @@ it("holds reads and idle cleanup behind the native reply to a timed-out act", as
     const bind = async (window: number) => {
       const result = await runHost(host, "computer.bind", app(window));
       if (!result.ok) throw new Error(result.error.code);
-      return (result.result as { session: string }).session;
+      return (result.result as Projection).apps[0].session;
     };
     const expired = await bind(1);
     await rs.advanceTimersByTimeAsync(500);
@@ -1466,7 +1579,7 @@ it("holds reads and idle cleanup behind the native reply to a timed-out act", as
     });
     const act = runHost(host, "computer.act", input(active));
     await rs.advanceTimersByTimeAsync(500);
-    const read = runHost(host, "computer.get", { windowId: 1, session: active });
+    const read = runHost(host, "computer.refresh", { windowId: 1, session: active });
     await rs.advanceTimersByTimeAsync(0);
     expect(helper.unbind).not.toHaveBeenCalled();
     expect(helper.get).not.toHaveBeenCalled();
@@ -1476,12 +1589,14 @@ it("holds reads and idle cleanup behind the native reply to a timed-out act", as
     expect(await act).toMatchObject(error("action_outcome_unknown"));
     expect(await read).toMatchObject({ ok: true });
     expect(helper.unbind).toHaveBeenCalledTimes(1);
-    expect(await runHost(host, "computer.get", { windowId: 1, session: expired })).toMatchObject(
-      error("session_expired"),
+    expect(
+      await runHost(host, "computer.refresh", { windowId: 1, session: expired }),
+    ).toMatchObject(error("session_expired"));
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: active })).toMatchObject(
+      {
+        ok: true,
+      },
     );
-    expect(await runHost(host, "computer.get", { windowId: 1, session: active })).toMatchObject({
-      ok: true,
-    });
   } finally {
     host.disconnect();
     rs.useRealTimers();
@@ -1496,7 +1611,7 @@ it("delivers a new session whose bind reply came after the deadline, and leaves 
     const session = async (window: number) => {
       const result = await runHost(host, "computer.bind", app(window));
       if (!result.ok) throw new Error(result.error.code);
-      return (result.result as { session: string }).session;
+      return (result.result as Projection).apps[0].session;
     };
     const other = await session(2);
     const reused = await session(3);
@@ -1506,17 +1621,20 @@ it("delivers a new session whose bind reply came after the deadline, and leaves 
     };
     helper.bind.mockImplementationOnce(late);
     const created = await runHost(host, "computer.bind", app(1));
-    expect(created).toMatchObject({ ok: true, result: { session: expect.stringMatching(/^s/) } });
-    const fresh = (created as { result: { session: string } }).result.session;
+    expect(created).toMatchObject({
+      ok: true,
+      result: { apps: [{ session: expect.stringMatching(/^s/) }] },
+    });
+    const fresh = (created as { result: Projection }).result.apps[0].session;
     expect(fresh).not.toBe(other);
-    expect(await runHost(host, "computer.get", { windowId: 1, session: fresh })).toMatchObject({
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: fresh })).toMatchObject({
       ok: true,
     });
 
     helper.bind.mockRejectedValueOnce(new ComputerUseError("app_in_use"));
     expect(await runHost(host, "computer.bind", app(3))).toMatchObject(error("app_in_use"));
     for (const id of [reused, other])
-      expect(await runHost(host, "computer.get", { windowId: 1, session: id })).toMatchObject({
+      expect(await runHost(host, "computer.refresh", { windowId: 1, session: id })).toMatchObject({
         ok: true,
       });
     expect(helper.unbind).not.toHaveBeenCalled();
@@ -1536,25 +1654,28 @@ it("retries a failed idle unbind before another bind and keeps other sessions", 
     await rs.advanceTimersByTimeAsync(500);
     const second = await runHost(host, "computer.bind", app(2));
     if (!first.ok || !second.ok) throw new Error("bind failed");
-    const a = (first.result as { session: string }).session;
-    const b = (second.result as { session: string }).session;
+    const a = (first.result as Projection).apps[0].session;
+    const b = (second.result as Projection).apps[0].session;
     helper.unbind.mockRejectedValueOnce(new ComputerUseError("internal_error"));
     await rs.advanceTimersByTimeAsync(500);
-    expect(await runHost(host, "computer.get", { windowId: 1, session: a })).toMatchObject(
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: a })).toMatchObject(
       error("session_expired"),
     );
     expect(helper.unbind).toHaveBeenCalledTimes(2);
     const again = await runHost(host, "computer.bind", app(1));
-    expect(again).toMatchObject({ ok: true, result: { session: expect.stringMatching(/^s/) } });
-    expect((again as { result: { session: string } }).result.session).not.toBe(a);
+    expect(again).toMatchObject({
+      ok: true,
+      result: { apps: [{ session: expect.stringMatching(/^s/) }] },
+    });
+    expect((again as { result: Projection }).result.apps[0].session).not.toBe(a);
     await rs.advanceTimersByTimeAsync(250);
-    expect(await runHost(host, "computer.get", { windowId: 1, session: b })).toMatchObject({
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: b })).toMatchObject({
       ok: true,
     });
     expect(
-      await runHost(host, "computer.get", {
+      await runHost(host, "computer.refresh", {
         windowId: 1,
-        session: (again as { result: { session: string } }).result.session,
+        session: (again as { result: Projection }).result.apps[0].session,
       }),
     ).toMatchObject({ ok: true });
     await rs.advanceTimersByTimeAsync(750);
@@ -1576,16 +1697,18 @@ it("dispatches a sibling observation while an idle unbind waits for its reply", 
     await rs.advanceTimersByTimeAsync(179_999);
     const bound = await runHost(host, "computer.bind", app(2));
     if (!bound.ok) throw new Error(bound.error.code);
-    const { session } = bound.result as { session: string };
+    const {
+      apps: [{ session }],
+    } = bound.result as Projection;
     const release = deferred<Results["unbind"]>();
     helper.unbind.mockReturnValueOnce(release.promise);
     await rs.advanceTimersByTimeAsync(1);
     expect(helper.unbind).toHaveBeenCalledTimes(1);
-    const read = runHost(host, "computer.get", { windowId: 1, session });
+    const read = runHost(host, "computer.refresh", { windowId: 1, session });
     await rs.advanceTimersByTimeAsync(0);
     const dispatched = helper.get.mock.calls.length;
     release.resolve({ binding: nativeId, released: true });
-    expect(await read).toMatchObject({ ok: true, result: { session } });
+    expect(await read).toMatchObject({ ok: true, result: { apps: [{ session }] } });
     expect(dispatched).toBe(1);
   } finally {
     host.disconnect();
@@ -1655,7 +1778,7 @@ it("allows a fresh bind after a failed idle release succeeds on retry", async ()
     await rs.advanceTimersByTimeAsync(500);
     const sibling = await runHost(host, "computer.bind", app(2));
     if (!first.ok || !sibling.ok) throw new Error("bind failed");
-    const old = (first.result as { session: string }).session;
+    const old = (first.result as Projection).apps[0].session;
     let reject!: (error: ComputerUseError) => void;
     helper.unbind.mockImplementationOnce(
       () =>
@@ -1673,12 +1796,14 @@ it("allows a fresh bind after a failed idle release succeeds on retry", async ()
     await rs.advanceTimersByTimeAsync(0);
     const replacement = await runHost(host, "computer.bind", app(1));
     if (!replacement.ok) throw new Error(replacement.error.code);
-    const { session } = replacement.result as { session: string };
+    const {
+      apps: [{ session }],
+    } = replacement.result as Projection;
     expect(session).not.toBe(old);
-    expect(await runHost(host, "computer.get", { windowId: 1, session })).toMatchObject({
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session })).toMatchObject({
       ok: true,
     });
-    expect(await runHost(host, "computer.get", { windowId: 1, session: old })).toMatchObject(
+    expect(await runHost(host, "computer.refresh", { windowId: 1, session: old })).toMatchObject(
       error("session_expired"),
     );
     expect(helper.unbind).toHaveBeenCalledTimes(2);
@@ -1698,9 +1823,9 @@ it("expires an idle session even while the next call is held at its audit write"
     const bound = await runHost(host, "computer.bind", app(1));
     if (!bound.ok) throw new Error(bound.error.code);
     await rs.advanceTimersByTimeAsync(150_000);
-    const pending = host.prepare("computer.get", peer, {
+    const pending = host.prepare("computer.refresh", peer, {
       windowId: 1,
-      session: (bound.result as { session: string }).session,
+      session: (bound.result as Projection).apps[0].session,
     })!;
     await rs.advanceTimersByTimeAsync(29_999);
     expect(helper.closed).toBe(false);
@@ -1822,7 +1947,9 @@ it("keeps the permission guide closed when an action reports a missing grant aft
     mock.launch.mockResolvedValue(helper);
     const bound = await runHost(host, "computer.bind", app(1));
     if (!bound.ok) throw new Error(bound.error.code);
-    const { session } = bound.result as { session: string };
+    const {
+      apps: [{ session }],
+    } = bound.result as Projection;
     helper.act.mockImplementationOnce(async () => {
       now += 45_000;
       throw new ComputerUseError("accessibility_permission_required", { completedSteps: 0 });
@@ -1988,7 +2115,7 @@ it.each([
     for (const window of [1, 2]) {
       const bound = await runHost(host, "computer.bind", app(window));
       if (!bound.ok) throw new Error(bound.error.code);
-      sessions.push((bound.result as { session: string }).session);
+      sessions.push((bound.result as Projection).apps[0].session);
     }
     helper.act.mockImplementationOnce(async (_params?: unknown, options?: RequestOptions) => {
       const uncertain = new ComputerUseError("action_outcome_unknown");
@@ -2000,7 +2127,7 @@ it.each([
       error: { kind: "interrupted", details: { code } },
     });
     for (const session of sessions)
-      expect(await runHost(host, "computer.get", { windowId: 1, session })).toMatchObject({
+      expect(await runHost(host, "computer.refresh", { windowId: 1, session })).toMatchObject({
         error: { kind: "stale", details: { code: "session_expired" } },
       });
     expect(helper.get).not.toHaveBeenCalled();
@@ -2031,7 +2158,9 @@ it("expires an audited batch before dispatch and preserves the index of a failin
   try {
     const bound = await runHost(host, "computer.bind", app(1));
     if (!bound.ok) throw new Error("bind failed");
-    const { session } = bound.result as { session: string };
+    const {
+      apps: [{ session }],
+    } = bound.result as Projection;
     const args = {
       session,
       windowId: 1,
@@ -2058,7 +2187,7 @@ it("expires an audited batch before dispatch and preserves the index of a failin
       expect(result.ok ? undefined : result.error.details).toEqual({
         code,
         completedSteps: 2,
-        failedPhase: "get",
+        failedPhase: "refresh",
       });
     }
   } finally {

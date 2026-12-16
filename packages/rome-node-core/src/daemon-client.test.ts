@@ -187,7 +187,9 @@ describe("caller client boundaries", () => {
       },
     };
     expect(await f.client.run(target, "computer.getApps")).toMatchObject(refusal);
-    expect(await f.client.runBinary(target, "computer.get", {}, new Uint8Array())).toMatchObject({
+    expect(
+      await f.client.runBinary(target, "computer.refresh", {}, new Uint8Array()),
+    ).toMatchObject({
       response: refusal,
     });
   });
