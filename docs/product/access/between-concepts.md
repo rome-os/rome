@@ -66,9 +66,7 @@ Mei trusts her family's Discord server. Her brother Tao is in the server and has
 - Always: on Discord, an account belongs to the server when its message is written in a chat of that server. A direct message to Rome is in no server, so Tao is a stranger there.
 - Always: Rome decides it again for each message, and keeps no list of insiders.
 - Always: when the platform cannot tell whether an account belongs to the community, the account is a stranger's.
-- Whenever a community stops being trusted, the next message from each of its insiders is a stranger's.
 - Whenever an insider becomes a member and an account of theirs belongs to them, what they send from it counts as theirs, with their role.
-- Never: an account is an insider's on a platform that has no community, such as Telegram, LINE or email.
 
 When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there is an insider's. His request at the dashboard is still refused. Mei keeps Lin out of the community only by stopping to trust it, or by having him removed from it on the platform.
 
@@ -76,6 +74,7 @@ When this requirement and requirement 2 disagree, this one wins for a message fr
 
 - What an insider may do. Until it is decided, Rome answers an insider as it answers a stranger. The decision has to weigh that a removed member who stays in a trusted community is an insider there.
 - Whether an insider may approve what an agent asks to do. Until it is decided, an insider's press does nothing.
+- Whether a community stays trusted after Rome leaves it and comes back. Until it is decided, it is not trusted when Rome comes back.
 - Whether a Feishu tenant is a community. It waits for a test that Feishu tells an account of the tenant from one outside it. Until then it is not a community.
 
 - Whether a person can take any of their accounts off themselves. Today a person can do it for an account they added on the platform's page, and an account added with a code stays until the person is removed.

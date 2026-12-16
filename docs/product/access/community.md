@@ -11,7 +11,6 @@ A person lets the people of a place they trust reach Rome there, without letting
 ## State
 
 - A community is a place on an outside platform that has its own list of people, which the platform keeps: a Slack workspace or a Discord server.
-- The platform says which of its accounts belong to a community.
 - A community is trusted or not. It is not trusted until someone trusts it.
 
 ## Actions
