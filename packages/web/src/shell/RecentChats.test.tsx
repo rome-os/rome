@@ -2440,9 +2440,13 @@ describe("RecentChats", () => {
 
     // In Concierge mode the main chat's turn may have started or renamed a topic chat.
     stop("concierge");
-    await waitFor(() => expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 1));
+    await waitFor(() =>
+      expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 1),
+    );
     stop("topic-1");
-    await waitFor(() => expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 2));
+    await waitFor(() =>
+      expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 2),
+    );
     expect(calls("/api/chat/sessions/topic-1")).toBe(1);
     // Each chat's row was read alone: no list again.
     expect(listCalls()).toBe(lists);

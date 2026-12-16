@@ -1345,7 +1345,12 @@ transcripts[MOCK_CONNECTION_CHAT_ID] = [
     { by: "discord:ann", name: "Ann" },
     "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?",
   ),
-  connectionLine("discord-2", "2026-08-04T18:00:20.000Z", null, "On it, checking Jan 12 fares now."),
+  connectionLine(
+    "discord-2",
+    "2026-08-04T18:00:20.000Z",
+    null,
+    "On it, checking Jan 12 fares now.",
+  ),
   connectionLine(
     "discord-3",
     "2026-08-04T18:05:00.000Z",
@@ -1974,37 +1979,37 @@ export const handlers = [
     return HttpResponse.json({
       chats: [
         ...[...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
-        const unread = topicChatUnread[s.id] ?? 0;
-        const main = s.id === CONCIERGE_CHAT_ID;
-        return {
-          id: s.id,
-          name: s.name,
-          ...(s.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
-          main,
-          unread,
-          // Mock mode runs no turns, so every chat is idle.
-          activity: { kind: "idle" as const },
-          activityAt: s.activityAt,
-          pinnedAt: s.pinnedAt ?? null,
-          ...(s.archivedAt ? { archived: true as const } : {}),
-          ...(s.older ? { older: true as const } : {}),
-        };
-      }),
-      // Asked for, the chat on a connection comes among the topic chats.
-      ...(params.get("includeChannelChats") === "1" && status !== "archived"
-        ? [
-            {
-              id: mockConnectionChat.id,
-              name: mockConnectionChat.name,
-              main: false,
-              unread: 0,
-              activity: { kind: "idle" as const },
-              activityAt: mockConnectionChat.activityAt,
-              pinnedAt: null,
-              connection: mockConnectionChat.connection!,
-            },
-          ]
-        : []),
+          const unread = topicChatUnread[s.id] ?? 0;
+          const main = s.id === CONCIERGE_CHAT_ID;
+          return {
+            id: s.id,
+            name: s.name,
+            ...(s.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
+            main,
+            unread,
+            // Mock mode runs no turns, so every chat is idle.
+            activity: { kind: "idle" as const },
+            activityAt: s.activityAt,
+            pinnedAt: s.pinnedAt ?? null,
+            ...(s.archivedAt ? { archived: true as const } : {}),
+            ...(s.older ? { older: true as const } : {}),
+          };
+        }),
+        // Asked for, the chat on a connection comes among the topic chats.
+        ...(params.get("includeChannelChats") === "1" && status !== "archived"
+          ? [
+              {
+                id: mockConnectionChat.id,
+                name: mockConnectionChat.name,
+                main: false,
+                unread: 0,
+                activity: { kind: "idle" as const },
+                activityAt: mockConnectionChat.activityAt,
+                pinnedAt: null,
+                connection: mockConnectionChat.connection!,
+              },
+            ]
+          : []),
       ],
     } satisfies ConciergeChatsResponse);
   }),

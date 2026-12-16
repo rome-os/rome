@@ -194,7 +194,12 @@ describe("ChatSettingsDialog", () => {
   it("keeps a chat on a connection's name, and says its settings are everyone's in it", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ name: "plans", fixedName: true }));
     render(
-      <ChatSettingsDialog open chatId="channel:discord_app:301" connectionPlatform="discord" onClose={() => {}} />,
+      <ChatSettingsDialog
+        open
+        chatId="channel:discord_app:301"
+        connectionPlatform="discord"
+        onClose={() => {}}
+      />,
     );
     const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     await waitFor(() => expect(name.value).toBe("plans"));
