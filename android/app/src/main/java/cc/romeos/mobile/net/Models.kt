@@ -284,3 +284,136 @@ data class OutputFrom(val chatId: String, val name: String = "")
 
 @Serializable
 data class ChatOutputsResponse(val outputs: List<ChatOutput> = emptyList(), val indexing: Boolean = false)
+
+/**
+ * A topic chat's working folder (`WorkingFolder` in the API types): a project in the
+ * instance's projects folder, or a folder on a computer. The Concierge starts the chat's
+ * tasks in one of them.
+ */
+@Serializable
+data class WorkingFolder(
+    /** `project` or `device`. */
+    val kind: String,
+    /** A project's name in the projects folder, or a real path on the device. */
+    val path: String,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+) {
+    val isDevice: Boolean get() = kind == DEVICE
+
+    /** The same folder whatever the server named its device. */
+    val id: String get() = if (isDevice) "d:${deviceId.orEmpty()}:$path" else "p:$path"
+
+    /** The folder's own name: the path's last part. */
+    val name: String get() = path.split('/', '\\').lastOrNull { it.isNotEmpty() } ?: path
+
+    /** As a client sends it (`WorkingFolderInput`): a project path, or a device and a path. */
+    val input: kotlinx.serialization.json.JsonObject
+        get() = kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(kind))
+            if (isDevice) put("deviceId", kotlinx.serialization.json.JsonPrimitive(deviceId.orEmpty()))
+            put("path", kotlinx.serialization.json.JsonPrimitive(path))
+        }
+
+    companion object {
+        const val PROJECT = "project"
+        const val DEVICE = "device"
+
+        fun project(name: String) = WorkingFolder(PROJECT, name)
+
+        fun device(id: String, name: String, path: String) = WorkingFolder(DEVICE, path, deviceId = id, deviceName = name)
+    }
+}
+
+/** The list with `folder` added once, at the end. */
+fun List<WorkingFolder>.adding(folder: WorkingFolder): List<WorkingFolder> = if (any { it.id == folder.id }) this else this + folder
+
+/**
+ * `GET /chat/locations`: the places a working folder can be picked from. `devices` is null
+ * when Rome could not read the device list in time; it already leaves out devices with no
+ * folders, such as phones.
+ */
+@Serializable
+data class ChatLocations(val projects: Catalog = Catalog(), val devices: List<Device>? = null) {
+    @Serializable
+    data class Project(val name: String, val displayName: String? = null) {
+        val label: String get() = displayName ?: name
+    }
+
+    @Serializable
+    data class Catalog(val projects: List<Project> = emptyList())
+
+    @Serializable
+    data class Device(val id: String, val name: String, val platform: String? = null)
+
+    /** The projects a folder can be picked from: the default project, where every chat runs when none is picked, is no folder to add. */
+    val pickableProjects: List<Project> get() = projects.projects.filter { it.name != DEFAULT_PROJECT }
+
+    /** Whether there is anything to pick at all. */
+    val hasPlaces: Boolean get() = pickableProjects.isNotEmpty() || !devices.isNullOrEmpty()
+
+    companion object {
+        const val DEFAULT_PROJECT = "default"
+    }
+}
+
+/** `GET /devices/:deviceId/files`: one folder on a computer. */
+@Serializable
+data class DeviceFolderListing(
+    /** Real path, symlinks resolved. */
+    val path: String,
+    /** Null at the filesystem root. */
+    val parent: String? = null,
+    val entries: List<Entry> = emptyList(),
+) {
+    @Serializable
+    data class Entry(
+        val name: String,
+        val type: String = "",
+        /** Sent when the request asked for hidden entries; an older instance sends none and keeps them, so a dot name counts as hidden then. */
+        val hidden: Boolean? = null,
+    ) {
+        val isHidden: Boolean get() = hidden ?: name.startsWith(".")
+    }
+
+    /**
+     * The folders a search shows, in name order: with no search, the ones not hidden; with
+     * one, every folder whose name matches, hidden or not.
+     */
+    fun folders(matching: String = ""): List<String> {
+        val query = matching.trim()
+        return entries
+            .filter { it.type == "dir" && if (query.isEmpty()) !it.isHidden else it.name.contains(query, ignoreCase = true) }
+            .map { it.name }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+}
+
+/** One app on the instance, as `GET /api/apps` lists it. Every field but the id is optional, so an older server keeps decoding. */
+@Serializable
+data class InstalledApp(
+    val id: String,
+    val displayName: String? = null,
+    /** `/api/apps/<id>/icon` when the app has one. */
+    val iconUrl: String? = null,
+    /** `/full/apps/<id>`, set only when the app is running and has a page. */
+    val fullHref: String? = null,
+    val hideInLauncher: Boolean? = null,
+    /** The app shows on the launcher. An older server leaves it out, and the app works it out from `hideInLauncher`. */
+    val isInLauncher: Boolean? = null,
+) {
+    val name: String get() = displayName ?: id
+
+    /** The server's `isInLauncher`, or an older server's rule: off for `user-skills` and for an app that sets `hideInLauncher`. */
+    val inLauncher: Boolean get() = isInLauncher ?: (hideInLauncher != true && id != "user-skills")
+}
+
+@Serializable
+data class AppList(val apps: List<InstalledApp> = emptyList())
+
+/**
+ * Who is signed in, as `GET /auth/me` names them, read as iOS and the web's profile menu read
+ * it: the guardian's display name (null when none is set, which shows as "Guardian"), or a
+ * visitor's email.
+ */
+data class AccountIdentity(val guardian: Boolean, val name: String?)

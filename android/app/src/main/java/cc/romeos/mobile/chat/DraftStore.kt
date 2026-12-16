@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
@@ -179,6 +180,32 @@ class DraftStore(
         unsettled -= inputId
     }
 
+    // A new topic chat's working folders
+
+    /**
+     * The working folders a new topic chat's blank page picked, kept beside the drafts until its
+     * first message starts the chat with them (NewTopicFolders on iOS), and wiped with them.
+     */
+    suspend fun newTopicFolders(): List<WorkingFolder> = value(emptyList()) {
+        runCatching { json.decodeFromString(FOLDERS, newTopicFile().readText()) }.getOrDefault(emptyList())
+    }
+
+    fun keepNewTopicFolders(folders: List<WorkingFolder>) {
+        val file = newTopicFile()
+        onDisk {
+            if (folders.isEmpty()) {
+                file.delete()
+            } else {
+                runCatching {
+                    file.parentFile?.mkdirs()
+                    atomically(file) { it.writeText(json.encodeToString(FOLDERS, folders)) }
+                }
+            }
+        }
+    }
+
+    private fun newTopicFile() = File(File(root, safe(instance)), NEW_TOPIC_FOLDERS)
+
     /**
      * No more disk work: the account signed out, another Rome opened, or the app closed. What
      * the composer holds is written first; work already queued still runs, and a sign-out wipe
@@ -277,6 +304,8 @@ class DraftStore(
         private const val LIVE = "live"
         private const val SENDING = "sending-"
         private const val MANIFEST = "draft.json"
+        private const val NEW_TOPIC_FOLDERS = "new-topic-folders.json"
+        private val FOLDERS = kotlinx.serialization.builtins.ListSerializer(WorkingFolder.serializer())
         /** Where a Rome opened past Rome Cloud (debug builds) keeps its drafts: never swept by Cloud's list. */
         private const val LOCAL_PREFIX = "local-"
 

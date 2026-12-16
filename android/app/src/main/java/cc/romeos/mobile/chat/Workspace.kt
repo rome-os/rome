@@ -4,13 +4,16 @@ import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.agent.OutputsStore
 import cc.romeos.mobile.agent.TaskLinkStore
 import cc.romeos.mobile.agent.TaskListStore
+import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
+import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
+import cc.romeos.mobile.net.WorkingFolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +61,33 @@ class Workspace(
     private val _agentName = MutableStateFlow<String?>(null)
     /** The Concierge's name, as the guardian named it; null shows "Rome". */
     val agentName: StateFlow<String?> = _agentName.asStateFlow()
+
+    private val _account = MutableStateFlow<AccountIdentity?>(null)
+    /** Who is signed in, for the blank page's greeting; null until read. */
+    val account: StateFlow<AccountIdentity?> = _account.asStateFlow()
+
+    private val _newFolders = MutableStateFlow<List<WorkingFolder>>(emptyList())
+    /**
+     * The working folders a new topic chat's blank page picked, kept on this phone until its
+     * first message starts the chat with them, as the web keeps its new topic draft.
+     */
+    val newFolders: StateFlow<List<WorkingFolder>> = _newFolders.asStateFlow()
+
+    private val _newApp = MutableStateFlow<InstalledApp?>(null)
+    /**
+     * The app a new topic chat's blank page picked (Choose app), which its first message starts
+     * it as an app chat with; null for a plain topic chat. Kept while the Rome is open.
+     */
+    val newApp: StateFlow<InstalledApp?> = _newApp.asStateFlow()
+
+    fun pickNewFolders(folders: List<WorkingFolder>) {
+        _newFolders.value = folders
+        drafts?.keepNewTopicFolders(folders)
+    }
+
+    fun pickNewApp(app: InstalledApp?) {
+        _newApp.value = app
+    }
 
     private val _activity = MutableStateFlow<Map<String, JsonObject>>(emptyMap())
     /** What the Concierge does in each chat now, by chat id; a chat at rest has none. */
@@ -107,6 +137,8 @@ class Workspace(
         readSessions()
         readAgentName()
         refreshArchived()
+        scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
+        drafts?.newTopicFolders()?.let { if (_newFolders.value.isEmpty()) _newFolders.value = it }
     }
 
     /** Reads the chat list again; returns the read. */
@@ -143,7 +175,12 @@ class Workspace(
      * guardian has left it meanwhile, one that only sends.
      */
     private suspend fun makeChat(blank: ChatStore): ChatStore {
-        val chat = api.startTopicChat()
+        val folders = _newFolders.value
+        val app = _newApp.value
+        val chat = api.startTopicChat(folders, app?.id)
+        // The chat holds them now; the next blank page starts with none. A failed start keeps them.
+        if (folders.isNotEmpty() && _newFolders.value == folders) pickNewFolders(emptyList())
+        if (_newApp.value == app) _newApp.value = null
         setChats(TopicList.added(_chats.value, chat))
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts)
         if (_current.value === blank) show(store, empty = true)

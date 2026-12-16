@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,6 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -70,10 +68,6 @@ import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
-import cc.romeos.mobile.net.InstanceApi
-import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
-import coil3.svg.SvgDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -471,51 +465,6 @@ private fun AccountRow(name: String, host: String, onSignOut: () -> Unit) {
             RomeMenu(menu, { menu = false }, listOf(MenuSection(actions = listOf(MenuAction(stringResource(R.string.sign_out), RomeIcons.Logout, onClick = onSignOut)))))
         }
     }
-}
-
-/** An app chat's mark: the app's icon from its Rome, or, until it loads or when it has none, its first letter on the app's own color. */
-@Composable
-private fun AppIcon(workspace: Workspace, appId: String, name: String, size: Dp) {
-    val shape = RoundedCornerShape(size * 0.225f)
-    val context = LocalContext.current
-    // An app's icon is most often its `assets/icon.svg`.
-    val request = remember(appId) {
-        ImageRequest.Builder(context)
-            .data(workspace.api.url("/apps/${InstanceApi.seg(appId)}/icon").toString())
-            .decoderFactory(SvgDecoder.Factory())
-            .build()
-    }
-    SubcomposeAsyncImage(
-        model = request,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size).clip(shape),
-        loading = { LetterTile(name, size) },
-        error = { LetterTile(name, size) },
-    )
-}
-
-@Composable
-private fun LetterTile(name: String, size: Dp) {
-    Box(Modifier.fillMaxSize().background(AppTile.color(name)), contentAlignment = Alignment.Center) {
-        Text(name.take(1).uppercase(), color = Color.White, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** The app tiles' colors, one per app by its name, as iOS `AppTile` picks them. */
-internal object AppTile {
-    private val light = listOf(0xFFD86F4C, 0xFF2E8F84, 0xFF3B74C9, 0xFF8460C8, 0xFF4E8B47, 0xFFC9506F)
-    private val dark = listOf(0xFFC4603F, 0xFF2A8075, 0xFF3768B5, 0xFF7655B4, 0xFF467D40, 0xFFB44864)
-
-    /** FNV-1a over the lower-cased name's code points, so a name has the same color on every phone and on iOS. */
-    fun index(name: String, count: Int = light.size): Int {
-        var hash = 2_166_136_261u
-        name.lowercase().codePoints().forEach { hash = (hash xor it.toUInt()) * 16_777_619u }
-        return (hash % count.toUInt()).toInt()
-    }
-
-    @Composable
-    fun color(name: String): Color = Color((if (isSystemInDarkTheme()) dark else light)[index(name)])
 }
 
 /** The pin on a pinned app chat's icon: a filled pin on a disc in the row's fill, apart from the icon. */

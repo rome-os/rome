@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -99,8 +100,14 @@ class InstanceApi(
     suspend fun conciergeChats(): List<ConciergeChat> =
         RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats")).chats
 
-    suspend fun startTopicChat(): ConciergeChat =
-        RomeJson.decodeFromString(call("/concierge/chats", "POST", JsonObject(emptyMap())))
+    /** Starts a topic chat in `workingFolders`, as an app chat with `appId` when one is given. */
+    suspend fun startTopicChat(workingFolders: List<WorkingFolder> = emptyList(), appId: String? = null): ConciergeChat {
+        val body = buildMap<String, JsonElement> {
+            if (appId != null) put("appId", JsonPrimitive(appId))
+            if (workingFolders.isNotEmpty()) put("workingFolders", JsonArray(workingFolders.map { it.input }))
+        }
+        return RomeJson.decodeFromString(call("/concierge/chats", "POST", JsonObject(body)))
+    }
 
     /** The archived topic chats, the latest archived first. An instance before `status` lists its active chats, none archived. */
     suspend fun archivedChats(): List<ConciergeChat> =
@@ -331,6 +338,38 @@ class InstanceApi(
     suspend fun markRead(sessionId: String) {
         call("/chat/sessions/${seg(sessionId)}/read", "POST")
     }
+
+    /** Who is signed in (`GET /auth/me`), as iOS reads it; null when the answer names no one. */
+    suspend fun account(): AccountIdentity? {
+        val body = RomeJson.parseToJsonElement(call("/auth/me")) as? JsonObject ?: return null
+        fun s(key: String) = (body[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        return when (s("kind")) {
+            "guardian" -> AccountIdentity(guardian = true, name = s("displayName"))
+            "visitor" -> s("email")?.let { AccountIdentity(guardian = false, name = it) }
+            else -> null
+        }
+    }
+
+    /** The places a working folder can be picked from. */
+    suspend fun chatLocations(): ChatLocations = RomeJson.decodeFromString(call("/chat/locations"))
+
+    /** One folder on a computer, hidden folders too; a null `path` is the computer's home folder. */
+    suspend fun deviceFolder(deviceId: String, path: String?): DeviceFolderListing =
+        RomeJson.decodeFromString(call("/devices/${seg(deviceId)}/files", query = mapOf("path" to path, "includeHidden" to "1")))
+
+    /** Makes a project in the projects folder. */
+    suspend fun createProject(name: String): ChatLocations.Project =
+        RomeJson.decodeFromString(call("/chat/projects", "POST", JsonObject(mapOf("name" to JsonPrimitive(name)))))
+
+    /** Makes a folder on a computer; answers its path. */
+    suspend fun createDeviceFolder(deviceId: String, parent: String, name: String): String {
+        val body = JsonObject(mapOf("parent" to JsonPrimitive(parent), "name" to JsonPrimitive(name)))
+        val answer = RomeJson.parseToJsonElement(call("/devices/${seg(deviceId)}/folders", "POST", body)) as? JsonObject
+        return (answer?.get("path") as? JsonPrimitive)?.contentOrNull ?: throw ApiException(500, "no path")
+    }
+
+    /** The instance's apps. */
+    suspend fun apps(): List<InstalledApp> = RomeJson.decodeFromString<AppList>(call("/apps")).apps
 
     companion object {
         const val PAGE = 50

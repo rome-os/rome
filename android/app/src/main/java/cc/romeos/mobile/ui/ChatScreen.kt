@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.BlankChat
 import cc.romeos.mobile.chat.ChatState
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
@@ -246,6 +247,10 @@ fun ChatScreen(
     if (thread != null) layer = thread
     BackHandler(enabled = thread != null) { store.closeThread() }
     var unreadNotFound by remember(store) { mutableStateOf(false) }
+    val account by workspace.account.collectAsStateWithLifecycle()
+    val chats by workspace.chats.collectAsStateWithLifecycle()
+    val main = chats.any { it.main && it.id == store.sessionId }
+    val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         val headerPx = with(density) { top.roundToPx() }
@@ -256,6 +261,18 @@ fun ChatScreen(
         Box(modifier.imePadding()) {
             Box(Modifier.fillMaxSize().backdropSource(backdrop, MaterialTheme.colorScheme.background)) {
                 when {
+                    // Before its first message a Concierge chat shows its blank page, resting on the composer.
+                    BlankChat.shows(state, store.concierge) -> BlankChatGreeting(
+                        headline = stringResource(if (main) R.string.blank_main_headline else R.string.blank_topic_headline),
+                        account = account,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
+                            .padding(top = top, bottom = composerHeight),
+                    ) {
+                        // A new topic chat starts in the working folders, and with the app, picked here.
+                        if (store.blank) NewTopicRow(workspace)
+                    }
                     // The gliding rows draw over both lists, clipped to the transcript as the lists are.
                     state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
                         val handoff = remember(store) { ThreadHandoff(this, list) }

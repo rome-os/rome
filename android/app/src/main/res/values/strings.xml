@@ -265,4 +265,43 @@
     <string name="stop_them">Stop them</string>
     <string name="move_them_back">Move them back</string>
     <string name="keep_in_chat">Keep in Chat</string>
+
+    <!-- A chat's blank page: the greeting, and a new topic chat's working folders and app -->
+    <string name="blank_hi">Hi %1$s,</string>
+    <string name="blank_welcome">Welcome,</string>
+    <string name="guardian">Guardian</string>
+    <string name="blank_main_headline">What should we get done?</string>
+    <string name="blank_topic_headline">What\'s this topic about?</string>
+    <string name="add_working_folder">Add working folder</string>
+    <string name="rome_cloud">Rome Cloud</string>
+    <string name="remove_item">Remove %1$s</string>
+    <string name="remove_folder_on">Remove %1$s on %2$s</string>
+    <string name="choose_app">Choose app</string>
+    <string name="search_apps">Search apps</string>
+    <string name="no_apps_with_page">No apps with a page</string>
+    <string name="search_places">Search Rome Cloud and computers</string>
+    <string name="nothing_matches">Nothing matches “%1$s”.</string>
+    <string name="places_failed">Couldn\'t load the places to pick from.</string>
+    <string name="search_projects">Search projects</string>
+    <string name="no_projects">No projects yet.</string>
+    <string name="no_projects_match">No projects match “%1$s”.</string>
+    <string name="new_project">New project</string>
+    <string name="project_name">Project name</string>
+    <string name="action_create">Create</string>
+    <string name="project_create_failed">Couldn\'t create the project.</string>
+    <string name="parent_folder">Parent folder</string>
+    <string name="search_folder">Search this folder</string>
+    <string name="no_folders">No folders here.</string>
+    <string name="no_folders_match">No folders match “%1$s”.</string>
+    <string name="use_this_folder">Use this folder</string>
+    <string name="new_folder">New folder</string>
+    <string name="folder_name">Folder name</string>
+    <string name="computer_offline">This computer is offline.</string>
+    <string name="folder_open_failed">Couldn\'t open this folder.</string>
+    <string name="folder_create_failed">Couldn\'t create the folder.</string>
+    <string name="folder_exists">Something with this name is already here.</string>
+    <string name="folder_invalid_name">A folder name can\'t contain / or \\.</string>
+    <string name="folder_upgrade_node">Update rome-node on this computer to create folders.</string>
+    <string name="folder_permission_denied">This computer\'s user can\'t create folders here.</string>
+    <string name="clear_search">Clear search</string>
 </resources>
