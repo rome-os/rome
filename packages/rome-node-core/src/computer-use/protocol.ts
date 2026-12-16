@@ -24,6 +24,7 @@ const wireErrorCodes = [
   "connection_closed",
   "desktop_disabled",
   "console_unavailable",
+  "screen_covered",
   "security_prompt_active",
   "accessibility_permission_required",
   "screen_recording_permission_required",
@@ -161,6 +162,7 @@ export interface RequestParams {
     locale?: string;
     includeAccess?: boolean;
     promptCode?: boolean;
+    coverCode?: boolean;
   };
   access_status: { afterRevision: number } | undefined;
   recheck_access: undefined;
@@ -590,11 +592,12 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "sessionApi") &&
+    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "coverCode", "sessionApi") &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
     (params.locale === undefined || isString(params.locale)) &&
     (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
-    (params.promptCode === undefined || typeof params.promptCode === "boolean"),
+    (params.promptCode === undefined || typeof params.promptCode === "boolean") &&
+    (params.coverCode === undefined || typeof params.coverCode === "boolean"),
   access_status: (params) =>
     params === undefined ||
     (isObject(params) &&
@@ -659,7 +662,9 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
         error.completedSteps <= 32)) &&
     wireErrors.has(error.code) &&
     (error.occluder === undefined ||
-      (method === "act" && error.code === "window_occluded" && isWindowOccluder(error.occluder)))
+      (((method === "act" && error.code === "window_occluded") ||
+        error.code === "screen_covered") &&
+        isWindowOccluder(error.occluder)))
   ) {
     return message as Response<M>;
   }

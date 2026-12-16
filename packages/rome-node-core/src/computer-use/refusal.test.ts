@@ -10,6 +10,7 @@ it.each([
   ["process_identity_changed", "stale", "bind"],
   ["security_prompt_active", "blocked", "password prompt"],
   ["console_unavailable", "unavailable", "unlock"],
+  ["screen_covered", "blocked", "is not locked"],
   ["app_blocked", "blocked", "allowed window"],
   ["blocked_app", "blocked", "allowed window"],
   ["window_occluded", "blocked", "covering window"],

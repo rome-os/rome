@@ -113,6 +113,38 @@ func observedTextValue(_ source: String, expanded: Bool) -> (value: String, trun
     return (String(decoding: bytes[..<end], as: UTF8.self), true)
 }
 
+/// Third-party windows at or above the shield level that are too small to hide anything, such as the
+/// 1×1 window Baidu's input method keeps above every other window. An owner's windows at that level
+/// count together, so tiling many small windows cannot cover the screen unnoticed.
+enum SmallShieldWindows {
+    /// A 4×4 point square.
+    static let areaLimit: CGFloat = 16
+
+    static func owners(_ rows: [[String: Any]],
+                       executablePath: (pid_t) -> String? = WindowServerRows.executablePath) -> Set<pid_t> {
+        var areas: [pid_t: CGFloat] = [:]
+        var unmeasured: Set<pid_t> = []
+        for row in rows {
+            guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value, layer >= CGShieldingWindowLevel(),
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { continue }
+            guard let bounds = WindowServerRows.bounds(row) else {
+                unmeasured.insert(pid)
+                continue
+            }
+            areas[pid, default: 0] += bounds.width * bounds.height
+        }
+        return Set(areas.compactMap { pid, area in
+            area <= areaLimit && !unmeasured.contains(pid) && isThirdParty(executablePath(pid)) ? pid : nil
+        })
+    }
+
+    /// System shields, such as the lock screen's, never count as small.
+    static func isThirdParty(_ path: String?) -> Bool {
+        guard let path, path.hasPrefix("/") else { return false }
+        return !DesktopAccess.systemPaths.contains(where: path.hasPrefix)
+    }
+}
+
 enum TrustedRemoteOverlay {
     struct SigningIdentity {
         let teamID: String
@@ -254,8 +286,9 @@ final class DesktopAccess: @unchecked Sendable {
         let unavailable = Failure("console_unavailable")
         guard sessionAvailable, let rows, !rows.isEmpty else { return unavailable }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
-        let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+        let small = SmallShieldWindows.owners(rows, executablePath: executablePath)
         var prompt: Failure?
+        var covered: Failure?
         for row in rows {
             guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value else { return unavailable }
             if layer < screenSaver { continue }
@@ -263,7 +296,11 @@ final class DesktopAccess: @unchecked Sendable {
             if layer == CGWindowLevelForKey(.cursorWindow),
                row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { continue }
             if layer >= CGShieldingWindowLevel() {
-                guard trustedOverlay(row) else { return unavailable }
+                if small.contains(pid) || trustedOverlay(row) { continue }
+                // An app's cover, not the system's: the session itself may be fine, so name the window.
+                guard SmallShieldWindows.isThirdParty(executablePath(pid)), let bounds = WindowServerRows.bounds(row),
+                      let occluder = WindowOccluder(row, bounds: bounds) else { return unavailable }
+                covered = covered ?? Failure("screen_covered", occluder: occluder)
                 continue
             }
             guard let path = executablePath(pid), path.hasPrefix("/") else { return unavailable }
@@ -273,8 +310,10 @@ final class DesktopAccess: @unchecked Sendable {
                 return unavailable
             }
         }
-        return prompt
+        return covered ?? prompt
     }
+
+    static let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
 
     @MainActor
     static func windowHit(at point: CGPoint) -> CGWindowID? {
