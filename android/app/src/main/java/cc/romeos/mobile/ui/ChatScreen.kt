@@ -142,6 +142,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
             // A closing screen keeps drawing what it showed while it moves away.
             val openTask = rememberLast(task)
             val page = rememberLast(agentPage)
+            // The Agent page's place, kept while a task chat covers the page, as the Chat's is.
+            val pagePlace = rememberLast(if (agentPage != null) rememberAgentPlace() else null)
             val layer = when {
                 task != null -> Layer.Task
                 agentPage != null -> Layer.Agent
@@ -164,7 +166,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                             },
                         )
                     }
-                    Layer.Agent -> page?.let { AgentPage(workspace, it) }
+                    Layer.Agent -> if (page != null && pagePlace != null) AgentPage(workspace, page, pagePlace)
                     Layer.Chat -> if (current != null && chatPlace != null) {
                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true

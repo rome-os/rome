@@ -19,6 +19,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,10 +91,36 @@ import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+/**
+ * Where the Agent page stands: each tab's list, the Ended group's fold and the Outputs filter.
+ * The shell keeps it while a task chat covers the page, so back finds the page as it was
+ * (iOS keeps the page itself under the task chat). Each opening of the page starts a new one.
+ */
+@Stable
+class AgentPlace internal constructor(
+    val tasks: LazyListState,
+    val outputs: LazyListState,
+    endedOpen: MutableState<Boolean>,
+    filter: MutableState<OutputsFilter>,
+) {
+    var endedOpen by endedOpen
+    internal var filter by filter
+}
+
+/** A new place for the Agent page; it also outlives the activity. */
+@Composable
+fun rememberAgentPlace(): AgentPlace {
+    val tasks = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val outputs = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val endedOpen = rememberSaveable { mutableStateOf(true) }
+    val filter = rememberSaveable { mutableStateOf(OutputsFilter.All) }
+    return remember { AgentPlace(tasks, outputs, endedOpen, filter) }
+}
+
 /** The Agent page: the mascot and the Concierge's name, over the chat's Tasks and Outputs. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgentPage(workspace: Workspace, tab: AgentTab) {
+fun AgentPage(workspace: Workspace, tab: AgentTab, place: AgentPlace) {
     val name by workspace.agentName.collectAsStateWithLifecycle()
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
@@ -140,8 +169,8 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
                 Box(Modifier.fillMaxSize()) {
                     when (AgentTab.entries[page]) {
                         // A new chat's blank page has neither yet.
-                        AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) } ?: Empty(R.string.no_tasks, R.string.no_tasks_hint)
-                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) } ?: Empty(R.string.no_outputs, R.string.no_outputs_hint)
+                        AgentTab.Tasks -> tasks?.let { TasksTab(it, place, onOpenChat = workspace::openTask) } ?: Empty(R.string.no_tasks, R.string.no_tasks_hint)
+                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, place, workspace) } ?: Empty(R.string.no_outputs, R.string.no_outputs_hint)
                     }
                 }
             }
@@ -152,16 +181,16 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
 // Tasks
 
 @Composable
-private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
+private fun TasksTab(store: TaskListStore, place: AgentPlace, onOpenChat: (String) -> Unit) {
     val state by store.state.collectAsStateWithLifecycle()
-    var endedOpen by rememberSaveable { mutableStateOf(true) }
+    var endedOpen by place::endedOpen
     var confirm by remember { mutableStateOf<Pair<TaskRow, TaskAction>?>(null) }
     when {
         !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
         state.failed -> Centered { Text(stringResource(R.string.tasks_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         state.groups.isEmpty() -> Empty(R.string.no_tasks, R.string.no_tasks_hint)
         else -> Refreshable(onRefresh = store::read) {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), state = place.tasks) {
                 for (group in state.groups) {
                     val ended = group.key == "ended"
                     item(key = "head-${group.key}") {
@@ -497,14 +526,14 @@ private fun failedText(action: TaskAction) = when (action) {
 
 // Outputs
 
-private enum class OutputsFilter { All, Files, Media }
+internal enum class OutputsFilter { All, Files, Media }
 
 @Composable
-private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
+private fun OutputsTab(store: OutputsStore, place: AgentPlace, workspace: Workspace) {
     val state by store.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
+    var filter by place::filter
     var opening by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<Int?>(null) }
     val open: (ChatOutput) -> Unit = { output ->
@@ -534,7 +563,7 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
             val today = LocalDate.now()
             val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
             Refreshable(onRefresh = store::read) {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), state = place.outputs) {
                     if (filtering) {
                         item(key = "filters") {
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
