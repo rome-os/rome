@@ -37,3 +37,5 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 **Android blurs nothing behind a view.** A see-through surface over the chat shows the chat sharp and, under it, its own shadow as a pale box. A control that floats over a page is a `GlassSurface` (`ui/Backdrop.kt`) inside `LocalBackdrop`, with the page a `backdropSource`: the page draws itself into a layer once more, and the control draws that layer blurred inside its shape. Android 11 and older cannot blur a layer, so there the control is opaque.
 
 **A send stays in the chat's draft until the server takes it.** `ChatStore` hands each send to `DraftStore` and removes it only when its POST returns. A failed send comes back into the composer once its bubble leaves the screen (the chat closes, or the app is killed), so never drop its slot on failure.
+
+**A reply's Markdown is parsed a few frames after its bubble first composes.** Until then the bubble draws empty and short, and grows when the words come. A chat's first rows and a reply chain's rows pass `parseNow`, which parses at once, so neither opens on empty bubbles that then push the rows apart.
