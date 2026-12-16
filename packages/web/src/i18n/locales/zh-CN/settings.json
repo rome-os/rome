@@ -781,10 +781,8 @@
       "disconnect": "断开 Discord"
     },
     "community": {
-      "trustWorkspace": "这个工作区里的每个人都算作成员",
-      "trustServer": "这个服务器里的每个人都算作成员",
-      "trustFailedWorkspace": "无法更改这个工作区里的每个人是否算作成员",
-      "trustFailedServer": "无法更改这个服务器里的每个人是否算作成员"
+      "trust": "这里的人都可以使用 Rome",
+      "trustFailed": "无法更改这里谁可以使用 Rome"
     },
     "telegramUser": {
       "fallbackName": "Telegram 用户",

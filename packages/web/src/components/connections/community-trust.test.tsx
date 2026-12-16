@@ -17,8 +17,7 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-const SERVER = "Everyone in this server counts as a member";
-const WORKSPACE = "Everyone in this workspace counts as a member";
+const TRUST = "Everyone here can use Rome";
 
 /** Rome's API as far as trust goes: the installations someone trusts, the
  *  routes that change that, and `reads` for whatever lists them. */
@@ -62,7 +61,7 @@ const discordServers = (trusted: Set<string>) => ({
 
 const switchOf = async (name: string) => {
   const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
-  return within(tile).queryByRole("switch", { name: SERVER });
+  return within(tile).queryByRole("switch", { name: TRUST });
 };
 
 describe("the switch on each Discord server", () => {
@@ -178,7 +177,7 @@ describe("the switch on a Slack connection's page", () => {
     const { trusted } = server({ "/api/connections/slack-app/team": workspaces });
     slackPage("T2/UB");
 
-    const toggle = await screen.findByRole("switch", { name: WORKSPACE });
+    const toggle = await screen.findByRole("switch", { name: TRUST });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));

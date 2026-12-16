@@ -10,40 +10,25 @@ import { fetchJson } from "@/lib/fetch-json";
 // per installation, a Slack workspace or a Discord server. Contract:
 // docs/product/access/community.md, docs/design/access.md behavior 11.
 
-/** What each kind of community is called, in the switch and its error. */
-const PLACE = {
-  workspace: {
-    trust: "channels.community.trustWorkspace",
-    failed: "channels.community.trustFailedWorkspace",
-  },
-  server: {
-    trust: "channels.community.trustServer",
-    failed: "channels.community.trustFailedServer",
-  },
-} as const;
-
 /**
  * The switch that trusts the installation `installationId`, or stops trusting
- * it: everyone in the `place` then counts as a member. It shows `trusted` as the server read it, and the asked-for position
+ * it. It shows `trusted` as the server read it, and the asked-for position
  * while the change is under way. `onChanged` reads the server again once a
  * change is done, whether it went through or failed.
  */
 export function CommunityTrustSwitch({
   installationId,
-  place,
   trusted,
   disabled = false,
   onChanged,
 }: {
   installationId: string;
-  place: keyof typeof PLACE;
   trusted: boolean;
   /** Holds the switch still, such as while the server is being removed. */
   disabled?: boolean;
   onChanged: () => Promise<unknown>;
 }) {
   const { t } = useTranslation("settings");
-  const keys = PLACE[place];
   const id = useId();
   const [asked, setAsked] = useState<boolean | null>(null);
 
@@ -52,10 +37,10 @@ export function CommunityTrustSwitch({
     try {
       await fetchJson(`/api/access/trusted-installations/${encodeURIComponent(installationId)}`, {
         method: trust ? "PUT" : "DELETE",
-        fallback: t(keys.failed),
+        fallback: t("channels.community.trustFailed"),
       });
     } catch (error) {
-      toast.error((error instanceof Error && error.message) || t(keys.failed));
+      toast.error((error instanceof Error && error.message) || t("channels.community.trustFailed"));
     }
     try {
       await onChanged();
@@ -67,7 +52,7 @@ export function CommunityTrustSwitch({
   return (
     <div className="flex items-center justify-between gap-3">
       <label htmlFor={id} className="text-ui text-foreground">
-        {t(keys.trust)}
+        {t("channels.community.trust")}
       </label>
       <Switch
         id={id}
@@ -90,7 +75,6 @@ export function SlackCommunityTrust({ slot }: { slot: ConnectionSlot }) {
   return (
     <CommunityTrustSwitch
       installationId={workspace.installationId}
-      place="workspace"
       trusted={workspace.trusted}
       onChanged={refetch}
     />
