@@ -12,6 +12,7 @@ A person lets the people of a place they trust reach Rome there, without letting
 
 - A community is a place on an outside platform that has its own list of people, which the platform keeps: a Slack workspace or a Discord server.
 - A community is trusted or not. It is not trusted until someone trusts it.
+- A community that Rome left is not trusted when Rome comes back to it.
 
 ## Actions
 
