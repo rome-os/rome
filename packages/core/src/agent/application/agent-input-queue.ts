@@ -1,7 +1,7 @@
 import type { AgentInputState, InputStatusEvent } from "@rome-os/app-runtime";
 import type { AgentTurnHandle, AgentTurnInput, SendTurnOptions } from "./agent-session.js";
 import type { ModelSession } from "../domain/model-port.js";
-import { sameActor } from "../domain/turn-facts.js";
+import { sameActor, type TurnActor } from "../domain/turn-facts.js";
 import {
   arrive,
   boundFollow,
@@ -83,7 +83,7 @@ interface ActiveInputTurn {
   dispatch?: Promise<void>;
   /** More than one person's input is in the turn: it acts for no one. */
   mixed: boolean;
-  /** Who the turn acts for while it is not mixed. */
+  /** Who the turn acts for while it is not mixed; once mixed, a community account's input's. */
   actor: SendTurnOptions["actor"];
 }
 
@@ -108,8 +108,8 @@ export class AgentInputQueue {
     ) => AgentTurnHandle,
     private readonly provider: () => Pick<ModelSession, "steerUserInput">,
     private readonly reportError: (error: unknown) => void,
-    /** Another person's input joined running turn `turnId`: from now on it acts for no one. */
-    private readonly mixActors: (turnId: string) => void = () => {},
+    /** Another person's input joined running turn `turnId`: from now on it acts for `actor`. */
+    private readonly mixActors: (turnId: string, actor?: TurnActor) => void = () => {},
     /** A turn outside the queue holds the session now, so a turn the queue starts waits behind it. */
     private readonly sessionHeld: () => boolean = () => false,
   ) {}
@@ -185,6 +185,7 @@ export class AgentInputQueue {
     // The guardian asked for the turn when any of its inputs is theirs.
     const askedByGuardian = [first, ...joined].some((part) => part.options.askedByGuardian);
     const { actor: _firstActor, ...rest } = first.options;
+    const actor = mixed ? communityActor([first, ...joined]) : first.options.actor;
     const prompt = joinPrompts(
       first.input,
       turn.prompted.map((part) => part.input),
@@ -196,11 +197,12 @@ export class AgentInputQueue {
     const handle = this.startTurn(
       first.priority === "continue" && turn.prompted.length === 1 ? systemPrompt : prompt,
       {
-        ...(mixed ? rest : first.options),
+        ...rest,
+        ...(actor && { actor }),
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );
-    this.active = { handle, turn, mixed, actor: mixed ? undefined : first.options.actor };
+    this.active = { handle, turn, mixed, actor };
     // The first input lands before the rest, so its reader sees the turn first.
     for (const part of [first, ...turn.prompted.filter((part) => part !== first)]) {
       part.turnId = handle.id;
@@ -253,10 +255,13 @@ export class AgentInputQueue {
     const index = this.queued.findIndex(isSteerable);
     if (index < 0) return;
     const [entry] = this.queued.splice(index, 1);
-    if (!active.mixed && !sameActor(entry.options.actor, active.actor)) {
+    const joins = entry.options.actor;
+    if (
+      active.mixed ? !active.actor && joins?.kind === "community" : !sameActor(joins, active.actor)
+    ) {
       active.mixed = true;
-      active.actor = undefined;
-      this.mixActors(active.handle.id);
+      active.actor = communityActor([{ options: { actor: active.actor } }, entry]);
+      this.mixActors(active.handle.id, active.actor);
     }
     active.turn = steer(active.turn, entry);
     entry.turnId = active.handle.id;
@@ -379,4 +384,16 @@ export class AgentInputQueue {
     entry.writes = entry.writes.then(() => entry.options.onInputStatus?.(event));
     return entry.writes;
   }
+}
+
+/**
+ * Whom a turn of several people's inputs acts for: no one, unless one of them
+ * is a community account's. Then that account's, so the turn is refused what
+ * that account's turn is and its work never falls to the guardian
+ * (docs/product/access/between-concepts.md, requirement 6).
+ */
+function communityActor(
+  parts: readonly { options: Pick<QueueOptions, "actor"> }[],
+): TurnActor | undefined {
+  return parts.find((part) => part.options.actor?.kind === "community")?.options.actor;
 }

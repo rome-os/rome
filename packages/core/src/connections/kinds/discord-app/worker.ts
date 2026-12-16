@@ -59,8 +59,7 @@ interface DiscordAppConnected {
 }
 
 interface DiscordAppBindings {
-  /** `installationId` names the binding, an installation; absent when Rome
-   *  Cloud gave none. */
+  /** `installationId` is the binding's own id, absent where the Worker gives none. */
   servers: Array<{
     serverId: string;
     serverName: string;

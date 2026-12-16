@@ -281,8 +281,8 @@ test("each shard job guards its steps on its own detection output", async () => 
     }
 
     // A missing guard runs setup or tests on a shard meant to stay idle.
-    // Core also installs rg for tests that invoke the real binary.
-    const expectedGuards = shard === "core" ? 5 : 4;
+    // Core also installs rg and checks the local worker configuration.
+    const expectedGuards = shard === "core" ? 6 : 4;
     assert.equal(
       runGuards.length,
       expectedGuards,

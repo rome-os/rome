@@ -88,6 +88,9 @@
         "src/bin/*.ts",
         "src/api/routes/__fixtures__/**",
         "drizzle.*.config.ts",
+        // Rstest loads the local unit config by flag and the worker setup by path.
+        "rstest.unit.config.ts",
+        "src/test/reset-unit-worker-state.ts",
         // The team verifier's runs, which its run.sh names to rstest and node.
         "src/test/team/*.verify.ts",
         "src/test/team/merge-report.mjs"

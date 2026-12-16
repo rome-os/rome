@@ -33,6 +33,8 @@ export interface DiscordAppDeposit {
   id: string;
   channelId: string;
   serverId?: string;
+  /** The server binding's id, which Rome Cloud gives each binding anew. */
+  installationId?: string;
   parentId?: string;
   serverName: string;
   channelName: string;
@@ -123,6 +125,16 @@ function isDeposit(value: unknown): value is DiscordAppDeposit {
 export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: string): Message {
   const direct = deposit.serverId === undefined;
   const saidAt = new Date(deposit.ts);
+  // A message written in a server's chat comes from someone of that server, and a
+  // direct message belongs to no server. The Worker forwards no message from a bot
+  // or a webhook; the bot's own account is the one bot this side can still name.
+  const installation =
+    !direct &&
+    deposit.sender.id !== botId &&
+    typeof deposit.installationId === "string" &&
+    deposit.installationId
+      ? deposit.installationId
+      : undefined;
   return {
     id: deposit.id,
     where: {
@@ -138,6 +150,7 @@ export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: st
         ? { name: deposit.sender.globalName || deposit.sender.username }
         : {}),
       ...(deposit.sender.username ? { handle: deposit.sender.username } : {}),
+      ...(installation ? { installation } : {}),
     },
     content: {
       text: discordInboundText(deposit.content, (id) => (id === botId ? botName : undefined)),

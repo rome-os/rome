@@ -52,7 +52,12 @@ import { createComputerUseSettings } from "./computer-use-settings";
 import { removeLegacyComputerUse } from "./computer-use-legacy";
 import { adoptLoginShellPath } from "./cloud/login-path";
 import { KeepAwake } from "./keep-awake";
-import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
+import {
+  consumeProtocolFromArgv,
+  registerProtocolClient,
+  setupProtocolHandler,
+  waitForOpenRome,
+} from "./protocol";
 import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
 import {
@@ -71,8 +76,13 @@ import { canReadOtherApps } from "./point-chat/access";
 import { type QuickStart, type ShortcutState, setupQuickStart } from "./quick-start";
 import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
 import { refusedLaunchSwitches } from "./launch-switches";
+import { unreadDot } from "./taskbar-badge";
+import { trayMessages } from "./tray-i18n";
 
 const log = createLogger("main");
+
+/** electron-builder.yml's appId. */
+const WINDOWS_APP_USER_MODEL_ID = "com.rome.desktop";
 
 let mainWindow: BrowserWindow | null = null;
 // Chosen in bootstrap, once the settings database says which Rome this launch
@@ -382,19 +392,7 @@ async function bootstrap() {
       },
       getDashboardUrl: () => runtime.getDashboardUrl(),
       deferNavigation: macOnboarding.deferNavigation,
-      // A deep link only needs the Rome reachable right now. isReady() would
-      // trust a cached phase and navigate into an error page if the instance
-      // went down since; isServing() checks for real. On a miss, recover — then check
-      // again, because ensureReady() swallows its own failures (it sets a
-      // "failed" phase and resolves), so returning after it would let the
-      // caller navigate into the very dead end this guards against.
-      waitForRuntime: async () => {
-        if (await runtime.isServing()) return;
-        await runtime.ensureReady();
-        if (!(await runtime.isServing())) {
-          throw new Error("Your Rome did not become reachable.");
-        }
-      },
+      waitForRuntime: () => waitForOpenRome(runtime),
     });
 
     // Windows/Linux cold-start: when the user clicks rome://… while Rome
@@ -437,7 +435,11 @@ async function bootstrap() {
           !macOnboarding.isDue() &&
           shouldNavigateToDashboard(currentUrl, runtime.getDashboardUrl())
         ) {
-          void loadDashboard(mainWindow, runtime.getDashboardUrl());
+          // A rome:// link that launched the app navigates right after this
+          // and cuts this load short, which is expected.
+          loadDashboard(mainWindow, runtime.getDashboardUrl()).catch((error) => {
+            log.info(`Dashboard load did not finish (${String(error)})`);
+          });
         }
       }
     });
@@ -608,7 +610,26 @@ async function bootstrap() {
           ? null
           : { accelerator, start: () => quickStart?.togglePick() };
       },
+      // A Mac's app menu holds these; elsewhere the window shows no menu bar.
+      ...(process.platform === "darwin"
+        ? {}
+        : {
+            appItems: () => [
+              { label: trayMessages[locale.resolve()].settings, click: openSettings },
+              ...romeMenu.items(),
+            ],
+            onMenuWillShow: () => void romeMenu.refresh(),
+            // The taskbar button carries a dot while anything is unread.
+            showCount: (count: string | null) => {
+              if (!mainWindow || mainWindow.isDestroyed()) return;
+              mainWindow.setOverlayIcon(
+                count ? unreadDot() : null,
+                count ? trayMessages[locale.resolve()].unread(count) : "",
+              );
+            },
+          }),
     }).refresh;
+    romeMenu.onChange(refreshTray);
     setupUpdater();
     // The Rome keeps running in Rome Cloud; quitting only disconnects this
     // computer.
@@ -656,6 +677,11 @@ if (refusedSwitches.length > 0) {
 
 registerProtocolClient();
 
+// Windows files notifications and taskbar buttons under this id. The
+// installer gives the Start menu shortcut the same one (electron-builder.yml
+// appId), so notifications carry Rome's name and icon.
+if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
@@ -679,12 +705,10 @@ if (!gotTheLock) {
     updateManager.stop();
   });
 
-  app.on("window-all-closed", () => {
-    // macOS keeps the app alive in the tray.
-    if (process.platform !== "darwin") {
-      app.quit();
-    }
-  });
+  // The app lives in the tray on every platform: closing a window only hides
+  // it, and the tray's Quit is the way out. Without a listener, Electron would
+  // quit once the last window closes.
+  app.on("window-all-closed", () => {});
 
   app.on("activate", () => {
     // After hide-to-tray the window still exists (just hidden), so the

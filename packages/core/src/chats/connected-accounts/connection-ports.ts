@@ -419,8 +419,12 @@ function connectionInbound(backing: Backing): ChannelInbound {
     if (!listens(connection)) return;
     const dispatch = dispatchFrom(connection.id);
     const detach = connection.hearTalker((message) =>
-      admission.deliver(connection, channelMessageOf(message, channel), (heard, entry) =>
-        dispatch(heard, entry, message.sender.isBot === true || message.sender.viaApp === true),
+      admission.deliver(
+        connection,
+        channelMessageOf(message, channel),
+        (heard, entry) =>
+          dispatch(heard, entry, message.sender.isBot === true || message.sender.viaApp === true),
+        message.sender.installation,
       ),
     );
     if (detach) attached.set(connection.id, detach);

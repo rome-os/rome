@@ -805,12 +805,13 @@ describe("runPnpm", () => {
   it("times out even when a descendant keeps the output pipes open", async () => {
     // The background sleep inherits stdout/stderr and outlives pnpm, so its
     // pipes stay open long after pnpm itself is killed.
-    fakePnpm("echo starting\nsleep 5 &\nwait");
+    fakePnpm("sleep 5 &\necho starting\nwait");
+    const timeoutMs = 1_000;
     const startedAt = Date.now();
-    const err = await runPnpm(["install"], { cwd, timeoutMs: 200 }).catch((e: unknown) => e);
-    expect(Date.now() - startedAt).toBeLessThan(2000);
+    const err = await runPnpm(["install"], { cwd, timeoutMs }).catch((e: unknown) => e);
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
     const message = (err as Error).message;
-    expect(message).toContain(`Command timed out after 200ms: pnpm install (cwd: ${cwd})`);
+    expect(message).toContain(`Command timed out after ${timeoutMs}ms: pnpm install (cwd: ${cwd})`);
     expect(message).toContain("starting");
   });
 
