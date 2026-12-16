@@ -4,6 +4,8 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.OutgoingFile
+import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,7 @@ import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,6 +54,7 @@ class ChatStoreTest {
     @After fun stop() {
         scope.cancel()
         server.close()
+        dir.deleteRecursively()
     }
 
     private fun json(body: String, code: Int = 200) = MockResponse.Builder().code(code).body(body).build()
@@ -59,10 +63,14 @@ class ChatStoreTest {
         answers.getOrPut(path) { ArrayDeque() }.addAll(responses)
     }
 
-    private fun store(): ChatStore {
+    private val dir: File = Files.createTempDirectory("drafts").toFile()
+
+    private fun store(drafts: DraftStore? = null): ChatStore {
         val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
-        return ChatStore("c1", api, LiveEvents(api, scope), scope)
+        return ChatStore("c1", api, LiveEvents(api, scope), scope, drafts = drafts)
     }
+
+    private fun drafts() = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
 
     private fun waitFor(check: () -> Boolean) = runBlocking { withTimeout(5_000) { while (!check()) delay(20) } }
 
@@ -191,5 +199,34 @@ class ChatStoreTest {
         assertEquals(null, store.state.value.unread)
         assertFalse(store.state.value.rows.any { it is Row.UnreadDivider })
         store.stop()
+    }
+
+    @Test fun aFailedSendComesBackAsTheDraftOnceItsBubbleLeaves() = runBlocking {
+        answer("/api/chat/sessions/c1/turns", json("{}", 500))
+        val drafts = drafts()
+        val store = store(drafts)
+        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        // Its bubble shows, with Retry: the composer does not take it back too.
+        assertNull(drafts.load("c1"))
+
+        store.stop()
+        val draft = drafts.load("c1")!!
+        assertEquals("look", draft.text)
+        assertEquals(listOf("photo-1.jpg"), draft.files.map { it.file.name })
+        assertEquals("m0", draft.replyTo?.messageId)
+    }
+
+    @Test fun aSendTheServerTookLeavesNoDraft() {
+        val drafts = drafts()
+        val store = store(drafts)
+        drafts.save("c1", Draft("hello", emptyList()))
+        store.send("hello")
+        waitFor { sends().size == 1 }
+        runBlocking { drafts.flush() }
+        // The slot is removed once the server takes the message, and the composer's draft went at once.
+        waitFor { !File(dir, "Drafts/rome/c1").exists() }
+        runBlocking { assertNull(drafts().load("c1")) }
     }
 }

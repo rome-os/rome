@@ -25,6 +25,8 @@ class Workspace(
     private val scope: CoroutineScope,
     /** Whether this Rome takes dictation: the composer shows its microphone. */
     val voiceInput: Boolean = false,
+    /** Each chat's draft, kept on this phone. */
+    val drafts: DraftStore? = null,
 ) {
     val live = LiveEvents(api, scope)
 
@@ -99,7 +101,7 @@ class Workspace(
         closeAgentPage()
         if (_current.value?.sessionId == chatId) return
         _current.value?.stop()
-        _current.value = ChatStore(chatId, api, live, scope).also { it.start() }
+        _current.value = ChatStore(chatId, api, live, scope, drafts = drafts).also { it.start() }
         _tasks.value?.stop()
         _tasks.value = TaskListStore(chatId, api, live, scope).also { it.start() }
     }
@@ -123,7 +125,7 @@ class Workspace(
     fun openTask(chatId: String) {
         if (_task.value?.sessionId == chatId) return
         _task.value?.stop()
-        _task.value = ChatStore(chatId, api, live, scope, concierge = false).also { it.start() }
+        _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also { it.start() }
     }
 
     fun closeTask() {
@@ -149,6 +151,8 @@ class Workspace(
         } else {
             live.pause()
             _current.value?.endOpen()
+            // Drafts are written before the app may be killed.
+            drafts?.writeNow()
         }
     }
 
@@ -158,6 +162,7 @@ class Workspace(
         _tasks.value?.stop()
         _outputs.value?.stop()
         live.close()
+        drafts?.close()
     }
 
     private fun readAgentName() {

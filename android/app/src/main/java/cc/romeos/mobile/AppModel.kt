@@ -11,7 +11,9 @@ import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.KeystoreStore
 import cc.romeos.mobile.auth.LoginProvider
+import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Workspace
+import java.io.File
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
@@ -24,6 +26,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -62,6 +65,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         get() = store.get(KEY_LAST_INSTANCE)
         set(value) = store.set(KEY_LAST_INSTANCE, value)
 
+    /** Each chat's draft, by Rome; never backed up. Restored pictures are copied to `draftPictures` to be drawn. */
+    private val draftRoot = File(application.noBackupFilesDir, "Drafts")
+    private val draftPictures = File(application.cacheDir, "draft-pictures")
+
     /** Debug builds: a local Rome's test guardian, kept so a 401 signs in again. */
     private var local: LocalLogin? = null
 
@@ -87,6 +94,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 auth.completeSignIn(callback)
+                // A new sign-in may be another account's: nothing of the last one stays.
+                DraftStore.removeAll(draftRoot, draftPictures)
                 loadInstances()
             } catch (e: AuthException) {
                 _phase.value = Phase.SignedOut(e.error)
@@ -101,6 +110,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun signOut() {
         closeWorkspace()
         local = null
+        DraftStore.removeAll(draftRoot, draftPictures)
         _phase.value = Phase.SignedOut()
         viewModelScope.launch { auth.signOut() }
     }
@@ -116,6 +126,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
                 return@launch
             }
+            // Drafts of a Rome that is gone go with it.
+            DraftStore.removeInstances(draftRoot, keeping = instances.mapNotNull { hostOf(it.origin) }.toSet())
             val running = instances.filter { it.isRunning && !it.isVisitor }
             val last = running.firstOrNull { it.id == lastInstanceId }
             when {
@@ -141,7 +153,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         null
                     }
                 }
-                start(instance.name, instanceSession)
+                start(instance.name, instanceSession, drafts = hostOf(instance.origin) ?: instance.id)
             } catch (e: AuthException) {
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
             }
@@ -163,7 +175,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 _phase.value = Phase.Failed(AuthError.SessionRejected)
                 return@launch
             }
-            start("Local Rome", InstanceSession(login.origin, token) { localSession(login) })
+            start("Local Rome", InstanceSession(login.origin, token) { localSession(login) }, drafts = DraftStore.localInstance(hostOf(login.origin) ?: login.origin))
         }
     }
 
@@ -182,12 +194,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Workspace
 
-    private suspend fun start(name: String, session: InstanceSession) {
+    /** `drafts`: the name the Rome's drafts are kept under. */
+    private suspend fun start(name: String, session: InstanceSession, drafts: String) {
         closeWorkspace()
         ImageAuth.session = session
         val api = InstanceApi(session)
         val voice = runCatching { api.voiceInput().available }.getOrDefault(false)
-        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice)
+        val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
+        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore)
         try {
             workspace.load()
             _phase.value = Phase.Ready(workspace)
@@ -208,6 +222,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() = closeWorkspace()
+
+    private fun hostOf(origin: String): String? = origin.toHttpUrlOrNull()?.host
 
     private companion object {
         const val KEY_LAST_INSTANCE = "app.lastInstance"

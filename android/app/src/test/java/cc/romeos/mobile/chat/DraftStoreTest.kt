@@ -1,0 +1,196 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.OutgoingFile
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DraftStoreTest {
+    private val dir: File = Files.createTempDirectory("drafts").toFile()
+    private val root = File(dir, "Drafts")
+    private val shown = File(dir, "shown")
+
+    @After fun clean() {
+        dir.deleteRecursively()
+    }
+
+    private fun CoroutineScope.store(instance: String = "rome.example.com") = DraftStore(root, instance, this, shown)
+
+    private fun photo(name: String = "a.jpg", bytes: ByteArray = byteArrayOf(1, 2, 3)) =
+        PickedFile(OutgoingFile(name, "image/jpeg", bytes), "content://picker/$name")
+
+    private val quote = Quote("m1", "agent", null, "Which one?")
+
+    @Test fun draftComesBackAfterARestart() = runBlocking {
+        val first = store()
+        val file = PickedFile(OutgoingFile("notes.pdf", "application/pdf", byteArrayOf(9)), "content://picker/notes")
+        first.save("chat-1", Draft("half a thought", listOf(photo(), file), quote))
+        first.flush()
+
+        val draft = store().load("chat-1")!!
+        assertEquals("half a thought", draft.text)
+        assertEquals(listOf("a.jpg", "notes.pdf"), draft.files.map { it.file.name })
+        assertArrayEquals(byteArrayOf(1, 2, 3), draft.files[0].file.bytes)
+        // A picture is drawn from its copy; the picker's address is gone after a restart.
+        assertTrue(draft.files[0].localUri.startsWith("file://" + shown.absolutePath))
+        assertTrue(File(draft.files[0].localUri.removePrefix("file://")).exists())
+        assertEquals("", draft.files[1].localUri)
+        assertEquals(quote, draft.replyTo)
+    }
+
+    @Test fun eachChatKeepsItsOwnDraft() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("one", emptyList()))
+        store.save("chat-2", Draft("two", emptyList()))
+        store.flush()
+        assertEquals("one", store().load("chat-1")?.text)
+        assertEquals("two", store().load("chat-2")?.text)
+        assertNull(store("other.example.com").load("chat-1"))
+    }
+
+    @Test fun anUnwrittenDraftComesFromMemory() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("typing", emptyList()))
+        assertEquals("typing", store.load("chat-1")?.text)
+        store.flush()
+    }
+
+    @Test fun anEmptyComposerClearsTheDraft() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("x", listOf(photo())))
+        store.flush()
+        store.save("chat-1", Draft("  ", emptyList()))
+        store.flush()
+        assertNull(store().load("chat-1"))
+        assertFalse(File(root, "rome%2Eexample%2Ecom/chat-1").exists())
+    }
+
+    @Test fun aSendTheServerTookLeavesNothing() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("hello", emptyList()))
+        store.flush()
+        store.sending("chat-1", "in-1", "hello", emptyList(), null, fromComposer = true)
+        store.delivered("chat-1", "in-1")
+        store.flush()
+        assertNull(store().load("chat-1"))
+    }
+
+    @Test fun aSendStillOnScreenDoesNotComeBack() = runBlocking {
+        val store = store()
+        store.sending("chat-1", "in-1", "hello", emptyList(), null, fromComposer = true)
+        store.flush()
+        assertNull(store.load("chat-1"))
+        // Its failed bubble left the screen: the composer takes it back.
+        store.release("in-1")
+        assertEquals("hello", store.load("chat-1")?.text)
+    }
+
+    @Test fun aSendCutOffByAKillComesBackWithItsReply() = runBlocking {
+        val first = store()
+        first.sending("chat-1", "in-1", "hello", listOf(photo()), quote, fromComposer = true)
+        first.flush()
+
+        val draft = store().load("chat-1")!!
+        assertEquals("hello", draft.text)
+        assertEquals(1, draft.files.size)
+        assertEquals(quote, draft.replyTo)
+    }
+
+    @Test fun aSendThatGotThroughDoesNotComeBack() = runBlocking {
+        val first = store()
+        first.sending("chat-1", "in-1", "hello", emptyList(), null, fromComposer = true)
+        first.flush()
+        assertNull(store().load("chat-1", sent = setOf("in-1")))
+        // The slot is gone for good.
+        assertNull(store().load("chat-1"))
+    }
+
+    @Test fun unsentMessagesMergeIntoTheDraftOldestFirst() = runBlocking {
+        val first = store()
+        first.sending("chat-1", "in-1", "first", emptyList(), quote, fromComposer = true)
+        first.flush()
+        Thread.sleep(20)
+        first.sending("chat-1", "in-2", "second", emptyList(), quote, fromComposer = true)
+        first.flush()
+        Thread.sleep(20)
+        first.save("chat-1", Draft("typed", emptyList()))
+        first.flush()
+
+        val draft = store().load("chat-1")!!
+        assertEquals("typed\n\nfirst\n\nsecond", draft.text)
+        // The typed text replies to nothing: the merged draft goes back to no reply.
+        assertNull(draft.replyTo)
+        // From then on the live slot is the only draft.
+        assertEquals(draft.text, store().load("chat-1")?.text)
+    }
+
+    @Test fun picturesPastFourWaitForTheNextDraft() = runBlocking {
+        val first = store()
+        first.sending("chat-1", "in-1", "a", (1..3).map { photo("p$it.jpg") }, null, fromComposer = true)
+        first.flush()
+        Thread.sleep(20)
+        first.sending("chat-1", "in-2", "b", (4..6).map { photo("p$it.jpg") }, null, fromComposer = true)
+        first.flush()
+
+        val draft = store().load("chat-1")!!
+        assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg", "p4.jpg"), draft.files.map { it.file.name })
+        // Sent, then the next draft takes the rest.
+        val next = store()
+        next.sending("chat-1", "in-3", draft.text, draft.files, null, fromComposer = true)
+        next.delivered("chat-1", "in-3")
+        next.flush()
+        assertEquals(listOf("p5.jpg", "p6.jpg"), store().load("chat-1")?.files?.map { it.file.name })
+    }
+
+    @Test fun aClosedStoreWritesNothing() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("late", emptyList()))
+        store.close()
+        store.flush()
+        assertNull(store().load("chat-1"))
+    }
+
+    @Test fun signOutRemovesEveryDraft() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("x", emptyList()))
+        store.flush()
+        store.close()
+        DraftStore.removeAll(root, shown)
+        assertNull(store().load("chat-1"))
+        assertFalse(root.exists())
+    }
+
+    @Test fun draftsOfAGoneRomeGoWithIt() = runBlocking {
+        for (instance in listOf("kept.example.com", "gone.example.com", DraftStore.localInstance("main.rome.localhost"))) {
+            val store = store(instance)
+            store.save("chat-1", Draft("x", emptyList()))
+            store.flush()
+        }
+        DraftStore.removeInstances(root, keeping = setOf("kept.example.com"))
+        assertEquals("x", store("kept.example.com").load("chat-1")?.text)
+        assertNull(store("gone.example.com").load("chat-1"))
+        assertEquals("x", store(DraftStore.localInstance("main.rome.localhost")).load("chat-1")?.text)
+    }
+
+    @Test fun replyComesBackOnlyWhenEveryPartHadIt() {
+        val other = Quote("m2", "agent", null, "Other")
+        assertEquals(quote, DraftStore.replyOf(listOf(Draft("a", emptyList(), quote), Draft("b", emptyList(), quote))))
+        assertNull(DraftStore.replyOf(listOf(Draft("a", emptyList(), quote), Draft("b", emptyList(), other))))
+        assertEquals(quote, DraftStore.replyOf(listOf(Draft("a", emptyList(), quote), Draft("", emptyList(), null))))
+    }
+
+    @Test fun folderNamesAreSafe() {
+        assertEquals("rome%2Eexample%2Ecom", DraftStore.safe("rome.example.com"))
+        assertEquals("%2E%2E", DraftStore.safe(".."))
+        assertEquals("a%2Fb", DraftStore.safe("a/b"))
+        assertEquals("_", DraftStore.safe(""))
+    }
+}

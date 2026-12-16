@@ -42,10 +42,11 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,11 +57,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.Draft
+import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Upload
@@ -91,14 +96,27 @@ fun Composer(
     store: ChatStore,
     workspace: Workspace,
     running: Boolean,
+    /** The chat's messages are read, or cannot be: its draft can come back. */
+    ready: Boolean,
     replyTo: Quote?,
     onCancelReply: () -> Unit,
+    /** A restored draft was a reply: the reply bar comes back. */
+    onRestoreReply: (Quote) -> Unit,
     onSent: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by rememberSaveable(store.sessionId) { mutableStateOf("") }
+    // The chat's draft holds what is typed and picked, across chats, rotations and restarts.
+    var text by remember(store.sessionId) { mutableStateOf("") }
     var picked by remember(store.sessionId) { mutableStateOf<List<PickedFile>>(emptyList()) }
+    // The field as typed, with its cursor. Text put in from outside (a restored draft, dictation)
+    // takes the cursor to its end.
+    var field by remember(store.sessionId) { mutableStateOf(TextFieldValue()) }
+    ComposerDraft(workspace.drafts, store, ready, text, picked, replyTo) { draft ->
+        text = draft.text
+        picked = draft.files
+        draft.replyTo?.let(onRestoreReply)
+    }
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
@@ -182,8 +200,11 @@ fun Composer(
                 }
             }
             TextField(
-                value = text,
-                onValueChange = { text = it },
+                value = field.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length)),
+                onValueChange = {
+                    field = it
+                    text = it.text
+                },
                 placeholder = { Text(stringResource(if (dictation != null) R.string.listening else R.string.message)) },
                 maxLines = 6,
                 shape = RoundedCornerShape(24.dp),
@@ -237,6 +258,41 @@ fun Composer(
             }
         }
     }
+}
+
+/**
+ * Restores a chat's draft into the composer once its messages are read (a send among them got
+ * through and does not come back), and saves the composer as it changes. Saving waits until the
+ * restore ran, so it never writes over the draft with an empty composer.
+ */
+@Composable
+private fun ComposerDraft(
+    drafts: DraftStore?,
+    store: ChatStore,
+    ready: Boolean,
+    text: String,
+    picked: List<PickedFile>,
+    replyTo: Quote?,
+    onRestore: (Draft) -> Unit,
+) {
+    if (drafts == null) return
+    val chat = store.sessionId
+    var restored by remember(chat) { mutableStateOf(false) }
+    val composer by rememberUpdatedState(text to picked)
+    LaunchedEffect(chat, ready) {
+        if (!ready || restored) return@LaunchedEffect
+        if (composer.first.isEmpty() && composer.second.isEmpty()) {
+            val draft = drafts.load(chat, store.sentIds)
+            // Typed into while it loaded: what was typed wins.
+            if (draft != null && composer.first.isEmpty() && composer.second.isEmpty()) onRestore(draft)
+        }
+        restored = true
+    }
+    LaunchedEffect(chat, restored, text, picked, replyTo) {
+        if (restored) drafts.save(chat, Draft(text, picked, replyTo))
+    }
+    // Leaving the chat writes its draft at once.
+    DisposableEffect(chat) { onDispose { drafts.writeNow() } }
 }
 
 @Composable
