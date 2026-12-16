@@ -105,6 +105,37 @@ describe("the switch on each Discord server", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("keeps showing the trust Rome took when a later change and read both fail", async () => {
+    let reads = 0;
+    let refuseNext = false;
+    const { trusted } = server({
+      "/api/connections/discord-app/servers": (each) => {
+        reads += 1;
+        if (reads > 1) throw new Error("Rome is unreachable");
+        return discordServers(each);
+      },
+    });
+    const fetchMock = rs.mocked(globalThis.fetch);
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((async (input, init) => {
+      if (refuseNext && init?.method === "DELETE") throw new Error("Rome is unreachable");
+      return answer(input, init);
+    }) as typeof fetch);
+    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+
+    const toggle = (await switchOf("Ray's Lab"))!;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+
+    refuseNext = true;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(reads).toBe(3));
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(trusted.has("inst-5")).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("holds the asked-for position and stays still until Rome answers", async () => {
     let answer!: () => void;
     const held = new Promise<void>((resolve) => {

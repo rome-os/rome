@@ -45,7 +45,6 @@ export function CommunityTrustSwitch({
       });
       setTaken(trust);
     } catch (error) {
-      setTaken(null);
       toast.error((error instanceof Error && error.message) || t("channels.community.trustFailed"));
     }
     try {
