@@ -187,7 +187,7 @@ import {
 } from "./chats/connected-accounts/connection-ports.js";
 import { ChannelRecordsRepository } from "./db/repositories/channel-records.js";
 import { ConnectedAccountsRepository } from "./db/repositories/connected-accounts.js";
-import { accountEntry } from "./access/application/account-entry.js";
+import { accountEntryPort } from "./access/application/account-entry.js";
 import { backfillMembers } from "./access/application/backfill-members.js";
 import { ownAccountConnected } from "./access/application/own-account-connect.js";
 import {
@@ -889,14 +889,7 @@ async function main() {
   const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
   // What people say or press on a connection passes this before it starts
   // anything (docs/domains/participation.md#entry).
-  const enterAccount = accountEntry({ db });
-  const entrance = entranceOf<TeamActor | CommunityActor>({
-    // A community account is let in as itself, and its work runs as it.
-    enter: async (account) => {
-      const answer = await enterAccount(account);
-      return answer.kind === "community" ? { kind: "entered", person: answer.account } : answer;
-    },
-  });
+  const entrance = entranceOf<TeamActor | CommunityActor>(accountEntryPort({ db }));
   const readBotsOfPersons = botsOfPersons(createIdentity(db));
   // The platform a message's sender is on. A grant that recorded no account
   // still names its platform by its channel.

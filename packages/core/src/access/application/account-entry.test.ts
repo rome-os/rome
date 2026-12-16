@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { sql } from "drizzle-orm";
 import { guardianAuth } from "../../db/schema.js";
+import { entrance } from "../../participation/entrance.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { VisitorProfilesRepository } from "../visitor-profiles.js";
-import { accountEntry } from "./account-entry.js";
+import { accountEntry, accountEntryPort } from "./account-entry.js";
 import {
   guardianSeatCreated,
   inviteMember,
@@ -124,6 +126,37 @@ describe("accountEntry", () => {
           installation: TRUSTED,
         }),
       ).toEqual({ kind: "refused" });
+    });
+
+    it("refuses when whether the installation is trusted cannot be read", async () => {
+      testDb.db.run(sql`DROP TABLE trusted_installations`);
+      expect(await enter(TAO)).toEqual({ kind: "refused" });
+    });
+
+    it("lets a community account in as itself, so its message, command and press run as it", async () => {
+      const door = entrance(accountEntryPort({ db: testDb.db }));
+      const tao = {
+        kind: "community",
+        account: { platform: "discord", id: "D9" },
+        installationId: TRUSTED,
+        role: "member",
+      };
+      expect(await door.message(TAO)).toEqual({ kind: "entered", person: tao });
+      const ranBy: unknown[] = [];
+      const commands = door.commands("discord", {
+        ran: async (_command: { sender: { accountId: string; installation?: string } }, by) => {
+          ranBy.push(by);
+          return "Stopped.";
+        },
+        suggest: async () => [],
+      });
+      expect(await commands.ran({ sender: { accountId: "D9", installation: TRUSTED } })).toBe(
+        "Stopped.",
+      );
+      const pressedBy: unknown[] = [];
+      expect(await door.press(TAO, async (by) => void pressedBy.push(by))).toBe(true);
+      expect(ranBy).toEqual([tao]);
+      expect(pressedBy).toEqual([tao]);
     });
   });
 

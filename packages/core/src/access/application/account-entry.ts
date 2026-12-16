@@ -3,6 +3,7 @@
 
 import type { DrizzleDb } from "../../db/index.js";
 import { createLogger } from "../../logger.js";
+import type { Entry, EntryPort } from "../../participation/entry.js";
 import { type CommunityActor, guardianActor } from "../session-actor.js";
 import type { TeamActor } from "../team.js";
 import { VisitorProfilesRepository } from "../visitor-profiles.js";
@@ -97,4 +98,17 @@ export function accountEntry(deps: AccountEntryDeps) {
       return REFUSED;
     }
   };
+}
+
+/** Access's answer as Participation's entry. A community account is let in as
+ *  itself, so the work it starts runs as that account. */
+export function entryOfAccount(answer: AccountEntry): Entry<TeamActor | CommunityActor> {
+  return answer.kind === "community" ? { kind: "entered", person: answer.account } : answer;
+}
+
+/** {@link accountEntry} as the entry Participation asks once for each message,
+ *  command and press. */
+export function accountEntryPort(deps: AccountEntryDeps): EntryPort<TeamActor | CommunityActor> {
+  const enter = accountEntry(deps);
+  return { enter: async (account) => entryOfAccount(await enter(account)) };
 }
