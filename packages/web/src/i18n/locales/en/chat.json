@@ -155,6 +155,9 @@
         "lastFailed": "Last run failed",
         "fromTask": "From {{title}}"
       },
+      "brief": {
+        "title": "Daily briefs"
+      },
       "actions": {
         "more": "More actions for {{title}}",
         "stop": "Stop",
@@ -173,7 +176,9 @@
         "unfollow": "Failed to unfollow",
         "pause": "Failed to pause the routine",
         "resume": "Failed to resume the routine",
-        "delete": "Failed to delete the routine"
+        "delete": "Failed to delete the routine",
+        "pauseBrief": "Failed to pause the daily briefs",
+        "resumeBrief": "Failed to resume the daily briefs"
       },
       "endedAt": "Ended {{when}}",
       "needsYouDot": "A task needs you",

@@ -12,6 +12,7 @@ import { sessionOwnerKey } from "../access/session-actor.js";
 import { actingActor } from "../apps/actions/context.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
+import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import { collectBriefSources } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
@@ -180,7 +181,7 @@ export async function prepareConciergeBriefs(
     for (const held of await deps.routines.findAll()) {
       if (
         !held.enabled &&
-        held.key?.startsWith("concierge-brief-held:") &&
+        held.key?.startsWith(HELD_BRIEF_KEY_PREFIX) &&
         (held.args as { owner?: string })?.owner === owner
       )
         await deps.routines.deleteIfNoActiveRuns(held.id);
@@ -243,7 +244,7 @@ export async function prepareConciergeBriefs(
             const clock = wallClock(quietUntil, timeZone);
             const date = `${clock.year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`;
             const localTime = `${String(clock.hour).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}`;
-            const key = `concierge-brief-held:${JSON.stringify([owner, context.localDate, slot, quietUntil])}`;
+            const key = `${HELD_BRIEF_KEY_PREFIX}${JSON.stringify([owner, context.localDate, slot, quietUntil])}`;
             if (!(await deps.routines.findByKey(key))) {
               const id = await deps.routines.create({
                 key,

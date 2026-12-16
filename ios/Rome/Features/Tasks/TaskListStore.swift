@@ -248,7 +248,7 @@ final class TaskListStore {
             } catch {
                 taskListLog.error("\(action.rawValue, privacy: .public) on \(item.id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                 pending[item.id] = nil
-                fail(TaskListWords.failure(action))
+                fail(TaskListWords.failure(action, on: item))
             }
         }
     }
@@ -267,6 +267,8 @@ final class TaskListStore {
             try await backend.setListedRoutineEnabled(chatId: chatId, routineId: routine.id, enabled: action == .resume)
         case (.delete, .routine(let routine)):
             try await backend.deleteListedRoutine(chatId: chatId, routineId: routine.id)
+        case (.pause, .brief), (.resume, .brief):
+            try await backend.setListedBriefEnabled(chatId: chatId, enabled: action == .resume)
         default:
             // `perform` passes only what the row's menu offers.
             break
@@ -320,6 +322,14 @@ enum TaskListWords {
     }
 
     /// The notice after a menu action failed.
+    /// What a failed action on `item` says: the daily briefs name themselves.
+    static func failure(_ action: TaskListAction, on item: TaskListItem) -> String {
+        guard case .brief = item else { return failure(action) }
+        return action == .resume
+            ? String(localized: "Failed to resume the daily briefs")
+            : String(localized: "Failed to pause the daily briefs")
+    }
+
     static func failure(_ action: TaskListAction) -> String {
         switch action {
         case .stop: return String(localized: "Failed to stop the task")
@@ -385,6 +395,15 @@ enum TaskListWords {
         }
         let digest = item.digestTimes.isEmpty ? nil : String(localized: "Digest daily at \(list(item.digestTimes.map(clock)))")
         return line(item.label, state, digest, item.nextAt.map { time($0, now: now) })
+    }
+
+    /// "Daily at 9:00 AM and 6:00 PM · in 3 hr", or "… · Paused".
+    static func brief(_ item: TaskListItem.Brief, now: Date) -> String {
+        line(
+            String(localized: "Daily at \(item.times.map(clock).formatted(.list(type: .and)))"),
+            item.enabled ? nil : String(localized: "Paused"),
+            item.nextAt.map { time($0, now: now) }
+        )
     }
 
     static func routine(_ item: TaskListItem.Routine, now: Date) -> String {

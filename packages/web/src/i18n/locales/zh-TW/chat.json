@@ -155,6 +155,9 @@
         "lastFailed": "上次執行失敗",
         "fromTask": "來自 {{title}}"
       },
+      "brief": {
+        "title": "每日簡報"
+      },
       "actions": {
         "more": "「{{title}}」的更多操作",
         "stop": "停止",
@@ -173,7 +176,9 @@
         "unfollow": "取消追蹤失敗",
         "pause": "暫停排程任務失敗",
         "resume": "恢復排程任務失敗",
-        "delete": "刪除排程任務失敗"
+        "delete": "刪除排程任務失敗",
+        "pauseBrief": "暫停每日簡報失敗",
+        "resumeBrief": "恢復每日簡報失敗"
       },
       "endedAt": "結束於 {{when}}",
       "needsYouDot": "有任務需要你",

@@ -3,6 +3,7 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import type { ScheduleTrigger } from "../routines/types.js";
 import type { RoutineEngine } from "../routines/engine.js";
+import { BRIEF_KEY_PREFIX, HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -10,7 +11,7 @@ import { mainChatIdOf } from "./main-chat.js";
 export const BRIEF_SETTINGS_KEY = "conciergeBriefs";
 export const BRIEF_ACTION = "core:concierge_brief";
 const prefix = (owner: string) =>
-  `concierge-brief:${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}`;
+  `${BRIEF_KEY_PREFIX}${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}`;
 export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening"): string =>
   `${prefix(owner)}daily`;
 
@@ -305,7 +306,7 @@ export class ConciergeBriefSchedules {
         if (
           row.key !== briefRoutineKey(owner) &&
           !(
-            row.key?.startsWith("concierge-brief-held:") &&
+            row.key?.startsWith(HELD_BRIEF_KEY_PREFIX) &&
             (row.args as { owner?: string }).owner === owner
           )
         )

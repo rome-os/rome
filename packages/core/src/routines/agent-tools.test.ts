@@ -91,6 +91,32 @@ describe("listing the routines", () => {
     });
   });
 
+  it("lists Rome's own routines too, marked with what each carries out, and refuses to pause one", async () => {
+    const mine = await createRoutine();
+    const collector = await routines.create({
+      name: "Collect Gmail",
+      key: "source-collector:google",
+      trigger: { type: "event-bus", eventName: "provider:event:google.gmail_new_message" },
+      actionName: "core:concierge_follow_event",
+      args: {},
+      enabled: true,
+    });
+
+    const listed = (await read({})) as { data: { routines: Array<Record<string, unknown>> } };
+    expect(listed.data.routines.find((r) => r.routineId === collector)).toMatchObject({
+      system: "collector",
+    });
+    expect(listed.data.routines.find((r) => r.routineId === mine)).not.toHaveProperty("system");
+    expect(await read({ routineId: collector })).toMatchObject({
+      data: { routine: { system: "collector" } },
+    });
+    expect(await callTool(pauseRoutine, deps, { routineId: collector })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("disconnect the account"),
+    });
+    expect((await routines.findById(collector))?.enabled).toBe(true);
+  });
+
   it("asks for the routine when a run is named without one", async () => {
     expect(await read({ runId: "run-1" })).toMatchObject({ status: "error" });
   });
@@ -408,9 +434,24 @@ describe("changing a routine", () => {
   });
 
   it.each([
-    "concierge-task-schedule:chat-1",
     "concierge-digest:09:00",
     "concierge-follow:github:repo:push",
+  ])("leaves core's own %s routine as it is, its name too", async (key) => {
+    const routineId = await createSendRoutine({ key });
+
+    for (const request of [
+      { args: { threadId: "chat-1", text: "x" } },
+      { name: "Morning check" },
+    ]) {
+      expect(await change({ routineId, ...request })).toMatchObject({
+        status: "error",
+        error: expect.stringContaining("Rome's own routines"),
+      });
+    }
+  });
+
+  it.each([
+    "concierge-task-schedule:chat-1",
   ])("leaves what core's %s routine runs and when to the Concierge's records, but renames it", async (key) => {
     const routineId = await createSendRoutine({ key });
 

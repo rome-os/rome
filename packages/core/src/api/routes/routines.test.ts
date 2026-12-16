@@ -893,6 +893,50 @@ describe("Routines API", () => {
     const [row] = await testDb.db.select().from(routines).where(eq(routines.id, id));
     expect(row).toBeDefined();
   });
+
+  it("leaves Rome's own routines off the list, and refuses to pause, rename or delete one", async () => {
+    const own = [
+      { id: "collector", key: "source-collector:google", name: "Collect Gmail" },
+      {
+        id: "follow",
+        key: "concierge-follow:github:rome-os/rome:push",
+        name: "Follow rome-os/rome (GitHub)",
+      },
+      { id: "digest", key: "concierge-digest:09:00", name: "Digest at 09:00" },
+      { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
+      { id: "visitor-brief", key: "concierge-brief:concierge-v-1:daily", name: "Daily briefs" },
+      { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
+    ];
+    for (const row of [...own, { id: "mine", key: null, name: "Water the plants" }]) {
+      await testDb.db.insert(routines).values({
+        ...row,
+        enabled: true,
+        trigger: { type: "schedule", tzid: "UTC", tzMode: "floating", localTime: "08:00" },
+        actionName: "some_action",
+        args: {},
+        createdAt: new Date(),
+      });
+    }
+
+    const listed = (await (await app.request("/routines")).json()) as { name: string }[];
+    expect(listed.map((r) => r.name)).toEqual(["Water the plants"]);
+
+    for (const { id } of own) {
+      for (const body of [{ enabled: false }, { name: "Mine now" }]) {
+        const patch = await app.request(`/routines/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(patch.status).toBe(400);
+        expect(((await patch.json()) as { error: string }).error).toMatch(/Rome's own routines/);
+      }
+      const del = await app.request(`/routines/${id}`, { method: "DELETE" });
+      expect(del.status).toBe(403);
+      const [row] = await testDb.db.select().from(routines).where(eq(routines.id, id));
+      expect(row).toMatchObject({ enabled: true });
+    }
+  });
 });
 
 // Routines fire path — exercises POST /routines → engine.activate → provider

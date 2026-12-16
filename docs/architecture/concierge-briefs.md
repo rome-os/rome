@@ -26,7 +26,7 @@ flowchart TD
 - The Concierge uses its conversation, saved preferences and normal tools to select, rank and write. It is not a new task chat or selector agent.
 - `brief_publish` accepts only supplied ids and fact versions. Code rechecks current owner, permission, source state and the told ledger before publication. It adds canonical source links; model text supplies no URLs.
 - A bound proactive turn cannot use ordinary `say` or cards to bypass publication. A later guardian turn does not inherit this capability or restriction.
-- Turning off briefs pauses the actual routines through `brief_configure`. Memory is not the schedule state. Source-specific immediate and summary preferences remain separate permissions.
+- Turning off briefs pauses the actual routines through `brief_configure`, or the Daily briefs row's Pause in the owner's main chat's Tasks, which takes the same path. Memory is not the schedule state. Source-specific immediate and summary preferences remain separate permissions.
 - The told ledger counts actual publications. It does not enforce an aggregate daily budget; per-brief limits, quiet hours, consent and deduplication apply immediately.
 
 ## Candidate reads
@@ -85,7 +85,7 @@ Mail sampling is SQL bounded (oldest/newest 100 each). Stale ordinary or already
 Brief configuration requires a morning occurrence; an evening-only request is rejected rather than silently losing overnight items or changing the agreed daytime-only evening policy. Existing paused evening-only plans cannot be resumed without choosing a morning occurrence. Immediate runs never infer that non-mail facts have become inactive; scheduled pruning also skips ledger expiration when a source read fails. Postponement state has its own publication version, and a send attempt fences same-turn retries until owner-wide recovery. Owner-wide receipt reconciliation is the sole recovery policy; the journal stores no candidate-pool snapshot. Spent quiet-hours one-offs are swept on subsequent runs/startup, only when no run remains active.
 
 
-Brief keys use the shared synced-routine guard. Generic toggles validate the morning occurrence; schedule/action edits go through brief_configure. An explicitly requested configuration can recreate a deleted routine, paused before applying the requested choice. Evening eligibility starts at the actual morning clock time. Source-independent maintenance expires settled traces and mail ledger entries with no retained source, even when briefs are paused. Only complete scheduled reads can expire inactive non-mail ledger keys.
+Brief keys use the shared synced-routine guard, and core counts them among Rome's own routines: the Routines page does not list them, and the generic pause, resume, rename and delete refuse them, so another member never changes a person's briefs and the saved plan never drifts from the routine. Pause and resume go through brief_configure or the Tasks row; schedule/action edits go through brief_configure. An explicitly requested configuration can recreate a deleted routine, paused before applying the requested choice. Evening eligibility starts at the actual morning clock time. Source-independent maintenance expires settled traces and mail ledger entries with no retained source, even when briefs are paused. Only complete scheduled reads can expire inactive non-mail ledger keys.
 
 
 The 14-day expiry applies only to owners on the brief path. Owners whose custom schedule stays on the legacy digest path keep its pending backlog and delivered-item retention rules.
