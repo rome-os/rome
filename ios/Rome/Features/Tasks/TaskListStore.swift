@@ -321,7 +321,6 @@ enum TaskListWords {
         }
     }
 
-    /// The notice after a menu action failed.
     /// What a failed action on `item` says: the daily briefs name themselves.
     static func failure(_ action: TaskListAction, on item: TaskListItem) -> String {
         guard case .brief = item else { return failure(action) }
@@ -330,6 +329,7 @@ enum TaskListWords {
             : String(localized: "Failed to pause the daily briefs")
     }
 
+    /// The notice after a menu action failed.
     static func failure(_ action: TaskListAction) -> String {
         switch action {
         case .stop: return String(localized: "Failed to stop the task")

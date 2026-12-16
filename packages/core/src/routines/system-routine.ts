@@ -36,7 +36,7 @@ const WHERE: Record<SystemRoutineKind, string> = {
   follow:
     "It watches what someone follows: change or end the follow with core:concierge_following_configure, or Unfollow on its row in the chat's Tasks.",
   brief:
-    "It runs someone's daily briefs: pause, resume or move them with Pause or Resume on the Daily briefs row in their main chat's Tasks, or with brief_configure in their own Concierge chat.",
+    "It runs someone's daily briefs: pause or resume them with the Daily briefs row in their main chat's Tasks, or change them, times too, with brief_configure in their own Concierge chat.",
 };
 
 /** Why the generic routine controls refuse a routine of Rome's own, or null when they do not. */
