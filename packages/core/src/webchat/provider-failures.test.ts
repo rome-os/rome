@@ -973,6 +973,41 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     expect(fresh?.messageId).not.toBe(card!.messageId);
   });
 
+  it("a switch whose named model no longer runs there writes a fresh card naming the new one", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      // The plan withholds Astra when the card is written.
+      openai: reportOf("available", { modelsDenied: ["gpt-6.3-astra"] }),
+    };
+    const chats: Record<string, Row> = {
+      chat: {
+        largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+        largeModelSelectionBy: "owner",
+      },
+    };
+    const h = harness(chats, reports);
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.1-sol" });
+    // The plan serves Astra by the time the guardian clicks.
+    reports.openai = reportOf("available");
+    expect(
+      await h.failures.switchCard(card!.messageId, {
+        kind: "provider",
+        provider: "openai",
+        makeDefault: true,
+      }),
+    ).toBe("refreshed");
+    await flush();
+    expect(h.runs).toEqual([]);
+    expect(h.picked).toEqual([]);
+    expect(h.chose).toEqual([]);
+    expect(chats.chat?.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    const [fresh] = await h.failures.cards();
+    expect(fresh?.messageId).not.toBe(card!.messageId);
+    expect(fresh?.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
+  });
+
   it("a stale Use Rome credits writes a fresh card instead of failing", async () => {
     // No balance is left now, whatever the card offered when it was written.
     const h = harness(

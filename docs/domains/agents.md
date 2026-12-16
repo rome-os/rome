@@ -182,7 +182,7 @@ Every card, an account card included, also offers "Retry", which runs the stoppe
 
 A card's switch asks in a dialog. It moves this chat only (it becomes [pinned](#pinned-chat) to that provider), unless the guardian ticks "Also make default". That changes the default as AI Tools does, with the same "Move existing chats too", checked, shown while another chat would move. Checked, every existing chat moves at its next run, kept ones included. Unchecked, the other chats stay where they run. "Use Rome credits" makes them the default, for every chat, and names the balance. It asks no "Move existing chats too": the card offers it only when no account can run, so no chat has anywhere else to stay. An owner's pick stays theirs, at its strength on the credits.
 
-A card's options stay as it wrote them. Clicking one that does not work now, such as a switch to an account whose login has expired, writes a fresh card with the options that work now, and runs nothing.
+A card's options stay as it wrote them. Clicking one that does not work now, such as a switch to an account whose login has expired, or a switch that would now run another model than its button names, writes a fresh card with the options that work now, and runs nothing.
 
 A chat shows one open card. A turn refused before it started leaves nothing of its own in the chat, so when one is refused while the open card is still the chat's newest message, that card is rewritten in place with the newest refusal: a retry refused again and again adds no message and no unread count. A turn that ran and failed, or a refusal after anything newer was said, gets its own card, and the older one stays hidden under its turn.
 

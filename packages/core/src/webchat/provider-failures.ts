@@ -871,6 +871,13 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       return;
     }
     if (!alternatives(card.runsOn).includes(change.provider)) throw new StaleOption();
+    // The button named a model: a switch that would run another one now, as
+    // after the account's plan changed, refreshes the card to name it.
+    const advertised = card.part.alternativeModels?.[change.provider];
+    if (advertised) {
+      const runs = await switchModels({ ...chat, id: chatId }, [change.provider]);
+      if (runs[change.provider] !== advertised) throw new StaleOption();
+    }
     if (change.makeDefault) await choose(change.provider, change.moveExisting !== false);
     const provider = providerOfDefault(change.provider);
     if (ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)) {
