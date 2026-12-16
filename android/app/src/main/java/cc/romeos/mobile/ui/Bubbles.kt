@@ -2,7 +2,6 @@ package cc.romeos.mobile.ui
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,19 +11,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -51,7 +47,6 @@ import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.SendState
 import cc.romeos.mobile.chat.Upload
-import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownExtendedSpans
@@ -87,7 +82,7 @@ fun TimeLine(at: Instant) {
     }
 }
 
-/** The guardian's message: a bubble on the right, with the files it sent and the Concierge's mark on its corner. */
+/** The guardian's message: a bubble on the right, with the photos it sent above it and the Concierge's mark on the bubble's corner. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
@@ -98,18 +93,23 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     val openViewer = LocalPictureViewer.current
     val selection = LocalTextSelection.current
     val selecting = selection.isSelecting(row.key, row.text)
+    val hasBubble = hasUserBubble(row.text, row.quote != null, files.isNotEmpty())
     // 56 dp clear of the row's start, as on iOS.
     Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
         Box(Modifier.notePress(press)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((index, image) in images.withIndex()) {
-                            UploadImage(image, single = images.size == 1) { openViewer(uploadGallery(images), index) }
+                    // Held to its widest line, so its start corner is the first photo's, where a mark of photos sent alone goes.
+                    Box {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((index, image) in images.withIndex()) {
+                                UploadImage(image, single = images.size == 1) { openViewer(uploadGallery(images), index) }
+                            }
                         }
+                        if (!hasBubble) row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
                     }
                 }
-                if (row.text.isNotBlank() || row.quote != null || files.isNotEmpty()) {
+                if (hasBubble) Box {
                     Surface(
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -133,16 +133,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                             for (file in files) FileChip(file.name, onPrimary = true)
                         }
                     }
-                }
-            }
-            row.mark?.let { mark ->
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.align(Alignment.TopStart).offset(x = (-12).dp, y = (-10).dp).size(28.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) { Text(mark, style = MaterialTheme.typography.bodyMedium) }
+                    row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
                 }
             }
             MessageMenu(
@@ -165,10 +156,37 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-                TextButton(onClick = onSendAgain) { Text(stringResource(R.string.send_again)) }
+                // Send again as a retry icon (iOS: arrow.clockwise); TalkBack still reads its name.
+                IconButton(onClick = onSendAgain) {
+                    Icon(
+                        RomeIcons.Refresh,
+                        contentDescription = stringResource(R.string.send_again),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             else -> Unit
         }
+    }
+}
+
+/**
+ * The message draws a bubble under its photos: words, a quote or files go in it. Its mark goes
+ * on the bubble's corner, as on iOS and the web; only photos sent alone carry it on theirs.
+ */
+internal fun hasUserBubble(text: String, quoted: Boolean, files: Boolean): Boolean = text.isNotBlank() || quoted || files
+
+/** The Concierge's mark (its status or reaction) over the top start corner of what it marks. */
+@Composable
+private fun MarkBadge(mark: String, modifier: Modifier) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+        shadowElevation = 2.dp,
+        modifier = modifier.offset(x = (-12).dp, y = (-10).dp).size(28.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Text(mark, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -278,18 +296,11 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = combinedClic
 
 /** A stored picture: the instance's asset at the width it shows at; a pending one from the phone itself. A tap opens the viewer. */
 @Composable
-private fun UploadImage(upload: Upload, single: Boolean, onOpen: () -> Unit) {
-    val size = if (single) Modifier.widthIn(max = 260.dp).height(200.dp) else Modifier.size(120.dp)
-    AsyncImage(
-        model = imageAddress(upload.link, uploadWidth(single)),
-        contentDescription = upload.name,
-        contentScale = ContentScale.Crop,
-        modifier = size.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
-    )
-}
+private fun UploadImage(upload: Upload, single: Boolean, onOpen: () -> Unit) =
+    SentPhoto(imageAddress(upload.link, uploadWidth(single)), upload.name, single, onOpen)
 
 /** The width a sent photo's tile loads at: one photo alone, or one of several. */
-private fun uploadWidth(single: Boolean) = if (single) 900 else 320
+private fun uploadWidth(single: Boolean) = if (single) Pictures.CHAT_WIDTH else Pictures.SMALL_TILE_WIDTH
 
 /** A message's photos, for the viewer: each shows its tile while the original loads. */
 private fun uploadGallery(images: List<Upload>): List<Picture> =
