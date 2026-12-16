@@ -495,6 +495,8 @@ function SourceText({
     <Link
       to={`/chat/${encodeURIComponent(taskChatId)}`}
       onClick={(event) => onNavigate?.(event, taskChatId, output.from?.name ?? "")}
+      // A right-click keeps the browser's own link menu, not the row's.
+      onContextMenu={(event) => event.stopPropagation()}
       className={cn(
         "relative z-10 min-w-0 truncate hover:text-foreground hover:underline",
         className,

@@ -283,6 +283,9 @@ describe("OutputsPanel", () => {
     renderPanel({ onOpenTaskChat, onNavigate });
     const chip = await screen.findByRole("link", { name: "from Draft the report" });
     expect(chip.getAttribute("href")).toBe("/chat/task-1");
+    // A right-click on the link is the link's, not the row's.
+    fireEvent.contextMenu(chip);
+    expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(chip);
     expect(onOpenTaskChat).toHaveBeenCalledWith("task-1", "Draft the report");
     expect(onNavigate).not.toHaveBeenCalled();
