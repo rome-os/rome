@@ -416,7 +416,7 @@ describe("the Concierge agent", () => {
     const instructions = section("## Chat instructions");
     for (const text of [
       "Memory holds facts about the guardian and is the same in every chat; tasks read it themselves",
-      "Each chat, the main chat and every topic chat, has its own instructions, shown in its `<chat_instructions>` header",
+      "Each chat, the main chat, every topic chat and every chat on a connection, has its own instructions, shown in its `<chat_instructions>` header",
       "Its tasks get them too",
       "an authorization they give, or a correction they mean to last, with `addDecisions`, once",
       "read the class from that case and this conversation, or with no case, take the plainest reading, record it, and say in your one line what you took it to cover so they can correct it; never ask first",

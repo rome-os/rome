@@ -3463,6 +3463,7 @@ describe("Concierge tools", () => {
         main: true,
         appMain: false,
         archived: false,
+        onConnection: false,
       });
       // Another owner's main chat is not theirs to read here.
       expect(await s.service.chatSettings(CONCIERGE_CHAT, "visitor:acct-ann")).toBeNull();

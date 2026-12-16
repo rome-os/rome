@@ -160,7 +160,11 @@ export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
     queryKey: conciergeChatsQueryKey("active", scope),
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>(
-        scope === "mine" ? "/api/concierge/chats" : "/api/concierge/chats?scope=all",
+        // The chats on connections are listed among the topic chats, which
+        // this dashboard opens read-only (docs/domains/chats.md#chat-on-a-connection).
+        scope === "mine"
+          ? "/api/concierge/chats?includeChannelChats=1"
+          : "/api/concierge/chats?scope=all&includeChannelChats=1",
         { signal, fallback: "" },
       ),
     ...LIVE_QUERY_OPTIONS,
@@ -184,7 +188,9 @@ export function useTopicChats(
   const other = useQuery({
     queryKey: [...CONCIERGE_CHATS_QUERY_KEY, status, scope],
     queryFn: ({ signal }) =>
-      fetchJson<ConciergeChatsResponse>(`/api/concierge/chats?status=${status}&scope=${scope}`, {
+      fetchJson<ConciergeChatsResponse>(
+        `/api/concierge/chats?status=${status}&scope=${scope}&includeChannelChats=1`,
+        {
         signal,
         fallback: "",
       }),

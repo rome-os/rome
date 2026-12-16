@@ -1020,6 +1020,7 @@
     "noDecisions": "Decisions you hand over in this chat show up here.",
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "Remove “{{decision}}”"
+    "removeDecision": "Remove “{{decision}}”",
+    "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
   }
 }

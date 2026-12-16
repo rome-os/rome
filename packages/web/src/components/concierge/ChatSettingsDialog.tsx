@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { platformName } from "@/lib/connection-chat";
 import { useTranslation } from "react-i18next";
 import { Folder, Laptop, Plus, X } from "lucide-react";
 import {
@@ -76,6 +77,12 @@ interface ChatSettingsDialogProps {
   main?: boolean;
   /** An app main chat's app, whose name it keeps (docs/domains/chats.md#app-main-chat). */
   appName?: string;
+  /**
+   * A chat on a connection's platform, such as `discord`
+   * (docs/domains/chats.md#chat-on-a-connection): its settings are the whole
+   * chat's, for everyone in it, which the dialog says.
+   */
+  connectionPlatform?: string;
   onClose: () => void;
 }
 
@@ -98,10 +105,14 @@ export function ChatSettingsDialog({
   chatId,
   main = false,
   appName,
+  connectionPlatform,
   onClose,
 }: ChatSettingsDialogProps) {
   const keptName = main ? undefined : appName;
-  const keepsName = main || keptName !== undefined;
+  // A chat the server says keeps its name, such as a chat on a connection,
+  // which keeps its platform's.
+  const [fixedName, setFixedName] = useState(false);
+  const keepsName = main || keptName !== undefined || fixedName;
   const { t, i18n } = useTranslation("chat");
   const errorId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -146,6 +157,7 @@ export function ChatSettingsDialog({
         setNotes(settings.notes ?? "");
         setDecisions(settings.decisions ?? []);
         setCanChange(settings.canChangeInstructions !== false);
+        setFixedName(settings.fixedName === true);
         setLoaded(true);
       })
       .catch(() => {
@@ -290,7 +302,8 @@ export function ChatSettingsDialog({
         <DialogBody className="flex flex-col gap-5">
           <Field>
             <FieldLabel htmlFor={`${errorId}-name`}>{t("chatSettings.name")}</FieldLabel>
-            {/* The main chat and an app main chat keep their names, shown greyed out. */}
+            {/* The main chat, an app main chat and a chat on a connection keep
+                their names, shown greyed out. */}
             <Input
               ref={nameRef}
               id={`${errorId}-name`}
@@ -298,6 +311,13 @@ export function ChatSettingsDialog({
               disabled={!loaded || keepsName}
               onChange={(event) => setName(event.target.value)}
             />
+            {connectionPlatform ? (
+              <p className="text-aux text-subtle-foreground" data-connection-settings-note>
+                {t("chatSettings.connectionShared", {
+                  platform: platformName(connectionPlatform),
+                })}
+              </p>
+            ) : null}
           </Field>
           <section aria-labelledby={`${errorId}-folders`} className="flex flex-col gap-2">
             <h3 id={`${errorId}-folders`} className="text-ui font-medium text-foreground">
