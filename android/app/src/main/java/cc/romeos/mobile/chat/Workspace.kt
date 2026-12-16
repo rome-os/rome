@@ -98,6 +98,10 @@ class Workspace(
     /** The Agent page of the Concierge chat on screen, on this tab; null while closed. */
     val agentPage: StateFlow<AgentTab?> = _agentPage.asStateFlow()
 
+    private val _agentTab = MutableStateFlow(AgentTab.Tasks)
+    /** The Agent page's tab, kept after the page closes, so the page draws it while it slides away. */
+    val agentTab: StateFlow<AgentTab> = _agentTab.asStateFlow()
+
     /** The Concierge chat's task list on screen: it lights the header's Tasks dot. */
     private val _tasks = MutableStateFlow<TaskListStore?>(null)
     val tasks: StateFlow<TaskListStore?> = _tasks.asStateFlow()
@@ -212,6 +216,7 @@ class Workspace(
             _outputs.value = if (current.blank) null else OutputsStore(chatId, api, live, scope)
         }
         _outputs.value?.start()
+        _agentTab.value = tab
         _agentPage.value = tab
     }
 
@@ -249,6 +254,11 @@ class Workspace(
     fun closeTask() {
         _task.value?.stop()
         _task.value = null
+    }
+
+    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Agent page. */
+    fun back() {
+        if (_task.value != null) closeTask() else closeAgentPage()
     }
 
     fun foreground(on: Boolean) {

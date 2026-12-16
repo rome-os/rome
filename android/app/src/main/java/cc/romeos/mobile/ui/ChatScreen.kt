@@ -53,6 +53,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.BlankChat
@@ -62,6 +66,7 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
@@ -134,43 +139,22 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
         // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
         // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
         CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
-            val current = store
-            // The Chat's place in its transcript, kept while the Agent page or a task chat covers
-            // it, so coming back finds the chat where it was, as on iOS.
-            val chatPlace = current?.let { rememberTranscriptPlace(it) }
-            // A closing screen keeps drawing what it showed while it moves away.
-            val openTask = rememberLast(task)
-            val page = rememberLast(agentPage)
-            val layer = when {
-                task != null -> Layer.Task
-                agentPage != null -> Layer.Agent
-                else -> Layer.Chat
-            }
-            ScreenStack(
-                layer = layer,
-                below = if (layer == Layer.Task && agentPage != null) Layer.Agent else Layer.Chat,
-                backEnabled = !drawer.isOpen,
-                onBack = { if (task != null) workspace.closeTask() else workspace.closeAgentPage() },
-            ) { shown ->
-                when (shown) {
-                    Layer.Task -> openTask?.let { openTask ->
-                        ChatScreen(
-                            store = openTask,
-                            workspace = workspace,
-                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            navigation = {
-                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                            },
-                        )
-                    }
-                    Layer.Agent -> page?.let { AgentPage(workspace, it) }
-                    Layer.Chat -> if (current != null && chatPlace != null) {
+            // The screens over each other, as the workspace stands: the chat, the Agent page,
+            // a task chat. Each keeps its saved state and its ViewModel while covered.
+            val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
+            val density = LocalDensity.current
+            val taskMotion = remember(density) { ScreenMotion.task(density) }
+            if (screens.isNotEmpty()) NavDisplay(
+                backStack = screens,
+                onBack = workspace::back,
+                entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+                entryProvider = entryProvider {
+                    entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                         ChatScreen(
                             store = current,
                             workspace = workspace,
-                            place = chatPlace,
                             header = { modifier, onCloseThread ->
                                 FloatingChatHeader(
                                     name = agentDisplayName(agentName),
@@ -193,20 +177,25 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                             },
                         )
                     }
-                }
-            }
+                    entry<Screen.Agent>(metadata = ScreenMotion.agent) {
+                        val tab by workspace.agentTab.collectAsStateWithLifecycle()
+                        AgentPage(workspace, tab)
+                    }
+                    entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
+                        ChatScreen(
+                            store = openTask,
+                            workspace = workspace,
+                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            navigation = {
+                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                            },
+                        )
+                    }
+                },
+            )
             chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
         }
     }
-}
-
-/** The last non-null [value]: what a screen showed, kept while it animates away after the value is gone. */
-@Composable
-private fun <T : Any> rememberLast(value: T?): T? {
-    val held = remember { arrayOfNulls<Any>(1) }
-    if (value != null) held[0] = value
-    @Suppress("UNCHECKED_CAST")
-    return held[0] as T?
 }
 
 @Composable
@@ -230,10 +219,10 @@ fun ChatScreen(
     header: (@Composable (Modifier, (() -> Unit)?) -> Unit)? = null,
     /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
     footer: (@Composable () -> Unit)? = null,
-    /** Where the transcript stands, kept by the caller to outlast this screen. */
-    place: TranscriptPlace = rememberTranscriptPlace(store),
 ) {
     val state by store.state.collectAsStateWithLifecycle()
+    // Where the transcript stands, kept by this screen's place on the back stack while it is covered.
+    val place = rememberTranscriptPlace()
     val list = place.list
     val scope = rememberCoroutineScope()
     var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
