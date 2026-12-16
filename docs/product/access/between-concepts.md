@@ -74,5 +74,6 @@ Removing a member and trusting a community are two decisions, and each counts at
 
 - What a message from a community account may start. Until it is decided, Rome answers a community account as it answers a stranger's. The decision has to weigh that the account of a removed member who stays in a trusted community is a community account.
 - Whether a press from a community account approves what an agent asks to do. Until it is decided, it does nothing.
+- Whether the guardian is told when a member trusts a community or stops trusting it. Until it is decided, the guardian is not told.
 - Whether a Feishu tenant is a community. It waits for a test that Feishu tells an account of the tenant from one outside it. Until then it is not a community.
 - Whether a person can take any of their accounts off themselves. Today a person can do it for an account they added on the platform's page, and an account added with a code stays until the person is removed.
