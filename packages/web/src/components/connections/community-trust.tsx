@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useTeamSlack } from "@/components/team-slack";
@@ -12,9 +12,10 @@ import { fetchJson } from "@/lib/fetch-json";
 
 /**
  * The switch that trusts the installation `installationId`, or stops trusting
- * it. It shows `trusted` as the server read it, and the asked-for position
- * while the change is under way. `onChanged` reads the server again once a
- * change is done, whether it went through or failed.
+ * it. It shows `trusted` as the server read it, the asked-for position while
+ * the change is under way, and a position the server took until a read shows
+ * it, so a read that fails afterwards does not show the old one. `onChanged`
+ * reads the server again once a change is done, whether it went through or failed.
  */
 export function CommunityTrustSwitch({
   installationId,
@@ -31,6 +32,9 @@ export function CommunityTrustSwitch({
   const { t } = useTranslation("settings");
   const id = useId();
   const [asked, setAsked] = useState<boolean | null>(null);
+  const [taken, setTaken] = useState<boolean | null>(null);
+  // A new read of `trusted` replaces the position the server took.
+  useEffect(() => setTaken(null), [trusted]);
 
   async function change(trust: boolean) {
     setAsked(trust);
@@ -39,7 +43,9 @@ export function CommunityTrustSwitch({
         method: trust ? "PUT" : "DELETE",
         fallback: t("channels.community.trustFailed"),
       });
+      setTaken(trust);
     } catch (error) {
+      setTaken(null);
       toast.error((error instanceof Error && error.message) || t("channels.community.trustFailed"));
     }
     try {
@@ -56,7 +62,7 @@ export function CommunityTrustSwitch({
       </label>
       <Switch
         id={id}
-        checked={asked ?? trusted}
+        checked={asked ?? taken ?? trusted}
         disabled={disabled || asked !== null}
         onCheckedChange={(trust) => void change(trust)}
       />

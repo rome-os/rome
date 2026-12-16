@@ -86,6 +86,25 @@ describe("the switch on each Discord server", () => {
     expect(calls).toContain("DELETE /api/access/trusted-installations/inst-5");
   });
 
+  it("keeps showing a trust Rome took when reading the servers again fails", async () => {
+    let reads = 0;
+    const { trusted } = server({
+      "/api/connections/discord-app/servers": (each) => {
+        reads += 1;
+        if (reads > 1) throw new Error("Rome is unreachable");
+        return discordServers(each);
+      },
+    });
+    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+
+    const toggle = (await switchOf("Ray's Lab"))!;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(trusted.has("inst-5")).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("holds the asked-for position and stays still until Rome answers", async () => {
     let answer!: () => void;
     const held = new Promise<void>((resolve) => {
