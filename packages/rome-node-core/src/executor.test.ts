@@ -43,7 +43,9 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
-  for (const clean of cleanups.splice(0)) await clean();
+  // Last in, first out: a store closes before its folder goes, which Windows
+  // refuses while the file is open.
+  for (const clean of cleanups.splice(0).reverse()) await clean();
 });
 
 async function execute(action: string, args: unknown = {}) {

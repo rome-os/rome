@@ -8,7 +8,8 @@ import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import type { RoutineEngine } from "../routines/engine.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
-import { currentSessionActor, sessionOwnerKey } from "../access/session-actor.js";
+import { sessionOwnerKey } from "../access/session-actor.js";
+import { actingActor } from "../apps/actions/context.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
@@ -200,10 +201,11 @@ export async function prepareConciergeBriefs(
     execute: async (args) => {
       try {
         const owner = typeof args.owner === "string" ? args.owner : "guardian";
-        const actor = await currentSessionActor();
-        const actorOwner = sessionOwnerKey(actor);
-        if (actor?.kind === "anonymous" || (actorOwner && actorOwner !== owner))
-          throw new Error("The brief belongs to another owner");
+        const actor = await actingActor();
+        // Only the brief's owner runs it. Whoever owns nothing, such as a
+        // community account, which is no person, runs no one's brief.
+        if (actor && sessionOwnerKey(actor) !== owner)
+          throw new Error("Only the owner of the brief runs it");
         await sweepHeld(owner);
         const row = await deps.routines.findByKey(briefRoutineKey(owner));
         if (!row?.enabled || row.actionName !== BRIEF_ACTION)

@@ -52,14 +52,33 @@ export interface RoutineOwner {
   owner: string;
 }
 
+/** Why a community account's routine is refused. */
+export const COMMUNITY_ROUTINE_REFUSAL =
+  "A community account cannot create a routine: a routine acts for a person.";
+
 /**
  * Who a routine created now acts for. One that names its person, or an
  * owner (as {@link RoutineOwner}), acts for them. An app's routine is the
  * guardian's. Otherwise the person of the action or request creating it; an
  * action that acts for no one (a turn with more than one person's input)
  * makes it act for no one, and so does a creator no person can be told for.
+ * A community account creates none: a routine acts for a person, and that
+ * account is no person. One that acts for no one fires with no actor, which
+ * can be the guardian's, and a community account's work never is
+ * (docs/product/access/between-concepts.md, requirement 6).
  */
 export async function routineCreator(
+  db: DrizzleDb,
+  given: { createdBy?: SessionActor | RoutineOwner; managedBy?: string },
+): Promise<SessionActor | null> {
+  const creator = await creatorOf(db, given);
+  if (creator?.kind === "community") {
+    throw new Error(COMMUNITY_ROUTINE_REFUSAL);
+  }
+  return creator;
+}
+
+async function creatorOf(
   db: DrizzleDb,
   given: { createdBy?: SessionActor | RoutineOwner; managedBy?: string },
 ): Promise<SessionActor | null> {

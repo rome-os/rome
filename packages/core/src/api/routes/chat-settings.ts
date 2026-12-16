@@ -6,11 +6,18 @@ import type {
   SettingsActor,
 } from "@rome-os/app-runtime";
 import { currentSessionActor } from "../../access/session-actor.js";
+import { settingsActorOf } from "../../chat-settings/settings-actor.js";
 import type { ApiDeps } from "../deps.js";
 
+/** Who a dashboard change to a chat's settings is recorded as written by: a
+ *  member or a community account as a member, never the guardian, and the
+ *  guardian for the guardian or an in-process caller that crossed no border.
+ *  Whoever no session names writes nothing. */
 async function dashboardActor(): Promise<SettingsActor> {
-  const person = await currentSessionActor();
-  return { kind: person?.kind === "visitor" ? "member" : "guardian", id: "dashboard" };
+  const actor = await currentSessionActor();
+  if (!actor) return settingsActorOf({ kind: "guardian" }, "dashboard");
+  if (actor.kind === "anonymous") throw new Error("Not signed in");
+  return settingsActorOf(actor, "dashboard");
 }
 
 function parseRef(value: unknown): ChatRef {

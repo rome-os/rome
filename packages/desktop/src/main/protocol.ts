@@ -1,6 +1,7 @@
 import { app, type BrowserWindow } from "electron";
 import path from "path";
 import { createLogger } from "./logger";
+import type { Runtime } from "./runtime/runtime";
 
 const log = createLogger("protocol");
 
@@ -10,11 +11,32 @@ export interface ProtocolHandlerDeps {
   ensureMainWindow: () => Promise<BrowserWindow>;
   getDashboardUrl: () => string;
   deferNavigation?: (url: string) => boolean;
-  // Resolves once the Rome the app opens is reachable. handleRomeUrl awaits this
-  // before navigating so cold-start deep links don't race the dashboard
-  // startup (loadURL would otherwise fail and the retry path falls back to
-  // the default startup surface, dropping the deep link).
+  // Resolves once the Rome the app opens is connected and reachable (see
+  // waitForOpenRome). handleRomeUrl awaits this before navigating.
   waitForRuntime: () => Promise<void>;
+}
+
+/**
+ * Waits until the Rome the app opens is connected and answers.
+ *
+ * Answering alone is not enough. A link that launches the app arrives before
+ * the app has connected, while the Rome already answers its health check. The
+ * install page would open at once, and the dashboard the app opens on
+ * connecting would then replace it. Once connected, the app has made that
+ * navigation, so the link's own navigation comes after it.
+ *
+ * isReady() alone is not enough either: it trusts the last phase, and the Rome
+ * may have gone down since. ensureReady() never throws (a failure becomes the
+ * "failed" phase), so the state is checked again after it.
+ */
+export async function waitForOpenRome(
+  runtime: Pick<Runtime, "isReady" | "ensureReady" | "isServing">,
+): Promise<void> {
+  if (runtime.isReady() && (await runtime.isServing())) return;
+  await runtime.ensureReady();
+  if (!runtime.isReady() || !(await runtime.isServing())) {
+    throw new Error("Your Rome did not become reachable.");
+  }
 }
 
 // Register before app.ready so the OS knows we handle rome:// links even
@@ -142,6 +164,9 @@ async function handleRomeUrl(rawUrl: string): Promise<void> {
   try {
     if (!deps.deferNavigation?.(target.toString())) await win.loadURL(target.toString());
   } catch (err) {
+    // -3 is a load another navigation replaced, never a failure. On a cold
+    // start Electron reports the dashboard load this one replaced here too.
+    if ((err as { errno?: unknown }).errno === -3) return;
     const message = err instanceof Error ? err.message : String(err);
     log.warn(`failed to navigate to install confirmation: ${target.toString()} (${message})`);
   }

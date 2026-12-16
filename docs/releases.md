@@ -96,6 +96,10 @@ The GitHub release is titled `Rome for Mac X.Y.Z` and carries the DMG and a `SHA
 
 Only the release job writes to the repository, and it does not see the update feed's deploy secrets. It fails when a release for the tag already exists. If it fails after the feed went out, rerun that job alone.
 
+## Windows app
+
+The Windows app is not released yet. The `build-windows` job of `desktop-build.yml` runs with each Mac build, on a `desktop-v*` tag or by hand, and never fails the run, so it never holds back a Mac release. It packages an unsigned one-click installer for x64, installs it on the runner and opens it, runs the `@rome-os/node-core` tests, and opens the development build against the mock dashboard (`packages/desktop/scripts/windows-smoke.mjs`). The installer and the screenshots are the run's artifacts. Signing, an update feed under `updates.romeos.io/desktop/stable/win32/x64` and a GitHub release come with the first release.
+
 ## npm packages (via release-please)
 
 Seven workspace packages are managed for npm publication via [release-please](https://github.com/googleapis/release-please):

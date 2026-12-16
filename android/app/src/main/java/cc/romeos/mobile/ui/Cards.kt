@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,9 +34,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ApprovalPart
+import cc.romeos.mobile.chat.AskEnd
+import cc.romeos.mobile.chat.AskMode
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Outcome
 import cc.romeos.mobile.chat.Part
+import cc.romeos.mobile.chat.askTitle
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatSession
@@ -50,7 +51,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 private fun JsonObject.s(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
-private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull == "true"
 
 /**
  * A task the Chat started: its state (Working, Needs you) from the chat list, its name,
@@ -71,9 +71,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
         else -> stringResource(R.string.task_chat)
     }
     val card = row.card
-    // A card waits while it has no outcome and is neither expired nor closed.
-    val waits = card != null && card.s("id") != null && card["outcome"].let { it == null || it is kotlinx.serialization.json.JsonNull } &&
-        !card.flag("expired") && !card.flag("closed")
+    val waits = card != null && AskMode.of(card, row.latest) == AskMode.Waiting
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedCard(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -85,7 +83,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
                         Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                     }
                 } else {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+                    Icon(RomeIcons.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.size(12.dp))
                 Column {
@@ -98,20 +96,56 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
                 }
             }
         }
-        if (card != null && waits && row.latest && session?.running != true) TaskAsk(card, store)
+        if (card != null && waits && session?.running != true) TaskAsk(card, store, onOpen)
     }
+}
+
+/**
+ * A task's question or approval shown on its own (`show: "ask"`), as the Concierge forwards
+ * it: no task card around it, drawn from its card alone. The newest one that waits takes its
+ * answer here; any other folds to what it asked and how it ended.
+ */
+@Composable
+fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onOpen: () -> Unit) {
+    val card = row.card
+    if (card == null || AskMode.of(card, row.latest) == AskMode.Unavailable) {
+        Line(stringResource(R.string.ask_unavailable), warning = false)
+        return
+    }
+    val end = AskEnd.of(card, row.latest)
+    if (end == null) {
+        TaskAsk(card, store, onOpen)
+        return
+    }
+    val (text, mark) = when (end) {
+        is AskEnd.Answer -> when (val outcome = end.outcome) {
+            is Outcome.Answered -> (outcome.short?.let { stringResource(R.string.answered_with, it) } ?: stringResource(R.string.answered)) to Mark.Done
+            Outcome.Dismissed -> stringResource(R.string.dismissed) to Mark.Ended
+        }
+        AskEnd.Approved -> stringResource(R.string.approved) to Mark.Done
+        AskEnd.ApprovedRunning -> stringResource(R.string.approved_running) to Mark.Done
+        AskEnd.ApprovedFailed -> stringResource(R.string.approved_failed) to Mark.Ended
+        AskEnd.Rejected -> stringResource(R.string.rejected) to Mark.Ended
+        AskEnd.TurnedDownNoAnswer -> stringResource(R.string.turned_down_no_answer) to Mark.Ended
+        AskEnd.TurnedDownStopped -> stringResource(R.string.turned_down_task_stopped) to Mark.Ended
+        AskEnd.Expired -> stringResource(R.string.ask_expired) to Mark.Ended
+        AskEnd.Closed -> stringResource(R.string.ask_closed) to Mark.Ended
+        AskEnd.WaitingBelow -> stringResource(R.string.ask_waiting_below) to Mark.Waiting
+    }
+    Resolved(askTitle(card) ?: row.title, text, mark)
 }
 
 /** A task's waiting question or approval, answered in the Chat. */
 @Composable
-private fun TaskAsk(card: JsonObject, store: ChatStore) {
+private fun TaskAsk(card: JsonObject, store: ChatStore, onOpen: () -> Unit) {
     when (card.s("kind")) {
         "question" -> {
             val render = card["render"] as? JsonObject
             val ui = render?.get("ui") as? JsonObject
             val messageId = card.s("messageId")
             if (ui == null || messageId == null || render.s("componentId") != "question-card") {
-                Line(stringResource(R.string.open_task_to_answer), warning = false)
+                // An app's own card, such as a sign-in, is answered in its task chat.
+                Box(Modifier.clickable(onClick = onOpen)) { Line(stringResource(R.string.open_task_to_answer), warning = false) }
                 return
             }
             CardFrame { WidgetCard(ui, emptyMap(), waits = true, onEvent = { n, c -> store.cardEvent(messageId, n, c) }, read = { null }) }
@@ -169,7 +203,7 @@ fun ApprovalCard(part: ApprovalPart, store: ChatStore) {
                 current.executionState == "running" || current.executionState == "queued" -> R.string.approved_running to true
                 else -> R.string.approved to true
             }
-            Resolved(part.title, stringResource(text), ok)
+            Resolved(part.title, stringResource(text), if (ok) Mark.Done else Mark.Ended)
         }
     }
 }
@@ -214,13 +248,20 @@ private fun fieldLabel(key: String): String = when (key) {
     else -> key
 }
 
+/** The mark beside a folded card: it went through, it ended without, or it still waits. */
+private enum class Mark { Done, Ended, Waiting }
+
 @Composable
-private fun Resolved(title: String, outcome: String, ok: Boolean) {
+private fun Resolved(title: String, outcome: String, mark: Mark) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
-            if (ok) Icons.Filled.CheckCircle else Icons.Filled.Close,
+            when (mark) {
+                Mark.Done -> RomeIcons.CheckCircle
+                Mark.Ended -> RomeIcons.Close
+                Mark.Waiting -> RomeIcons.Schedule
+            },
             contentDescription = null,
-            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (mark == Mark.Done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.size(10.dp))
@@ -252,7 +293,7 @@ fun SettledLine(title: String, outcome: Outcome) {
         is Outcome.Answered -> outcome.short?.let { stringResource(R.string.answered_with, it) } ?: stringResource(R.string.answered)
         Outcome.Dismissed -> stringResource(R.string.dismissed)
     }
-    Resolved(title, text, ok = outcome !is Outcome.Dismissed)
+    Resolved(title, text, if (outcome is Outcome.Dismissed) Mark.Ended else Mark.Done)
 }
 
 @Composable

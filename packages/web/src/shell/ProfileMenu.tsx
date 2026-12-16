@@ -27,7 +27,7 @@ import { clearExplicitAppLanguage } from "@/i18n";
 import { cancelAccountSwitch, markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
 import { beginCloudLogin } from "@/lib/cloud-login";
 import { markSignedOut } from "@/lib/login-autostart";
-import { desktopAccount, syncDesktopLocale } from "@/lib/electron-shell";
+import { desktopAccount, desktopPlatformContext, syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
 
 /** The dot's color per state of this computer. A disabled computer has no dot, and a connecting one pulses. */
@@ -113,7 +113,7 @@ export function ProfileMenu({
     ? null
     : device.connection && device.computerUse === false
       ? t(`thisComputer.tooltip.limited.${device.connection}`)
-      : t(`thisComputer.tooltip.${device.state}`);
+      : t(`thisComputer.tooltip.${device.state}`, { context: desktopPlatformContext() });
 
   async function signOut() {
     if (signingOut) return;
@@ -275,7 +275,9 @@ export function ProfileMenu({
                   }}
                   className="justify-between gap-3"
                 >
-                  <span className="whitespace-nowrap">{t("thisComputer.label")}</span>
+                  <span className="whitespace-nowrap">
+                    {t("thisComputer.label", { context: desktopPlatformContext() })}
+                  </span>
                   <span className="flex items-center gap-2">
                     {needsGrant && computerUse ? (
                       <ComputerUseGrantHint onGrant={computerUse.grant} />

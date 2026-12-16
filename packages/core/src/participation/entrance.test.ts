@@ -68,6 +68,32 @@ describe("entrance", () => {
     expect(ran).toEqual([false, true]);
     expect(answered).toEqual(["ada as Ada"]);
   });
+
+  it("asks with the installation the sender names, and none when it names none", async () => {
+    const { asked, entrance: door } = onlyAda();
+    await door.message({ platform: "slack", id: "ada", installation: "inst-1" });
+    await door.message({ platform: "slack", id: "ada" });
+    await door.press({ platform: "feishu", id: "ada", installation: "inst-2" }, async () => {});
+    const commands = door.commands("discord", {
+      ran: async (_command: { sender: { accountId: string; installation?: string } }) => "",
+      suggest: async (
+        _command: { sender: { accountId: string; installation?: string } },
+        _option: string,
+        _typed: string,
+      ) => [],
+    });
+    await commands.ran({ sender: { accountId: "ada", installation: "inst-3" } });
+    await commands.suggest({ sender: { accountId: "ada", installation: "inst-4" } }, "name", "");
+    await commands.ran({ sender: { accountId: "ada" } });
+    expect(asked.map((account) => account.installation)).toEqual([
+      "inst-1",
+      undefined,
+      "inst-2",
+      "inst-3",
+      "inst-4",
+      undefined,
+    ]);
+  });
 });
 
 describe("markArrival", () => {

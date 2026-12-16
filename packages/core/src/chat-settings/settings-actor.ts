@@ -4,13 +4,13 @@
 
 import type { SettingsActor } from "@rome-os/app-runtime";
 
-/** Whom a command or a press was let in as: the guardian, or a member signed
- *  in as a visitor. */
+/** Whom a command or a press was let in as: the guardian, a member signed
+ *  in as a visitor, or a community account, which counts as a member. */
 export interface LetInAs {
-  readonly kind: "guardian" | "visitor";
+  readonly kind: "guardian" | "visitor" | "community";
 }
 
-const SETTINGS_KIND = { guardian: "guardian", visitor: "member" } as const;
+const SETTINGS_KIND = { guardian: "guardian", visitor: "member", community: "member" } as const;
 
 /** The kind of settings actor `by` is recorded as. */
 export function settingsKindOf(by: LetInAs): "guardian" | "member" {

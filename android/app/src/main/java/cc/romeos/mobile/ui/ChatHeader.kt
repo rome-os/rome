@@ -6,7 +6,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,13 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,8 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -68,26 +61,19 @@ import cc.romeos.mobile.agent.AgentTab
 @Composable
 fun agentDisplayName(name: String?): String = name ?: stringResource(R.string.rome_name)
 
-/** The mascot in its round avatar. While the Concierge works, it bobs. */
+/**
+ * The mascot in its round avatar, drawn at 28/50 of the disc as on iOS. It blinks now and then;
+ * while the Concierge works it bobs, glances and nods; each new [pokes] plays a tap's reaction.
+ */
 @Composable
-fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier) {
-    val bob = if (busy) {
-        val transition = rememberInfiniteTransition(label = "mascot")
-        transition.animateFloat(0f, -size.value * 0.06f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "bob").value
-    } else {
-        0f
-    }
+fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: Int = 0) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = modifier.size(size).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Image(
-                painterResource(R.drawable.rome_logo),
-                contentDescription = null,
-                modifier = Modifier.size(size * 0.56f).graphicsLayer { translationY = bob * density },
-            )
+            Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
         }
     }
 }
@@ -134,6 +120,8 @@ fun FloatingChatHeader(
     needsYou: Boolean,
     onMenu: () -> Unit,
     onAgent: (AgentTab) -> Unit,
+    /** A reply chain is in focus: a close button takes the place of Tasks and the menu. */
+    onCloseThread: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val page = MaterialTheme.colorScheme.background
@@ -156,14 +144,20 @@ fun FloatingChatHeader(
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
                 GlassCircleButton(onClick = onMenu, label = stringResource(R.string.open_menu)) {
-                    Icon(Icons.Filled.Menu, contentDescription = null)
+                    Icon(RomeIcons.Menu, contentDescription = null)
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                 ChatIdentity(name, line, onOpen = { onAgent(AgentTab.Tasks) })
             }
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
-                ChatHeaderActions(topic, needsYou, onAgent)
+                if (onCloseThread != null) {
+                    GlassCircleButton(onClick = onCloseThread, label = stringResource(R.string.close_reply_chain)) {
+                        Icon(RomeIcons.Close, contentDescription = null)
+                    }
+                } else {
+                    ChatHeaderActions(topic, needsYou, onAgent)
+                }
             }
         }
     }
@@ -195,11 +189,16 @@ internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alp
 @Composable
 fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
     val status = line?.let { activityText(it) }
+    // Each tap pokes the mascot as the Agent page opens, as on iOS.
+    var pokes by remember { mutableIntStateOf(0) }
     // One element for TalkBack, as on iOS: "name, status", a button that opens the Agent page.
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clickable(role = Role.Button, onClick = onOpen, interactionSource = null, indication = null)
+            .clickable(role = Role.Button, interactionSource = null, indication = null) {
+                pokes += 1
+                onOpen()
+            }
             .clearAndSetSemantics {
                 contentDescription = listOfNotNull(name, status).joinToString(", ")
                 role = Role.Button
@@ -211,6 +210,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
             50.dp,
             busy = line?.busy == true,
             modifier = Modifier.shadow(3.dp, CircleShape),
+            pokes = pokes,
         )
         Capsule(Modifier.offset(y = (-6).dp)) {
             Text(
@@ -256,7 +256,7 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 
 /**
  * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
- * guardian, and "…", which holds Outputs under the topic chat's name.
+ * guardian, and ⋮, which holds Outputs under the topic chat's name.
  */
 @Composable
 fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit) {
@@ -283,29 +283,18 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
-                    Icon(RomeIcons.More, contentDescription = stringResource(R.string.more_options))
+                    Icon(RomeIcons.MoreVert, contentDescription = stringResource(R.string.more_options))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (topic != null) {
-                        Text(
-                            topic,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                        HorizontalDivider()
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.outputs)) },
-                        leadingIcon = { Icon(RomeIcons.Document, contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onAgent(AgentTab.Outputs)
-                        },
-                    )
-                }
+                RomeMenu(
+                    expanded = menu,
+                    onDismiss = { menu = false },
+                    sections = listOf(
+                        MenuSection(
+                            label = topic,
+                            actions = listOf(MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) }),
+                        ),
+                    ),
+                )
             }
         }
     }

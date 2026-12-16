@@ -246,7 +246,10 @@ function testChecks(
   const configChanged = (w: Workspace) =>
     paths.some((f) => {
       const a = join(ROOT, f);
-      return dirname(a) === w.dir && /^(rstest\.config\.[cm]?ts|package\.json)$/.test(basename(a));
+      return (
+        dirname(a) === w.dir &&
+        /^(rstest(?:\.unit)?\.config\.[cm]?ts|package\.json)$/.test(basename(a))
+      );
     });
   const checks = candidates
     .filter((w) => !needsBuild(w) && (abs.length > 0 || configChanged(w)))
@@ -256,6 +259,7 @@ function testChecks(
       args: [
         join(ROOT, "node_modules/.bin/rstest"),
         "run",
+        ...(r.dir === CORE ? ["--config", "rstest.unit.config.ts"] : []),
         ...(configChanged(r) ? [] : ["--related", ...abs]),
         "--passWithNoTests",
         "--silent",

@@ -26,6 +26,17 @@ export function isElectronShell(): boolean {
   return typeof window !== "undefined" && window.rome !== undefined;
 }
 
+/**
+ * The i18n context for words that name the computer the desktop app runs on:
+ * "windows" in the Windows app, which says "this PC" and "Rome for Windows"
+ * where the Mac app says "this Mac" and "Rome for Mac". Undefined elsewhere,
+ * which reads the Mac words.
+ */
+export function desktopPlatformContext(): "windows" | undefined {
+  if (!isElectronShell() || typeof navigator === "undefined") return undefined;
+  return /^win/i.test(navigator.platform) ? "windows" : undefined;
+}
+
 type DesktopLocaleSetter = (tag: string | null) => Promise<void>;
 
 function desktopLocaleSetter(): DesktopLocaleSetter | undefined {
