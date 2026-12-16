@@ -13,6 +13,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 - When adding an icon, download its Material Symbols Rounded 24 dp vector (`symbols/android/<name>/materialsymbolsrounded/<name>_24px.xml` in google/material-design-icons) into `res/drawable/ic_<name>.xml` without its `android:tint`, and name it in `RomeIcons`.
 - When adding a list that the server can change, wrap it in `Refreshable` so a pull reads it again.
 - When adding a menu, use `RomeMenu` (`ui/RomeMenu.kt`), Material 3 Expressive's grouped menu; a long-press menu uses `PressMenu`, which opens where the finger went down.
+- When drawing Markdown in a message, hand `Markdown` the styles in `ui/ChatMarkdown.kt` (colors, typography, padding, dimens, components and `ChatMarkdownBlocks`), which follow iOS's chat type; the library's defaults draw `#` at display size.
 - When telling the guardian something short (a file that would not open, an action that failed), show it through `LocalNotices` as a Snackbar, never a `Toast`.
 
 ## Traps
