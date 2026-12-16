@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { SlackAppRefused } from "../rome-cloud.js";
+import { slackAppTeam } from "../index.js";
 import { slackAppRoutes } from "./routes.js";
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
@@ -7,15 +8,18 @@ const JSON_BODY = { ...SAME_ORIGIN, "content-type": "application/json" };
 
 type Deps = Parameters<typeof slackAppRoutes>[0];
 
-function app(deps: Partial<Deps> = {}) {
-  const unlinked: string[] = [];
-  const routes = slackAppRoutes({
+function slackDeps(unlinked: string[] = []): Deps {
+  return {
     cloud: {
-      workspaces: async () => [{ teamId: "T1", teamName: "Lab", botUserId: "UB", boundAt: 1 }],
+      workspaces: async () => [
+        { teamId: "T1", teamName: "Lab", botUserId: "UB", boundAt: 1, installationId: "inst-1" },
+        { teamId: "T2", teamName: "Old", botUserId: "UB", boundAt: 1 },
+      ],
       accountLinkUrl: async ({ personId, teamId, byAccountId }) =>
         `https://slack.com/openid/connect/authorize?person=${personId}&team=${teamId}&by=${byAccountId ?? ""}`,
     },
     isOn: () => true,
+    isTrusted: async (installationId) => installationId === "inst-1",
     requester: async () => "acct-member",
     person: async () => "person-1",
     accounts: {
@@ -32,8 +36,12 @@ function app(deps: Partial<Deps> = {}) {
         return true;
       },
     },
-    ...deps,
-  });
+  };
+}
+
+function app(deps: Partial<Deps> = {}) {
+  const unlinked: string[] = [];
+  const routes = slackAppRoutes({ ...slackDeps(unlinked), ...deps });
   return { routes, unlinked };
 }
 
@@ -44,14 +52,26 @@ const linkRequest = (body: unknown, headers: Record<string, string> = JSON_BODY)
 });
 
 describe("the dashboard's routes for Slack accounts in Settings → Team", () => {
-  it("lists each workspace with the signed-in person's account and the team's", async () => {
+  it("lists each workspace with its installation, the signed-in person's account and the team's", async () => {
     const response = await app().routes.request("/connections/slack-app/team");
     expect(await response.json()).toEqual({
       workspaces: [
         {
           teamId: "T1",
           teamName: "Lab",
+          installationId: "inst-1",
+          trusted: true,
           you: { userId: "U1", name: "Mei", avatarUrl: null },
+          guardian: null,
+          members: { "lin@example.test": { userId: "U2", name: "Lin", avatarUrl: null } },
+        },
+        {
+          // Rome Cloud named no installation, so nobody can have trusted it.
+          teamId: "T2",
+          teamName: "Old",
+          installationId: null,
+          trusted: false,
+          you: null,
           guardian: null,
           members: { "lin@example.test": { userId: "U2", name: "Lin", avatarUrl: null } },
         },
@@ -130,5 +150,27 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
       method: "DELETE",
     });
     expect(crossSite.status).toBe(403);
+  });
+
+  it("names the installations Rome is in while Slack is on, skipping any Rome Cloud did not name", async () => {
+    expect(await slackAppTeam(slackDeps()).installations?.()).toEqual(["inst-1"]);
+    const off = slackAppTeam({ ...slackDeps(), isOn: () => false });
+    expect(await off.installations?.()).toEqual([]);
+  });
+
+  // The trust route tells "Rome is not in it" from "Rome Cloud can't say" only
+  // while this rejects.
+  it("fails to name the installations when Rome Cloud cannot say", async () => {
+    const deps = slackDeps();
+    const down = slackAppTeam({
+      ...deps,
+      cloud: {
+        ...deps.cloud,
+        workspaces: async () => {
+          throw new Error("Rome Cloud is down");
+        },
+      },
+    });
+    await expect(down.installations?.()).rejects.toThrow("Rome Cloud is down");
   });
 });
