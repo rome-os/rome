@@ -60,7 +60,7 @@ import {
   listRomeSessions,
   type ListRomeSessionsOptions,
 } from "@/lib/chat-api";
-import { parseSSEEvents } from "@/lib/chat-sse";
+import { ReadOnlySessionChat, useLiveSessionTurn } from "@/components/chat/ReadOnlySessionChat";
 import { artifactLocalName } from "@/lib/artifact-name";
 import { modelDisplayName } from "@/lib/model-display";
 import type {
