@@ -68,6 +68,7 @@ Mei trusts her family's Discord server. Her brother Tao is in the server and has
 - Always: a trusted community has a default role, and a community that is not trusted has none. Today the default role is member.
 - Whenever a message, a command or a press comes from a community account, it counts with the default role of its community. A stranger's has no role.
 - Never: a community account does what takes a person, such as signing in at the dashboard.
+- Always: what a community account starts is the work of that account, and of no person. It is never the guardian's own work, so it reaches nothing that a member may not reach (requirement 5).
 - Always: when the platform cannot tell whether an account belongs to the community, the account is a stranger's.
 - Whenever the person behind a community account becomes a member and the account belongs to them, what they send from it counts as theirs, with their role.
 
@@ -75,7 +76,6 @@ Removing a member and trusting a community are two decisions, and each counts at
 
 ## Undecided
 
-- Whose work it is when a community account starts something, since no person is behind it. It is never the guardian's own: what a member may not reach (requirement 5), a community account may not reach. Until it is decided, a community account starts nothing.
 - Whether the guardian is told when a member trusts a community or stops trusting it. Until it is decided, the guardian is not told.
 - Whether a Feishu tenant is a community. It waits for a test that Feishu tells an account of the tenant from one outside it. Until then it is not a community.
 - Whether a person can take any of their accounts off themselves. Today a person can do it for an account they added on the platform's page, and an account added with a code stays until the person is removed.
