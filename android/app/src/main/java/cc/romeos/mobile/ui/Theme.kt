@@ -61,12 +61,25 @@ private val Dark = darkColorScheme(
     error = Color(0xFFFF6056),
 )
 
-/** Rome's status hues, which Material 3 has no role for (iOS `Palette.running`, `warning`, `success`). */
+/**
+ * Rome's status hues, which Material 3 has no role for (iOS `Palette.running`, `warning`,
+ * `warningText`, `success`). `warningText` is the warning hue deep enough to read as text.
+ */
 @Immutable
-class StatusColors(val running: Color, val warning: Color, val success: Color)
+class StatusColors(val running: Color, val warning: Color, val warningText: Color, val success: Color)
 
-private val LightStatus = StatusColors(running = Color(0xFF0089ED), warning = Color(0xFFE9AB2B), success = Color(0xFF5B7A4A))
-private val DarkStatus = StatusColors(running = Color(0xFF39A3FF), warning = Color(0xFFF3B94C), success = Color(0xFF4AC06C))
+private val LightStatus = StatusColors(
+    running = Color(0xFF0089ED),
+    warning = Color(0xFFE9AB2B),
+    warningText = Color(0xFF8A5600),
+    success = Color(0xFF5B7A4A),
+)
+private val DarkStatus = StatusColors(
+    running = Color(0xFF39A3FF),
+    warning = Color(0xFFF3B94C),
+    warningText = Color(0xFFF7C15F),
+    success = Color(0xFF4AC06C),
+)
 
 /** The status hues of the theme on screen, light or dark. */
 val LocalStatusColors = staticCompositionLocalOf { LightStatus }
