@@ -208,47 +208,46 @@ class DraftStoreTest {
         assertEquals("draft", store().live("chat-1")?.text)
     }
 
-    @Test fun aRetryTakesOverTheFailedSendsSlotOnceItsOwnIsWritten() = runBlocking {
+    @Test fun aRetryWritesTheSameSlotAgain() = runBlocking {
         val store = store()
-        store.sending("chat-1", "in-1", "look", listOf(photo()), quote, fromComposer = true)
+        val picture = photo()
+        store.sending("chat-1", "in-1", "look", listOf(picture), quote, fromComposer = true)
         store.flush()
-        store.sending("chat-1", "in-2", "look", listOf(photo()), quote, fromComposer = false, replaces = "in-1")
+        // The retry goes under the same id, with the same files.
+        store.sending("chat-1", "in-1", "look", listOf(picture), quote, fromComposer = false)
         store.flush()
-        assertFalse(File(folder("chat-1"), "sending-in-1").exists())
-        assertTrue(File(folder("chat-1"), "sending-in-2").exists())
+        assertEquals(listOf("sending-in-1"), folder("chat-1").list()!!.filter { it.startsWith("sending-") })
         // The retry failed too and its bubble left: the message comes back once, with its reply.
-        store.release("in-2")
+        store.release("in-1")
         val draft = store.open("chat-1")!!
         assertEquals("look", draft.text)
         assertEquals(1, draft.files.size)
         assertEquals(quote, draft.replyTo)
     }
 
-    @Test fun aRetryThatCannotBeWrittenKeepsTheFailedSend() = runBlocking {
+    @Test fun aRetryThatCannotBeWrittenKeepsTheSlot() = runBlocking {
         val store = store()
-        store.sending("chat-1", "in-1", "look", listOf(photo()), null, fromComposer = true)
+        val picture = photo()
+        store.sending("chat-1", "in-1", "look", listOf(picture), quote, fromComposer = true)
         store.flush()
-        // A full disk, played by a file where the retry's folder goes.
-        File(folder("chat-1"), "sending-in-2").writeText("in the way")
-        store.sending("chat-1", "in-2", "look", listOf(photo()), null, fromComposer = false, replaces = "in-1")
+        // A full disk, played by a folder where the new manifest is written first.
+        File(File(folder("chat-1"), "sending-in-1"), "draft.json.tmp").mkdirs()
+        store.sending("chat-1", "in-1", "look", listOf(picture), quote, fromComposer = false)
         store.flush()
-        assertTrue(File(File(folder("chat-1"), "sending-in-1"), "draft.json").exists())
-        // While the retry's bubble shows, neither comes back into the composer.
-        assertNull(store.unsent("chat-1", emptySet())?.draft?.takeIf { !it.isEmpty })
-        // Once it leaves, the failed send comes back once.
-        store.release("in-2")
-        assertEquals("look", store.open("chat-1")?.text)
+        store.release("in-1")
+        val draft = store.open("chat-1")!!
+        assertEquals("look", draft.text)
+        assertEquals(1, draft.files.size)
+        assertEquals(quote, draft.replyTo)
     }
 
-    @Test fun aRetryTheServerTookRemovesTheFailedSendToo() = runBlocking {
+    @Test fun aRetryTheServerTookLeavesNothing() = runBlocking {
         val store = store()
         store.sending("chat-1", "in-1", "look", emptyList(), null, fromComposer = true)
+        store.sending("chat-1", "in-1", "look", emptyList(), null, fromComposer = false)
+        store.delivered("chat-1", "in-1")
         store.flush()
-        File(folder("chat-1"), "sending-in-2").writeText("in the way")
-        store.sending("chat-1", "in-2", "look", emptyList(), null, fromComposer = false, replaces = "in-1")
-        store.delivered("chat-1", "in-2")
-        store.flush()
-        assertFalse(File(folder("chat-1"), "sending-in-1").exists())
+        assertFalse(folder("chat-1").exists())
     }
 
     @Test fun unsentSlotsStayUntilTheMergedDraftIsWritten() = runBlocking {

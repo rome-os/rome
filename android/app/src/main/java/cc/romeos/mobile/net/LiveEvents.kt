@@ -30,8 +30,12 @@ sealed interface LiveEvent {
     data class Status(val sessionId: String, val messageId: String, val status: String?) : LiveEvent
     /** A task's question or approval that a card in the chat shows ended. */
     data class CardSettled(val sessionId: String) : LiveEvent
-    /** A chat's task list changed; `list` is false when only rows it does not show did. */
-    data class TasksChanged(val chatId: String, val list: Boolean) : LiveEvent
+    /**
+     * A chat's task list changed; `list` is false when only rows it does not show did. `taskIds`
+     * names the task chats whose status may have changed, for task links; null from an older
+     * server, when any may have.
+     */
+    data class TasksChanged(val chatId: String, val list: Boolean, val taskIds: List<String>? = null) : LiveEvent
     /** A chat's outputs changed. */
     data class OutputsChanged(val chatId: String) : LiveEvent
     /** What the Concierge does in a chat now; `at` (epoch ms) orders them. */
@@ -77,7 +81,10 @@ sealed interface LiveFrame {
                     if (id != null && message != null) LiveEvent.Status(id, message, data.string("status")) else null
                 }
                 "chat_card_settled" -> data.string("sessionId")?.let(LiveEvent::CardSettled)
-                "tasks_changed" -> data.string("chatId")?.let { LiveEvent.TasksChanged(it, data.bool("list") != false) }
+                "tasks_changed" -> data.string("chatId")?.let {
+                    val ids = (data["taskIds"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { id -> (id as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
+                    LiveEvent.TasksChanged(it, data.bool("list") != false, ids)
+                }
                 "outputs_changed" -> data.string("chatId")?.let(LiveEvent::OutputsChanged)
                 "concierge_activity" -> data.string("chatId")?.let {
                     LiveEvent.Activity(it, data["activity"] as? JsonObject, (data["at"] as? kotlinx.serialization.json.JsonPrimitive)?.doubleOrNull)

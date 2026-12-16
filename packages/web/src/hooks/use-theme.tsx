@@ -4,11 +4,13 @@ import type { ReactNode } from "react";
 import { ThemeContext, type ThemeContextValue } from "./theme-context";
 import {
   applyTheme,
+  applyThemeColor,
   applyThemeName,
   getThemeDefinitions,
   readStoredPreference,
   readStoredThemeName,
   systemPrefersDark,
+  themeBackground,
   THEME_NAME_STORAGE_KEY,
   THEME_STORAGE_KEY,
   type ResolvedTheme,
@@ -53,6 +55,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     applyThemeName(theme);
   }, [theme]);
+
+  useEffect(() => {
+    const definition = getThemeDefinitions().find(({ id }) => id === theme);
+    if (definition) applyThemeColor(themeBackground(definition, resolved));
+  }, [theme, resolved]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;

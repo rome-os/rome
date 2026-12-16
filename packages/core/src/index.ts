@@ -395,7 +395,8 @@ import {
 } from "./access/visitor-allowlist-sync.js";
 import { PhoneWatching } from "./lib/phone-watching.js";
 import { DashboardActivity } from "./lib/dashboard-activity.js";
-import { callerNotifyService } from "./app-host/caller-notify.js";
+import { callerNotifyService, reachesGuardianOwn } from "./app-host/caller-notify.js";
+import type { ToolTurn } from "./apps/actions/agent-tool.js";
 import { ApprovalHandler, executionRequester } from "./apps/actions/approval-handler.js";
 import { createBackendTurnRunner } from "./app-host/backend-turn.js";
 import { emitAgentMessage } from "./apps/actions/runtime-events.js";
@@ -1522,6 +1523,8 @@ async function main() {
   // A chat private to one person rings them when a turn that acts for no one notifies.
   const privateOwnerOfChat = async (chatId: string) =>
     privateOwnerOf(await webchatRepo.getSession(chatId));
+  // Whether a turn reaches the guardian's personal data and devices.
+  const guardianOwn = (turn: ToolTurn) => reachesGuardianOwn(turn, privateOwnerOfChat);
   // Concierge (rome-os/rome#1344). Its backend turns run through the runner
   // created below, by the time any turn finishes. The API layer attaches the
   // dashboard it runs task chats on.
@@ -2106,10 +2109,12 @@ async function main() {
     personalData: personalDataRepo,
     guardianTimeZone: () => resolveGuardianTimezone(settingsRepo),
     connections: deviceLiveRoutes,
+    guardianOwn,
   });
   registerDeviceActions(actionRegistry, {
     connections: deviceConnectionsRepo,
     run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
+    guardianOwn,
   });
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
@@ -2131,6 +2136,7 @@ async function main() {
       devices: nodeDevices,
       connections: deviceConnectionsRepo,
       run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
+      guardianOwn,
     },
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {

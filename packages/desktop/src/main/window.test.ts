@@ -11,11 +11,13 @@ rs.mock("electron", () => ({
   BrowserWindow: class {
     webContents = { setWindowOpenHandler: rs.fn(), on: rs.fn() };
     on = rs.fn();
+    once = rs.fn();
     loadFile = navigation.loadFile;
     loadURL = navigation.loadURL;
   },
   session: { defaultSession: { webRequest: { onHeadersReceived: rs.fn() } } },
   shell: { openExternal: rs.fn() },
+  nativeTheme: { shouldUseDarkColors: false, on: rs.fn(), off: rs.fn() },
 }));
 rs.mock("./lifecycle", () => ({ isQuitting: () => false }));
 

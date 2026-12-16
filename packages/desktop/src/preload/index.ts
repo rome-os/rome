@@ -4,8 +4,11 @@ import type { MacSetupAction } from "../main/mac-onboarding";
 import type { MacPermissionId, MacPermissions } from "../main/mac-permissions";
 import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
 
+// The welcome guide's last step, This Mac or This PC, is on these platforms.
+const thisComputerStep = process.platform === "darwin" || process.platform === "win32";
+
 const onboardingPage =
-  process.platform === "darwin" &&
+  thisComputerStep &&
   process.isMainFrame &&
   location.protocol === "file:" &&
   process.argv.includes(MAC_PERMISSION_PAGE_ARGUMENT + location.href);
@@ -179,7 +182,8 @@ const api = {
           completeMacSetup: (action: MacSetupAction): Promise<void> =>
             ipcRenderer.invoke("onboarding:completeMacSetup", action),
         },
-        macPermissions,
+        // Only a Mac asks the system for permissions on that step.
+        ...(process.platform === "darwin" ? { macPermissions } : {}),
       }
     : {}),
 
@@ -204,7 +208,7 @@ const api = {
       "runtime:status",
       "device:status",
       "locale:changed",
-      ...(onboardingPage ? ["macPermissions:changed"] : []),
+      ...(onboardingPage && process.platform === "darwin" ? ["macPermissions:changed"] : []),
     ];
     if (validChannels.includes(channel)) {
       const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args);
@@ -223,9 +227,10 @@ const api = {
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
-// and so are `quickStartShortcut` and `pointChatShortcut`, which Settings uses to change those keys,
-// `tray`, which the dashboard keeps up to date with its chats, and `appUpdate`,
-// which its sidebar offers once the app's own update is downloaded.
+// and so are `quickStartShortcut` and `pointChatShortcut`, which Settings uses
+// to change those keys. `tray`, which the dashboard keeps up to date with its
+// chats, and `appUpdate`, which its sidebar offers once the app's own update is
+// downloaded, are on every platform.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -236,9 +241,9 @@ contextBridge.exposeInMainWorld(
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
         account,
-        ...(process.platform === "darwin"
-          ? { apps, quickStartShortcut, pointChatShortcut, tray, appUpdate }
-          : {}),
+        tray,
+        appUpdate,
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut, pointChatShortcut } : {}),
         ...(permissionDashboard ? { macPermissions } : {}),
       },
 );

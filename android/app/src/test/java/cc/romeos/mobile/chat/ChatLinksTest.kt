@@ -72,4 +72,27 @@ class ChatLinksTest {
         assertEquals("projects/C%2B%2B/a%2Bb.md", ChatLinks.strict("projects/C++/a+b.md"))
         assertEquals("a+b 报告%zz", ChatLinks.decode("a+b%20%E6%8A%A5%E5%91%8A%zz"))
     }
+
+    /** The same hrefs as the iOS app's `TaskLink` tests. */
+    @Test fun aTaskLinkNamesItsTaskChat() {
+        assertEquals("abc-123", TaskLinks.chatId("#rome-task=abc-123"))
+        assertEquals("a/b c", TaskLinks.chatId("#rome-task=a%2Fb%20c"))
+        assertEquals("a+b", TaskLinks.chatId("#rome-task=a+b"))
+        // Another page's fragment, no id, or an id that does not decode is no task link.
+        assertEquals(null, TaskLinks.chatId("https://example.com/#rome-task=c1"))
+        assertEquals(null, TaskLinks.chatId("#rome-task="))
+        assertEquals(null, TaskLinks.chatId("#rome-task=%E0%A4%A"))
+        assertEquals(null, TaskLinks.chatId("#rome-task=%FF"))
+        assertEquals(null, TaskLinks.chatId(null))
+        // It opens the task chat, not a page; a broken one reads as any other link.
+        assertEquals(ChatLink.Task("c1"), link("#rome-task=c1"))
+        assertEquals(ChatLink.Other, link("#rome-task="))
+    }
+
+    @Test fun findsTheTaskChatsATextLinksTo() {
+        val text = "On it: [Flights](#rome-task=c1) and [Hotels](#rome-task=c2), not [a page](https://example.com) or [c1 again](#rome-task=c1)."
+        assertEquals(setOf("c1", "c2"), TaskLinks.ids(text))
+        assertEquals(emptySet<String>(), TaskLinks.ids("No links here"))
+        assertEquals(setOf("a b"), TaskLinks.ids("[x](#rome-task=a%20b)\n[y](#rome-task=%E0%A4%A)"))
+    }
 }

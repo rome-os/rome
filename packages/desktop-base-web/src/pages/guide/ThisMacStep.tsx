@@ -11,7 +11,7 @@ import {
   romeApi,
 } from "@/lib/rome-api";
 import { Body, Heading } from "./GuideShell";
-import { guideMessages } from "./guide-messages";
+import { guideMessagesFor } from "./guide-messages";
 
 type RowState = "off" | "waiting" | "on" | "denied";
 type MacPermissionsApi = NonNullable<typeof romeApi.macPermissions>;
@@ -38,7 +38,7 @@ function RowControl({
   onTurnOn(): void;
   onOpenSettings(): void;
 }) {
-  const t = guideMessages[locale].mac;
+  const t = guideMessagesFor(locale).mac;
   if (state === "waiting") {
     return (
       <span
@@ -118,17 +118,19 @@ const icons = {
 };
 
 /**
- * Step 3: what Rome may do on this Mac. The switch shows the device as it is,
- * on after sign-in, and turns it off or on. Every row can be left for later.
+ * Step 3: what Rome may do on this computer. The switch shows the device as it
+ * is, on after sign-in, and turns it off or on. On a Mac, `api` adds the system
+ * permissions below it; Windows asks for none. Every row can be left for later.
  */
-export function ThisMacStep({ api, locale }: { api: MacPermissionsApi; locale: DesktopLocale }) {
-  const t = guideMessages[locale].mac;
+export function ThisMacStep({ api, locale }: { api?: MacPermissionsApi; locale: DesktopLocale }) {
+  const t = guideMessagesFor(locale).mac;
   const [permissions, setPermissions] = useState<MacPermissions>();
   const [device, setDevice] = useState<DeviceStatus>({ state: "off" });
   const [busy, setBusy] = useState<MacPermissionId | "device" | "complete">();
   const [failure, setFailure] = useState<"loadFailed" | "actionFailed" | "continueFailed">();
 
   useEffect(() => {
+    if (!api) return;
     let live = false;
     const off = romeApi.on("macPermissions:changed", (next) => {
       live = true;
@@ -180,7 +182,7 @@ export function ThisMacStep({ api, locale }: { api: MacPermissionsApi; locale: D
 
   const deviceOn = device.state !== "off" && device.state !== "disabled";
   const row = (id: MacPermissionId) => {
-    if (!permissions) return null;
+    if (!api || !permissions) return null;
     const { title, body } = t.perms[id];
     return (
       <Row
@@ -249,16 +251,18 @@ export function ThisMacStep({ api, locale }: { api: MacPermissionsApi; locale: D
             }
           />
         </div>
-        {deviceOn && permissions?.computerUseAvailable !== false && (
+        {api && deviceOn && permissions?.computerUseAvailable !== false && (
           <div className="ml-7 border-t">{row("computerUse")}</div>
         )}
       </section>
 
-      <section className="mt-3 divide-y rounded-xl bg-muted/60 px-4 dark:bg-background/50">
-        {row("notifications")}
-        {row("microphone")}
-        {row("shareSelection")}
-      </section>
+      {api && (
+        <section className="mt-3 divide-y rounded-xl bg-muted/60 px-4 dark:bg-background/50">
+          {row("notifications")}
+          {row("microphone")}
+          {row("shareSelection")}
+        </section>
+      )}
 
       {failure && (
         <p role="alert" className="mt-3 text-sm text-destructive">

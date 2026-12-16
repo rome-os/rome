@@ -44,7 +44,7 @@ class TranscriptTest {
         )
         assertEquals(Row.UserText("u1:0", "u1", "hi", emptyList(), SendState.Sent, null, null), rows[0])
         assertEquals(Row.AgentText("a1:0", "a1", "hello", null, Position.Single), rows[1])
-        assertEquals(Row.TaskCard("a1:1", "x", "Book a table", null, latest = false), rows[2])
+        assertEquals(Row.TaskCard("a1:1", "x", "Book a table", null, latest = true), rows[2])
         val approval = (rows[3] as Row.Approval).part
         assertEquals("Send it", approval.title)
         assertEquals(listOf("To" to "Ann"), approval.fields)
@@ -64,8 +64,38 @@ class TranscriptTest {
                 msg("a1", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","show":"ask","card":$card}]"""),
                 msg("a2", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","show":"ask","card":$card}]""", at = "2026-12-15T10:01:00Z"),
             ),
-        ).filterIsInstance<Row.TaskCard>()
+        ).filterIsInstance<Row.TaskAsk>()
         assertEquals(listOf(false, true), rows.map { it.latest })
+    }
+
+    @Test fun aForwardedQuestionIsTheCardItselfNotATaskCard() {
+        val card = """{"kind":"question","id":"tu1","messageId":"m1","render":{"componentId":"question-card","props":{"questions":[{"question":"Which color?"}]}},"since":1,"expired":false,"outcome":{"kind":"answered","answer":{"text":"Dark","output":{"answers":[{"value":"Dark"}]}}}}"""
+        val row = rows(listOf(msg("a1", "assistant", """[{"type":"task_chat","chatId":"x","title":"Build the app","show":"ask","waitedOn":{"kind":"question","id":"tu1","messageId":"m1"},"card":$card}]"""))).single()
+        assertTrue(row is Row.TaskAsk)
+        row as Row.TaskAsk
+        assertEquals(AskEnd.Answer(Outcome.Answered("Dark")), AskEnd.of(row.card, row.latest))
+        assertEquals("Which color?", askTitle(row.card))
+    }
+
+    @Test fun aTaskCardAfterAQuestionTakesTheAnswerAway() {
+        val card = """{"kind":"approval","id":"ap","title":"Send it"}"""
+        val rows = rows(
+            listOf(
+                msg("a1", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","show":"ask","card":$card}]"""),
+                msg("a2", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","show":"task","card":$card}]""", at = "2026-12-15T10:01:00Z"),
+            ),
+        )
+        val ask = rows[0] as Row.TaskAsk
+        assertEquals(AskMode.Open, AskMode.of(ask.card, ask.latest))
+        assertEquals(AskEnd.WaitingBelow, AskEnd.of(ask.card, ask.latest))
+        // A task card shows what its task waits on only when it is from before `show`.
+        assertEquals(Row.TaskCard("a2:0", "x", "T", null, latest = true), rows[1])
+    }
+
+    @Test fun aCardFromBeforeShowStillShowsItsQuestionInsideTheTaskCard() {
+        val card = """{"kind":"approval","id":"ap"}"""
+        val row = rows(listOf(msg("a1", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","card":$card}]"""))).single()
+        assertTrue(row is Row.TaskCard && row.card != null && row.latest)
     }
 
     @Test fun aQuestionCardFoldsOnceAnswered() {

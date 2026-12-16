@@ -4,11 +4,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
-import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.UriHandler
@@ -24,6 +27,7 @@ import cc.romeos.mobile.net.RomeJson
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,30 +35,39 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Files this large are not opened on the phone. */
 const val OPEN_LIMIT = 100L * 1024 * 1024
 
-/** The link opener of the chats of one Rome, for `LocalUriHandler`. */
+/** The link opener of the chats of one Rome, for `LocalUriHandler`; `openTask` opens a task chat a task link names. */
 @Composable
-fun rememberChatLinks(api: InstanceApi): UriHandler {
+fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (String) -> Unit): UriHandler {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    return remember(api, context) { ChatLinkOpener(context, api, scope) }
+    val task by rememberUpdatedState(openTask)
+    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices) { task(it) } }
 }
 
 /**
  * Opens a link tapped in a chat: a file of the instance downloads with the session, then a
  * picture or any other file opens in an app that shows its type, and a page or a drawing goes to
- * the share sheet. A folder or a file no route serves says it cannot be opened here. Any other
- * link opens as the system opens it.
+ * the share sheet. A folder or a file no route serves says it cannot be opened here. A task link
+ * opens its task chat over the chat. Any other link opens as the system opens it.
  */
-private class ChatLinkOpener(private val context: Context, private val api: InstanceApi, private val scope: CoroutineScope) : UriHandler {
+private class ChatLinkOpener(
+    private val context: Context,
+    private val api: InstanceApi,
+    private val scope: CoroutineScope,
+    private val notices: SnackbarHostState,
+    private val openTask: (String) -> Unit,
+) : UriHandler {
     private val system = AndroidUriHandler(context)
     private var opening = false
-    private var toast: Toast? = null
+    /** "Loading file…" while a file downloads; cancelling it takes the notice away. */
+    private var loading: Job? = null
 
     override fun openUri(uri: String) {
         when (val link = ChatLinks.classify(uri, api.session.origin)) {
             is ChatLink.File -> open(link.file)
             ChatLink.UnopenableFile -> say(R.string.cannot_open)
             is ChatLink.Page -> openSystem(link.url)
+            is ChatLink.Task -> openTask(link.chatId)
             ChatLink.Other -> openSystem(uri)
         }
     }
@@ -71,7 +84,7 @@ private class ChatLinkOpener(private val context: Context, private val api: Inst
         // A second tap while the first downloads opens nothing more.
         if (opening) return
         opening = true
-        say(R.string.loading_file)
+        loading = say(R.string.loading_file, SnackbarDuration.Indefinite)
         scope.launch {
             try {
                 val notice = when (kind(file)) {
@@ -80,8 +93,8 @@ private class ChatLinkOpener(private val context: Context, private val api: Inst
                     // Until the picture viewer comes, a picture opens in the phone's own picture app, as any file does.
                     else -> downloadAndOpen(context, api, file.link, File(context.cacheDir, "outputs/links/" + key(file.link)), file.name, null, file.opening == FileOpening.Share)
                 }
-                toast?.cancel()
-                notice?.let(::say)
+                loading?.cancel()
+                notice?.let { say(it) }
             } finally {
                 opening = false
             }
@@ -100,9 +113,10 @@ private class ChatLinkOpener(private val context: Context, private val api: Inst
         }
     }
 
-    private fun say(@StringRes text: Int) {
-        toast?.cancel()
-        toast = Toast.makeText(context, text, Toast.LENGTH_SHORT).also(Toast::show)
+    /** Shows a notice in place of the one on screen. */
+    private fun say(@StringRes text: Int, duration: SnackbarDuration = SnackbarDuration.Short): Job {
+        notices.currentSnackbarData?.dismiss()
+        return scope.launch { notices.showSnackbar(context.getString(text), duration = duration) }
     }
 
     /** A folder name for a link: the same file lands in the same place each time. */

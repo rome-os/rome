@@ -129,7 +129,7 @@ describe("accountEntry", () => {
     });
 
     it("refuses when whether the installation is trusted cannot be read", async () => {
-      testDb.db.run(sql`DROP TABLE settings`);
+      testDb.db.run(sql`DROP TABLE trusted_installations`);
       expect(await enter(TAO)).toEqual({ kind: "refused" });
     });
 

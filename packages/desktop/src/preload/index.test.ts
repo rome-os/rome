@@ -64,7 +64,14 @@ afterEach(() => {
 describe("preload bridge", () => {
   it("gives remote pages the limited bridge, including locale writes but no audit access", async () => {
     const remote = await load("https:");
-    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale", "account"]);
+    expect(Object.keys(remote)).toEqual([
+      "device",
+      "microphone",
+      "setAppLocale",
+      "account",
+      "tray",
+      "appUpdate",
+    ]);
     expect(remote.microphone).toBe(true);
     expect(remote.audit).toBeUndefined();
     const setAppLocale = remote.setAppLocale as (tag: string | null) => Promise<void>;
@@ -89,11 +96,11 @@ describe("preload bridge", () => {
       "microphone",
       "setAppLocale",
       "account",
+      "tray",
+      "appUpdate",
       "apps",
       "quickStartShortcut",
       "pointChatShortcut",
-      "tray",
-      "appUpdate",
     ]);
     expect(Object.keys(remote.apps as object)).toEqual([
       "addToDesktop",
@@ -103,15 +110,17 @@ describe("preload bridge", () => {
     ]);
   });
 
-  it("lets the open Rome's dashboard report its chats to the tray on macOS", async () => {
-    const remote = await load("https:", "darwin");
+  it("lets the open Rome's dashboard report its chats to the tray on every platform", async () => {
     const chats = [{ id: "c1", name: "Main chat", main: true, unread: 2 }];
-    await (remote.tray as { setChats(chats: unknown, total?: unknown): Promise<void> }).setChats(
-      chats,
-      4,
-    );
-    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats, 4]]);
-    expect((await load("https:")).tray).toBeUndefined();
+    for (const platform of ["darwin", "win32"] as const) {
+      rs.mocked(ipcRenderer.invoke).mockClear();
+      const remote = await load("https:", platform);
+      await (remote.tray as { setChats(chats: unknown, total?: unknown): Promise<void> }).setChats(
+        chats,
+        4,
+      );
+      expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats, 4]]);
+    }
   });
 
   it("lets the open Rome's Settings read, record and turn off the quick start key on macOS", async () => {
@@ -196,6 +205,20 @@ describe("preload bridge", () => {
     off();
     expect(ipcRenderer.removeListener).toHaveBeenCalledExactlyOnceWith(channel, listener);
   });
+});
+
+it("gives the welcome guide on Windows setup completion and no Mac permissions", async () => {
+  const local = await load("file:", "win32");
+  expect(local.macPermissions).toBeUndefined();
+  const onboarding = local.onboarding as {
+    completeMacSetup(action: MacSetupAction): Promise<void>;
+  };
+  await onboarding.completeMacSetup("open");
+  expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith("onboarding:completeMacSetup", "open");
+  const on = local.on as (channel: string, callback: () => void) => () => void;
+  on("macPermissions:changed", rs.fn());
+  expect(ipcRenderer.on).not.toHaveBeenCalled();
+  expect((await load("file:", "win32", onboardingUrl, false)).onboarding).toBeUndefined();
 });
 
 it("exposes permission requests and setup completion only to the allowlisted macOS main frame", async () => {

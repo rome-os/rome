@@ -24,6 +24,7 @@ import {
   type AppWindow,
   type Results,
 } from "./protocol.js";
+import { TreeHistory } from "./tree-diff.js";
 import { computerRefusal } from "./refusal.js";
 
 // Design: docs/design/computer-use.md. Rome calls these actions with
@@ -52,7 +53,13 @@ function summary({ window: windowId, title, focused }: AppWindow) {
   return { windowId, title, ...(focused && { focused }) };
 }
 
-function projection(id: string, session: Session, windows: Results["bind"]["windows"]) {
+function projection(
+  id: string,
+  session: Session,
+  windows: Results["bind"]["windows"],
+  full = false,
+) {
+  session.trees.retain(session.observed, windows);
   return {
     apps: [
       {
@@ -64,7 +71,11 @@ function projection(id: string, session: Session, windows: Results["bind"]["wind
           observed: session.observed.has(w.window),
           ...(w.readError && { readError: w.readError }),
           ...(w.tree !== undefined && {
-            axTree: { type: "full", lines: w.tree.split("\n") },
+            axTree: session.trees.read(
+              w.window,
+              w.tree,
+              !session.observed.has(w.window) || w.truncated ? "partial" : full ? "full" : "auto",
+            ),
             truncated: w.truncated,
           }),
         })),
@@ -108,14 +119,19 @@ function windowResult(
     truncated,
     ...progress
   }: Awaited<ReturnType<Bridge["get" | "act"]>>,
+  full = false,
 ): BinaryActionResult {
   const target = { ...window, tree, truncated };
   const states = windows.map((w) => (w.window === window.window ? target : w));
   if (!states.some((w) => w.window === window.window)) states.unshift(target);
-  const result = { ...projection(id, session, states), windowId: window.window, ...progress };
+  const result = {
+    ...projection(id, session, states, full),
+    windowId: window.window,
+    ...progress,
+  };
   if (!screenshot) return success(result);
   const { png, ...descriptor } = screenshot;
-  if (png.byteLength > PNG_LIMIT) return failure("output_too_large");
+  if (png.byteLength > PNG_LIMIT) throw new Refused(failure("output_too_large"));
   return success({ ...result, screenshot: descriptor }, png);
 }
 
@@ -198,6 +214,7 @@ interface Session {
   bundleId: string;
   instanceId?: string;
   observed: Set<number>;
+  trees: TreeHistory;
   deadline?: number;
   expired?: boolean;
   idleRelease?: Promise<void>;
@@ -292,6 +309,7 @@ export class ComputerUseHost {
   private readWindows(
     id: string,
     selection: number[] | undefined,
+    full: boolean,
     deadline: number,
     onTimeout: (error: ComputerUseError) => void,
   ) {
@@ -306,9 +324,9 @@ export class ComputerUseHost {
         this.check(helper);
         this.remaining(deadline);
         const observed = selection ? new Set(selection) : session.observed;
-        const reply = success(projection(id, { ...session, observed }, result.windows));
+        const reply = success(projection(id, { ...session, observed }, result.windows, full));
         if (Buffer.byteLength(JSON.stringify(reply.response)) > JSON_LIMIT)
-          return failure("output_too_large");
+          throw new Refused(failure("output_too_large"));
         session.observed = observed;
         return reply;
       }),
@@ -372,6 +390,7 @@ export class ComputerUseHost {
             binding,
             bundleId,
             instanceId,
+            trees: new TreeHistory(this.deps.now),
             observed: new Set(params.windows ?? windows.map((w) => w.window)),
           };
           this.sessions.set(id, session);
@@ -397,14 +416,17 @@ export class ComputerUseHost {
     "computer.observe": {
       run: async (input, _binary, deadline, onTimeout) => {
         const { session, windows } = selectionParams(input);
-        return this.readWindows(session, windows, deadline, onTimeout);
+        return this.readWindows(session, windows, false, deadline, onTimeout);
       },
     },
     "computer.refresh": {
       run: async (input, binary, deadline, onTimeout) => {
-        if (isRecord(input) && !Object.hasOwn(input, "windowId"))
-          return this.readWindows(sessionId(input), undefined, deadline, onTimeout);
-        const { session: id, window, element, screenshot } = sessionParams("get", input);
+        if (!isRecord(input)) throw new ComputerUseError("invalid_request");
+        const { full = false, ...params } = input;
+        if (typeof full !== "boolean") throw new ComputerUseError("invalid_request");
+        if (!Object.hasOwn(params, "windowId"))
+          return this.readWindows(sessionId(params), undefined, full, deadline, onTimeout);
+        const { session: id, window, element, screenshot } = sessionParams("get", params);
         this.session(id);
         if (screenshot && !binary) return failure("screenshot_requires_binary");
         return this.call(false, deadline, async (helper) =>
@@ -417,7 +439,7 @@ export class ComputerUseHost {
               onTimeout,
             });
             this.check(helper);
-            return windowResult(id, session, result);
+            return windowResult(id, session, result, full);
           }),
         );
       },
@@ -543,9 +565,11 @@ export class ComputerUseHost {
             return operation.run(input, body !== undefined, deadline, onTimeout, deliver);
           }, deadline);
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
-            return failure("output_too_large");
+            throw new Refused(failure("output_too_large"));
           return result;
         } catch (cause) {
+          if (typeof input.session === "string" && errorCode(cause) !== "invalid_request")
+            this.sessions.get(input.session)?.trees.clear();
           const stepCount =
             action === "computer.act"
               ? Array.isArray(input.steps)

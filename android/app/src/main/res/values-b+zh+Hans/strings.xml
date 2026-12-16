@@ -28,6 +28,8 @@
     <string name="new_chat">新聊天</string>
     <string name="open_menu">打开菜单</string>
     <string name="message">发消息</string>
+    <string name="message_in_thread">在回复串中发送消息</string>
+    <string name="close_reply_chain">关闭回复串</string>
     <string name="send">发送</string>
     <string name="stop">停止</string>
     <string name="working_on_it">正在处理</string>
@@ -66,6 +68,10 @@
     <string name="task_working">进行中</string>
     <string name="task_needs_you">等你处理</string>
     <string name="open_task_to_answer">打开任务对话来回答</string>
+    <string name="ask_unavailable">这个问题或审批已无法显示</string>
+    <string name="ask_expired">已过期：一天内没有回应</string>
+    <string name="ask_closed">已关闭：任务已结束</string>
+    <string name="ask_waiting_below">等待回答：见下方卡片</string>
     <string name="back">返回</string>
 
     <string name="approval">审批</string>
@@ -92,6 +98,7 @@
     <string name="reply_to">回复：%1$s</string>
     <string name="cancel_reply">取消回复</string>
     <string name="copy">复制</string>
+    <string name="select_text">选择文字</string>
     <string name="today_at">今天 %1$s</string>
     <string name="yesterday_at">昨天 %1$s</string>
 

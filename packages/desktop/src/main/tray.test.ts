@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { join } from "node:path";
 import { describe, expect, it, rs } from "@rstest/core";
 
 const menuEvents = rs.hoisted(() => [] as EventEmitter[]);
@@ -7,6 +8,7 @@ const setContextMenu = rs.hoisted(() => rs.fn());
 const setTitle = rs.hoisted(() => rs.fn());
 const trayOn = rs.hoisted(() => rs.fn());
 const setBadge = rs.hoisted(() => rs.fn());
+const setToolTip = rs.hoisted(() => rs.fn());
 
 rs.mock("electron", () => ({
   app: { on: rs.fn(), dock: { setBadge } },
@@ -19,7 +21,7 @@ rs.mock("electron", () => ({
     },
   },
   Tray: class {
-    setToolTip() {}
+    setToolTip = setToolTip;
     setContextMenu = setContextMenu;
     setTitle = setTitle;
     on = trayOn;
@@ -42,7 +44,7 @@ Object.assign(process, { getSystemVersion: () => "15.0" });
 
 import type { DesktopLocale } from "./locale";
 import { requestStopAndQuit } from "./lifecycle";
-import { setupTray, trayMenuTemplate } from "./tray";
+import { setupTray, trayIconCandidates, trayMenuTemplate } from "./tray";
 import type { TrayChat } from "./tray-chats";
 
 function chat(fields: Partial<TrayChat> & Pick<TrayChat, "id">): TrayChat {
@@ -157,6 +159,20 @@ describe("trayMenuTemplate", () => {
     expect(off[2]?.accelerator).toBeUndefined();
   });
 
+  it("puts the app's own items above Quit Rome where no app menu holds them", () => {
+    const template = trayMenuTemplate(null, actions, {
+      appItems: [{ label: "Settings…" }, { label: "Updates", submenu: [] }],
+    });
+    expect(template.map(({ label, type }) => label ?? type)).toEqual([
+      "Open Rome",
+      "separator",
+      "Settings…",
+      "Updates",
+      "separator",
+      "Quit Rome",
+    ]);
+  });
+
   it("keeps Quit Rome off while the app quits", () => {
     expect(trayMenuTemplate(null, actions, { quitting: true }).at(-1)?.enabled).toBe(false);
   });
@@ -251,5 +267,70 @@ describe("setupTray", () => {
       notify();
       expect(labels()).toEqual([open, undefined, quit]);
     }
+  });
+});
+
+describe("on Windows", () => {
+  const onPlatform = (platform: NodeJS.Platform, run: () => void) => {
+    const was = process.platform;
+    Object.defineProperty(process, "platform", { value: platform });
+    try {
+      run();
+    } finally {
+      Object.defineProperty(process, "platform", { value: was });
+    }
+  };
+
+  it("shows the app's icon from the package, then from build/", () => {
+    const dir = join("/src", "packages", "desktop", "dist", "main");
+    expect(trayIconCandidates("win32", "/Rome/resources", dir)).toEqual([
+      join("/Rome/resources", "tray", "icon.ico"),
+      join(dir, "..", "..", "..", "build", "icon.ico"),
+      join(dir, "..", "..", "build", "icon.ico"),
+    ]);
+    expect(trayIconCandidates("darwin", undefined, dir)).toEqual([
+      join(dir, "..", "..", "..", "build", "tray", "trayTemplate.png"),
+      join(dir, "..", "..", "build", "tray", "trayTemplate.png"),
+    ]);
+  });
+
+  it("says the count in the tooltip and the taskbar, opens the window on a click, and lists the app's items", () => {
+    onPlatform("win32", () => {
+      let count: number | null = null;
+      const showCount = rs.fn();
+      const showMainWindow = rs.fn(async () => {});
+      const onMenuWillShow = rs.fn();
+      setBadge.mockClear();
+      trayOn.mockClear();
+      const tray = setupTray({
+        showMainWindow,
+        openChat: rs.fn(),
+        chats: () => null,
+        count: () => count,
+        showCount,
+        appItems: () => [{ label: "Settings…" }],
+        onMenuWillShow,
+      });
+      expect(setToolTip).toHaveBeenLastCalledWith("Rome");
+      expect(showCount).toHaveBeenLastCalledWith(null);
+      count = 4;
+      tray.refresh();
+      expect(setToolTip).toHaveBeenLastCalledWith("Rome · 4 unread");
+      expect(showCount).toHaveBeenLastCalledWith("4");
+      expect(setBadge).not.toHaveBeenCalled();
+      expect(menus.at(-1)?.map(({ label, type }) => label ?? type)).toEqual([
+        "Open Rome",
+        "separator",
+        "Settings…",
+        "separator",
+        "Quit Rome",
+      ]);
+
+      menuEvents.at(-1)!.emit("menu-will-show");
+      expect(onMenuWillShow).toHaveBeenCalledOnce();
+      const click = trayOn.mock.calls.find(([event]) => event === "click")?.[1] as () => void;
+      click();
+      expect(showMainWindow).toHaveBeenCalledOnce();
+    });
   });
 });
