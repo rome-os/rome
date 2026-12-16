@@ -110,7 +110,8 @@ describe("the triage agent", () => {
     expect(agent.systemPromptPrefix).not.toMatch(/\bnotify\b/);
     const prompt = concierge.systemPromptPrefix;
     expect(prompt).toContain("whether to tell them now is your call");
-    expect(prompt).toContain("every item comes again in the digest");
+    expect(prompt).not.toContain("every item comes again in the digest");
+    expect(prompt).toContain("do not defer telling an item in reliance on a later summary");
     expect(prompt).toContain("leave out what you already told");
     expect(prompt).toContain("never quote them; say it in your own words");
     expect(prompt).not.toContain("untold");
@@ -256,6 +257,31 @@ describe("parseTriage", () => {
       reason: "triage gave no decision",
       line: "Failed CI runs: Fix it",
     });
+  });
+
+  it("keeps uncertainty separate from a known non-urgent decision", () => {
+    const decisions = parseTriage(
+      {
+        items: [
+          {
+            id: "a",
+            decision: "digest",
+            uncertain: true,
+            reason: "not enough facts",
+            line: "Update",
+          },
+          {
+            id: "b",
+            decision: "digest",
+            uncertain: false,
+            reason: "routine update",
+            line: "Update",
+          },
+        ],
+      },
+      [event("a"), event("b"), event("c")],
+    );
+    expect(decisions.map((d) => d.uncertain === true)).toEqual([true, false, true]);
   });
 
   it("keeps a line to one short line", () => {

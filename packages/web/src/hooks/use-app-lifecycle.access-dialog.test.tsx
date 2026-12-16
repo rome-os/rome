@@ -38,6 +38,9 @@ const APP: InstalledAppCard = {
   isPublic: false,
   cloudAllowedEmails: [],
   canManagePublicAccess: true,
+  isInLauncher: true,
+  canRemix: false,
+  canPin: true,
 } as unknown as InstalledAppCard;
 
 /** Opens the access dialog on mount and renders it, the way a page does. */

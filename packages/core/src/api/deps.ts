@@ -1,4 +1,6 @@
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
+import type { ConnectOrigins } from "../connections/connect-origins.js";
+import type { ConnectionSuggestions } from "../concierge/suggestions.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
@@ -94,6 +96,7 @@ import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
 import type { KindMount } from "../connections/kind-mount.js";
+import type { LinkPreviews } from "../link-previews/index.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 
 export interface ApiConfig {
@@ -117,6 +120,10 @@ export interface ApiDeps {
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;
+  /** Where each connect started: who pressed Connect, and in which chat. */
+  connectOrigins?: ConnectOrigins;
+  /** What Rome posts once an account is connected, and its cards' presses. */
+  connectionSuggestions?: ConnectionSuggestions;
   /** The channels this Rome has, by name. */
   channelsService: ChannelsService;
   chatSettings: DashboardChatSettings;
@@ -338,6 +345,8 @@ export interface ApiDeps {
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
+  /** The card for a link in a chat, shown while the pointer rests on it. */
+  linkPreviews?: LinkPreviews;
   /** The services Composio connects for Rome, listed beside Rome's own kinds. */
   composio?: ComposioConnections;
 }

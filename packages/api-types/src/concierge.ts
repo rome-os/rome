@@ -101,9 +101,23 @@ export interface ConciergeChatDto extends ConciergeChatRef {
   activityAt?: string;
   /** When its owner pinned it, ISO, or null. Absent from servers before it. */
   pinnedAt?: string | null;
+  /**
+   * The topic chat is in the Older group (docs/domains/chats.md#topic-chat).
+   * Absent for every other chat, and from servers before it.
+   */
+  older?: true;
+  /** The topic chat is archived. Only `status=archived` and `all` list one. */
+  archived?: true;
 }
 
-/** `GET /api/concierge/chats`: the main chat first, then the topic chats, oldest first. */
+/**
+ * `GET /api/concierge/chats`: the main chat first, then the topic chats in
+ * list order: the pinned ones first, the latest pinned on top, then the rest,
+ * latest activity first. Servers before that listed topic chats oldest first.
+ * `?status=archived` lists only archived topic chats, the latest archived
+ * first, with no main chat; `all` lists them after the rest; the default is
+ * `active`. No archived topic chat is in Older.
+ */
 export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];
   /**
@@ -438,8 +452,19 @@ export interface ConciergeFollowDto {
   options: Record<string, string | boolean | string[]>;
   /** The guardian's own words on what matters, read when an event is judged. */
   preference: string | null;
+  /**
+   * Where its items go: `now`, an important one is told at once; `digest`,
+   * every one kept goes into the digest. One is always on.
+   */
+  delivery: ConciergeFollowDelivery;
   /** The Concierge chat its alerts go to. */
   chat: ConciergeChatRef;
+}
+
+/** Where a follow's items go. A follow stored without it has both on. */
+export interface ConciergeFollowDelivery {
+  now: boolean;
+  digest: boolean;
 }
 
 /**
@@ -514,6 +539,8 @@ export interface ConciergeFollowChange {
   options?: Record<string, unknown>;
   /** Null clears it. */
   preference?: string | null;
+  /** The switches to change; one left out keeps its value. Both off is refused. */
+  delivery?: Partial<ConciergeFollowDelivery>;
   /**
    * The Concierge chat its alerts go to. Left out, a new follow reports to the
    * chat that asked, and one that exists keeps its chat.

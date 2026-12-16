@@ -1,4 +1,5 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { appConnectionAccessHandlers } from "./app-connection-access";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -67,6 +68,13 @@ import {
   AGENT_CARD_ITINERARY,
   CONNECT_CARD_A2UI,
 } from "../fixtures/agent-cards";
+import {
+  SUGGESTION_GITHUB_INTRO,
+  SUGGESTION_GMAIL_OPEN,
+  SUGGESTION_HEALTH_ON,
+  SUGGESTION_HEALTH_OPEN,
+  SUGGESTION_OUTLOOK_OPEN,
+} from "../fixtures/connection-suggestions";
 import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -111,6 +119,7 @@ import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser"
 import { memoryFileHandlers } from "./memory-files";
 import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
+import { linkPreviewHandlers } from "./link-preview";
 import { chatOutputHandlers, outputProjectFolder } from "./chat-outputs";
 import { routineHandlers } from "./routines";
 import { sessionQueryHandlers } from "./sessions";
@@ -1115,6 +1124,19 @@ transcripts[PROVIDER_CARDS_CHAT_ID] = [
       alternatives: ["anthropic"],
     }),
   ]),
+  // Claude's limit, with ChatGPT logged in: the switch names the model it runs.
+  ...turn(PROVIDER_CARDS_CHAT_ID, 11, "2026-08-08T09:00:30.000Z", "Wrap up the release.", [
+    providerCard({
+      provider: "anthropic",
+      reason: "quota",
+      card: "wait",
+      until: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      continues: true,
+      followsDefault: true,
+      alternatives: ["openai"],
+      alternativeModels: { openai: "gpt-6.3-astra" },
+    }),
+  ]),
   // A weekly limit the usage-limit continuation will not take: no promise.
   ...turn(PROVIDER_CARDS_CHAT_ID, 8, "2026-08-08T09:01:00.000Z", "Plan the Osaka leg.", [
     providerCard({
@@ -1243,6 +1265,25 @@ const settleProviderCard = (messageId: string, change: Record<string, unknown> |
   return false;
 };
 
+// What Rome posts once an account is connected: a card to turn on, one turned
+// on, and an intro for a kind with no card.
+const CONNECTED_CHAT_ID = "mock-topic-connected";
+transcripts[CONNECTED_CHAT_ID] = [
+  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [
+    SUGGESTION_GITHUB_INTRO,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [
+    SUGGESTION_HEALTH_OPEN,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 4, "2026-08-08T09:06:00.000Z", "开了", [SUGGESTION_HEALTH_ON]),
+  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [
+    SUGGESTION_GMAIL_OPEN,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 5, "2026-08-08T09:15:00.000Z", "再连一下 Outlook", [
+    SUGGESTION_OUTLOOK_OPEN,
+  ]),
+];
+
 // A content card beside a question card: the content card reads as wide as a
 // text bubble, the question card keeps its narrow width.
 const CARD_WIDTHS_CHAT_ID = "mock-topic-card-widths";
@@ -1304,6 +1345,7 @@ const chatSessions: ChatSession[] = [
     pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
   },
   session(CARD_WIDTHS_CHAT_ID, "Card widths", "default", CONCIERGE_AGENT_ID),
+  session(CONNECTED_CHAT_ID, "Connected accounts", "default", CONCIERGE_AGENT_ID),
   ...curatedChats.map((chat) => session(chat.id, chat.name, chat.project)),
   // One chat per sidebar mark: running, failed, done with new replies, waiting.
   {
@@ -1832,25 +1874,50 @@ export const handlers = [
   // The Concierge: the guardian's main chat, and the topic chats started here.
   http.get("/api/concierge/session", () => HttpResponse.json({ id: CONCIERGE_CHAT_ID, unread: 0 })),
   http.put("/api/concierge/timezone", () => new HttpResponse(null, { status: 204 })),
-  http.get("/api/concierge/chats", () =>
-    HttpResponse.json({
-      chats: chatSessions
-        .filter((s) => s.agentName === CONCIERGE_AGENT_ID && !s.archivedAt)
-        .sort(
-          (a, b) =>
-            Number(b.id === CONCIERGE_CHAT_ID) - Number(a.id === CONCIERGE_CHAT_ID) ||
-            a.createdAt.localeCompare(b.createdAt),
-        )
-        // Mock mode runs no turns, so every chat is idle.
-        .map((s) => ({
+  // As the server lists them: the main chat, then the topic chats, pinned
+  // first, then latest activity first, each marked when it is in Older.
+  http.get("/api/concierge/chats", ({ request }) => {
+    const status = new URL(request.url).searchParams.get("status") ?? "active";
+    const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+    const listed = chatSessions.filter(
+      (s) =>
+        s.agentName === CONCIERGE_AGENT_ID &&
+        (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
+    );
+    const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
+    const topics = orderTopicChats(
+      listed.filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt),
+      (s) => ({
+        activityAt: time(s.activityAt),
+        pinnedAt: s.pinnedAt ? time(s.pinnedAt) : null,
+        unread: topicChatUnread[s.id] ?? 0,
+      }),
+      Date.now(),
+    );
+    // Archived ones after the rest, the latest archived first, never pinned or older.
+    const archived = listed
+      .filter((s) => s.archivedAt)
+      .map((s) => ({ ...s, pinnedAt: null, older: false }))
+      .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
+    return HttpResponse.json({
+      chats: [...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
+        const unread = topicChatUnread[s.id] ?? 0;
+        const main = s.id === CONCIERGE_CHAT_ID;
+        return {
           id: s.id,
           name: s.name,
-          main: s.id === CONCIERGE_CHAT_ID,
-          unread: topicChatUnread[s.id] ?? 0,
+          main,
+          unread,
+          // Mock mode runs no turns, so every chat is idle.
           activity: { kind: "idle" as const },
-        })),
-    } satisfies ConciergeChatsResponse),
-  ),
+          activityAt: s.activityAt,
+          pinnedAt: s.pinnedAt ?? null,
+          ...(s.archivedAt ? { archived: true as const } : {}),
+          ...(s.older ? { older: true as const } : {}),
+        };
+      }),
+    } satisfies ConciergeChatsResponse);
+  }),
   http.post("/api/concierge/chats", async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as ConciergeChatStartRequest;
     const id = `mock-topic-${chatSessions.length + 1}`;
@@ -2074,6 +2141,7 @@ export const handlers = [
     if (!found) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     found.unread = false;
     found.lastSeenActivityAt = found.activityAt;
+    delete topicChatUnread[found.id];
     return HttpResponse.json({
       sessionId: found.id,
       lastSeenActivityAt: found.lastSeenActivityAt,
@@ -2222,6 +2290,14 @@ export const handlers = [
     Object.assign(settings, (await request.json()) as SettingsMap);
     return HttpResponse.json(settings);
   }),
+  // Pins or unpins one app and keeps every other pin, as core does.
+  http.get("/api/sidebar", () => HttpResponse.json({ pins: mockSidebarPins() })),
+  http.put("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), true),
+  ),
+  http.delete("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), false),
+  ),
   // The auth gate reports the browser timezone once per load; adopt it only
   // while no zone is stored, as core does.
   http.post("/api/settings/guardian-timezone/detected", async ({ request }) => {
@@ -2451,6 +2527,7 @@ export const handlers = [
   // MSW's first-match rule only bites within a path family.
   ...appHandlers,
   ...taskListHandlers,
+  ...linkPreviewHandlers,
   ...chatOutputHandlers,
   ...activityHandlers,
   ...assistantHandlers,
@@ -2486,3 +2563,23 @@ export const strictE2eHandlers = [
     ),
   ),
 ];
+
+function setMockSidebarPin(type: string, id: string, pinned: boolean) {
+  const stored = mockSidebarPins();
+  const isThisPin = (pin: { type: string; id: string }) => pin.type === type && pin.id === id;
+  const others = stored.filter((pin) => !isThisPin(pin));
+  settings.sidebarPins = !pinned
+    ? others
+    : stored.some(isThisPin)
+      ? stored
+      : [...others, { type, id }];
+  return HttpResponse.json({ pins: mockSidebarPins() });
+}
+
+function mockSidebarPins(): { type: string; id: string }[] {
+  const stored = Array.isArray(settings.sidebarPins) ? settings.sidebarPins : [];
+  return stored.flatMap((pin) => {
+    const { type, id } = (pin ?? {}) as { type?: unknown; id?: unknown };
+    return (type === "app" || type === "builtin") && typeof id === "string" ? [{ type, id }] : [];
+  });
+}

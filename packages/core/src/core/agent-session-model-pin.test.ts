@@ -195,7 +195,7 @@ describe("agent model pins through Sessions", () => {
     await collect((await startAfter(session, { prompt: "credits" })).events());
     expect(await sessionRepository.session(session.sessionId)).toMatchObject({
       provider: "openai",
-      model: "gpt-6.1-sol",
+      model: "gpt-6.3-astra",
     });
 
     // Connecting ChatGPT changes only the login: the pinned model keeps running.
@@ -203,7 +203,7 @@ describe("agent model pins through Sessions", () => {
     usingRomeCredits = false;
     await collect((await startAfter(session, { prompt: "guardian" })).events());
 
-    expect(openai.calls.map((call) => call.model)).toEqual(["gpt-6.1-sol", "gpt-6.1-sol"]);
+    expect(openai.calls.map((call) => call.model)).toEqual(["gpt-6.3-astra", "gpt-6.3-astra"]);
     expect(openai.openSession).toHaveBeenCalledTimes(1);
   });
 

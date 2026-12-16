@@ -6793,6 +6793,16 @@
         }
       }
     },
+    "Switch to %@ (%@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换到 %@（%@）"
+          }
+        }
+      }
+    },
     "Switch to %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10099,6 +10109,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未运行"
+          }
+        }
+      }
+    },
+    "Every morning at 9 I'll send you a health summary: sleep, steps, resting heart rate and HRV, with anything unusual flagged. Later you can also say \"make it 8 every morning\"." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启后每天早上 9 点发你一份健康总结：睡眠、步数、静息心率和 HRV，有异常会标出来。之后也可以跟我说「改成每天 8 点」。"
           }
         }
       }

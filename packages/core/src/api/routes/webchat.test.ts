@@ -5530,12 +5530,13 @@ describe("Webchat API", () => {
         const stream = await (await app.request(`/chat/turns/${turnId}/stream`)).text();
         if (id === "ordinary-quota") expect(stream).toContain("quota_exhausted");
         expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(
-          id === "concierge" ? "openai/gpt-6.1-sol" : "anthropic/claude-sonnet-5-5",
+          id === "concierge" ? "openai/gpt-6.3-astra" : "anthropic/claude-sonnet-5-5",
         );
         expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
           expect.anything(),
           expect.objectContaining({
-            selectionId: id === "concierge" ? "openai/gpt-6.1-sol" : "anthropic/claude-sonnet-5-5",
+            selectionId:
+              id === "concierge" ? "openai/gpt-6.3-astra" : "anthropic/claude-sonnet-5-5",
             // A Concierge chat runs at its agent's effort, whatever the send asks.
             reasoningEffort: id === "concierge" ? undefined : "high",
           }),

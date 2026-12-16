@@ -61,9 +61,10 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Archives a topic chat. `stoppingWork` ends its follows and open tasks
     /// instead of moving them to the main chat.
     func archiveChat(_ id: String, stoppingWork: Bool) async throws
-    /// The guardian's archived topic chats, from `GET /chat/sessions?status=archived`,
-    /// in the server's order.
-    func archivedTopicChats() async throws -> [ChatSession]
+    /// The guardian's archived topic chats, from
+    /// `GET /concierge/chats?status=archived`, in the instance's order: the
+    /// latest archived first.
+    func archivedTopicChats() async throws -> [ConciergeChat]
     /// Restores an archived topic chat. `movingFollowsBack` moves the follows
     /// its archive moved to the main chat back to it.
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws
@@ -212,6 +213,13 @@ protocol RomeBackend: AnyObject, Sendable {
     func sidebarPins() async throws -> [JSONValue]?
     /// Saves the dashboard sidebar's pins, in full.
     func saveSidebarPins(_ pins: [JSONValue]) async throws
+    /// The ids of the apps pinned to the dashboard sidebar, in order. An
+    /// instance that predates it throws.
+    func appPins() async throws -> [String]
+    /// Pins the app to the dashboard sidebar, or unpins it, and keeps every
+    /// other pin; answers the new list of pinned apps. An instance that
+    /// predates it throws.
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String]
     /// The session cookie for a web view on the instance; nil without one.
     func webSessionCookie() -> HTTPCookie?
     /// The language the server writes in for the guardian: "en" or "zh-CN".
@@ -250,7 +258,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func connectors() async throws -> [ConnectorState]
     /// `POST /api/oauth/<provider>/start`: starts connecting `provider` with
     /// this app's session, and answers the page where the guardian gives access.
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String
+    /// `chatId` names the chat the connect card is in, where the Rome tells
+    /// the Concierge once it is connected.
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String
     /// `GET /api/routines`: the guardian's routines. A visitor gets an error.
     func routines() async throws -> [RoutineRef]
     /// `POST /api/routines`: makes a routine and turns it on, as a routine
@@ -371,9 +381,11 @@ final class LiveBackend: RomeBackend {
         try await client.patch("/chat/sessions/\(escape(id))/archive", json: .object(body))
     }
 
-    func archivedTopicChats() async throws -> [ChatSession] {
-        let sessions: [ChatSession] = try await client.get("/chat/sessions", query: [URLQueryItem(name: "status", value: "archived")])
-        return sessions.filter(\.isArchivedTopicChat)
+    func archivedTopicChats() async throws -> [ConciergeChat] {
+        let response: ConciergeChatsResponse = try await client.get("/concierge/chats", query: [URLQueryItem(name: "status", value: "archived")])
+        // An instance before `status` answers with its active chats, none
+        // marked archived: the Archived group is then empty.
+        return response.chats.filter { $0.archived == true }
     }
 
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {
@@ -686,8 +698,9 @@ final class LiveBackend: RomeBackend {
         return (body["connectors"]?.array ?? []).compactMap(ConnectorState.init(json:))
     }
 
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
-        let query = reconnect ? [URLQueryItem(name: "reconnect", value: "1")] : []
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String {
+        var query = reconnect ? [URLQueryItem(name: "reconnect", value: "1")] : []
+        if let chatId { query.append(URLQueryItem(name: "chatId", value: chatId)) }
         let body: JSONValue = try await client.post("/oauth/\(escape(provider))/start", query: query, as: JSONValue.self)
         guard let redirect = body["redirectUrl"]?.string else { throw APIError.decoding }
         return redirect
@@ -794,6 +807,19 @@ final class LiveBackend: RomeBackend {
 
     func saveSidebarPins(_ pins: [JSONValue]) async throws {
         try await client.put("/settings", json: .object(["sidebarPins": .array(pins)]))
+    }
+
+    func appPins() async throws -> [String] {
+        let sidebar: SidebarPins = try await client.get("/sidebar")
+        return sidebar.pins.filter { $0.type == "app" }.map(\.id)
+    }
+
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
+        let reply = try await client.exchange(method: pinned ? "PUT" : "DELETE", apiPath: "/api/sidebar/pins/app/\(escape(id))", json: nil)
+        guard reply.ok, let pins = reply.body["pins"]?.array else {
+            throw APIError.server(status: 0, message: reply.body["error"]?.string)
+        }
+        return pins.compactMap { pin in pin["type"]?.string == "app" ? pin["id"]?.string : nil }
     }
 
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
@@ -933,12 +959,12 @@ extension RomeBackend {
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }
     /// Test doubles start no OAuth.
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
     func linkedFile(_ file: LinkedFile) async throws -> URL { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
     /// Test doubles archive nothing for good.
-    func archivedTopicChats() async throws -> [ChatSession] { [] }
+    func archivedTopicChats() async throws -> [ConciergeChat] { [] }
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws { throw APIError.notFound }
     /// Test doubles keep no pins.
     func pinChat(_ id: String, pinned: Bool) async throws { throw APIError.notFound }
@@ -1009,6 +1035,8 @@ extension RomeBackend {
     func uninstallApp(id: String, purge: Bool) async throws { throw APIError.notFound }
     func sidebarPins() async throws -> [JSONValue]? { nil }
     func saveSidebarPins(_ pins: [JSONValue]) async throws { throw APIError.notFound }
+    func appPins() async throws -> [String] { throw APIError.notFound }
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String] { throw APIError.notFound }
     func webSessionCookie() -> HTTPCookie? { nil }
     func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
     func startChatGPTDeviceLogin() async throws -> DeviceLoginCode { throw APIError.notFound }

@@ -208,6 +208,8 @@ A Concierge chat its owner starts for one topic, such as the calendar or a proje
 - Unarchiving it asks whether the follows its archive moved to the main chat move back to it, which is the default, or stay. Only those still in the main chat are listed: one its owner ended or moved elsewhere since is not. With none, it is unarchived without a dialog. Its tasks need no question: they read as its own again.
 - An owner may have any number of topic chats.
 - The dashboard and the iOS drawer put topic chats with no new message for seven days in an **Older** group. The group sits at the end of the list. It starts collapsed, and each device remembers whether it is open. Pinned topic chats and unread topic chats stay outside it.
+  - An archived topic chat is never in Older. Where a list shows archived topic chats with the others, they come after them, the latest archived first.
+  - Rome orders the topic chats and decides which are in Older, so every device lists them the same way. Each device decides only which page of the list shows, and keeps its open chat outside Older.
   - On the dashboard the open topic chat stays outside it too. Opening an older topic chat shows only that chat outside the group, without opening the group.
   - On the iOS drawer the open chat stays in the group it was in when it opened, with only its selected state, so opening or reading a chat never changes the list. Older is a row with a chevron in the icon column, then its name and count, such as "Older · 3", in the muted text color, as on the dashboard; it opens in place, and the Archived row under it looks the same. The rows inside either group line up with the others. An older or archived chat opened while its group is closed, from search, a link or a notification, opens that group. Pressing and holding an older row offers the same menu as any topic chat's row.
 - Only messages in the topic chat count: the owner’s messages, Rome’s replies, notifications and task reports. A task running without a report does not count. A new message brings the topic chat back above the group.
@@ -323,6 +325,14 @@ A link to a [task chat](#task-chat) in a Concierge message, a Markdown link `[na
 - The chip opens the task chat, beside the Concierge chat where the side panel fits ([task chat](#task-chat)), and its status changes live, as the task chat runs.
 - It names a task chat of the message's owner, started from any of their Concierge chats. Its status changes reach the chip through the task events of the Concierge chat it is drawn in, which fire for every task of that chat's owner and name the tasks that changed. A chip is read again only when an event names its task and only while its chat is on screen, and a chip drawn again, or a chat shown again, reads what changed while it was away. A link to a task chat of another owner, or to none, reads as plain text. In a push, a quote and an older app build, a link reads as its text. A message that goes out to a platform or by email, such as from the Concierge in a Slack or Discord chat, opens it on the dashboard's public address, or keeps only its text where the instance has none ([sending](../concepts/messaging.md#sending)).
 - Nothing is copied: no card and no question is sent into the Concierge chat by a link.
+
+## Link preview
+
+The card the dashboard shows beside a link in a chat message that leaves Rome, while the pointer rests on the link or the keyboard focuses it. Today a link to a GitHub repository, issue, pull request or commit has one: the title, `owner/repo` with the number or the short commit hash, who opened or wrote it and when, and for an issue or a pull request its status as GitHub shows it (open, draft, merged, closed, or for an issue closed as completed or as not planned). A repository's card shows its description, stars, language and whether it is private.
+
+- Core decides which links have a card and what it says, through `GET /api/link-preview?url=`. The dashboard asks about every link that leaves Rome, and only once the pointer has rested on it, never as a message is drawn. A link without a card answers at once, with no request to anyone.
+- Core reads GitHub with the GitHub connection's token, so a private repository has a card when the connection reaches it. A link it cannot read, GitHub not connected, and GitHub not answering all show nothing: the link behaves as any link. Core keeps each answer for a short while, per GitHub account: a minute for an open issue or pull request, ten minutes for a settled one or a repository, a day for a commit, five minutes for a link it cannot read, and a minute when GitHub refuses, as when the token hit its rate limit.
+- Touch never opens it, so the iOS app and a phone browser open the link as before.
 
 ## Task list
 

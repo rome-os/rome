@@ -104,6 +104,7 @@ export {
   type FilterChipGroupProps,
   type FilterChipOption,
 } from "./filter-chip-group.js";
+export { HoverCard, HoverCardContent, HoverCardTrigger } from "./hover-card.js";
 export { IconButton, type IconButtonProps } from "./icon-button.js";
 export { Input } from "./input.js";
 export {

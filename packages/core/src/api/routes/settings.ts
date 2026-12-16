@@ -20,6 +20,7 @@ import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speec
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
 import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
+import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
 import {
   AGENT_ONLY_PROMPT_SETTING_KEY,
   CHAT_LIST_LAYOUT_SETTING_KEY,
@@ -59,6 +60,10 @@ const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY];
 // gateway signs them with. Only core:gmail_watch reads or writes it.
 const GMAIL_PRIVATE_KEYS = [GMAIL_WATCHES_KEY];
 
+// The Outlook mailbox Rome receives notifications for, with the secret the
+// gateway signs them with. Only core:outlook_watch reads or writes it.
+const OUTLOOK_PRIVATE_KEYS = [OUTLOOK_WATCHES_KEY];
+
 function redactSettingsForResponse(settings: Record<string, unknown>): Record<string, unknown> {
   const redacted = { ...settings };
   for (const key of [
@@ -66,6 +71,7 @@ function redactSettingsForResponse(settings: Record<string, unknown>): Record<st
     ...VOICE_PRIVATE_KEYS,
     ...GITHUB_APP_PRIVATE_KEYS,
     ...GMAIL_PRIVATE_KEYS,
+    ...OUTLOOK_PRIVATE_KEYS,
   ])
     delete redacted[key];
   if (ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING in redacted) {
@@ -152,6 +158,14 @@ export function settingsRoutes(deps: ApiDeps): Hono {
     for (const key of GMAIL_PRIVATE_KEYS) {
       if (key in body) {
         return c.json({ error: `${key} is managed by core:gmail_watch, not /api/settings.` }, 400);
+      }
+    }
+    for (const key of OUTLOOK_PRIVATE_KEYS) {
+      if (key in body) {
+        return c.json(
+          { error: `${key} is managed by core:outlook_watch, not /api/settings.` },
+          400,
+        );
       }
     }
 

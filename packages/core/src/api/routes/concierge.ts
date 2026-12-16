@@ -10,9 +10,17 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { enteredOwnerKey } from "../../access/require-entry.js";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { timestampToMillis } from "../../lib/timestamp.js";
 import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { appHasPage } from "./apps.js";
+
+const CHATS_STATUSES = ["active", "archived", "all"] as const;
+
+function isChatsStatus(value: string): value is (typeof CHATS_STATUSES)[number] {
+  return (CHATS_STATUSES as readonly string[]).includes(value);
+}
 
 export { CONCIERGE_UNREAD_CAP };
 
@@ -65,18 +73,53 @@ export function conciergeRoutes(
   });
 
   // The caller's Concierge chats: the main chat, created on first use, then
-  // the topic chats, each with its unread count. 404 without the Concierge service.
+  // the topic chats in list order, each with its unread count and whether it
+  // is in Older. `status=archived` lists only archived topic chats and `all`
+  // lists them after the rest. 404 without the Concierge service.
   app.get("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
     }
+    const status = c.req.query("status") ?? "active";
+    if (!isChatsStatus(status)) {
+      return c.json({ error: "status is active, archived or all" }, 400);
+    }
     const rows = await concierge.listChatRows(owner);
     // Counted once: the rows' counts and the total the app icons show.
     const { unread, total: unreadTotal } = await unreadOfChats(rows, deps.webchatRepo);
+    const active = rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0, older: false }));
+    // Archived topic chats come after the others, as the service orders
+    // them, and none is in Older.
+    const archived =
+      status === "active"
+        ? []
+        : (await concierge.listArchivedTopicChatRows(owner)).map((row) => ({
+            ...row,
+            unread: 0,
+            older: false,
+            archived: true as const,
+          }));
+    const listed = [
+      ...(status === "archived"
+        ? []
+        : [
+            ...active.filter((chat) => chat.main),
+            ...orderTopicChats(
+              active.filter((chat) => !chat.main),
+              (chat) => ({
+                activityAt: timestampToMillis(chat.activityAt),
+                pinnedAt: chat.pinnedAt ? chat.pinnedAt.getTime() : null,
+                unread: chat.unread,
+              }),
+              Date.now(),
+            ),
+          ]),
+      ...archived,
+    ];
     const chats = await Promise.all(
-      rows.map(async (chat) => {
+      listed.map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
           id: chat.id,
@@ -84,10 +127,12 @@ export function conciergeRoutes(
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
           ...(chat.appMain ? { appMain: true as const } : {}),
-          unread: unread.get(chat.id) ?? 0,
+          unread: chat.unread,
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
+          ...("archived" in chat ? { archived: true as const } : {}),
+          ...(chat.older ? { older: true as const } : {}),
         };
       }),
     );
@@ -269,9 +314,14 @@ export function conciergeRoutes(
     }
   });
 
-  // A member connected a service from a connect card in a Concierge chat: the Concierge hears of it there, quietly, and goes on. The
-  // service must be connected as the list reads it now, so a call cannot make
-  // the Concierge believe something that is not so.
+  // A member connected a service from a connect card in a Concierge chat: the
+  // Concierge hears of it there, quietly, and goes on. The service must be
+  // connected as the list reads it now, so a call cannot make the Concierge
+  // believe something that is not so. A connect the card started on Rome's
+  // own start link names the chat, and Rome tells it itself
+  // (concierge/suggestions.ts); the card calls this only for one Rome cannot
+  // tie to the chat: a Composio service, one finished in Settings, or one
+  // that was connected already.
   app.post("/concierge/chats/:chatId/service-connected", async (c) => {
     const { concierge, following, error } = await followingOf(c);
     if (error) return error;

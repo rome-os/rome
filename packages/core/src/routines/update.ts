@@ -1,3 +1,4 @@
+import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 // Changing a routine: renaming it and turning it off or back on, as the
 // Routines page does through `PATCH /routines/:id`, and changing what it runs
 // and when. Agents reach it through `system:change_routine`,
@@ -103,7 +104,7 @@ export async function changeRoutine(
     return {
       status: "refused",
       error:
-        "This routine follows the Concierge's own records, which decide what it runs and when. Change a task's schedule with chat_update, and a follow or the digest with core:concierge_following_configure.",
+        "This routine follows the Concierge's own records, which decide what it runs and when. Change a task's schedule with chat_update, a follow with core:concierge_following_configure, and briefs with brief_configure.",
     };
   }
 
@@ -150,6 +151,18 @@ export async function changeRoutine(
 /** Why a routine cannot be turned back on, or null when it can. */
 function cannotResume(routine: Routine): string | null {
   const { trigger } = routine;
+  if (routine.key?.startsWith("concierge-brief:")) {
+    try {
+      const times =
+        trigger.type === "schedule" && !trigger.date && trigger.rrule
+          ? dailyClockTimes(trigger.rrule, trigger.localTime)
+          : null;
+      if (!times?.some((time) => time < "12:00"))
+        return "Change this brief with brief_configure: a daily morning occurrence is required";
+    } catch {
+      return "Change this brief with brief_configure: its daily schedule is invalid";
+    }
+  }
   if (trigger.type !== "schedule") return null;
   // Writers and migration 0076 date every one-off, so only a malformed row
   // reaches here with neither date nor rrule, and the scheduler refuses it.

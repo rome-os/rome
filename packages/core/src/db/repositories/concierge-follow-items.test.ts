@@ -66,3 +66,22 @@ describe("ConciergeFollowItemsRepository", () => {
     expect(await repo.known(["a"])).toEqual(new Set());
   });
 });
+
+it("persists structured triage status, with unknown for legacy callers", async () => {
+  const db = createTestDb();
+  try {
+    const repo = new ConciergeFollowItemsRepository(db.db);
+    const rows = await repo.add(
+      [{ ...item("failed", "digest"), triageStatus: "failed" }, item("legacy", "important")],
+      new Date(),
+    );
+    expect(rows.map((row) => row.triageStatus)).toEqual(["failed", "unknown"]);
+    expect(
+      (await new ConciergeFollowItemsRepository(db.db).owedToDigest()).find(
+        (row) => row.eventId === "failed",
+      )?.triageStatus,
+    ).toBe("failed");
+  } finally {
+    db.close();
+  }
+});

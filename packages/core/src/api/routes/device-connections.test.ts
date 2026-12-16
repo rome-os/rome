@@ -54,8 +54,11 @@ describe("/device-connections routes", () => {
   let app: Hono;
   let now = NOW;
   let dashboardAccess: DashboardAccessState;
+  /** What Rome was asked to post for a capability just connected. */
+  let offered: Record<string, unknown>[] = [];
 
   beforeEach(() => {
+    offered = [];
     testDb = createTestDb();
     now = NOW;
     dashboardAccess = new DashboardAccessState();
@@ -69,6 +72,13 @@ describe("/device-connections routes", () => {
         "/",
         deviceConnectionRoutes({
           deviceConnections: new DeviceConnectionsRepository(testDb.db),
+          connectionSuggestions: {
+            connected: async (account) => {
+              offered.push(account as unknown as Record<string, unknown>);
+              return "card";
+            },
+          },
+          language: async () => "zh-CN",
           now: () => now,
         }),
       );
@@ -87,6 +97,56 @@ describe("/device-connections routes", () => {
   const put = (body: unknown) => send({ method: "PUT", body: JSON.stringify(body) });
   const list = async () =>
     ((await (await send()).json()) as { connections: Record<string, unknown>[] }).connections;
+
+  describe("a capability that just connected", () => {
+    const declared = {
+      ...health,
+      labels: { en: { title: "Apple Health" }, "zh-CN": { title: "健康" } },
+      icon: "heart",
+      suggestion: {
+        id: "apple_health.daily_summary",
+        title: { en: "Daily health summary" },
+        note: { en: "Every morning at 9." },
+        schedule: {
+          name: { en: "Daily health summary" },
+          brief: "Sum up.",
+          at: "09:00",
+          report: "every_run",
+        },
+      },
+      intro: { examples: [{ en: "One" }, { en: "Two" }] },
+    };
+
+    it("asks Rome to post what it declares, once, when it first works on any device", async () => {
+      expect((await put(report("dev-1", [{ ...declared, live: false }]))).status).toBe(200);
+      expect(offered).toEqual([]);
+      await put(report("dev-1", [declared]));
+      expect(offered).toEqual([
+        {
+          kind: "apple_health",
+          label: "健康",
+          accountKey: "apple_health",
+          device: true,
+          icon: "heart",
+          suggestion: declared.suggestion,
+          intro: declared.intro,
+        },
+      ]);
+      // Working already, here or on another device: nothing again.
+      await put(report("dev-1", [declared]));
+      await put(report("dev-2", [declared]));
+      expect(offered).toHaveLength(1);
+    });
+
+    it("drops a declaration that does not fit, and still takes the report", async () => {
+      const res = await put(
+        report("dev-1", [{ ...declared, suggestion: { id: "bad" }, intro: { examples: [] } }]),
+      );
+      expect(res.status).toBe(200);
+      expect(offered).toEqual([]);
+      expect(await list()).toHaveLength(1);
+    });
+  });
 
   it("takes a device's report and lists it with the state computed", async () => {
     const res = await put(report("dev-1", [health, status]));

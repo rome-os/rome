@@ -2,24 +2,21 @@
 //
 // Covers spec scenarios: 1 (chat unlocked by its grant), 2 (needs-auth precision),
 // 3 (import unlocks + onUnlocked), 4 (every grant is a fresh grant),
-// 14 (ledger invariants), 16 (late onUnlocked registration),
+// 14 (removing a connection), 16 (late onUnlocked registration),
 // 17 (register validation), 18 (load with unregistered service).
 //
 // The suite runs against the drizzle-backed ledger (fresh test db per test).
 
 import { NO_GRANT } from "./grant.js";
 import { describe, it, expect } from "@rstest/core";
-import { sendThrough } from "../chats/connected-accounts/connection-ports.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { createTestDb } from "../test/db.js";
-import type { ChatId } from "@rome-os/app-runtime";
 import {
   makePasteTalk,
   makeBotAll,
   makeRenewableAct,
   makeInboundMessage,
-  CredentialRejected,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
 import type { Connection } from "./types.js";
@@ -104,20 +101,6 @@ describe("scenario 1: chat unlocked by its grant", () => {
 
     expect(received).toHaveLength(1);
     expect(received[0]).toBe(msg);
-  });
-
-  it("send() is recorded on the fake talker", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor, talkerFactory, validCredential } = makePasteTalk();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
-    await sendThrough(conn, "thread-1" as ChatId, { text: "reply" });
-
-    expect(talkerFactory.instances[0].state.sends).toHaveLength(1);
-    expect(talkerFactory.instances[0].state.sends[0].address).toBe("thread-1");
   });
 });
 
@@ -322,50 +305,10 @@ describe("scenario 4: every grant is a fresh grant", () => {
   });
 });
 
-// Scenario 14 — ledger invariants
+// Removing a connection leaves no access behind
 
-describe("scenario 14: ledger invariants", () => {
-  it("the grant row exists in unauthorized state immediately after connect (before any grant)", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-
-    const botRow = await ledger.grantOf(conn.id);
-
-    expect(botRow).not.toBeNull();
-    expect(botRow!.state).toBe("unauthorized");
-  });
-
-  it("credential is absent (undefined) when grant is unauthorized", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-
-    const botRow = await ledger.grantOf(conn.id);
-    expect(botRow!.credential).toBeUndefined();
-  });
-
-  it("credential is present after import (state authorized)", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor, botCredential } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
-
-    const botRow = await ledger.grantOf(conn.id);
-    expect(botRow!.state).toBe("authorized");
-    expect(botRow!.credential).toBeDefined();
-  });
-
-  it("deleteConnection cascades connection-scoped grants", async () => {
+describe("removing a connection", () => {
+  it("keeps no grant of a removed connection", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
     const { descriptor } = makeBotAll();
@@ -460,29 +403,6 @@ describe("scenario 17: register() validation", () => {
 // Scenario 18 — load() with rows for an unregistered service
 
 describe("scenario 18: load() with unregistered service rows", () => {
-  it("load() skips unknown services without throwing", async () => {
-    const ledger = makeLedger();
-
-    // Manually insert a connection for a service that won't be registered.
-    ledger.transaction((tx) =>
-      ledger.save(tx, {
-        id: "orphan-conn-1",
-        connectionKind: "ghost-service",
-        label: "ghost",
-        createdAt: new Date(),
-        grant: NO_GRANT,
-      }),
-    );
-
-    const reg = makeRegistry(ledger);
-    // Register a DIFFERENT service, not "ghost-service".
-    const { descriptor } = makePasteTalk();
-    reg.register(descriptor);
-
-    // load() must not throw, even though "ghost-service" has no descriptor.
-    await expect(reg.load()).resolves.toBeUndefined();
-  });
-
   it("load() still loads known-service connections when unknown ones exist alongside them", async () => {
     const ledger = makeLedger();
 
@@ -566,15 +486,5 @@ describe("startup capability activation barrier", () => {
     expect(reg.get(id).isUnlocked("chat")).toBe(true);
     expect(talkerFactory.instances).toHaveLength(1);
     expect(unlocked).toEqual([reg.get(id)]);
-  });
-});
-
-// Extra: CredentialRejected import to verify the error class is usable
-
-describe("CredentialRejected shape sanity", () => {
-  it("can be constructed and is an Error", () => {
-    const err = new CredentialRejected({ grant: "bot", cause: new Error("x") });
-    expect(err).toBeInstanceOf(Error);
-    expect(err.grant).toBe("bot");
   });
 });

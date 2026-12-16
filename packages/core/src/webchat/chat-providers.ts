@@ -158,6 +158,11 @@ export interface ChatProviders {
    */
   keep(chatId: string, provider: AccountedProviderId): Promise<ModelSelectionId | null>;
   /**
+   * The model `keep` would move the chat to on `provider`, without moving
+   * it, so a card can name it. Null where `keep` stores none.
+   */
+  keptOn(chatId: string, provider: AccountedProviderId): Promise<ModelSelectionId | null>;
+  /**
    * "Back to default": one pinned chat follows the default again, from its
    * next run, on the model a chat that never left the default runs. A chat
    * Rome picks a model for takes that one. A kept chat runs the default at the
@@ -221,6 +226,15 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         ? selectionOfModel(last.model, last.providerId)
         : null;
     if (last?.providerId === provider && !ran) return null;
+    // An Anthropic-compatible Claude serves its own models through the tier
+    // mappings: a chat with no model to carry is held there on its tier.
+    if (
+      !ran &&
+      provider === "anthropic" &&
+      deps.accounts.read().anthropic?.account.authMethod === "stored-compatible"
+    ) {
+      return null;
+    }
     if (ran) {
       if (MODEL_SELECTIONS[ran].providerId === provider) return ran;
       return selectionOfStrength(provider, strengthOfSelection(ran, codexAccount), codexAccount);
@@ -270,6 +284,14 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     }
     return roots;
   };
+
+  /** A model its owner picked, which `keep` leaves where it is. */
+  const ownersPick = (chat: {
+    largeModelSelection: string | null;
+    largeModelSelectionBy?: string | null;
+  }) =>
+    chat.largeModelSelectionBy === "owner" ||
+    (Boolean(chat.largeModelSelection) && chat.largeModelSelectionBy === null);
 
   const keepOn = async (
     chatId: string,
@@ -357,9 +379,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     keep: (chatId, provider) =>
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
-        if (!chat) return null;
-        if (chat.largeModelSelectionBy === "owner") return null;
-        if (chat.largeModelSelection && chat.largeModelSelectionBy === null) return null;
+        if (!chat || ownersPick(chat)) return null;
         const selection = await keepOn(
           chatId,
           chat.agentName ?? null,
@@ -370,6 +390,11 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         await changeHeld((map) => map.set(webchatSessionKey(chatId), provider));
         return selection;
       }),
+    keptOn: async (chatId, provider) => {
+      const chat = await deps.webchatRepo.getSession(chatId);
+      if (!chat || ownersPick(chat)) return null;
+      return on(chatId, chat.agentName ?? null, chat.largeModelSelection, provider);
+    },
     follow: (chatId) =>
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);

@@ -108,6 +108,8 @@ function harness(
         kept.push({ chatId, provider });
         return "anthropic/claude-opus-5-5[1m]";
       },
+      keptOn: async (_chatId, provider) =>
+        provider === "openai" ? "openai/gpt-6.3-astra" : "anthropic/claude-opus-5-5[1m]",
       follow: async (chatId) => {
         followed.push(chatId);
         return null;
@@ -802,9 +804,11 @@ describe("a card's button", () => {
     });
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
+    // The card names where the switch takes it: Codex's strong model.
+    expect(card!.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
     await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
     expect(chats.chat).toMatchObject({
-      largeModelSelection: "openai/gpt-6.1-sol",
+      largeModelSelection: "openai/gpt-6.3-astra",
       largeModelSelectionBy: "owner",
     });
     expect(h.kept).toEqual([]);
@@ -952,6 +956,8 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
     expect(card?.part.alternatives).toEqual(["openai"]);
+    // A chat that follows the default: the model keeping it on ChatGPT runs.
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
     // ChatGPT's login expired after the card was written.
     reports.openai = reportOf("expired");
     expect(
@@ -965,6 +971,65 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     expect(shown[0]).toMatchObject({ reason: "quota", alternatives: [] });
     const [fresh] = await h.failures.cards();
     expect(fresh?.messageId).not.toBe(card!.messageId);
+  });
+
+  it("a switch whose named model no longer runs there writes a fresh card naming the new one", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      // The plan withholds Astra when the card is written.
+      openai: reportOf("available", { modelsDenied: ["gpt-6.3-astra"] }),
+    };
+    const chats: Record<string, Row> = {
+      chat: {
+        largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+        largeModelSelectionBy: "owner",
+      },
+    };
+    const h = harness(chats, reports);
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.1-sol" });
+    // The plan serves Astra by the time the guardian clicks.
+    reports.openai = reportOf("available");
+    expect(
+      await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" }),
+    ).toBe("refreshed");
+    await flush();
+    expect(h.runs).toEqual([]);
+    expect(h.picked).toEqual([]);
+    expect(h.chose).toEqual([]);
+    expect(chats.chat?.largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    const [fresh] = await h.failures.cards();
+    expect(fresh?.messageId).not.toBe(card!.messageId);
+    expect(fresh?.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
+  });
+
+  it("making the provider the default goes ahead whatever model the button named", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      openai: reportOf("available", { modelsDenied: ["gpt-6.3-astra"] }),
+    };
+    const chats: Record<string, Row> = {
+      chat: {
+        largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+        largeModelSelectionBy: "owner",
+      },
+    };
+    const h = harness(chats, reports);
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.1-sol" });
+    reports.openai = reportOf("available");
+    // The chat follows the new default, which the button's name does not decide.
+    expect(
+      await h.failures.switchCard(card!.messageId, {
+        kind: "provider",
+        provider: "openai",
+        makeDefault: true,
+      }),
+    ).toBeUndefined();
+    expect(h.chose).toEqual([{ provider: "openai", moveExisting: true }]);
+    expect(h.picked).toEqual([{ chatId: "chat", selection: "openai/gpt-6.3-astra" }]);
   });
 
   it("a stale Use Rome credits writes a fresh card instead of failing", async () => {
@@ -1053,7 +1118,7 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
     await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" });
-    expect(h.picked).toEqual([{ chatId: "chat", selection: "openai/gpt-6.1-sol" }]);
+    expect(h.picked).toEqual([{ chatId: "chat", selection: "openai/gpt-6.3-astra" }]);
   });
 
   it("an error other than a logged-out provider stays an error, not a fresh card", async () => {

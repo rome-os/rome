@@ -1,0 +1,1 @@
+CREATE INDEX `idx_concierge_brief_runs_pending` ON `concierge_brief_runs` (`owner_key`,`phase`,`created_at`);

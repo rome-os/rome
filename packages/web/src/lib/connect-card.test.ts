@@ -66,6 +66,24 @@ describe("startConnect", () => {
     expect(opened).toEqual(["https://cloud.test/connect/code"]);
   });
 
+  it("names the card's chat on Rome's own start, which then tells the chat itself", async () => {
+    const { tab, opened } = fakeTab();
+    await expect(
+      startConnect(
+        {
+          kind: "rome_oauth",
+          url: "/api/oauth/google/start",
+          available: true,
+          unavailableReason: null,
+        },
+        tab,
+        signal,
+        "c-1",
+      ),
+    ).resolves.toEqual({ kind: "waiting", romeTells: true });
+    expect(opened).toEqual([`${window.location.origin}/api/oauth/google/start?chatId=c-1`]);
+  });
+
   it("says why a Rome Cloud sign-in is unavailable, and opens nothing", async () => {
     const { tab, opened } = fakeTab();
     await expect(

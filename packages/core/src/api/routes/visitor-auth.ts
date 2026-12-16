@@ -17,6 +17,7 @@ import { logStepFailure, memberContext, memberSignedIn } from "../../access/appl
 import {
   invitePath,
   isInviteToken,
+  hasPendingEmailInvite,
   redeemInvite,
   tokenMatches,
 } from "../../access/team-invites.js";
@@ -178,7 +179,9 @@ export async function admitVisitor(
 ): Promise<VisitorAdmission> {
   const { email } = who;
   if (entry.scope === "dashboard" && !deps.dashboardAccessState.isCloudEmailAllowed(email)) {
-    return { ok: false, reason: "forbidden", email };
+    if (!(await redeemInvite(deps, { by: "email" }, email))) {
+      return { ok: false, reason: "forbidden", email };
+    }
   }
   // Someone already on the team signs in and leaves the link working.
   if (
@@ -318,7 +321,10 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams): Hono 
       }
       pendingEntry = { scope: "join", token, next: "/" };
     } else if (scope === "dashboard") {
-      if (!deps.dashboardAccessState.hasSignInEmails()) {
+      if (
+        !deps.dashboardAccessState.hasSignInEmails() &&
+        !(await hasPendingEmailInvite(deps.dashboardAccessStore))
+      ) {
         return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
       }
       pendingEntry = {
@@ -371,9 +377,12 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams): Hono 
   // The phone's dashboard admin sign-in. It asks for a PKCE-bound request,
   // has Rome Cloud issue the code for it, and brings the code back to
   // `/auth/visitor/native/complete`.
-  app.post("/auth/visitor/native/start", (c) => {
+  app.post("/auth/visitor/native/start", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!deps.dashboardAccessState.hasSignInEmails()) {
+    if (
+      !deps.dashboardAccessState.hasSignInEmails() &&
+      !(await hasPendingEmailInvite(deps.dashboardAccessStore))
+    ) {
       return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
     }
     const attempt = registerNativeAttempt({ scope: "dashboard", next: "/" });

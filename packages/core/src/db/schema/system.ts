@@ -840,6 +840,9 @@ export const taskChats = sqliteTable("task_chats", {
    * the task's late result by it. Null: none was written.
    */
   spokenName: text("spoken_name"),
+  putOffWaitSince: integer("put_off_wait_since"),
+  putOffAt: integer("put_off_at", { mode: "timestamp_ms" }),
+  putOffUntil: integer("put_off_until", { mode: "timestamp_ms" }),
   /**
    * When the task was stopped. Cleared when new words take the task up again
    * (`resume`).
@@ -971,6 +974,9 @@ export const conciergeFollowItems = sqliteTable(
     kind: text("kind").notNull(),
     target: text("target").notNull(),
     decision: text("decision", { enum: ["important", "digest"] }).notNull(),
+    triageStatus: text("triage_status", { enum: ["ok", "failed", "missing", "unsure", "unknown"] })
+      .notNull()
+      .default("unknown"),
     /** Why triage decided so, in one line. */
     reason: text("reason").notNull(),
     /** What happened, in one line, as triage wrote it. */
@@ -991,6 +997,7 @@ export const conciergeFollowItems = sqliteTable(
   (table) => [
     uniqueIndex("idx_concierge_follow_items_owner_event").on(table.ownerKey, table.eventId),
     index("idx_concierge_follow_items_digest").on(table.digestedAt),
+    index("idx_concierge_follow_items_owner_clock").on(table.ownerKey, table.createdAt),
   ],
 );
 
@@ -1790,4 +1797,60 @@ export const deviceConnections = sqliteTable(
     lastSeenAt: integer("last_seen_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.deviceId, table.capability] })],
+);
+
+export const conciergeTold = sqliteTable(
+  "concierge_told",
+  {
+    id: text("id").primaryKey(),
+    ownerKey: text("owner_key").notNull(),
+    topicKey: text("topic_key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    via: text("via", { enum: ["now", "brief"] }).notNull(),
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id").notNull(),
+    toldAt: integer("told_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_concierge_told_fact").on(table.ownerKey, table.topicKey, table.fingerprint),
+    index("idx_concierge_told_recent").on(table.ownerKey, table.toldAt),
+  ],
+);
+
+export const conciergeBriefRuns = sqliteTable(
+  "concierge_brief_runs",
+  {
+    id: text("id").primaryKey(),
+    runKey: text("run_key").notNull().unique(),
+    ownerKey: text("owner_key").notNull(),
+    slot: text("slot", { enum: ["morning", "evening", "now"] }).notNull(),
+    localDate: text("local_date").notNull(),
+    phase: text("phase", {
+      enum: ["collecting", "draft", "published", "empty", "failed"],
+    }).notNull(),
+    leaseToken: text("lease_token").notNull(),
+    leaseUntil: integer("lease_until", { mode: "timestamp_ms" }).notNull(),
+    draft: text("draft", { mode: "json" }).$type<
+      | {
+          id: string;
+          fingerprint: string;
+          text: string;
+          deadlineRisk?: {
+            evidenceId: string;
+            evidenceFingerprint: string;
+            quote: string;
+            deadlineAt: string;
+          };
+        }[]
+      | null
+    >(),
+    chatId: text("chat_id"),
+    messageId: text("message_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt),
+    index("idx_concierge_brief_runs_pending").on(table.ownerKey, table.phase, table.createdAt),
+  ],
 );

@@ -161,13 +161,16 @@ final class FakeBackend: RomeBackend {
 
     func conciergeChats() async throws -> [ConciergeChat] {
         conciergeChatsFetches += 1
-        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: mainUnread)] + topicChats
-        // Each chat's times, from its row of the chat list.
-        for index in answer.indices {
-            let row = sessionRows.first { $0.id == answer[index].id }
-            answer[index].activityAt = row?.activityAt
-            answer[index].pinnedAt = row?.pinnedAt
+        // Each chat's times, from its row of the chat list, in the
+        // instance's order.
+        let topics = topicChats.map { chat in
+            var chat = chat
+            let row = sessionRows.first { $0.id == chat.id }
+            chat.activityAt = row?.activityAt
+            chat.pinnedAt = row?.pinnedAt
+            return chat
         }
+        let answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: mainUnread)] + DemoBackend.listedAsInstance(topics)
         await duringChatsFetch?()
         return answer
     }
@@ -269,8 +272,9 @@ final class FakeBackend: RomeBackend {
         archivedRows.removeAll { $0.id == id }
     }
 
-    /// `GET /chat/sessions?status=archived`, as the server answers it:
-    /// every archived chat, task chats included. `archivedFetches` counts the reads.
+    /// Every archived chat, task chats included, which `archivedTopicChats`
+    /// leaves out as `GET /concierge/chats?status=archived` does.
+    /// `archivedFetches` counts the reads.
     var archivedRows: [ChatSession] = []
     var archivedFetches = 0
     var unarchiveFails = false
@@ -279,11 +283,15 @@ final class FakeBackend: RomeBackend {
     /// before it answers: a change made here lands while the read is under way.
     var duringArchivedFetch: (() async -> Void)?
 
-    func archivedTopicChats() async throws -> [ChatSession] {
+    /// The archived rows as an instance lists them: the latest archived first.
+    func archivedTopicChats() async throws -> [ConciergeChat] {
         archivedFetches += 1
         let rows = archivedRows.filter(\.isArchivedTopicChat)
+        let times = rows.map { $0.archivedAt.flatMap(RomeDate.parse) ?? .distantPast }
+        let order = rows.indices.sorted { a, b in times[a] != times[b] ? times[a] > times[b] : a < b }
+        let chats = order.map { ConciergeChat(id: rows[$0].id, name: rows[$0].name, main: false, archived: true) }
         await duringArchivedFetch?()
-        return rows
+        return chats
     }
 
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {
@@ -646,10 +654,10 @@ final class FakeBackend: RomeBackend {
     }
 
     /// Each OAuth start asked, and the page it answers; nil fails it.
-    var oauthStarts: [(provider: String, reconnect: Bool)] = []
+    var oauthStarts: [(provider: String, reconnect: Bool, chatId: String?)] = []
     var oauthRedirect: String? = "https://romeos.cc/connections/github/authorize?state=s"
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
-        oauthStarts.append((provider, reconnect))
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String {
+        oauthStarts.append((provider, reconnect, chatId))
         guard let oauthRedirect else { throw APIError.server(status: 503, message: nil) }
         return oauthRedirect
     }
@@ -705,6 +713,11 @@ final class FakeBackend: RomeBackend {
     /// The sidebar's pins as stored; every save, in order.
     var storedPins: [JSONValue]?
     var savedPins: [[JSONValue]] = []
+    /// Each pin of one app, as "pin <id>" or "unpin <id>", and the pinned
+    /// apps it keeps. Set `pinsOneApp` false to be a server that predates them.
+    var pinWrites: [String] = []
+    var pinnedIds: [String] = []
+    var pinsOneApp = true
     /// Each app write, as "upgrade <id>", "enable <id>", "disable <id>",
     /// "uninstall <id>" or "erase <id>".
     var appWrites: [String] = []
@@ -743,6 +756,20 @@ final class FakeBackend: RomeBackend {
     func saveSidebarPins(_ pins: [JSONValue]) async throws {
         savedPins.append(pins)
         storedPins = pins
+    }
+
+    func appPins() async throws -> [String] {
+        // An older server answers GET /api/sidebar with the dashboard's page.
+        guard pinsOneApp else { throw APIError.decoding }
+        return pinnedIds
+    }
+
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
+        guard pinsOneApp else { throw APIError.notFound }
+        pinWrites.append("\(pinned ? "pin" : "unpin") \(id)")
+        pinnedIds.removeAll { $0 == id }
+        if pinned { pinnedIds.append(id) }
+        return pinnedIds
     }
 }
 

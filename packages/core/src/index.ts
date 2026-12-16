@@ -1,3 +1,6 @@
+import { prepareConciergeBriefs } from "./concierge/brief-install.js";
+import { collectBriefCalendar } from "./concierge/brief-calendar.js";
+import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { STICKY_HEADERS } from "./core/sticky-headers.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
@@ -286,12 +289,20 @@ import {
 } from "./connections/gmail/watch.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import {
+  OUTLOOK_WATCHES_KEY,
+  type OutlookWatch,
+  registerOutlookWatchAction,
+  startOutlookWatchRenewal,
+} from "./connections/outlook/watch.js";
+import {
   GITHUB_APP_WATCHES_KEY,
   type GithubAppWatch,
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
+import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
 import { composioRestApi } from "./connections/composio/rest.js";
 import { readComposioApiKey, readComposioOrgId } from "./connections/integrations/composio-cli.js";
@@ -322,6 +333,10 @@ import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
+import { ConnectionSuggestions } from "./concierge/suggestions.js";
+import { ConnectOrigins } from "./connections/connect-origins.js";
+import type { GrantAccount } from "./connections/grant.js";
+import type { ProfileDisplay, ProfileRecord } from "./connections/types.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
@@ -460,7 +475,7 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
-import { isLineFrame, LINE_KIND, line } from "./connections/kinds/line/index.js";
+import { LINE_KIND, line } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
@@ -498,13 +513,19 @@ import {
   type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
-import { mailboxRequest, type Receiver, routeByUrl, statusOfAnswer } from "./relay/router.js";
+import {
+  endpointOf,
+  mailboxRequest,
+  type Receiver,
+  routeByUrl,
+  statusOfAnswer,
+} from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { kindReceiver, receiveForKind, SetupHolds } from "./connections/mailbox.js";
+import { kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -745,6 +766,46 @@ async function main() {
   const talks = (connectionKind: string) =>
     connectionRegistry.getDescriptor(connectionKind)?.capabilities.talker !== undefined;
   const connectionsRepository = new DrizzleConnectionsRepository(db);
+  // Where each connect started, and what Rome posts once its account is
+  // connected; the posting starts once the Concierge runs, below.
+  const connectOrigins = new ConnectOrigins();
+  let connectionSuggestions: ConnectionSuggestions | null = null;
+  // Read after the transaction that saved the connection commits.
+  const announceConnected = (
+    connectionKind: string,
+    connectionId: string,
+    profile: ProfileRecord | undefined,
+    account: GrantAccount | undefined,
+    reconnected = false,
+  ) => {
+    const origin = connectOrigins.take(connectionKind);
+    setImmediate(() => {
+      const descriptor = connectionRegistry.getDescriptor(connectionKind);
+      if (!connectionSuggestions || !descriptor) return;
+      if (!descriptor.suggestion && !descriptor.intro && !origin?.chatId) return;
+      let display: ProfileDisplay | undefined;
+      try {
+        display = profile ? descriptor.reviveProfile?.(profile) : undefined;
+      } catch {
+        display = undefined;
+      }
+      const shownAccount = display?.handle ?? display?.email ?? display?.displayName;
+      void connectionSuggestions.connected({
+        kind: connectionKind,
+        label: descriptor.label ?? connectionKind,
+        accountKey: account
+          ? `${account.platform}:${account.accountId}`
+          : `${connectionKind}:${connectionId}`,
+        connectionId,
+        ...(shownAccount ? { account: shownAccount } : {}),
+        ...(descriptor.suggestion ? { suggestion: descriptor.suggestion } : {}),
+        ...(descriptor.intro ? { intro: descriptor.intro } : {}),
+        ...(origin?.owner ? { owner: origin.owner } : {}),
+        ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
+        ...(reconnected ? { reconnected: true } : {}),
+      });
+    });
+  };
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   const accounts = romeAccounts(connectionsRepository);
@@ -755,6 +816,9 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
+          if (event.granted) {
+            announceConnected(record.connectionKind, record.id, event.profile, event.account);
+          }
           if (!talks(record.connectionKind)) return;
           const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
           channelRecords.claim(tx, claimed, record.createdAt);
@@ -772,6 +836,14 @@ async function main() {
           return;
         }
         case "fixed":
+          // A reconnect offers nothing again, but the chat it started from hears of it.
+          announceConnected(
+            connection.connectionKind,
+            connection.id,
+            event.profile,
+            event.account,
+            true,
+          );
           if (!talks(connection.connectionKind) || !event.account) return;
           channelRecords.ensureAccount(tx, connection, event.account, new Date());
           connectedAccounts.add(
@@ -1213,6 +1285,7 @@ async function main() {
     beforeDefaultChange: async () => {},
     heldProvider: () => undefined,
     keep: async () => null,
+    keptOn: async () => null,
     follow: async () => null,
     followingCount: async () => 0,
   };
@@ -1528,6 +1601,12 @@ async function main() {
     accounts: modelAccounts,
     defaults: defaultProviders,
     held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
+    // Read at each call: chatProviders is built further down.
+    chatProviders: {
+      keep: (chatId, provider) => chatProviders.keep(chatId, provider),
+      heldProvider: (key) => chatProviders.heldProvider(key),
+      release: (chatId) => chatProviders.release(chatId),
+    },
     // Task chats are read from Chats, where their lines are now said.
     messages: chatsTaskChatMessages(db),
     agentSessionManager: { find: (continuityKey) => agentSessionManager.find(continuityKey) },
@@ -1992,6 +2071,13 @@ async function main() {
       set: (watches) => settingsRepo.set(GMAIL_WATCHES_KEY, watches),
     },
   });
+  const outlookWatches = registerOutlookWatchAction(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.microsoftGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<OutlookWatch[]>(OUTLOOK_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(OUTLOOK_WATCHES_KEY, watches),
+    },
+  });
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: {
@@ -2075,9 +2161,71 @@ async function main() {
         { final: true },
       ),
   });
+  // What Rome posts once an account is connected: a device's capabilities
+  // as its report turns them on, Rome's own kinds as their grants land.
+  connectionSuggestions = new ConnectionSuggestions({
+    service: concierge,
+    following: () => {
+      try {
+        return concierge.following;
+      } catch {
+        return null;
+      }
+    },
+    settings: settingsRepo,
+    webchatRepo,
+    stillConnected: async (offer) =>
+      offer.accountKey === offer.kind
+        ? deviceConnectionsRepo
+            .list()
+            .some((row) => row.capability === offer.kind && row.state === "working")
+        : // The connection the card was offered for: another account of
+          // the kind, connected since, has its own card.
+          connectionRegistry
+            .find(offer.kind)
+            .some(
+              (conn) =>
+                (offer.connectionId === undefined || conn.id === offer.connectionId) &&
+                conn.state() === "working",
+            ),
+  });
   // The Concierge reaches the connector's watch actions as itself.
+  const briefs = await prepareConciergeBriefs(concierge, {
+    settings: settingsRepo,
+    routines: routinesRepo,
+    routineRuns: routineRunsRepo,
+    engine: routineEngine,
+    actions: actionRegistry,
+    repository: new ConciergeBriefsRepository(db),
+    mail: new ConciergeFollowItemsRepository(db),
+    timezone: ownerTimezone,
+    ownerJoinedAt: async (owner) => {
+      if (!owner.startsWith("visitor:")) return null;
+      const ctx = memberContext(db);
+      const person = await ctx.identity.personOf({
+        platform: "rome-cloud-email",
+        accountId: owner.slice(8),
+      });
+      return person ? ((await ctx.access.joinedAt(person.id))?.getTime() ?? null) : null;
+    },
+    connections: () =>
+      listConnectionViews({
+        connectionRegistry,
+        setupManager,
+        db,
+        githubAppInstall: readGithubAppInstall,
+      }),
+    calendar: async (context) =>
+      collectBriefCalendar(personalDataRepo, {
+        ...context,
+        timeZone: context.timeZone ?? (await ownerTimezone(context.owner)),
+      }),
+  });
   startConciergeFollowing(concierge, {
-    timezoneMoved: (owner, timezone) => taskSchedules.rezone(owner, timezone),
+    timezoneMoved: async (owner, timezone) => {
+      await taskSchedules.rezone(owner, timezone);
+      await briefs.rezone(owner, timezone);
+    },
     routines: routinesRepo,
     routineEngine,
     actions: actionRegistry,
@@ -2100,6 +2248,8 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+
+  await briefs.apply();
 
   const approvalHandler = new ApprovalHandler(
     approvalsRepo,
@@ -2352,9 +2502,9 @@ async function main() {
   const mailboxReceivers = new Map<string, Receiver>([
     [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
+    [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND)],
   ]);
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
-    const request = { headers: event.headers, body: event.body };
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
       : isDiscordFrame(event.headers)
@@ -2362,11 +2512,6 @@ async function main() {
         : null;
     const receiver = kind ? mailboxReceivers.get(kind) : undefined;
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
-    // A LINE call no LINE connection takes goes on to the mailbox's app.
-    const line = isLineFrame(event)
-      ? await receiveForKind(connectionRegistry, LINE_KIND, request)
-      : null;
-    if (line) return statusOfAnswer(line);
     if (!drain.targetAppId) {
       log.warn("relay webhook rejected: no installed app takes it");
       return { status: 400 };
@@ -2378,13 +2523,11 @@ async function main() {
     return { status: res.status, retryAfter: res.headers.get("retry-after") };
   };
   // A request to a named URL goes to the owner the name gives
-  // (relay/router.ts). Nobody hands out named URLs yet but LINE, which keeps
-  // its routing by headers until it moves to its endpoint.
+  // (relay/router.ts).
   const relayDrainer = new RelayDrainer(
     relayDrains,
     routeByUrl({
       byHeaders: routeByHeaders,
-      stillByHeaders: new Set([LINE_KIND]),
       kinds: mailboxReceivers,
       app: (appId) => appMailboxReceiver(appCatalog, relayDispatcher, appId),
     }),
@@ -2501,6 +2644,16 @@ async function main() {
   // The Slack accounts people connect in Settings → Team.
   const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
   const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
+  /** The URL outside services post to this instance's relay mailbox. */
+  const relayDepositUrl = async (): Promise<string | null> => {
+    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+  };
+  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
+  const endpointUrl = (owner: string) => async () => {
+    const depositUrl = await relayDepositUrl();
+    return depositUrl ? endpointOf(depositUrl, owner) : null;
+  };
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
@@ -2509,10 +2662,7 @@ async function main() {
       api: createSlackAppWebApi(config.slackGatewayUrl),
       cloud: slackAppCloud,
       accountLinked: (link) => teamSlackAccounts.linked(link),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(SLACK_APP_KIND),
       claimMailbox: () => mailboxClaims.claim(),
       // A setup's hold ends with the setup; frames held behind it then reach
       // its connection or are dropped.
@@ -2563,10 +2713,7 @@ async function main() {
     }),
     discordApp({
       cloud: romeCloudDiscordApp(),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(DISCORD_APP_KIND),
       nameOf: async (userId) =>
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
@@ -2605,10 +2752,7 @@ async function main() {
       },
     }),
     line({
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      webhookUrl: endpointUrl(LINE_KIND),
       claimMailbox: () => mailboxClaims.claim(),
       apiUrl: config.lineApiUrl,
     }),
@@ -2896,6 +3040,7 @@ async function main() {
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
   const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
+  const stopOutlookWatchRenewal = startOutlookWatchRenewal(outlookWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -3108,6 +3253,8 @@ async function main() {
       deviceConnections: deviceConnectionsRepo,
       appConnectionAccessRepo,
       concierge,
+      connectOrigins,
+      ...(connectionSuggestions ? { connectionSuggestions } : {}),
       feedback: feedbackClient,
       provisionAfterLink: () => provisionAfterLink(),
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
@@ -3210,6 +3357,7 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       composio: new ComposioConnections({
         apiKey: readComposioApiKey,
         project: () => readComposioProject(settingsRepo),
@@ -3544,6 +3692,7 @@ async function main() {
     stopExpiringCredentialRenewal();
     stopGithubAppWatchRenewal();
     stopGmailWatchRenewal();
+    stopOutlookWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

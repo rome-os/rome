@@ -100,27 +100,46 @@ import Testing
         #expect(AppLinks.detailsURL(origin: origin, appId: "@alice/meals")?.absoluteString == "https://jessie.romeos.cc/app-details/%40alice%2Fmeals")
     }
 
-    /// No pins saved yet: the first starts from the dashboard's own three.
-    @Test func aFirstPinKeepsTheDashboardsRequiredEntries() async {
+    /// The server pins one app and answers the new list, which the menu draws.
+    @Test func aPinIsOneWriteAndTheServerAnswersTheList() async {
         let backend = FakeBackend()
+        backend.pinnedIds = ["notes"]
         let store = store(backend)
+        await store.refresh()
+        #expect(!store.isPinned(app()))
         #expect(await store.perform(.pin, on: app()))
-        #expect(backend.savedPins == [AppActionsStore.requiredPins + [.object(["type": .string("app"), "id": .string("habits")])]])
-        #expect(store.isPinned("habits"))
+        #expect(backend.pinWrites == ["pin habits"] && backend.savedPins.isEmpty)
+        #expect(store.pinned == ["notes", "habits"])
         #expect(await store.perform(.unpin, on: app()))
-        #expect(backend.storedPins == AppActionsStore.requiredPins)
-        #expect(!store.isPinned("habits"))
+        #expect(store.pinned == ["notes"])
     }
 
-    /// A pin made elsewhere since the menu read the list stays.
-    @Test func aPinReadsTheListAgainFirst() async {
+    /// An older server has no write for one app: the whole list is written,
+    /// read again first, so a pin made elsewhere since stays.
+    @Test func anOlderServerGetsTheWholeListReadAgainFirst() async {
         let backend = FakeBackend()
+        backend.pinsOneApp = false
         let store = store(backend)
         await store.refresh()
         let other: JSONValue = .object(["type": .string("app"), "id": .string("notes")])
-        backend.storedPins = AppActionsStore.requiredPins + [other]
-        await store.perform(.pin, on: app())
-        #expect(backend.storedPins == AppActionsStore.requiredPins + [other, .object(["type": .string("app"), "id": .string("habits")])])
+        backend.storedPins = [other]
+        #expect(await store.perform(.pin, on: app()))
+        #expect(backend.storedPins == [other, .object(["type": .string("app"), "id": .string("habits")])])
+        #expect(store.isPinned(app()))
+        #expect(await store.perform(.unpin, on: app()))
+        #expect(backend.storedPins == [other])
+    }
+
+    /// The server's answers win over the rules the app keeps for an older server.
+    @Test func theServersAnswersWin() {
+        var store = app(origin: "appstore")
+        store.includeSource = true
+        store.canRemix = false
+        store.canPin = false
+        #expect(AppAction.menu(for: store, upgrade: nil, pinned: false).first == [.details])
+        var local = app()
+        local.canRemix = true
+        #expect(AppAction.canRemix(local))
     }
 
     /// Each read of the upgrades asks Rome Cloud once per app: it holds a while.

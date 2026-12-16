@@ -1,9 +1,6 @@
 /**
- * The guardian's memory directory, and the only place the dream's memory agent
- * can reach. That agent reads what other people wrote on Rome's accounts, and
- * core confines neither its file tools nor, on Codex, its shell, so it declares
- * no builtin tools at all: it lists, reads, and writes memory through actions
- * that refuse any path outside this directory.
+ * The guardian's memory directory. The dream's memory actions list, read, and
+ * write memory only here, and refuse any path outside this directory.
  */
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";

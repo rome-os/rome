@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import {
+  connectionIntroSchema,
+  connectionSuggestionSchema,
+  type SuggestionText,
+} from "@rome/api-types/connection-suggestions";
+import {
   ACCOUNT_KINDS,
   GUARDIAN_OWN_KINDS,
 } from "../../../../../rome_apps/dream/src/lib/chat-activity.js";
@@ -472,5 +477,144 @@ describe("chat rule resolution", () => {
     const stored = storedOf({ enabled: false, "routing.agentName": "helper" });
     expect(effectiveChatRules({ offers: [] }, stored)).toEqual(chatRuleDefaults());
     expect(chatRulesOf({ offers: [] }, "direct").offers).toEqual([]);
+  });
+});
+
+/**
+ * What each example rests on: something Rome does today. An example with no
+ * entry here fails, so a new one names its ground before it ships.
+ */
+const BASIS: Record<string, string> = {
+  // Gmail's card
+  "Any important email today?": "a task reads the inbox with core:gmail_read",
+  // Gmail's intro
+  "Find the contract Alex emailed me last month": "a task searches with core:gmail_read",
+  // Outlook's intro
+  "Any important Outlook mail today?": "a task reads the inbox through the outlook proxy",
+  "Find the quote Alex sent me last week": "a task searches through the outlook proxy",
+  // GitHub
+  "What's the status of rome-os/rome#3384?": "the Concierge reads it live with gh (rome#3376)",
+  "Every morning at 9, sum up my PRs and issues": "chat_start with a schedule; the task runs gh",
+  "This PR's CI failed, take a look: <link>": "a task reads the run with gh run view --log",
+  // Telegram bot
+  "Message your bot @{handle} in Telegram: that's talking to Rome":
+    "the bot's chats are answered by the main agent",
+  "In Telegram: remind me to pay rent tomorrow at 9":
+    "a routine sends it back with system:send_message on telegram",
+  // WhatsApp, LinkedIn
+  "Who messaged me on WhatsApp today?": "system:fetch_channel_history",
+  "Sum up my recent WhatsApp chat with Alex": "system:fetch_channel_history",
+  "Who messaged me on LinkedIn lately?": "system:fetch_channel_history",
+  "Sum up my LinkedIn conversation with Alex": "system:fetch_channel_history",
+  // Feishu
+  "Message the bot in Feishu: that's talking to Rome": "the bot's chats are answered",
+  "Add the bot to a group and @ it with a question": "Feishu's chat rules answer a mention",
+  // Discord, Slack: the Concierge answers there once connected
+  "@Rome or DM it in Discord: that's talking to Rome": "startsWithConcierge",
+  "Sum up what #general talked about today": "reads a channel the bot can see",
+  "@Rome or DM it in Slack": "startsWithConcierge",
+  "Add Rome to #channel and have it sum up today's talk":
+    "conversations.history on a channel the app is in",
+  // Agents
+  "Tell my Dot …": "system:send_message on the agents channel",
+  "Show me their talks with Rome on the Assistants page": "the dashboard's Assistants page",
+};
+
+/** Every kind boot registers, as its descriptor declares it. */
+function everyDescriptor(): ConnectionDescriptor[] {
+  const descriptors: ConnectionDescriptor[] = [];
+  registerEveryKind({
+    register: (descriptor: ConnectionDescriptor) => descriptors.push(descriptor),
+  } as unknown as ConnectionRegistry);
+  return descriptors;
+}
+
+/** Every piece of text a descriptor's declaration shows the guardian. */
+function declaredTexts(descriptor: ConnectionDescriptor): SuggestionText[] {
+  const { suggestion, intro } = descriptor;
+  return [
+    ...(suggestion
+      ? [
+          suggestion.title,
+          suggestion.note,
+          ...(suggestion.follow?.choices ?? []).map((choice) => choice.label),
+          ...(suggestion.schedule ? [suggestion.schedule.name] : []),
+        ]
+      : []),
+    ...(intro ? [...(intro.lead ? [intro.lead] : []), ...intro.examples] : []),
+  ];
+}
+
+describe("what each registered kind declares once connected", () => {
+  const descriptors = everyDescriptor();
+
+  it("fits the schema a device's report is checked with too", () => {
+    for (const { connectionKind: kind, suggestion, intro } of descriptors) {
+      if (suggestion) {
+        const ok = connectionSuggestionSchema.safeParse(suggestion).success;
+        expect({ kind, ok }).toEqual({ kind, ok: true });
+      }
+      if (intro) {
+        const ok = connectionIntroSchema.safeParse(intro).success;
+        expect({ kind, ok }).toEqual({ kind, ok: true });
+      }
+    }
+  });
+
+  it("says everything in English and Simplified Chinese", () => {
+    for (const descriptor of descriptors) {
+      for (const text of declaredTexts(descriptor)) {
+        const kind = descriptor.connectionKind;
+        expect({ kind, languages: Object.keys(text).sort() }).toEqual({
+          kind,
+          languages: ["en", "zh-CN"],
+        });
+      }
+    }
+  });
+
+  it("names, for every example, what Rome does today that it rests on", () => {
+    const examples = new Set(
+      descriptors.flatMap(({ suggestion, intro }) => [
+        ...(intro?.examples ?? []).map((example) => example.en as string),
+        // A card lists none of its own: its note may quote one.
+        ...[...(suggestion?.note.en ?? "").matchAll(/"([^"]+)"/g)].map(
+          (match) => match[1] as string,
+        ),
+      ]),
+    );
+    expect([...examples].filter((example) => !BASIS[example])).toEqual([]);
+    // No basis outlives its example.
+    expect(Object.keys(BASIS).filter((example) => !examples.has(example))).toEqual([]);
+  });
+
+  it("declares mail auto-on with no delivery-choice card", () => {
+    for (const kind of ["google", "microsoft"]) {
+      const follow = descriptors.find((d) => d.connectionKind === kind)?.suggestion?.follow;
+      expect(follow).toMatchObject({ automatic: true, kinds: { new_mail: true } });
+      expect(follow?.choices).toBeUndefined();
+    }
+  });
+
+  it("declares automatic mail reminders only for Gmail and Outlook", () => {
+    const kinds = (has: (d: ConnectionDescriptor) => boolean) =>
+      descriptors
+        .filter(has)
+        .map((d) => d.connectionKind)
+        .sort();
+    expect(kinds((d) => d.suggestion !== undefined)).toEqual(["google", "microsoft"]);
+    expect(kinds((d) => d.intro !== undefined)).toEqual([
+      "agents",
+      "discord_app",
+      "feishu",
+      "github",
+      "github_app",
+      "google",
+      "linkedin",
+      "microsoft",
+      "slack_app",
+      "telegram",
+      "whatsapp",
+    ]);
   });
 });

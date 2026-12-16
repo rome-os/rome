@@ -1,0 +1,151 @@
+package cc.romeos.mobile.auth
+
+import cc.romeos.mobile.net.CloudInstance
+import kotlinx.coroutines.test.runTest
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+class CloudAuthTest {
+    private val cloud = MockWebServer()
+    private val instance = MockWebServer()
+    private val store = MemoryStore()
+
+    @Before fun start() {
+        cloud.start()
+        instance.start()
+    }
+
+    @After fun stop() {
+        cloud.close()
+        instance.close()
+    }
+
+    /** Rome Cloud on `localhost`, the instance on `127.0.0.1`: two hosts, as in production. */
+    private fun auth() = CloudAuth("http://localhost:${cloud.port}".toHttpUrl(), store)
+    private val instanceOrigin get() = "http://127.0.0.1:${instance.port}"
+
+    @Test fun signInStartsAtTheProviderAndReturnsToTheAuthorizePage() {
+        val request = auth().beginSignIn(LoginProvider.Google)
+        val url = request.url.toHttpUrl()
+        assertEquals("/api/auth/google/start", url.encodedPath)
+        val returnTo = url.queryParameter("returnTo")!!
+        assertTrue(returnTo.startsWith("/oauth2/authorize?"))
+        val authorize = "http://x$returnTo".toHttpUrl()
+        assertEquals("rome-mobile-android", authorize.queryParameter("client_id"))
+        assertEquals("cc.romeos.mobile:/oauth/callback", authorize.queryParameter("redirect_uri"))
+        assertEquals(request.state, authorize.queryParameter("state"))
+        assertEquals("S256", authorize.queryParameter("code_challenge_method"))
+        assertTrue(store.get("cloud.pendingSignIn")!!.contains(request.verifier))
+    }
+
+    @Test fun callbackCodeNeedsItsStateAndIssuer() {
+        val issuer = "https://romeos.cc".toHttpUrl()
+        val good = mapOf("code" to "c1", "state" to "s1", "iss" to "https://romeos.cc")
+        assertEquals("c1", CloudAuth.codeFrom("cc.romeos.mobile", "/oauth/callback", good, "s1", issuer))
+        for (bad in listOf(good + ("state" to "other"), good + ("iss" to "https://evil.example"), good - "code")) {
+            try {
+                CloudAuth.codeFrom("cc.romeos.mobile", "/oauth/callback", bad, "s1", issuer)
+                fail("accepted $bad")
+            } catch (e: AuthException) {
+                assertEquals(AuthError.InvalidResponse, e.error)
+            }
+        }
+        try {
+            CloudAuth.codeFrom("cc.romeos.mobile", "/oauth/callback", good + ("error" to "access_denied"), "s1", issuer)
+            fail("accepted an error")
+        } catch (e: AuthException) {
+            assertEquals(AuthError.SessionRejected, e.error)
+        }
+    }
+
+    @Test fun tokenAnswerNeedsABearerAndADeviceSession() {
+        assertEquals(
+            CloudCredential("t", "d"),
+            CloudAuth.credentialFrom("""{"access_token":"t","token_type":"Bearer","device_session_id":"d"}"""),
+        )
+        assertNull(CloudAuth.credentialFrom("""{"access_token":"t","token_type":"MAC","device_session_id":"d"}"""))
+        assertNull(CloudAuth.credentialFrom("""{"access_token":"t","token_type":"Bearer"}"""))
+    }
+
+    @Test fun listsOnlyInstancesTheAppOpens() = runTest {
+        signedIn()
+        cloud.enqueue(
+            json(
+                """{"items":[
+                {"id":"a","name":"Mine","slug":"a","origin":"$instanceOrigin","status":"running"},
+                {"id":"b","name":"Cloud itself","slug":"b","origin":"http://localhost:${cloud.port}","status":"running"},
+                {"id":"c","name":"Broken","slug":"c","origin":"not a url","status":"running"}
+                ]}""",
+            ),
+        )
+        assertEquals(listOf("a"), auth().listInstances().map { it.id })
+        assertEquals("Bearer t", cloud.takeRequest().headers["Authorization"])
+    }
+
+    @Test fun aRefusedCredentialSignsOut() = runTest {
+        signedIn()
+        cloud.enqueue(MockResponse.Builder().code(401).build())
+        try {
+            auth().listInstances()
+            fail("no error")
+        } catch (e: AuthException) {
+            assertEquals(AuthError.CloudUnauthorized, e.error)
+        }
+        assertFalse(auth().hasCredential)
+    }
+
+    @Test fun instanceSessionRunsTheThreeSteps() = runTest {
+        signedIn()
+        val expires = java.time.Instant.now().plusSeconds(3600).toString()
+        instance.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                "/api/auth/cloud/native/start" -> json(
+                    """{"authorization_request":{"client_id":"rome-instance","state":"st"},"origin":"$instanceOrigin"}""",
+                )
+                "/api/auth/cloud/native/complete" -> json(
+                    """{"cookie_name":"rome_session","session_token":"sess","expires_at":"$expires","origin":"$instanceOrigin"}""",
+                )
+                else -> MockResponse.Builder().code(404).build()
+            }
+        }
+        cloud.enqueue(json("""{"code":"cd","state":"st","iss":"http://localhost:${cloud.port}"}"""))
+        val target = CloudInstance(id = "a", name = "Mine", origin = instanceOrigin, status = "running")
+
+        val session = auth().session(target)
+
+        assertEquals("sess", session.token)
+        val authorize = cloud.takeRequest()
+        assertEquals("/v1/instances/a/authorizations", authorize.url.encodedPath)
+        assertTrue(authorize.body!!.utf8().contains("\"client_id\":\"rome-instance\""))
+        instance.takeRequest()
+        assertTrue(instance.takeRequest().body!!.utf8().contains("\"code\":\"cd\""))
+        // Kept: the next open asks nobody.
+        assertEquals("sess", auth().session(target).token)
+        assertEquals(2, instance.requestCount)
+    }
+
+    @Test fun aStoppedInstanceIsNotReady() = runTest {
+        signedIn()
+        try {
+            auth().session(CloudInstance(id = "a", name = "Mine", origin = instanceOrigin, status = "stopped"))
+            fail("no error")
+        } catch (e: AuthException) {
+            assertEquals(AuthError.InstanceNotReady, e.error)
+        }
+    }
+
+    private fun signedIn() = store.set("cloud.credential", """{"accessToken":"t","deviceSessionId":"d"}""")
+
+    private fun json(body: String) = MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
+}

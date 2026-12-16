@@ -332,9 +332,9 @@ const KNOWN_FAILURES: KnownFailure[] = [
     why: "Every theme points `ring` and `primary` at neighbouring steps of one ramp, and Slate points both at the same step, so the focus outline does not separate from a default Button's fill along its inner boundary. The outline sits outside the box, so its outer boundary against the canvas is what marks the control and a focused Button is not unmarked. Fixing it means giving the ring its own step rather than reusing the accent.",
     measured: {
       "ember/light": 1.41,
-      "ember/dark": 1.08,
+      "ember/dark": 1.41,
       "ash/light": 1.13,
-      "ash/dark": 1.08,
+      "ash/dark": 1.41,
       "slate/light": 1,
       "slate/dark": 1,
     },

@@ -230,6 +230,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
             isSubagent: turn.isSubagent,
             widgets: turn.widgets,
             getTurnId: turn.turnId,
+            getTurnSharedContext: () => turn.turnSharedContext?.(),
             getThreadContext: turn.threadContext,
             getTurnPushLevel: turn.pushLevel,
             getTurnReportedTask: turn.reportedTask,

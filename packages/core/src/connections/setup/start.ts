@@ -3,6 +3,7 @@
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
 import { createLogger } from "../../logger.js";
+import type { ConnectOrigins } from "../connect-origins.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { isUnconnectedAccount } from "../unconnected-accounts.js";
 import { NoSetupError, type SetupManager, type SetupStart, type SetupTarget } from "./manager.js";
@@ -30,6 +31,8 @@ export async function startConnectionSetup(
     /** Whether Rome offers a kind of connection here. A start named by a kind
      *  it does not offer is refused; a reconnect by connection id is not. */
     offered: (connectionKind: string) => Promise<boolean>;
+    /** Where each connect started, for what Rome posts once it is connected. */
+    origins?: ConnectOrigins;
   },
   request: {
     idOrKind: string;
@@ -41,6 +44,10 @@ export async function startConnectionSetup(
     /** The dashboard origin Connect was pressed on, where the OAuth callback
      *  sends the guardian back when it lands on another origin. */
     returnOrigin?: string;
+    /** The person who pressed Connect, as an owner key, when known. */
+    owner?: string | null;
+    /** The chat Connect was pressed in, when it was pressed in one. */
+    fromChat?: string;
   },
 ): Promise<SetupStartOutcome> {
   const { registry, manager } = deps;
@@ -100,14 +107,16 @@ export async function startConnectionSetup(
     }
   }
   try {
-    return {
-      status: "started",
-      started: await manager.start(target, grant, {
-        force,
-        ...(startedBy ? { startedBy } : {}),
-        ...(returnOrigin ? { returnOrigin } : {}),
-      }),
-    };
+    const started = await manager.start(target, grant, {
+      force,
+      ...(startedBy ? { startedBy } : {}),
+      ...(returnOrigin ? { returnOrigin } : {}),
+    });
+    deps.origins?.remember(target.connectionKind, {
+      owner: request.owner ?? null,
+      ...(request.fromChat ? { chatId: request.fromChat } : {}),
+    });
+    return { status: "started", started };
   } catch (err) {
     if (err instanceof NoSetupError) {
       return { status: "refused", code: 404, error: "No setup for this grant." };

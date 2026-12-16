@@ -136,6 +136,7 @@ import {
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { renderFlatEntries, renderSingleEntry } from "@/components/chat/entries";
+import { loadWidgetCards } from "@/components/chat/entries/widget-ui/WidgetCard";
 import { MessageList, type BlockActions, type ChatVariant } from "@/components/chat/MessageList";
 import {
   ChatComposer,
@@ -594,6 +595,12 @@ export function Chat({
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const traceArchivedSessionsRef = useRef(new Set<string>());
+  // Cards draw with the A2UI renderer, a chunk of its own. It loads while the
+  // messages do, so the cards draw in the same frame as the rest of the chat.
+  // A failed load is tried again by the first card.
+  useEffect(() => {
+    loadWidgetCards().catch(() => {});
+  }, []);
   const [subagentIconByName, setSubagentIconByName] = useState<ReadonlyMap<string, string | null>>(
     () => new Map(),
   );
@@ -788,6 +795,7 @@ export function Chat({
   const {
     contentRef: stickContentRef,
     scrollRef: stickScrollRef,
+    spacerRef: stickSpacerRef,
     isAtBottom,
     scrollToBottom,
   } = useStickToBottom({ initialStuck: Boolean(sessionId), paused: chainFocusedRef });
@@ -803,11 +811,6 @@ export function Chat({
     observer.observe(floorEl);
     return () => observer.disconnect();
   }, [floorEl]);
-  // The floating composer is outside the list's transition scope. Its spacer
-  // grows with it, and a reader following the tail keeps the last row in view.
-  useLayoutEffect(() => {
-    if (isAtBottom) scrollToBottom("auto");
-  }, [floorHeight, isAtBottom, scrollToBottom]);
 
   // The timeline rail measures against these two nodes, so they are held as
   // state rather than refs: its effect has to re-run once they mount. Both
@@ -1367,8 +1370,9 @@ export function Chat({
       }
       try {
         await apiMarkSessionRead(id);
-        // A read changes only this chat's unread mark: clear it in the cached
-        // lists rather than refetch every list that holds it.
+        // A read changes this chat's unread mark: clear it in the cached
+        // lists rather than refetch every list that holds it. The Concierge's
+        // lists are read again only when the read can move a topic chat into Older.
         void markChatSessionReadInCache(queryClient, id);
         void markConciergeChatReadInCache(queryClient, id);
       } catch {
@@ -3322,7 +3326,12 @@ export function Chat({
                         )
                       ) : null}
 
+                      {/* The floating composer is outside the list's
+                          transition scope. Its spacer grows with it, and the
+                          stick-to-bottom hook keeps a reader following the
+                          tail on the last row. */}
                       <div
+                        ref={stickSpacerRef}
                         data-chat-floor-space
                         aria-hidden
                         className="shrink-0"

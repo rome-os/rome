@@ -1,0 +1,374 @@
+package cc.romeos.mobile.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cc.romeos.mobile.ImageAuth
+import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ChatState
+import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.Quote
+import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.agent.ActivityLine
+import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.net.ConciergeChat
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+
+/** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
+@Composable
+fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
+    // Pictures in replies load with the open Rome's session (ImageAuth).
+    setSingletonImageLoaderFactory { context ->
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().addInterceptor(ImageAuth).build() })) }
+            .build()
+    }
+    val chats by workspace.chats.collectAsStateWithLifecycle()
+    val store by workspace.current.collectAsStateWithLifecycle()
+    val task by workspace.task.collectAsStateWithLifecycle()
+    val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    val agentPage by workspace.agentPage.collectAsStateWithLifecycle()
+    val agentName by workspace.agentName.collectAsStateWithLifecycle()
+    val activity by workspace.activity.collectAsStateWithLifecycle()
+    val taskList by workspace.tasks.collectAsStateWithLifecycle()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = agentPage != null && task == null && !drawer.isOpen) { workspace.closeAgentPage() }
+    BackHandler(enabled = task != null && !drawer.isOpen) { workspace.closeTask() }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = task == null && agentPage == null,
+        drawerContent = {
+            ChatDrawer(
+                name = workspace.name,
+                chats = chats,
+                currentId = store?.sessionId,
+                onOpen = { id ->
+                    workspace.open(id)
+                    scope.launch { drawer.close() }
+                },
+                onNewChat = {
+                    workspace.newChat()
+                    scope.launch { drawer.close() }
+                },
+                onSignOut = onSignOut,
+            )
+        },
+    ) {
+        val openTask = task
+        val current = store
+        val page = agentPage
+        when {
+            openTask != null -> ChatScreen(
+                store = openTask,
+                workspace = workspace,
+                title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigation = {
+                    IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                },
+            )
+            page != null -> AgentPage(workspace, page)
+            current != null -> {
+                val chat = chats.firstOrNull { it.id == current.sessionId }
+                val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                ChatScreen(
+                    store = current,
+                    workspace = workspace,
+                    header = { modifier ->
+                        FloatingChatHeader(
+                            name = agentDisplayName(agentName),
+                            line = ActivityLine.of(activity[current.sessionId]),
+                            topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                            needsYou = needsYou,
+                            onMenu = { scope.launch { drawer.open() } },
+                            onAgent = workspace::openAgentPage,
+                            modifier = modifier,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun chatTitle(chat: ConciergeChat): String = when {
+    chat.main -> stringResource(R.string.chat)
+    chat.name.isBlank() -> stringResource(R.string.new_chat)
+    else -> chat.name
+}
+
+@Composable
+private fun ChatDrawer(
+    name: String,
+    chats: List<ConciergeChat>,
+    currentId: String?,
+    onOpen: (String) -> Unit,
+    onNewChat: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    ModalDrawerSheet {
+        Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp))
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            item {
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.new_chat)) },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    selected = false,
+                    onClick = onNewChat,
+                )
+            }
+            chats.firstOrNull { it.main }?.let { main ->
+                item { DrawerChat(main, selected = main.id == currentId, onOpen) }
+            }
+            val topics = chats.filter { !it.main }
+            if (topics.isNotEmpty()) {
+                item {
+                    Text(
+                        stringResource(R.string.topic_chats),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+                    )
+                }
+            }
+            items(topics, key = { it.id }) { chat -> DrawerChat(chat, selected = chat.id == currentId, onOpen) }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 28.dp))
+        NavigationDrawerItem(
+            label = { Text(stringResource(R.string.sign_out)) },
+            icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
+            selected = false,
+            onClick = onSignOut,
+            modifier = Modifier.padding(12.dp).navigationBarsPadding(),
+        )
+    }
+}
+
+@Composable
+private fun DrawerChat(chat: ConciergeChat, selected: Boolean, onOpen: (String) -> Unit) {
+    NavigationDrawerItem(
+        label = { Text(chatTitle(chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        badge = { chat.unread?.takeIf { it > 0 && !selected }?.let { Badge { Text("$it") } } },
+        selected = selected,
+        onClick = { onOpen(chat.id) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    store: ChatStore,
+    workspace: Workspace,
+    title: @Composable () -> Unit = {},
+    navigation: @Composable () -> Unit = {},
+    /** A header floating over the transcript (a Concierge chat's), in place of the top app bar. */
+    header: (@Composable (Modifier) -> Unit)? = null,
+) {
+    val state by store.state.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
+    val jump: (String) -> Unit = { messageId ->
+        scope.launch {
+            if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
+        }
+    }
+    val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
+        Column(modifier.imePadding()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.loaded -> Transcript(
+                        state = state,
+                        list = list,
+                        store = store,
+                        workspace = workspace,
+                        onReply = { replyTo = it },
+                        onJump = jump,
+                        top = top,
+                    )
+                    state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = store::refresh) { Text(stringResource(R.string.try_again)) }
+                    }
+                    else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
+                }
+            }
+            Composer(
+                store = store,
+                workspace = workspace,
+                running = state.running,
+                replyTo = replyTo,
+                onCancelReply = { replyTo = null },
+                onSent = { replyTo = null },
+            )
+        }
+    }
+    if (header == null) {
+        Scaffold(topBar = { TopAppBar(title = title, navigationIcon = navigation) }) { padding ->
+            body(Modifier.fillMaxSize().padding(padding), 0.dp)
+        }
+        return
+    }
+    // The transcript runs the full height, under the header, which it starts below.
+    val density = LocalDensity.current
+    var headerHeight by remember { mutableStateOf(0.dp) }
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+            body(Modifier.fillMaxSize(), headerHeight)
+            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } })
+        }
+    }
+}
+
+/** Scrolls the list (newest at the bottom, laid out upward) to a message's first row. */
+private suspend fun scrollTo(list: LazyListState, state: ChatState, messageId: String) {
+    val rows = state.rows.asReversed()
+    val index = rows.indexOfLast { rowMessageId(it) == messageId }
+    if (index >= 0) list.animateScrollToItem(index + if (state.running) 1 else 0)
+}
+
+private fun rowMessageId(row: TranscriptRow): String? = when (row) {
+    is TranscriptRow.UserText -> row.messageId
+    is TranscriptRow.AgentText -> row.messageId
+    is TranscriptRow.Widget -> row.messageId
+    else -> row.key.substringBefore(':').takeIf { ':' in row.key }
+}
+
+@Composable
+private fun Transcript(
+    state: ChatState,
+    list: LazyListState,
+    store: ChatStore,
+    workspace: Workspace,
+    onReply: (Quote) -> Unit,
+    onJump: (String) -> Unit,
+    /** How far down the transcript starts: under a floating header, which it scrolls beneath. */
+    top: Dp = 0.dp,
+) {
+    val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    // Newest at the bottom: the list runs upward from the composer.
+    val rows = remember(state.rows) { state.rows.asReversed() }
+    val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
+    LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
+    // New rows at the bottom scroll into view when the bottom was showing. The list keeps its
+    // place on the row it showed, so the rows that came in below it are counted.
+    val keys = remember(rows, state.running) { (if (state.running) listOf("working") else emptyList()) + rows.map { it.key } }
+    var shownBottom by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(keys.firstOrNull()) {
+        val before = shownBottom
+        shownBottom = keys.firstOrNull()
+        val added = before?.let { keys.indexOf(it) } ?: 0
+        if (added >= 0 && list.firstVisibleItemIndex <= added + 1) list.animateScrollToItem(0)
+    }
+
+    LazyColumn(
+        state = list,
+        reverseLayout = true,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp),
+    ) {
+        if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp)) { Working() } }
+        items(rows, key = { it.key }) { row ->
+            Box(Modifier.padding(top = rowGap(row))) {
+                when (row) {
+                    is TranscriptRow.Time -> TimeLine(row.at)
+                    is TranscriptRow.UserText -> UserBubble(
+                        row = row,
+                        canReply = store.concierge,
+                        onReply = onReply,
+                        onJump = onJump,
+                        onSendAgain = { store.retry(row.key) },
+                    )
+                    is TranscriptRow.AgentText -> AgentBubble(row, canReply = store.concierge, onReply = onReply, onJump = onJump)
+                    is TranscriptRow.Error -> Line(
+                        text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
+                        warning = true,
+                    )
+                    is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
+                    is TranscriptRow.TaskCard -> TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) })
+                    is TranscriptRow.Approval -> ApprovalCard(row.part, store)
+                    is TranscriptRow.Widget -> WidgetRow(row, store)
+                    is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
+                }
+            }
+        }
+        if (state.loadingOlder) item(key = "older") {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+        }
+    }
+}
+
+/** Space above a row: bubbles of one run sit close, everything else apart. */
+private fun rowGap(row: TranscriptRow) = when (row) {
+    is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
+    else -> 12.dp
+}
+
+@Composable
+private fun Working() {
+    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
+        Text(stringResource(R.string.working_on_it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+

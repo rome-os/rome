@@ -868,6 +868,7 @@
     },
     "logIn": "Log in",
     "switchTo": "Switch to {{target}}",
+    "switchToModel": "Switch to {{provider}} ({{model}})",
     "useCredits": "Use Rome credits",
     "alsoMakeDefault": "Also make default",
     "details": "Details",
@@ -964,6 +965,19 @@
     "untitled": "Task",
     "mainChat": "Main chat",
     "backTo": "Back to {{name}}"
+  },
+  "linkPreview": {
+    "status": {
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed",
+      "completed": "Closed",
+      "not_planned": "Not planned"
+    },
+    "private": "Private",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars"
   },
   "searchJump": {
     "missing": "Can't find that message in this chat"

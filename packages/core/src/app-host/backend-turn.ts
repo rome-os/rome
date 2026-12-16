@@ -155,6 +155,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "persistAnswer"
       | "inputLabel"
       | "inputSource"
+      | "sharedContext"
       | "pushLevel"
       | "reportedTask"
       | "actor"
@@ -314,6 +315,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
             // A caller's label wins; else the one resolving the turn found, as a check's.
             ...(inputLabel ? { inputLabel } : {}),
             ...(inputSource ? { inputSource } : {}),
+            ...(options?.sharedContext ? { sharedContext: options.sharedContext } : {}),
             ...(options?.pushLevel ? { pushLevel: options.pushLevel } : {}),
             ...(options?.actor ? { actor: options.actor } : {}),
             ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),

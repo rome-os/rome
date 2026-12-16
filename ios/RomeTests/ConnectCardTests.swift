@@ -133,6 +133,21 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(browser.opened.map(\.absoluteString) == ["https://romeos.cc/connections/github/authorize?state=s"])
     }
 
+    /// The instance's own start names the card's chat, and the Rome tells
+    /// the Concierge there itself: the card does not.
+    @Test func romeOAuthStartNamesTheChatAndLeavesTheTellingToTheRome() async {
+        let backend = FakeBackend()
+        let browser = FakeBrowser()
+        let start = MessagePart.ConnectEntry.romeOAuth(url: "/api/oauth/google/start", available: true, unavailableReason: nil)
+        backend.connectorReads = [
+            [ConnectorState(service: "google", state: nil, connect: start)],
+            [ConnectorState(service: "google", state: "working", account: "lin@example.com")],
+        ]
+        #expect(await runner(backend, browser).run(service: "google", chatId: "c-1") == .connected(account: "lin@example.com"))
+        #expect(backend.oauthStarts.map(\.chatId) == ["c-1"])
+        #expect(backend.notified.isEmpty)
+    }
+
     @Test func romeOAuthStartThatFailsSaysSo() async {
         let backend = FakeBackend()
         let browser = FakeBrowser()

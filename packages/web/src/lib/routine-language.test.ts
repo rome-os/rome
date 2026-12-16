@@ -85,3 +85,24 @@ describe("describeTrigger for a one-shot event wait", () => {
     );
   });
 });
+
+it("describes both exact daily occurrences of one brief task", () => {
+  expect(
+    describeSchedule({
+      type: "schedule",
+      tzMode: "floating",
+      tzid: "UTC",
+      localTime: "09:00",
+      rrule: "FREQ=DAILY;BYHOUR=9,18",
+    }),
+  ).toBe("Every day at 9:00 AM and 6:00 PM");
+  expect(
+    describeSchedule({
+      type: "schedule",
+      tzMode: "floating",
+      tzid: "UTC",
+      localTime: "08:15",
+      rrule: "FREQ=DAILY;BYHOUR=8,19;BYMINUTE=15,30;BYSETPOS=1,4",
+    }),
+  ).toBe("Every day at 8:15 AM and 7:30 PM");
+});

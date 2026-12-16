@@ -25,10 +25,13 @@ const apps = [
     href: "/apps/recipe-box",
     iconUrl: null,
     projectPath: "recipe-box" as string | null,
+    isInLauncher: true,
   },
 ];
 
 let conciergeChats: Array<Record<string, unknown>> = [];
+/** `sidebarPins` in the stored settings; left out when undefined. */
+let storedPins: unknown;
 /** What each POST to `/api/concierge/chats` asked for. */
 const opened: unknown[] = [];
 
@@ -65,10 +68,16 @@ const fetchMock = rs.fn(async (input: RequestInfo | URL, init?: RequestInit): Pr
   }
   if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
     // Chat and Agent, so the Chat pin opens /chat on a device with no mode.
-    return new Response(JSON.stringify({ chatListLayout: "chat_and_agent" }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({ chatListLayout: "chat_and_agent", sidebarPins: storedPins }),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  }
+  if (url.startsWith("/api/sidebar/pins/")) {
+    return Response.json({ pins: [] });
   }
   if (url === "/api/settings" && init?.method === "PUT") {
     return new Response(JSON.stringify({}), {
@@ -121,6 +130,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   conciergeChats = [];
+  storedPins = undefined;
   fetchMock.mockClear();
   rs.stubGlobal("fetch", fetchMock);
   localStorage.setItem("rome-sidebar-apps", JSON.stringify(apps));
@@ -281,12 +291,18 @@ it("unpins the app from its context menu", async () => {
   });
   await waitFor(() => {
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PUT",
-        body: expect.stringContaining('"sidebarPins"'),
-      }),
+      "/api/sidebar/pins/app/recipe-box",
+      expect.objectContaining({ method: "DELETE" }),
     );
+  });
+});
+
+it("drops an app pin when the stored pins hold none, as after the last app is unpinned", async () => {
+  storedPins = [];
+  renderSidebar();
+
+  await waitFor(() => {
+    expect(document.querySelector('a[href="/apps/recipe-box"]')).toBeNull();
   });
 });
 
@@ -337,6 +353,30 @@ describe("pinned built-in page context menu", () => {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
     expect(stored).not.toContainEqual({ type: "builtin", id: "routines" });
     expect(stored).toContainEqual({ type: "app", id: "recipe-box" });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/sidebar/pins/builtin/routines",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+  });
+
+  it("unpins a page together with the pin saved under the id it replaced", async () => {
+    const user = userEvent.setup();
+    storedPins = [{ type: "builtin", id: "sessions" }];
+    renderSidebar();
+
+    fireEvent.contextMenu(await findBuiltinLink("/sessions"));
+    await user.click(await screen.findByRole("menuitem", { name: "Unpin from sidebar" }));
+
+    await waitFor(() => {
+      for (const id of ["activity", "sessions"]) {
+        expect(fetchMock).toHaveBeenCalledWith(
+          `/api/sidebar/pins/builtin/${id}`,
+          expect.objectContaining({ method: "DELETE" }),
+        );
+      }
+    });
   });
 
   it.each([

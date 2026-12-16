@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// The guardian's archived topic chats, for the drawer's Archived group:
-/// the latest archived first. It reads the list when the workspace starts,
+/// The guardian's archived topic chats, for the drawer's Archived group, in
+/// the order the instance lists them: the latest archived first. It reads the list when the workspace starts,
 /// when the drawer opens, and after a chat is archived here; a restore or a
 /// delete here takes the chat out at once.
 @MainActor
@@ -36,9 +36,9 @@ final class ArchivedTopicsStore {
                 refreshAgain = false
                 let asked = Date.now
                 // Unreachable, or an instance without the Concierge: keep what is held.
-                if let sessions = try? await backend.archivedTopicChats() {
+                if let archived = try? await backend.archivedTopicChats() {
                     gone = Self.pending(gone, askedAt: asked)
-                    let listed = Self.ordered(sessions).filter { gone[$0.id] == nil }
+                    let listed = archived.filter { gone[$0.id] == nil }
                     if listed != chats { chats = listed }
                 }
             } while refreshAgain
@@ -91,12 +91,4 @@ final class ArchivedTopicsStore {
         gone.filter { $0.value >= askedAt }
     }
 
-    /// The topic chats of the archived list, the latest archived first;
-    /// chats archived at the same time, or with no time, keep the server's
-    /// order, after the rest.
-    nonisolated static func ordered(_ sessions: [ChatSession]) -> [ConciergeChat] {
-        let times = sessions.map { $0.archivedAt.flatMap(RomeDate.parse) ?? .distantPast }
-        let order = sessions.indices.sorted { a, b in times[a] != times[b] ? times[a] > times[b] : a < b }
-        return order.map { ConciergeChat(id: sessions[$0].id, name: sessions[$0].name, main: false) }
-    }
 }

@@ -1,0 +1,317 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.ApiException
+import cc.romeos.mobile.net.ApprovalRecord
+import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.LiveEvent
+import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.net.LiveTopic
+import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.RomeJson
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** What the chat on screen shows. */
+data class ChatState(
+    val rows: List<Row> = emptyList(),
+    val loaded: Boolean = false,
+    val failed: Boolean = false,
+    val hasOlder: Boolean = false,
+    val loadingOlder: Boolean = false,
+    /** A turn runs: the composer offers Stop. */
+    val running: Boolean = false,
+    /** The running turn is writing its reply. */
+    val writing: Boolean = false,
+)
+
+/** A file picked for the next message, with its local address for the bubble while it uploads. */
+class PickedFile(val file: OutgoingFile, val localUri: String)
+
+/**
+ * What core said to a card's press: `answered` when it answered the agent waiting on the
+ * card (the card locks), a link to open, or the refusal in words a guardian reads.
+ */
+data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: String? = null, val error: String? = null) {
+    companion object {
+        /** Core's reply to a press that went through. */
+        fun of(reply: JsonObject): CardReply = CardReply(
+            ok = true,
+            answered = reply.bool("answered"),
+            open = reply.str("open")?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+        )
+
+        /** A refusal: core and the app say why under `error` or `message`. */
+        fun refused(body: String?): CardReply {
+            val said = runCatching { RomeJson.parseToJsonElement(body.orEmpty()) as? JsonObject }.getOrNull()
+            return CardReply(ok = false, error = said?.str("message")?.takeIf(String::isNotBlank) ?: said?.str("error")?.takeIf(String::isNotBlank))
+        }
+    }
+}
+
+/**
+ * One chat's transcript: its pages, its sends, and its live events. The server sends
+ * every list in its final order, and the store never sorts (TranscriptStore on iOS). The
+ * server never announces the guardian's own message on the socket, so a send reloads the
+ * newest page when its POST returns.
+ *
+ * `concierge`: a Concierge chat (the main Chat or a topic chat), whose sends take the turn
+ * now and whose guardian messages carry the Concierge's marks. A task chat's sends join
+ * its running turn.
+ */
+class ChatStore(
+    val sessionId: String,
+    private val api: InstanceApi,
+    private val live: LiveEvents,
+    private val scope: CoroutineScope,
+    val concierge: Boolean = true,
+) {
+    private val _state = MutableStateFlow(ChatState())
+    val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    private var messages: List<ChatMessage> = emptyList()
+    private var pending: List<PendingSend> = emptyList()
+    /** The files of each pending send, by its id, so a failed send goes again whole. */
+    private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
+    /** Stored messages the guardian sent again: their copy takes their place, so they draw nothing. */
+    private val resent = mutableSetOf<String>()
+    private var cursor: String? = null
+    private var subscription: Any? = null
+    /** Only one read of the newest page is in flight; a request during it runs once after it. */
+    private var refreshing: Job? = null
+    private var refreshAgain = false
+
+    fun start() {
+        subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
+        refresh()
+    }
+
+    fun stop() {
+        subscription?.let(live::unsubscribe)
+        subscription = null
+    }
+
+    /** Reads the newest page and whether a turn runs. */
+    fun refresh() {
+        if (refreshing?.isActive == true) {
+            refreshAgain = true
+            return
+        }
+        refreshing = scope.launch {
+            do {
+                refreshAgain = false
+                try {
+                    val page = api.messages(sessionId)
+                    val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null)
+                    if (merged.restarted || !_state.value.loaded) cursor = page.nextCursor
+                    messages = merged.messages
+                    val running = api.activeTurns(sessionId).any { it.quiet != true }
+                    publish { it.copy(loaded = true, failed = false, hasOlder = cursor != null, running = running, writing = running && it.writing) }
+                    markRead()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    publish { it.copy(failed = !it.loaded) }
+                }
+            } while (refreshAgain)
+        }
+    }
+
+    fun loadOlder() {
+        val before = cursor ?: return
+        if (_state.value.loadingOlder) return
+        _state.update { it.copy(loadingOlder = true) }
+        scope.launch {
+            try {
+                val page = api.messages(sessionId, before = before)
+                messages = Transcript.prepend(messages, page.messages)
+                cursor = page.nextCursor
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+            publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
+        }
+    }
+
+    /**
+     * Makes sure `messageId` is held, reading the history down from it when it is not, and
+     * says whether it is. A quote's tap goes to the message it quotes.
+     */
+    suspend fun reveal(messageId: String): Boolean {
+        if (messages.any { it.id == messageId }) return true
+        val page = runCatching { api.messagesThrough(sessionId, messageId) }.getOrNull() ?: return false
+        messages = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null).messages.let { merged ->
+            // The page reaches down to the newest message: it holds everything below the quote.
+            if (merged.none { it.id == messageId }) page.messages else merged
+        }
+        cursor = page.nextCursor
+        publish { it.copy(hasOlder = cursor != null) }
+        return messages.any { it.id == messageId }
+    }
+
+    fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() && files.isEmpty()) return
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = replyTo), files)
+    }
+
+    /**
+     * Sends a message again, whole: its text, its files and the message it replies to. A
+     * pending send that failed goes again as it was; a message the server stored as failed
+     * or unknown goes again with its files read back, and the copy takes its place.
+     */
+    fun retry(rowKey: String) {
+        val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
+        if (failed != null) {
+            val files = pendingFiles.remove(failed.id).orEmpty()
+            pending = pending.filter { it.id != failed.id }
+            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files)
+            return
+        }
+        val messageId = rowKey.substringBefore(':')
+        val message = messages.firstOrNull { it.id == messageId && it.isUser } ?: return
+        val parts = Part.parse(message.content)
+        val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
+        val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
+        scope.launch {
+            val files = uploads.map { upload ->
+                val bytes = runCatching { api.download(upload.link) }.getOrNull() ?: return@launch
+                PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+            }
+            resent += messageId
+            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote), files)
+        }
+    }
+
+    private fun go(send: PendingSend, files: List<PickedFile>) {
+        pending = pending + send
+        pendingFiles[send.id] = files
+        publish { it.copy(running = true) }
+        scope.launch {
+            try {
+                api.send(
+                    sessionId,
+                    send.text,
+                    send.id,
+                    priority = if (concierge) "now" else "next",
+                    replyTo = send.replyTo?.messageId,
+                    files = files.map { it.file },
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                pending = pending.map { if (it.id == send.id) it.copy(failed = true) else it }
+                publish { it }
+                return@launch
+            }
+            refresh()
+        }
+    }
+
+    private fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "heic" -> "image/heic"
+        "pdf" -> "application/pdf"
+        "txt", "md" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
+    /** Stops every running turn of the chat. */
+    fun stopTurn() {
+        scope.launch {
+            runCatching { api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) } }
+            refresh()
+        }
+    }
+
+    /**
+     * Fires a card's event. Every press goes to core, as on the web and iOS: core checks
+     * the card declares the event, calls the app for a card the agent does not wait on, and
+     * answers the agent for one it does.
+     */
+    suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = try {
+        CardReply.of(api.widgetEvent(widgetId, name, context)).also { refresh() }
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        val body = (e as? ApiException)?.body
+        // Answered already, by another device: the card is done all the same.
+        if (body?.contains("already answered") == true) {
+            refresh()
+            CardReply(ok = true, answered = true)
+        } else {
+            CardReply.refused(body)
+        }
+    }
+
+    /** Approves or rejects, then reads the page again so the card shows the outcome. */
+    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = try {
+        api.resolveApproval(id, approve)
+        refresh()
+        true
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        false
+    }
+
+    /** Whether an approval is answered; null when the instance cannot say now. */
+    suspend fun approval(id: String): ApprovalRecord? = runCatching { api.approval(id) }.getOrNull()
+
+    /** A card's `bind`: a GET in the app's own API, as JSON. */
+    suspend fun appRead(appId: String, path: String): JsonElement? =
+        runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
+
+    private fun markRead() {
+        scope.launch { runCatching { api.markRead(sessionId) } }
+    }
+
+    private fun handle(event: LiveEvent) {
+        when (event) {
+            is LiveEvent.MessageInsert -> if (event.message.sessionId == sessionId) {
+                val held = messages.firstOrNull { it.id == event.message.id }
+                // A live insert leaves the marks out: keep the ones already known.
+                val message = event.message.copy(
+                    reaction = event.message.reaction ?: held?.reaction,
+                    status = event.message.status ?: held?.status,
+                )
+                messages = Transcript.mergeLive(messages, message)
+                publish { it }
+                if (!message.isUser) markRead()
+            }
+            is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
+            is LiveEvent.Running -> if (event.sessionId == sessionId) {
+                publish { it.copy(running = event.running, writing = event.running && it.writing) }
+                // The turn's reply and trace are final now.
+                if (!event.running) refresh()
+            }
+            is LiveEvent.Reaction -> if (event.sessionId == sessionId) {
+                messages = messages.map { if (it.id == event.messageId) it.copy(reaction = event.reaction) else it }
+                publish { it }
+            }
+            is LiveEvent.Status -> if (event.sessionId == sessionId) {
+                messages = messages.map { if (it.id == event.messageId) it.copy(status = event.status) else it }
+                publish { it }
+            }
+            // The server fills each task card's question or approval when it hands a page out.
+            is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
+            LiveEvent.Reconnected -> refresh()
+            else -> Unit
+        }
+    }
+
+    private fun publish(change: (ChatState) -> ChatState) {
+        val stored = messages.map { it.id }.toSet()
+        pending = pending.filter { it.id !in stored }
+        pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
+        _state.update { change(it).copy(rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge)) }
+    }
+}

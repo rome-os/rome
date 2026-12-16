@@ -4,6 +4,7 @@
 - **Date**: 2026-11-22
 - **Concept**: [agents — default provider](../domains/agents.md#default-provider), [pinned chat](../domains/agents.md#pinned-chat)
 - **Amends**: [Chats follow a default provider the guardian picks](default-provider-over-automatic-failover.md)
+- **Amended by**: [Task chats start on their Concierge chat's provider](task-chats-start-on-their-concierge-chats-provider.md), which keeps a new task on the provider its Concierge chat is pinned to
 
 ## Context
 

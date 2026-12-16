@@ -59,12 +59,13 @@ export function parseCloudInstance(value: unknown): CloudInstance | null {
 
 export function parseInstanceAuthorizationRequest(
   value: unknown,
+  scope: InstanceAuthorizationRequest["scope"] = "openid",
 ): InstanceAuthorizationRequest | null {
   const input = record(value);
   if (
     input?.response_type !== "code" ||
     input.client_id !== "rome-instance" ||
-    input.scope !== "openid" ||
+    input.scope !== scope ||
     input.code_challenge_method !== "S256"
   ) {
     return null;
@@ -78,7 +79,7 @@ export function parseInstanceAuthorizationRequest(
     response_type: "code",
     client_id: "rome-instance",
     redirect_uri: redirectUri,
-    scope: "openid",
+    scope,
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",

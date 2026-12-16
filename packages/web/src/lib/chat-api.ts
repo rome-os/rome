@@ -986,6 +986,19 @@ export function saveSetting(key: string, value: unknown): Promise<boolean> {
   return saveSettings({ [key]: value });
 }
 
+/** Adds the pin to the sidebar, or removes it, and keeps every other pin. Answers whether it went through. */
+export async function setSidebarPin(
+  type: "app" | "builtin",
+  id: string,
+  pinned: boolean,
+): Promise<boolean> {
+  const res = await fetch(`/api/sidebar/pins/${type}/${encodeURIComponent(id)}`, {
+    method: pinned ? "PUT" : "DELETE",
+    credentials: "include",
+  });
+  return res.ok;
+}
+
 export async function saveSettings(settings: Record<string, unknown>): Promise<boolean> {
   const res = await fetch("/api/settings", {
     method: "PUT",

@@ -84,7 +84,7 @@ Each ratio holds against the named step in the same palette. Moving the value br
 
 | Palette | Token | Constraint | Measured |
 |---|---|---|---|
-| every theme | `--orange-300` | Ink label clears AA in dark mode. A white label on it misses AA. | 6.0:1 under `--neutral-950` |
+| every theme | `--orange-300` | Link text clears AA on the dark canvas. A white label on it misses AA. | 6.0:1 on `--neutral-950` |
 | every theme | `--orange-400` | Ring clears the 3:1 non-text bar | 3.6:1 on white |
 | every theme | `--orange-500` | Ring and chip clear the 3:1 non-text bar. A white label on it misses AA. | 4.4958:1 on white |
 | every theme | `--orange-550` | White label clears AA | 4.6:1 on white |

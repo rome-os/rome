@@ -1,3 +1,5 @@
+import type { ConciergeBriefSchedules } from "./brief-schedules.js";
+import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
 import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
 import { automatedInputLabel } from "./automated-input.js";
 // Concierge: texting-style chats that hand work to task chats. One Concierge
@@ -21,6 +23,7 @@ import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-
 import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
+import { pinnedModelOf, type ChatProviders } from "../webchat/chat-providers.js";
 import { webchatSessionKey } from "../core/agent-session-key.js";
 import {
   GUARDIAN_LANGUAGE_SETTING_KEY,
@@ -39,6 +42,7 @@ import {
   providerOfDefault,
   runsOnRomeCredits,
   selectionOfStrength,
+  type AccountedProviderId,
   type DefaultProviders,
   type ModelStrength,
   sameProviderTarget,
@@ -48,6 +52,7 @@ import {
 } from "../agent/index.js";
 import { v7 as uuidv7 } from "uuid";
 import { createLogger } from "../logger.js";
+import { timestampToMillis } from "../lib/timestamp.js";
 import type { DeviceFolderDevices } from "../webchat/device-folder.js";
 import {
   applyFolderChanges,
@@ -65,7 +70,7 @@ import type { ConciergeFollowing } from "./following.js";
 import type { TaskEventCoalescer } from "./task-events.js";
 import type { ConciergeActivityTracker } from "./activity.js";
 import { type ConciergeTasks, stopHolds } from "./tasks.js";
-import type { TaskSchedules } from "./task-schedule.js";
+import type { TaskSchedule, TaskSchedules } from "./task-schedule.js";
 import { latestSaid, type TaskChatMessages, taskChatPlace } from "./task-chat.js";
 import {
   ChatInstructionsError,
@@ -404,6 +409,11 @@ export interface ConciergeDeps {
   defaults?: Pick<DefaultProviders, "current"> & Partial<Pick<DefaultProviders, "signedIn">>;
   /** Whether a chat is held on a provider, off Rome credits. Absent, none is. */
   held?: (chatId: string) => boolean;
+  /**
+   * Keeps a chat on a provider with its subagents, lets it go, and reads
+   * where a conversation is held. Absent, every task chat follows the default.
+   */
+  chatProviders?: Pick<ChatProviders, "keep" | "heldProvider" | "release">;
   agentSessionManager: Pick<Sessions, "find">;
   /** Runs a system turn in a chat and waits for it to end. A quiet turn
    *  shows the guardian no sign that it runs, until the agent speaks. */
@@ -481,6 +491,7 @@ export interface Milestone {
 }
 
 export interface SystemTurnOptions {
+  sharedContext?: Record<string, unknown>;
   quiet?: boolean;
   inputLabel?: string;
   /** Who sent the input, when something sent it into the chat (RunParams.inputSource). */
@@ -766,12 +777,14 @@ export class ConciergeService {
   }
 
   /**
-   * The guardian connected `service` from a connect card in `chatId`: tells the
-   * Concierge there, quietly, so it goes on without the guardian typing. Not
-   * awaited; a failure is logged.
+   * `service` was connected from Concierge chat `chatId`: tells the Concierge
+   * there, quietly, so it goes on without the guardian typing. `shown` says
+   * what Rome posted for it there: its suggestion's card, its intro, or
+   * nothing. Not awaited; a failure is logged.
    */
-  serviceConnected(chatId: string, service: string): void {
-    this.runSystemTurn(chatId, `<service_connected service="${attr(service)}"/>`, {
+  serviceConnected(chatId: string, service: string, shown?: "card" | "intro" | "none"): void {
+    const said = shown ? ` shown="${shown}"` : "";
+    this.runSystemTurn(chatId, `<service_connected service="${attr(service)}"${said}/>`, {
       quiet: true,
       inputLabel: "Service connected",
     }).catch((error: unknown) =>
@@ -780,6 +793,62 @@ export class ConciergeService {
         error: error instanceof Error ? error.message : String(error),
       }),
     );
+  }
+
+  /** The guardian's language setting, which Rome's own words read in; null when unset. */
+  async language(): Promise<string | null> {
+    const stored = await this.deps.settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
+    return typeof stored === "string" ? stored : null;
+  }
+
+  /**
+   * Writes Rome's own words into a chat as a message of its own, outside any
+   * turn: no model reads them first, and nothing pushes. Answers the message's id.
+   */
+  async sayAsRome(
+    chatId: string,
+    part: Parameters<WebChatRepository["addBackendMessage"]>[2][number],
+    messageId?: string,
+  ): Promise<string> {
+    const { id } = await this.deps.webchatRepo.addBackendMessage(
+      chatId,
+      uuidv7(),
+      [part],
+      messageId ? { id: messageId } : {},
+    );
+    return id;
+  }
+
+  /**
+   * Starts a task chat that runs on `schedule` from Concierge chat
+   * `conciergeChatId`, for `owner`: the chat, named `title`, with no first
+   * turn, since a scheduled task runs first at its time. What `chat_start`
+   * does with a schedule, for a start no turn asked for, such as a
+   * connection's suggestion. Answers the task chat's id.
+   */
+  async startScheduledTask(input: {
+    conciergeChatId: string;
+    owner: ConciergeOwner;
+    title: string;
+    schedule: TaskSchedule;
+  }): Promise<string> {
+    const { schedules, tasks, webchatRepo } = this.deps;
+    if (!schedules) throw new Error("Rome cannot schedule tasks here");
+    const chatId = await this.dashboard.chats.startChat({}, input.owner);
+    try {
+      await webchatRepo.setSessionTrigger(chatId, {
+        triggerKind: TASK_CHAT_TRIGGER_KIND,
+        triggerName: input.title,
+      });
+      await webchatRepo.updateSessionName(chatId, input.title);
+      await tasks.repo.create(chatId, { chatId: input.conciergeChatId });
+      await schedules.set({ id: chatId, title: input.title, owner: input.owner }, input.schedule);
+    } catch (error) {
+      // No scheduled task was made: no chat is left behind, its row with it.
+      await webchatRepo.deleteSession(chatId).catch(() => undefined);
+      throw error;
+    }
+    return chatId;
   }
 
   /** Who each owner is. */
@@ -846,7 +915,7 @@ export class ConciergeService {
     const due = waiting.filter(
       (task) =>
         !named(task.row.sessionId as string) &&
-        !this.isPutOff(task.row.id, status.get(task.row.id)?.waitingSince ?? null),
+        !this.isPutOff(task.row, status.get(task.row.id)?.waitingSince ?? null),
     );
     if (due.length === 0) return null;
     return [
@@ -1300,6 +1369,20 @@ export class ConciergeService {
   }
 
   /**
+   * The owner's archived topic chats, the latest archived first
+   * (docs/domains/chats.md#topic-chat). None is listed pinned: its pin shows
+   * again once it is unarchived.
+   */
+  async listArchivedTopicChatRows(owner: ConciergeOwner): Promise<ConciergeChatRow[]> {
+    const archivedAt = (chat: { archivedAt?: Date | number | null }) =>
+      chat.archivedAt ? timestampToMillis(chat.archivedAt) : 0;
+    return (await this.deps.webchatRepo.listSessions("archived", owner))
+      .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
+      .sort((a, b) => archivedAt(b) - archivedAt(a))
+      .map((chat) => ({ ...chatRow(chat, false), pinnedAt: null }));
+  }
+
+  /**
    * Starts a topic chat of `owner` that follows the default provider, on its
    * strong model as Rome's choice, and answers it. A model picked in the main
    * chat stays there. With no name it is untitled (an empty name), and its first
@@ -1602,14 +1685,40 @@ export class ConciergeService {
   }
 
   /**
-   * The model of `strength` for a task chat a Concierge chat starts: on the
-   * default provider, stored as Rome's choice, so the task follows the
-   * default like any chat. Null with no default.
+   * The model of `strength` for a task chat a Concierge chat starts: on
+   * `provider` when the task is kept there, else on the default provider,
+   * stored as Rome's choice. Null with no default, and on a Claude that is an
+   * Anthropic-compatible provider, which serves its own models through the
+   * tier mappings, as for the Concierge chat itself.
    */
-  async taskModel(_chatId: string, strength: ModelStrength): Promise<ModelSelectionId | null> {
-    const provider = this.defaultModelProvider();
-    if (!provider) return null;
-    return selectionOfStrength(provider, strength, this.deps.accounts.read().openai?.account);
+  taskModel(
+    strength: ModelStrength,
+    provider: AccountedProviderId | null = null,
+  ): ModelSelectionId | null {
+    const on = provider ?? this.defaultModelProvider();
+    if (!on) return null;
+    const { anthropic: claude, openai: codex } = this.deps.accounts.read();
+    if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") return null;
+    return selectionOfStrength(on, strength, codex?.account);
+  }
+
+  /**
+   * The provider a task chat that Concierge chat `chatId` starts is kept on:
+   * the one the chat is pinned to, when that is not the default's, so the
+   * task runs where the chat it came from runs. Null when the chat follows
+   * the default, and while Rome credits are the default, since a kept chat
+   * never runs on them.
+   */
+  async taskProvider(chatId: string): Promise<AccountedProviderId | null> {
+    const current = this.deps.defaults?.current() ?? null;
+    const providers = this.deps.chatProviders;
+    if (!current || current === "rome_credits" || !providers) return null;
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat) return null;
+    const pinned = pinnedModelOf(chat, providers.heldProvider(webchatSessionKey(chatId)));
+    const provider = pinned?.providerId;
+    if (provider !== "anthropic" && provider !== "openai") return null;
+    return provider === providerOfDefault(current) ? null : provider;
   }
 
   /**
@@ -1847,6 +1956,20 @@ export class ConciergeService {
    * false when no runtime could be found or opened, and when the turn errored
    * or was stopped.
    */
+  briefSchedules: Pick<ConciergeBriefSchedules, "configure" | "ensure"> | null = null;
+  deliverImportant:
+    | ((items: ConciergeFollowItemRow[], owner: string, chatId: string) => Promise<boolean>)
+    | null = null;
+
+  briefPublisher: {
+    publish(
+      runId: string,
+      chatId: string,
+      draft: unknown,
+      send: (text: string, messageId: string) => Promise<string>,
+    ): Promise<{ items: number; messageId?: string }>;
+  } | null = null;
+
   async runSystemTurn(
     chatId: string,
     prompt: string,
@@ -2288,23 +2411,23 @@ export class ConciergeService {
     else this.starts.set(key, taken - 1);
   }
 
-  /** The wait each task's question was put off at, by task id: its `waitingSince`. */
-  private readonly putOffs = new Map<string, number | null>();
-
-  /**
-   * The guardian put off the question task `taskId` waits on since
-   * `waitingSince`: no follow-up names it until the task waits on something
-   * new. Kept in memory: a restart forgets it.
-   */
-  putOff(taskId: string, waitingSince: number | null): void {
-    this.putOffs.set(taskId, waitingSince);
+  async putOff(
+    taskId: string,
+    waitingSince: number | null,
+    until: Date | null = null,
+  ): Promise<void> {
+    await this.deps.tasks.repo.putOff(taskId, waitingSince, until);
   }
 
-  private isPutOff(taskId: string, waitingSince: number | null): boolean {
-    if (!this.putOffs.has(taskId)) return false;
-    if (this.putOffs.get(taskId) === waitingSince) return true;
-    this.putOffs.delete(taskId);
-    return false;
+  private isPutOff(
+    task: { putOffAt?: Date | null; putOffWaitSince?: number | null; putOffUntil?: Date | null },
+    waitingSince: number | null,
+  ): boolean {
+    return (
+      task.putOffAt != null &&
+      (task.putOffWaitSince ?? null) === waitingSince &&
+      (task.putOffUntil == null || task.putOffUntil.getTime() > Date.now())
+    );
   }
 
   /** How often each task request went back for what was missing, by task id and start message. */

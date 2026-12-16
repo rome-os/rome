@@ -40,6 +40,7 @@ const item = (over: Partial<ConciergeFollowItemRow> = {}): ConciergeFollowItemRo
   decision: "important",
   ownerKey: "guardian",
   reason: "asked of you",
+  triageStatus: "ok",
   line: "alice asked you to review #7",
   url: "https://github.com/acme/widgets/pull/7",
   createdAt: new Date(START),
@@ -253,6 +254,34 @@ describe("ImportantDelivery", () => {
     s.owe(later);
     await s.delivery.deliver();
     expect(s.sent.at(-1)).toEqual({ items: [later.id], held: false });
+  });
+
+  it("tries again what a skip left owed once the hour's first turn ages out", async () => {
+    let owed: ConciergeFollowItemRow[] = [];
+    const sent: string[][] = [];
+    const delivery = new ImportantDelivery({
+      now: () => Date.now(),
+      quietUntil: async () => null,
+      owed: async () => owed,
+      // A follow with no digest: the skip leaves its items owed.
+      skip: async () => undefined,
+      send: async (items) => {
+        sent.push(items.map((i) => i.id));
+        owed = owed.filter((o) => !items.includes(o));
+      },
+    });
+    for (let i = 0; i < IMPORTANT_TURNS_PER_HOUR; i++) {
+      owed.push(item());
+      await delivery.deliver();
+      await rs.advanceTimersByTimeAsync(60_000);
+    }
+    const over = item();
+    owed.push(over);
+    await delivery.deliver();
+    expect(sent).toHaveLength(IMPORTANT_TURNS_PER_HOUR);
+    // No new event comes; the retry the breaker set delivers it.
+    await rs.advanceTimersByTimeAsync(HOUR_MS);
+    expect(sent.at(-1)).toEqual([over.id]);
   });
 
   it("holds important items through quiet hours, then sends them as one held turn", async () => {

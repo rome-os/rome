@@ -512,6 +512,15 @@ final class StubBackend: RomeBackend {
         #expect(AppLinks.mine(apps).map(\.id) == ["habits", "packing"])
     }
 
+    /// The server's `isInLauncher` wins over the rule kept for an older server.
+    @Test func followsTheServersLauncherAnswer() {
+        let apps = [
+            InstalledApp(id: "habits", origin: "local", isInLauncher: false),
+            InstalledApp(id: "user-skills", origin: "local", isInLauncher: true),
+        ]
+        #expect(AppLinks.mine(apps).map(\.id) == ["user-skills"])
+    }
+
     @Test func buildsTheFullScreenURL() {
         #expect(AppLinks.fullURL(origin: origin, app: InstalledApp(id: "habits", fullHref: "/full/apps/habits"))?.absoluteString == "https://me.romeos.cc/full/apps/habits")
         // Without a href, built as the server builds it.

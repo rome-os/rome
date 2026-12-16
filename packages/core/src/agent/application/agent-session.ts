@@ -1713,6 +1713,7 @@ async function openSession(
     () => impl.currentTurnPushLevelRef,
     () => impl.currentTurnReportedTaskRef,
   );
+  liveTurn.turnSharedContext = () => impl.currentTurnOnlySharedContextRef;
 
   const makeExecuteSubagent =
     (refs: TurnExecRefs) =>
@@ -1791,8 +1792,9 @@ async function openSession(
         resolution.modelProvider.builtinTools.has(name),
       ),
       // The Concierge reads pages with its shell, so it skips hundreds of app
-      // tools on every turn. A visitor's agent has no shell and keeps them.
-      ...(delegatesForGuardian(setup.source.definition) ? { chatgptApps: false as const } : {}),
+      // tools on every turn. A visitor's agent must not reach the guardian's
+      // ChatGPT-linked accounts.
+      ...(skipsChatgptApps(setup.source.definition) ? { chatgptApps: false as const } : {}),
       reasoningEffort: reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
@@ -2742,6 +2744,10 @@ class AgentSessionImpl implements AgentSession {
 
   get currentTurnReportedTaskRef(): string | undefined {
     return this.currentSink?.reportedTask;
+  }
+
+  get currentTurnOnlySharedContextRef(): Record<string, unknown> | undefined {
+    return this.currentSink?.sharedContext;
   }
 
   get currentTurnSharedContextRef(): Record<string, unknown> | undefined {
@@ -4850,7 +4856,7 @@ function earliestOf<M extends { at: Date; id: number }>(
   return earliest;
 }
 
-/** An agent that hands the guardian's work to task chats, as the Concierge does. */
-function delegatesForGuardian(definition: AgentDefinition): boolean {
-  return Boolean(definition.policy?.delegatesWork && !definition.policy.appOnly);
+/** An agent that gets none of ChatGPT's apps on Codex: the Concierge and a visitor's agent. */
+function skipsChatgptApps(definition: AgentDefinition): boolean {
+  return Boolean(definition.policy?.delegatesWork || definition.policy?.appOnly);
 }

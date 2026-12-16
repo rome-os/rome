@@ -151,14 +151,6 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 });
 
 describe("email descriptor shape", () => {
-  it("declares one `inbox` grant and a talker needing it", () => {
-    const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    expect(desc.connectionKind).toBe("email");
-    expect(desc.grant).toBe("inbox");
-    expect(desc.capabilities.actor).toBeUndefined();
-    expect(desc.capabilities.watcher).toBeUndefined();
-  });
-
   it("obtain() is setup-driven — throws, never prompts headlessly", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
     await expect(

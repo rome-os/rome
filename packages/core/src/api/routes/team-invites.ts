@@ -60,6 +60,7 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
     const now = Date.now();
     const invite = {
       ...newInvite(await inviterName(enteredPerson(c), deps.guardianPerson), now),
+      email,
       sentAt: email ? now : null,
     };
     if (!(await deps.dashboardAccessStore.addInvite(invite, now))) {

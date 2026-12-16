@@ -1,0 +1,197 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.MessageSender
+import cc.romeos.mobile.net.TraceSummary
+import java.time.ZoneOffset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TranscriptTest {
+    private fun msg(
+        id: String,
+        role: String,
+        content: String,
+        turn: String? = "t1",
+        trace: TraceSummary? = null,
+        sender: MessageSender? = null,
+        inputState: String? = null,
+        at: String = "2026-12-15T10:00:00Z",
+        reaction: String? = null,
+        status: String? = null,
+    ) = ChatMessage(id = id, sessionId = "c1", turnId = turn, role = role, content = content, createdAt = at, traceSummary = trace, sender = sender, inputState = inputState, reaction = reaction, status = status)
+
+    private fun text(value: String) = """[{"type":"text","content":"$value"}]"""
+
+    /** The rows without their time lines. */
+    private fun rows(messages: List<ChatMessage>, pending: List<PendingSend> = emptyList(), concierge: Boolean = true) =
+        Transcript.rows(messages, pending, concierge, ZoneOffset.UTC).filter { it !is Row.Time }
+
+    @Test fun drawsEachKindOfPart() {
+        val rows = rows(
+            listOf(
+                msg("u1", "user", text("hi")),
+                msg(
+                    "a1",
+                    "assistant",
+                    """[{"type":"text","content":"hello"},{"type":"task_chat","chatId":"x","title":"Book a table","show":"task"},
+                    {"type":"approval_card","approvalId":"y","actionName":"core:send_message","preview":{"kind":"generic","title":"Send it","fields":[{"label":"To","value":"Ann"}]},"status":"pending"},
+                    {"type":"connect_card","service":"x"},{"type":"error","error":"boom"}]""",
+                ),
+            ),
+        )
+        assertEquals(Row.UserText("u1:0", "u1", "hi", emptyList(), SendState.Sent, null, null), rows[0])
+        assertEquals(Row.AgentText("a1:0", "a1", "hello", null, Position.Single), rows[1])
+        assertEquals(Row.TaskCard("a1:1", "x", "Book a table", null, latest = false), rows[2])
+        val approval = (rows[3] as Row.Approval).part
+        assertEquals("Send it", approval.title)
+        assertEquals(listOf("To" to "Ann"), approval.fields)
+        assertEquals(Row.WebOnly("a1:3"), rows[4])
+        assertEquals(Row.Error("a1:4", "boom"), rows[5])
+    }
+
+    @Test fun anApprovalWithoutATitleIsNamedByItsAction() {
+        val part = Part.approval(kotlinx.serialization.json.Json.parseToJsonElement("""{"actionName":"core:send_message"}""") as kotlinx.serialization.json.JsonObject, "y")
+        assertEquals("send message", part.title)
+    }
+
+    @Test fun onlyTheNewestCardOfATaskTakesAnAnswer() {
+        val card = """{"kind":"approval","id":"ap"}"""
+        val rows = rows(
+            listOf(
+                msg("a1", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","show":"ask","card":$card}]"""),
+                msg("a2", "assistant", """[{"type":"task_chat","chatId":"x","title":"T","show":"ask","card":$card}]""", at = "2026-12-15T10:01:00Z"),
+            ),
+        ).filterIsInstance<Row.TaskCard>()
+        assertEquals(listOf(false, true), rows.map { it.latest })
+    }
+
+    @Test fun aQuestionCardFoldsOnceAnswered() {
+        val card = """{"type":"pending_interaction","toolUseId":"tu1","appId":"core","render":{"componentId":"question-card","props":{"questions":[{"id":"q","question":"Tea or coffee?"}]},"ui":{"components":[{"id":"root","component":"Column","children":[]}],"data":{}}}}"""
+        val waiting = rows(listOf(msg("a1", "assistant", "[$card]")))
+        assertTrue(waiting.single() is Row.Widget)
+        assertTrue((waiting.single() as Row.Widget).part.waits)
+        val answer = """[{"type":"interaction_result","toolUseId":"tu1","messageId":"a1","output":{"answers":[{"questionId":"q","value":"Tea"}]}}]"""
+        val answered = rows(listOf(msg("a1", "assistant", "[$card]"), msg("u1", "user", answer, turn = "t2")))
+        assertEquals(Row.Settled("a1:0", "Tea or coffee?", Outcome.Answered("Tea")), answered.single())
+    }
+
+    @Test fun outcomesFoldLongAnswersAndDismissals() {
+        val json = kotlinx.serialization.json.Json
+        assertEquals(Outcome.Dismissed, Transcript.outcome(json.parseToJsonElement("""{"dismissed":true}""")))
+        assertEquals(Outcome.Answered(null), Transcript.outcome(json.parseToJsonElement("""{"answers":[{"value":"a very long answer that goes on"}]}""")))
+    }
+
+    @Test fun theLocationCardStaysOnTheWebAndConnectIsDrawn() {
+        val ui = """"ui":{"components":[{"id":"root","component":"Column","children":[]}]}"""
+        val location = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"location-card",$ui}}]"""
+        assertEquals(listOf<Row>(Row.WebOnly("a1:0")), rows(listOf(msg("a1", "assistant", location))))
+        val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",$ui}}]"""
+        assertTrue(rows(listOf(msg("a2", "assistant", connect))).single() is Row.Widget)
+    }
+
+    @Test fun aShowCardIsADrawnCard() {
+        val widget = """[{"type":"widget","toolUseId":"tu","appId":"core","text":"Sleep","ui":{"components":[{"id":"root","component":"Text","text":"7 h"}]}}]"""
+        val row = rows(listOf(msg("a1", "assistant", widget))).single() as Row.Widget
+        assertEquals(false, row.part.waits)
+        assertEquals("a1", row.messageId)
+    }
+
+    @Test fun aTurnThatFailedMidRunShowsItsTraceOnce() {
+        val failed = TraceSummary(turnStatus = "error", terminalError = "limit")
+        val alone = rows(listOf(msg("u1", "user", text("hi")), msg("tr", "trace", "[]", trace = failed)))
+        assertEquals(Row.Error("failed-tr", "limit"), alone.last())
+        val withStoredError = rows(
+            listOf(msg("u1", "user", text("hi")), msg("e1", "assistant", """[{"type":"error","error":"limit"}]"""), msg("tr", "trace", "[]", trace = failed)),
+        )
+        assertEquals(1, withStoredError.count { it is Row.Error })
+    }
+
+    @Test fun automatedMessagesDrawNothingInAChat() {
+        val automated = msg("r1", "user", text("digest"), sender = MessageSender(kind = "automated", sourceType = "routine"))
+        assertEquals(emptyList<Row>(), rows(listOf(automated)))
+        assertEquals(1, rows(listOf(automated), concierge = false).size)
+    }
+
+    @Test fun pendingSendsGoLastUntilStored() {
+        val pending = listOf(PendingSend("p1", "on its way"), PendingSend("p2", "lost", failed = true))
+        val out = rows(listOf(msg("p1", "user", text("on its way"))), pending)
+        assertEquals(SendState.Sent, (out[0] as Row.UserText).state)
+        assertEquals(Row.UserText("pending-p2", null, "lost", emptyList(), SendState.Failed, null, null), out[1])
+    }
+
+    @Test fun marksShowTheStatusOverTheReaction() {
+        assertEquals("👀", (rows(listOf(msg("u1", "user", text("a"), reaction = "👍", status = "working"))).single() as Row.UserText).mark)
+        assertEquals("👍", (rows(listOf(msg("u1", "user", text("a"), reaction = "👍"))).single() as Row.UserText).mark)
+        assertNull((rows(listOf(msg("u1", "user", text("a"), reaction = "👍")), concierge = false).single() as Row.UserText).mark)
+    }
+
+    @Test fun uploadsSplitOffTheGuardiansText() {
+        val stored = "Look\\n\\n- File 1: [photo-1.jpg](</api/assets/0123456789abcdef0123456789abcdef.jpg>)"
+        val row = rows(listOf(msg("u1", "user", text(stored)))).single() as Row.UserText
+        assertEquals("Look", row.text)
+        assertEquals(listOf(Upload("photo-1.jpg", "/api/assets/0123456789abcdef0123456789abcdef.jpg")), row.uploads)
+        assertTrue(row.uploads.single().isImage)
+    }
+
+    @Test fun repliesQuoteOnceAndRunTogether() {
+        val q = """{"type":"reply_to","messageId":"u0","author":"guardian","text":"## What about **Tuesday**?\nmore"}"""
+        val rows = rows(
+            listOf(
+                msg("u0", "user", text("first"), turn = "t0"),
+                msg("x", "assistant", text("other"), turn = "t0"),
+                msg("a1", "assistant", """[$q,{"type":"text","content":"one"}]"""),
+                msg("a2", "assistant", """[$q,{"type":"text","content":"two"}]"""),
+            ),
+        ).filterIsInstance<Row.AgentText>()
+        assertEquals(listOf(Position.Single, Position.First, Position.Last), rows.map { it.position })
+        assertEquals("What about Tuesday?", rows[1].quote?.line)
+        assertNull(rows[2].quote)
+    }
+
+    @Test fun aQuoteRightUnderItsMessageIsLeftOut() {
+        val q = """{"type":"reply_to","messageId":"u0","author":"guardian","text":"first"}"""
+        val rows = rows(listOf(msg("u0", "user", text("first")), msg("a1", "assistant", """[$q,{"type":"text","content":"one"}]""")))
+        assertNull((rows[1] as Row.AgentText).quote)
+    }
+
+    @Test fun timeLinesSeparateMessagesAnHourApart() {
+        val out = Transcript.rows(
+            listOf(
+                msg("a", "user", text("a"), at = "2026-12-15T10:00:00Z"),
+                msg("b", "assistant", text("b"), at = "2026-12-15T10:30:00Z"),
+                msg("c", "user", text("c"), at = "2026-12-15T11:31:00Z"),
+            ),
+            emptyList(),
+            zone = ZoneOffset.UTC,
+        )
+        assertEquals(listOf("time-a", "a:0", "b:0", "time-c", "c:0"), out.map { it.key })
+    }
+
+    @Test fun newestPageReplacesFromItsFirstHeldMessage() {
+        val a = msg("a", "user", text("a"))
+        val b = msg("b", "assistant", text("b"))
+        val live = msg("live", "assistant", text("early"))
+        val c = msg("c", "assistant", text("c"))
+        val merged = Transcript.mergeLatest(listOf(a, b, live), listOf(b, c), pageHasOlder = true)
+        assertEquals(listOf("a", "b", "c", "live"), merged.messages.map { it.id })
+    }
+
+    @Test fun aPageWithNothingHeldStartsOverWhenOlderRemain() {
+        val held = listOf(msg("a", "user", text("a")))
+        val page = listOf(msg("x", "user", text("x")))
+        assertTrue(Transcript.mergeLatest(held, page, pageHasOlder = true).restarted)
+        assertEquals(listOf("x", "a"), Transcript.mergeLatest(held, page, pageHasOlder = false).messages.map { it.id })
+    }
+
+    @Test fun liveAndOlderMerges() {
+        val a = msg("a", "user", text("a"))
+        val b = msg("b", "assistant", text("b"))
+        val b2 = msg("b", "assistant", text("b2"))
+        assertEquals(listOf(a, b2), Transcript.mergeLive(listOf(a, b), b2))
+        val z = msg("z", "user", text("z"))
+        assertEquals(listOf("z", "a", "b"), Transcript.prepend(listOf(a, b), listOf(z, a)).map { it.id })
+    }
+}
