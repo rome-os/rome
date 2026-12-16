@@ -716,11 +716,10 @@ final class TranscriptStore {
             if isRunning != running || isRunning {
                 Task { await refreshRunning(hint: isRunning) }
             }
-            if !isRunning {
-                // The turn's trace summary and reply are final now. The event
-                // said the turn ended, so the read asks only for the page.
-                refresh(readsTurns: false, readsChat: false)
-            }
+            // A turn started: its message may come from another device, which
+            // the server never announces. A turn ended: its trace summary and
+            // reply are final now. Either way the read asks only for the page.
+            refresh(readsTurns: false, readsChat: false)
         case .reaction(let id, let messageId, let reaction) where id == sessionId:
             if let index = messages.firstIndex(where: { $0.id == messageId }) {
                 messages[index].reaction = reaction

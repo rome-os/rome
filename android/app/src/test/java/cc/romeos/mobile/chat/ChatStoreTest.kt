@@ -20,6 +20,9 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +44,7 @@ class ChatStoreTest {
                 requests += request
                 val path = request.url.encodedPath
                 answers[path]?.removeFirstOrNull()?.let { return it }
+                if (path == "/ws/events") return MockResponse.Builder().webSocketUpgrade(socketListener).build()
                 return when {
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
@@ -49,6 +53,18 @@ class ChatStoreTest {
             }
         }
         server.start()
+    }
+
+    /** The server's side of the live socket, once the store opened it, and the topics it subscribed. */
+    @Volatile private var socket: WebSocket? = null
+    private val subscribed = CopyOnWriteArrayList<String>()
+    private val socketListener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            socket = webSocket
+        }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            subscribed += text
+        }
     }
 
     @After fun stop() {
@@ -349,5 +365,20 @@ class ChatStoreTest {
         assertEquals(2, store.state.value.thread!!.rows.count { it is Row.UserText || it is Row.AgentText })
         store.retryThread()
         waitFor { store.state.value.thread?.read == null }
+    }
+
+    @Test fun aTurnsStartShowsAMessageAnotherDeviceSent() {
+        val store = store()
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        // Sent from another device: the server never announces it, only that a turn runs.
+        val page = """{"messages":[{"id":"elsewhere","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-16T10:00:00Z",
+            "content":"[{\"type\":\"text\",\"content\":\"from the laptop\"}]","inputState":"submitted"}]}"""
+        answer("/api/chat/sessions/c1/messages", json(page))
+        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
+        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}""")
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == "elsewhere" } }
+        assertTrue(store.state.value.running)
+        store.stop()
     }
 }
