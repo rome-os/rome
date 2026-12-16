@@ -94,6 +94,7 @@ describe("unified mail reads", () => {
     expect(parsed.text).not.toContain("bad()");
     expect(parsed.attachments).toEqual([{ name: "secret.pdf", size: 123 }]);
     expect(mailHtmlToText("<a href='https://evil.test'>label</a>")).toBe("label");
+    expect(mailHtmlToText("<p>foo_bar *sale* 1. item</p>")).toBe("foo_bar *sale* 1. item");
   });
 
   it("reports gone and never falls back to another connection", async () => {

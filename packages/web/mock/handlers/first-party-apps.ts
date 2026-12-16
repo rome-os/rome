@@ -64,7 +64,7 @@ const definitions = [
     displayName: "Dream",
     version: "0.8.0",
     description:
-      "Periodic self-review agent that summarizes recent conversations and updates memory",
+      "Periodic self-review agent that updates memory from collected inbox mail, Rome chats and synced personal data",
     hasFrontend: true,
     iconUrl: dreamIcon,
     hideInLauncher: true,

@@ -2634,6 +2634,7 @@ describe("always-on mail collector", () => {
     const catalog = sources();
     const mail = catalog.watch.find((w) => w.service === "gmail")!;
     mail.service = "google";
+    mail.collection = "mail";
     return { ...catalog, watch: [mail] };
   };
 
@@ -2704,5 +2705,62 @@ describe("always-on mail collector", () => {
     });
     expect(collected).toEqual(["email", "unfollowed"]);
     s.stop();
+  });
+  it("keeps an existing collector when profile discovery temporarily fails", async () => {
+    const collected: string[] = [];
+    const catalogRef = { current: mailCatalog() };
+    const account = catalogRef.current.watch[0]!.account!;
+    const s = setup({
+      catalogRef,
+      collectMail: (_s, _a, event) => {
+        collected.push(String(event.id));
+        return "record";
+      },
+    });
+    await s.following().reconcile();
+    const collector = [...s.routines.values()].find((r) => r.key === "source-collector:google")!;
+    catalogRef.current = {
+      ...catalogRef.current,
+      watch: catalogRef.current.watch.map((w) => ({
+        ...w,
+        status: "not_connected" as const,
+        account: undefined,
+      })),
+    };
+    await s.following().reconcile();
+    expect(s.active.has(collector.id)).toBe(true);
+    await s.action("core:concierge_follow_event").execute({
+      source: "google",
+      target: account,
+      eventName: "provider:event:google.gmail_new_message",
+      __triggerPayload: { keep: true, id: "after-profile-error", kind: "new_mail" },
+    });
+    expect(collected).toEqual(["after-profile-error"]);
+    s.stop();
+  });
+
+  it("dispatches alerts before retrying a failed metadata write", async () => {
+    rs.useFakeTimers();
+    const catalog = mailCatalog();
+    const account = catalog.watch[0]!.account!;
+    const s = setup({
+      catalog,
+      collectMail: () => {
+        throw new Error("disk busy");
+      },
+    });
+    await s.following().follow({ source: "google", target: account });
+    await expect(
+      s.action("core:concierge_follow_event").execute({
+        source: "google",
+        target: account,
+        eventName: "provider:event:google.gmail_new_message",
+        __triggerPayload: { keep: true, id: "alert-despite-write-error", kind: "new_mail" },
+      }),
+    ).rejects.toThrow("disk busy");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged.flat()).toContain("alert-despite-write-error");
+    s.stop();
+    rs.useRealTimers();
   });
 });

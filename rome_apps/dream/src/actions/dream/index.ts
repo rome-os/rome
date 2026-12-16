@@ -289,7 +289,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
         const memoryPrompt = [
           `Today is ${now.toISOString()}. Dream over the past ${windowHours} hours.`,
           "",
-          `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations, dream:get_account_chats, and dream:get_action_logs.`,
+          `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations, dream:get_account_chats, dream:get_source_records, and dream:get_action_logs.`,
           `- Memory directory: ${memoryDir}`,
           `- Today's journal entry: ${journalPath}`,
         ].join("\n");

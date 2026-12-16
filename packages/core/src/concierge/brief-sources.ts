@@ -110,6 +110,7 @@ export async function collectBriefSources(
         continue;
       add({
         id: `mail:${row.eventId}`,
+        ...(row.recordKey ? { recordKey: row.recordKey } : {}),
         evidenceOnly: evidenceIds.has(row.id),
         source: uncertain
           ? "uncertain_mail"

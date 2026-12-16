@@ -309,6 +309,7 @@ function itemTag(
   const attrs = [
     `source="${attr(item.source)}"`,
     `target="${attr(item.target)}"`,
+    ...(item.recordKey ? [`record_key="${attr(item.recordKey)}"`] : []),
     `kind="${attr(kindLabel?.(item.source, item.kind) ?? item.kind)}"`,
     ...(markImportant && item.decision === "important" ? ['important="true"'] : []),
     ...(item.url ? [`url="${attr(item.url)}"`] : []),

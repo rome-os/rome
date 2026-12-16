@@ -345,6 +345,16 @@ describe("guardianNow", () => {
 });
 
 describe("renderImportantTurn and renderDigestTurn", () => {
+  it("passes an escaped detail record key to the Concierge", () => {
+    const row = item({ recordKey: '["connection","message"]' });
+    expect(renderImportantTurn([row], false, NOW)).toContain(
+      'record_key="[&quot;connection&quot;,&quot;message&quot;]"',
+    );
+    expect(renderDigestTurn([row], NOW)).toContain(
+      'record_key="[&quot;connection&quot;,&quot;message&quot;]"',
+    );
+  });
+
   it("name the guardian's time on the fence, escaped like the other attributes", () => {
     expect(renderImportantTurn([item()], false, NOW)).toContain(
       `<external_events untrusted="true" delivery="important" now="${NOW}">`,

@@ -6,6 +6,8 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 
+import { DREAM_WINDOW_HOURS } from "../../lib/dream-routine.js";
+
 export function createAction(config: ActionConfig, { appContext }: AppActionRuntimeDeps): Action {
   return defineAction({
     config,
@@ -14,7 +16,7 @@ export function createAction(config: ActionConfig, { appContext }: AppActionRunt
         .number()
         .positive()
         .max(24 * 365)
-        .default(48),
+        .default(DREAM_WINDOW_HOURS),
       cursor: z.string().optional(),
       until: z.iso.datetime().optional(),
     }),

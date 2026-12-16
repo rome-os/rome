@@ -42,6 +42,7 @@ export interface WatchOption {
  * behind each kind. Core reads it through the `connector:connector_watch_sources` action.
  */
 export interface Watchable {
+  collection?: "mail";
   source: string;
   label: string;
   /** What a follow names at the source, or null: the connected account itself. */

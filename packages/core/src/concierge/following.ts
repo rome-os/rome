@@ -1312,7 +1312,7 @@ export function startConciergeFollowing(
   };
 
   const mailSource = (source: WatchSource) =>
-    deps.collectMail !== undefined && (source.source === "google" || source.source === "microsoft");
+    deps.collectMail !== undefined && source.collection === "mail";
 
   const syncMailCollector = async (source: WatchSource) => {
     if (!source.account) return;
@@ -2059,15 +2059,10 @@ export function startConciergeFollowing(
       if ((await readStored()).follows.length === 0 && !deps.collectMail) return;
       const read = await readProviders(true);
       const sources = read.watch;
-      for (const routine of await deps.routines.listRoutines()) {
-        if (!routine.key?.startsWith("source-collector:")) continue;
-        const source = sources.find((s) => routine.key === "source-collector:" + s.source);
-        if (source?.status === "not_connected") await removeRoutine(routine.id);
-      }
       for (const source of sources.filter(mailSource)) {
         if (source.status !== "ready" || !source.account) continue;
         try {
-          await syncMailCollector(source);
+          await exclusive(() => syncMailCollector(source));
           const outcome = await run(source.provider, "ensure", {
             source: source.source,
             target: source.account,
@@ -2193,10 +2188,11 @@ export function startConciergeFollowing(
       const follows = (await readStored()).follows.filter(
         (f) => f.source === source && f.target === target,
       );
-      const collectingMail = deps.collectMail && (source === "google" || source === "microsoft");
+      const watchedSource = (await readSources()).find((s) => s.source === source);
+      const collectingMail = watchedSource !== undefined && mailSource(watchedSource);
       if (follows.length === 0 && !collectingMail)
         return { status: "ok", data: { ignored: "not followed" } };
-      const provider = (await readSources()).find((s) => s.source === source)?.provider;
+      const provider = watchedSource?.provider;
       if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
       const results: Record<string, string>[] = [];
       let collected:
@@ -2204,6 +2200,7 @@ export function startConciergeFollowing(
         | { keep: false; reason: string }
         | undefined;
       let recordKey: string | undefined;
+      let collectionError: unknown;
       if (collectingMail) {
         const outcome = await run(
           provider,
@@ -2213,7 +2210,17 @@ export function startConciergeFollowing(
         );
         if (outcome.status !== "ok") throw new Error(failure(provider.actions.normalize, outcome));
         collected = outcome.data as typeof collected;
-        if (collected?.keep) recordKey = deps.collectMail!(source, target, collected.event);
+        if (collected?.keep) {
+          try {
+            recordKey = deps.collectMail!(source, target, collected.event);
+          } catch (error) {
+            collectionError = error;
+            log.warn("mail metadata write failed, dispatching alerts before retry", {
+              source,
+              error: messageOf(error),
+            });
+          }
+        }
       }
       for (const follow of follows) {
         if (collectingMail && !follow.kinds.includes("new_mail")) continue;
@@ -2259,6 +2266,7 @@ export function startConciergeFollowing(
         const queued = outsideAction(() => batcher.add(event));
         results.push(queued ? { queued: event.kind } : { ignored: "already queued" });
       }
+      if (collectionError) throw collectionError;
       return { status: "ok", data: results.length === 1 ? results[0] : { results } };
     },
   });

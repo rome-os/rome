@@ -26,6 +26,7 @@ const detailSchema = z.object({ recordKey: z.string().min(1).max(2048) }).strict
 export function mailHtmlToText(html: string): string {
   const Turndown = turndown();
   const converter = new Turndown();
+  converter.escape = (text) => text;
   converter.remove(["script", "style"]);
   converter.addRule("text-only", {
     filter: () => true,
