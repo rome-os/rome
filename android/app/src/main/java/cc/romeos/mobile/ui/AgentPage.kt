@@ -233,7 +233,8 @@ private fun GroupHeader(group: TaskGroup, ended: Boolean, open: Boolean, onToggl
         Text(
             if (ended) "$title · ${group.total ?: group.items.size}" else title,
             style = MaterialTheme.typography.titleSmall,
-            color = if (group.key == "needs_you") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            // Every group's title is muted, Needs you's too: its rows' marks and lines carry the hue (iOS).
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
         if (ended) Icon(if (open) RomeIcons.ChevronUp else RomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -272,7 +273,7 @@ private fun TaskRowItem(row: TaskRow, pending: TaskAction?, onOpenChat: (String)
                     overflow = TextOverflow.Ellipsis,
                     color = when {
                         pending != null -> MaterialTheme.colorScheme.onSurfaceVariant
-                        row is TaskRow.Task && row.task.status == "needs_you" -> MaterialTheme.colorScheme.primary
+                        row is TaskRow.Task && row.task.status == "needs_you" -> LocalStatusColors.current.warningText
                         row is TaskRow.Routine && row.lastRun?.status == "error" -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
