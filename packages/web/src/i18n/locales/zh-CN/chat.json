@@ -1022,5 +1022,12 @@
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”",
     "connectionShared": "这些设置对这个 {{platform}} 对话里的所有人生效。名称跟随 {{platform}}，不能在这里修改。"
+  },
+  "connectionChat": {
+    "loadFailed": "无法加载这个对话。",
+    "platform": "原平台",
+    "unreachable": "{{platform}} · 未连接",
+    "readOnly": "大家在 {{platform}} 上和 Rome 对话。请在那里回复：这个页面不会发送任何消息。",
+    "readOnlyUnreachable": "这个对话的账号已不再连接，仍可阅读记录。"
   }
 }

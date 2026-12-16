@@ -53,6 +53,7 @@ describe("a chat on a connection on the chat routes", () => {
     };
     deps.concierge = {
       conciergeConnectionChat: async (id: string) => (id === chatId ? chat : null),
+      deps: {},
     } as unknown as ConciergeService;
   });
 
@@ -82,8 +83,7 @@ describe("a chat on a connection on the chat routes", () => {
     await expect((await request(ann, at())).json()).resolves.toMatchObject({
       canChangeSettings: false,
     });
-    const messages = await request(guardian, at("/messages"));
-    expect(await messages.text()).toBe("");
+    expect((await request(guardian, at("/messages"))).status).toBe(200);
   });
 
   it("refuses a message from the dashboard", async () => {

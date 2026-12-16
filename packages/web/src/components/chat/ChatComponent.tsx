@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DraftDeviceFolder } from "@/lib/device-folder";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState"
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { DraftApp } from "@/components/concierge/DraftApp";
+import { ConnectionChat } from "@/components/concierge/ConnectionChat";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
 import { getSession } from "@/lib/chat-api";
@@ -201,6 +202,20 @@ export function ChatComponent({
     ? (location.state as AppChatState | null)?.appChat || undefined
     : undefined;
   const listedChat = conciergeChats.find((chat) => chat.id === sessionId);
+  // A chat on a connection is read here and never spoken in
+  // (docs/domains/chats.md#chat-on-a-connection): one the list holds says so,
+  // and one opened by its link says so in its own read.
+  const unlistedId =
+    sessionId && !listedChat && sessionId !== concierge.chatId && sessionId !== CONCIERGE_CHAT_ID
+      ? sessionId
+      : null;
+  const unlistedRead = useQuery({
+    queryKey: ["chat-connection-of", unlistedId],
+    queryFn: () => getSession(unlistedId as string),
+    enabled: unlistedId !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const onConnection = listedChat?.connection ?? unlistedRead.data?.connection;
   const appId = listedChat?.appId ?? (topicDraft ? (draftAppId ?? createdAppId) : undefined);
   const pickDraftApp = useCallback(
     (picked: string | null) => {
@@ -428,6 +443,17 @@ export function ChatComponent({
 
   // Nothing to draw until the layout says what kind of chat a blank one is.
   if (layoutPending) return null;
+
+  if (sessionId && onConnection) {
+    return (
+      <ConnectionChat
+        key={sessionId}
+        chatId={sessionId}
+        connection={onConnection}
+        navbarSlot={navbarSlot}
+      />
+    );
+  }
 
   return (
     <>

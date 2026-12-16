@@ -1397,6 +1397,20 @@ export class ConciergeService {
     return ownChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
   }
 
+  /**
+   * Whose task list chat `chatId` has: a live Concierge chat's owner's, and
+   * a chat on a connection's, the owner who keeps it, whose people's tasks
+   * started there it lists (docs/domains/chats.md#chat-on-a-connection).
+   * Null for any other chat.
+   */
+  async ownerOfTaskList(chatId: string): Promise<ConciergeOwner | null> {
+    return (
+      (await this.ownerOfLiveChat(chatId)) ??
+      (await this.conciergeConnectionChat(chatId))?.owner ??
+      null
+    );
+  }
+
   /** A Concierge chat that is not archived, as a list shows it, or null. */
   async conciergeChat(chatId: string): Promise<ConciergeChatRef | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);

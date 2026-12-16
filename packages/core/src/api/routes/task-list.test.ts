@@ -89,7 +89,7 @@ describe("/chats/:chatId/tasks", () => {
         calls.push(`cancel ${chatId} ${checkId}`);
         return true;
       },
-      ownerOfLiveChat: async (chatId: string) => OWNERS[chatId] ?? null,
+      ownerOfTaskList: async (chatId: string) => OWNERS[chatId] ?? null,
       stopTask: async (taskId: string, by: string) => {
         calls.push(`stop ${taskId} ${by}`);
         return 0;
