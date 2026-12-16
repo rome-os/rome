@@ -257,7 +257,12 @@ describe("syncMailbox", () => {
   });
 
   it("restarts from where the watch began when no round has ended yet", async () => {
-    await start();
+    // Begun now: a restart reaches back at most a day from the real clock.
+    await baseline(
+      { db },
+      { mailboxId: MAILBOX_ID, emailAddress: ME, connectionId: "microsoft-1" },
+      new Date(),
+    );
     const { since } = (await cursor())[MAILBOX_ID];
     handlers[DELTA] = () => page([message("m1")], { next: "p1" });
     await syncMailbox(ctx(), MAILBOX_ID);
