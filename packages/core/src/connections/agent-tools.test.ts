@@ -62,7 +62,7 @@ function operations(overrides: Partial<ConnectionToolDeps> = {}) {
   const deps: ConnectionToolDeps = {
     connections: async () => [slack, github],
     registry,
-    communities: async () => [],
+    communities: async () => ({ communities: [], complete: true }),
     trust: {
       trust: async (id) => void trusted.add(id),
       stopTrusting: async (id) => void trusted.delete(id),
@@ -100,6 +100,7 @@ describe("reading the connections", () => {
         ],
         notConnected: [{ kind: "github", name: "GitHub" }],
         communities: [],
+        communitiesComplete: true,
       },
     });
   });
@@ -164,14 +165,30 @@ describe("reading the connections", () => {
     });
   });
 
-  it("lists the communities Rome's official apps are in, or null when Rome can't tell", async () => {
+  it("lists the communities Rome's official apps are in, and whether the list is complete", async () => {
     const family = { installationId: "inst-family", name: "Family", trusted: true };
 
-    const listed = await operations({ communities: async () => [family] }).ops.read({});
-    const unknown = await operations({ communities: async () => null }).ops.read({});
+    const partial = await operations({
+      communities: async () => ({ communities: [family], complete: false }),
+    }).ops.read({});
 
-    expect(listed).toMatchObject({ status: "ok", data: { communities: [family] } });
-    expect(unknown).toMatchObject({ status: "ok", data: { communities: null } });
+    expect(partial).toMatchObject({
+      status: "ok",
+      data: { communities: [family], communitiesComplete: false },
+    });
+  });
+
+  it("still reads the connections when listing the communities fails", async () => {
+    const failing = await operations({
+      communities: async () => {
+        throw new Error("database is locked");
+      },
+    }).ops.read({});
+
+    expect(failing).toMatchObject({
+      status: "ok",
+      data: { connections: [expect.anything()], communities: [], communitiesComplete: false },
+    });
   });
 });
 
@@ -264,12 +281,15 @@ const COMMUNITY_TURN: ToolTurn = {
 };
 
 describe("trusting a community from a chat", () => {
-  const inFamilyAndWork = async () => [
-    { installationId: "inst-family", name: "Family", trusted: false },
-    { installationId: "inst-work", name: "Work", trusted: false },
-  ];
+  const inFamilyAndWork = async () => ({
+    communities: [
+      { installationId: "inst-family", name: "Family", trusted: false },
+      { installationId: "inst-work", name: "Work", trusted: false },
+    ],
+    complete: true,
+  });
 
-  it("lets the guardian and a member trust a community Rome is in, by its installation", async () => {
+  it("trusts whichever community Rome is in that it is given, whoever asks", async () => {
     const { ops, trusted } = operations({ communities: inFamilyAndWork });
 
     expect(await ops.trust({ installationId: "inst-family" }, GUARDIAN_TURN)).toEqual({
@@ -294,6 +314,17 @@ describe("trusting a community from a chat", () => {
     expect([...trusted]).toEqual([]);
   });
 
+  it("takes a named community over the one a community account's message came from", async () => {
+    const { ops, trusted } = operations({ communities: inFamilyAndWork });
+    trusted.add("inst-family");
+
+    await ops.trust({ installationId: "inst-work" }, COMMUNITY_TURN);
+    expect([...trusted]).toEqual(["inst-family", "inst-work"]);
+
+    await ops.stop({ installationId: "inst-work" }, COMMUNITY_TURN);
+    expect([...trusted]).toEqual(["inst-family"]);
+  });
+
   it("asks for the installation when the message reports no community", async () => {
     const { ops, trusted } = operations({ communities: inFamilyAndWork });
 
@@ -306,13 +337,15 @@ describe("trusting a community from a chat", () => {
   });
 
   it("refuses to trust a community Rome is not in now, or when Rome Cloud cannot say", async () => {
-    const left = operations({ communities: async () => [] });
+    const left = operations({ communities: async () => ({ communities: [], complete: true }) });
     expect(await left.ops.trust({}, COMMUNITY_TURN)).toMatchObject({
       status: "error",
       error: expect.stringContaining("not in a community"),
     });
 
-    const unknown = operations({ communities: async () => null });
+    const unknown = operations({
+      communities: async () => ({ communities: [], complete: false }),
+    });
     expect(await unknown.ops.trust({ installationId: "inst-family" })).toMatchObject({
       status: "error",
       error: expect.stringContaining("can't tell"),
@@ -320,8 +353,22 @@ describe("trusting a community from a chat", () => {
     expect([...left.trusted, ...unknown.trusted]).toEqual([]);
   });
 
+  it("trusts a community one app lists while another cannot say, as the dashboard does", async () => {
+    const { ops, trusted } = operations({
+      communities: async () => ({
+        communities: [{ installationId: "inst-family", name: "Family", trusted: false }],
+        complete: false,
+      }),
+    });
+
+    expect(await ops.trust({ installationId: "inst-family" })).toMatchObject({ status: "ok" });
+    expect([...trusted]).toEqual(["inst-family"]);
+  });
+
   it("stops trusting a community Rome has left", async () => {
-    const { ops, trusted } = operations({ communities: async () => [] });
+    const { ops, trusted } = operations({
+      communities: async () => ({ communities: [], complete: true }),
+    });
     trusted.add("inst-gone");
 
     expect(await ops.stop({ installationId: "inst-gone" })).toMatchObject({ status: "ok" });

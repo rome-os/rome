@@ -17,3 +17,26 @@ export interface KindMount {
    *  Rome Cloud cannot say. Only an official app's kind has this. */
   installations?: () => Promise<Array<{ id: string; name: string }>>;
 }
+
+/** A community an official app of Rome is in now, such as a Discord server,
+ *  by its installation, and whether someone trusts it. */
+export interface ListedCommunity {
+  installationId: string;
+  name: string;
+  trusted: boolean;
+}
+
+/** The communities the official apps' kinds listed. `complete` is false when
+ *  a kind that might list more could not say, so the list may lack some. */
+export interface CommunityListing {
+  communities: ListedCommunity[];
+  complete: boolean;
+}
+
+/** Whether Rome is in the installation now: true when a kind lists it, false
+ *  when every kind answered without it, null when a kind that might list it
+ *  could not say. The dashboard and the agent both decide by this. */
+export function holdsInstallation(listing: CommunityListing, id: string): boolean | null {
+  if (listing.communities.some((community) => community.installationId === id)) return true;
+  return listing.complete ? false : null;
+}

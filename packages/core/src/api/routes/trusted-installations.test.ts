@@ -110,18 +110,24 @@ describe("listing the communities Rome is in", () => {
       connectionKinds: [holding("inst-slack"), { descriptor: null }, holding("inst-discord")],
     });
 
-    expect(listed).toEqual([
-      { installationId: "inst-slack", name: "Place inst-slack", trusted: false },
-      { installationId: "inst-discord", name: "Place inst-discord", trusted: true },
-    ]);
+    expect(listed).toEqual({
+      communities: [
+        { installationId: "inst-slack", name: "Place inst-slack", trusted: false },
+        { installationId: "inst-discord", name: "Place inst-discord", trusted: true },
+      ],
+      complete: true,
+    });
   });
 
-  it("answers null when a kind cannot say", async () => {
+  it("lists what the kinds that answered list, marked incomplete, when a kind cannot say", async () => {
     const listed = await communities({
       db: testDb.db,
       connectionKinds: [holding("inst-slack"), unreachable],
     });
 
-    expect(listed).toBeNull();
+    expect(listed).toEqual({
+      communities: [{ installationId: "inst-slack", name: "Place inst-slack", trusted: false }],
+      complete: false,
+    });
   });
 });

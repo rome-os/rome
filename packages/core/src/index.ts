@@ -2145,7 +2145,8 @@ async function main() {
         }),
       registry: connectionRegistry,
       setups: setupManager,
-      // connectionKinds is made later in main, before any turn calls a tool.
+      // connectionKinds is made later in main, before any turn calls a tool;
+      // read_connections survives a call made before then.
       communities: () => communities({ db, connectionKinds }),
       trust: createAccess(db),
     },

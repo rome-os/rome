@@ -12,6 +12,7 @@ import { z } from "zod";
 import { agentToolsOf, type ToolTurn, toolError } from "../apps/actions/agent-tool.js";
 import { disconnectConnection } from "./disconnect.js";
 import type { GithubAppInstall } from "./github-app/install.js";
+import { type CommunityListing, holdsInstallation } from "./kind-mount.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { SetupManager } from "./setup/manager.js";
 import type { CapabilityStatus, ConnectionState } from "./types.js";
@@ -36,20 +37,12 @@ export interface ListedConnection {
   install?: GithubAppInstall;
 }
 
-/** A community an official app of Rome is in now, such as a Discord server,
- *  by its installation, and whether someone trusts it. */
-export interface ListedCommunity {
-  installationId: string;
-  name: string;
-  trusted: boolean;
-}
-
 export interface ConnectionToolDeps {
   /** The connections, as `GET /api/connections` lists them. */
   connections: () => Promise<ListedConnection[]>;
-  /** The communities Rome's official apps are in now; null when Rome Cloud
-   *  cannot say. */
-  communities: () => Promise<ListedCommunity[] | null>;
+  /** The communities Rome's official apps are in now, as far as Rome Cloud
+   *  can say. */
+  communities: () => Promise<CommunityListing>;
   /** Access's record of trusted installations, which Connections does not own. */
   trust: {
     trust(installationId: string): Promise<void>;
@@ -67,17 +60,22 @@ const connectionId = z.string().describe("The connection's id, from read_connect
 export const readConnections = agentTool({
   name: "system:read_connections",
   description:
-    "See what is connected to Rome and whether each connection works, with the account each one reaches. Use it when someone asks what is connected, whether a service such as Slack or Google is connected, or why a connection is not working, and to find a connection's id before disconnecting it. To connect a kind listed under notConnected, call connect_service with that kind; for a kind connect_service does not take, the guardian connects it in Settings › Connections. GitHub (by repository) also lists githubApp: needsApproval names each installation that has not approved permissions Rome's GitHub App asks for, with the page where the account's owner approves them (null when unknown), and accountPermissions the account permissions the app asks for, such as gists, which a connection made before the app asked for them lacks until the guardian connects again. communities lists each Slack workspace and Discord server Rome's own app is in, with its installationId and whether it is trusted, for system:trust_community and system:stop_trusting_community; it is null when Rome can't tell right now",
+    "See what is connected to Rome and whether each connection works, with the account each one reaches. Use it when someone asks what is connected, whether a service such as Slack or Google is connected, or why a connection is not working, and to find a connection's id before disconnecting it. To connect a kind listed under notConnected, call connect_service with that kind; for a kind connect_service does not take, the guardian connects it in Settings › Connections. GitHub (by repository) also lists githubApp: needsApproval names each installation that has not approved permissions Rome's GitHub App asks for, with the page where the account's owner approves them (null when unknown), and accountPermissions the account permissions the app asks for, such as gists, which a connection made before the app asked for them lacks until the guardian connects again. communities lists each Slack workspace and Discord server one of Rome's official apps is in, with its installationId and whether it is trusted, for system:trust_community and system:stop_trusting_community; communitiesComplete is false when Rome couldn't ask every app right now, so the list may lack some",
   sideEffects: "read-only",
   input: z.object({}),
   run: async (_input, { deps }) => {
-    const [listed, communities] = await Promise.all([deps.connections(), deps.communities()]);
+    // A failure to list communities must not fail the connections read.
+    const [listed, listing] = await Promise.all([
+      deps.connections(),
+      deps.communities().catch((): CommunityListing => ({ communities: [], complete: false })),
+    ]);
     return {
       connections: listed.filter((c) => c.id !== null).map(forAgent),
       notConnected: listed
         .filter((c) => c.id === null)
         .map((c) => ({ kind: c.connectionKind, name: c.kindLabel })),
-      communities,
+      communities: listing.communities,
+      communitiesComplete: listing.complete,
     };
   },
 });
@@ -125,17 +123,17 @@ const installationId = z
 export const trustCommunity = agentTool({
   name: "system:trust_community",
   description:
-    "Trust a community, such as a Slack workspace or a Discord server that Rome's own app is in, so that everyone who writes to Rome there can use Rome as a member, without an invite. Use it when someone asks to let the people of a workspace or server use Rome. It works only on a community Rome is in now",
+    "Trust a community, a Slack workspace or a Discord server that one of Rome's official apps is in, so that the accounts of its people that nobody in Rome holds count with its default role, today member, when they write in it, without an invite. Guests, accounts from another workspace and bots do not count. Use it when someone asks to let the people of a workspace or server use Rome. It works only on a community Rome is in now",
   sideEffects: "write",
   input: z.object({ installationId }),
   run: async (input, { deps, turn }) => {
     const id = communityOf(input.installationId, turn);
     if (!id) return toolError(NO_COMMUNITY);
-    const communities = await deps.communities();
-    if (!communities) {
+    const held = holdsInstallation(await deps.communities(), id);
+    if (held === null) {
       return toolError("Rome can't tell which communities it is in right now. Try again later.");
     }
-    if (!communities.some((community) => community.installationId === id)) {
+    if (!held) {
       return toolError(
         `Rome is not in a community with installationId "${id}" now. Find the community with system:read_connections.`,
       );
@@ -148,7 +146,7 @@ export const trustCommunity = agentTool({
 export const stopTrustingCommunity = agentTool({
   name: "system:stop_trusting_community",
   description:
-    "Stop trusting a community, so that its people without an invite can no longer use Rome there, from their next message. Use it when someone asks to stop letting the people of a workspace or server use Rome. It works on any community, also one Rome has left",
+    "Stop trusting a community, so that the accounts of its people that nobody in Rome holds no longer count with its default role, from their next message. Use it when someone asks to stop letting the people of a workspace or server use Rome. It works on any community, also one Rome has left",
   sideEffects: "write",
   input: z.object({ installationId }),
   run: async (input, { deps, turn }) => {
