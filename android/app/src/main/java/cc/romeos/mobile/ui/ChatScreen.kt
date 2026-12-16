@@ -9,24 +9,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -66,6 +61,7 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
@@ -77,7 +73,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -99,6 +94,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
     val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
+    val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -114,8 +110,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
         gesturesEnabled = task == null && agentPage == null,
         drawerContent = {
             ChatDrawer(
-                name = workspace.name,
-                chats = chats,
+                workspace = workspace,
+                open = drawer.isOpen,
                 currentId = store?.sessionId,
                 onOpen = { id ->
                     workspace.open(id)
@@ -126,7 +122,6 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     scope.launch { drawer.close() }
                 },
                 onSignOut = onSignOut,
-                onRefresh = workspace::refreshChats,
             )
         },
     ) {
@@ -161,7 +156,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     }
                     Layer.Agent -> page?.let { AgentPage(workspace, it) }
                     Layer.Chat -> if (current != null) {
-                        val chat = chats.firstOrNull { it.id == current.sessionId }
+                        val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                         ChatScreen(
                             store = current,
@@ -176,7 +171,14 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                                     onAgent = workspace::openAgentPage,
                                     onCloseThread = onCloseThread,
                                     modifier = modifier,
+                                    menuDot = !drawer.isOpen && TopicList.hasUnread(chats, besides = current.sessionId),
                                 )
+                            },
+                            // An archived chat reads only: a bar offers Unarchive in place of the composer.
+                            footer = if (chat?.archived == true) {
+                                { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
+                            } else {
+                                null
                             },
                         )
                     }
@@ -202,66 +204,6 @@ private fun chatTitle(chat: ConciergeChat): String = when {
     else -> chat.name
 }
 
-@Composable
-private fun ChatDrawer(
-    name: String,
-    chats: List<ConciergeChat>,
-    currentId: String?,
-    onOpen: (String) -> Unit,
-    onNewChat: () -> Unit,
-    onSignOut: () -> Unit,
-    onRefresh: () -> Job,
-) {
-    ModalDrawerSheet {
-        Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp))
-        Refreshable(onRefresh = onRefresh, modifier = Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-                item {
-                    NavigationDrawerItem(
-                        label = { Text(stringResource(R.string.new_chat)) },
-                        icon = { Icon(RomeIcons.Add, contentDescription = null) },
-                        selected = false,
-                        onClick = onNewChat,
-                    )
-                }
-                chats.firstOrNull { it.main }?.let { main ->
-                    item { DrawerChat(main, selected = main.id == currentId, onOpen) }
-                }
-                val topics = chats.filter { !it.main }
-                if (topics.isNotEmpty()) {
-                    item {
-                        Text(
-                            stringResource(R.string.topic_chats),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
-                        )
-                    }
-                }
-                items(topics, key = { it.id }) { chat -> DrawerChat(chat, selected = chat.id == currentId, onOpen) }
-            }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 28.dp))
-        NavigationDrawerItem(
-            label = { Text(stringResource(R.string.sign_out)) },
-            icon = { Icon(RomeIcons.Logout, contentDescription = null) },
-            selected = false,
-            onClick = onSignOut,
-            modifier = Modifier.padding(12.dp).navigationBarsPadding(),
-        )
-    }
-}
-
-@Composable
-private fun DrawerChat(chat: ConciergeChat, selected: Boolean, onOpen: (String) -> Unit) {
-    NavigationDrawerItem(
-        label = { Text(chatTitle(chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        badge = { chat.unread?.takeIf { it > 0 && !selected }?.let { Badge { Text("$it") } } },
-        selected = selected,
-        onClick = { onOpen(chat.id) },
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -274,6 +216,8 @@ fun ChatScreen(
      * While a reply chain is in focus it gets the chain's close action.
      */
     header: (@Composable (Modifier, (() -> Unit)?) -> Unit)? = null,
+    /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
@@ -386,7 +330,7 @@ fun ChatScreen(
             }
             Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    Composer(
+                    if (footer != null) footer() else Composer(
                         store = store,
                         workspace = workspace,
                         running = state.running,

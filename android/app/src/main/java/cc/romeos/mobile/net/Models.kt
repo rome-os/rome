@@ -44,9 +44,35 @@ data class ConciergeChat(
     val appId: String? = null,
     /** What the Concierge does in this chat now; absent when idle or on an older instance. */
     val activity: kotlinx.serialization.json.JsonObject? = null,
+    /** Its owner's main chat with app [appId], which is never archived or deleted. */
+    val appMain: Boolean = false,
+    /** In the drawer's Older group, as the instance decides it. */
+    val older: Boolean = false,
+    /** Archived: listed only by `GET /concierge/chats?status=archived`. */
+    val archived: Boolean = false,
 )
 
-/** `GET /concierge/chats`: the main chat first, then the topic chats, oldest first. */
+/**
+ * `GET /concierge/chats/:id/follows-and-tasks`: what archiving or deleting a topic chat
+ * would move to the main Chat or stop, and, while it is archived, the follows its archive
+ * moved there.
+ */
+@Serializable
+data class ConciergeChatWork(
+    val follows: List<Follow> = emptyList(),
+    val openTasks: List<OpenTask> = emptyList(),
+    val movedFollows: List<Follow> = emptyList(),
+) {
+    @Serializable
+    data class Follow(val source: String = "", val label: String = "", val target: String = "")
+
+    @Serializable
+    data class OpenTask(val id: String = "", val title: String = "")
+
+    val isEmpty: Boolean get() = follows.isEmpty() && openTasks.isEmpty()
+}
+
+/** `GET /concierge/chats`: the main chat first, then the topic chats in the drawer's order (pinned first). */
 @Serializable
 data class ConciergeChatsResponse(val chats: List<ConciergeChat> = emptyList())
 

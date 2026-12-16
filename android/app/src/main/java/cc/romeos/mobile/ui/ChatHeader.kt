@@ -123,6 +123,8 @@ fun FloatingChatHeader(
     /** A reply chain is in focus: a close button takes the place of Tasks and the menu. */
     onCloseThread: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** A reply waits unread in another chat of the drawer: an orange dot on its button, like the Tasks dot. */
+    menuDot: Boolean = false,
 ) {
     val page = MaterialTheme.colorScheme.background
     Box(
@@ -143,8 +145,12 @@ fun FloatingChatHeader(
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
-                GlassCircleButton(onClick = onMenu, label = stringResource(R.string.open_menu)) {
-                    Icon(RomeIcons.Menu, contentDescription = null)
+                val label = stringResource(R.string.open_menu)
+                val unread = stringResource(R.string.unread_elsewhere)
+                GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
+                    BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                        Icon(RomeIcons.Menu, contentDescription = null)
+                    }
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {

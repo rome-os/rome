@@ -22,6 +22,8 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **The server never announces the guardian's own message on `chat.session:<id>`.** A pending bubble waits for a fetch. `ChatStore.send` reloads the newest page when the POST returns, and the stored message, whose id is the send's `inputId`, replaces the bubble. Send again on a pending send posts the same `inputId`: the server answers a second send of an id it holds with the first, so a send whose answer was lost does not show twice (as on iOS). A message another device sent comes the same way: every `session_running`, a turn's start as well as its end, reloads the newest page (as on iOS).
 
+**`GET /concierge/chats` lists the topic chats in the drawer's order: pinned first, then by activity, each marked `older` as the server decides.** `Workspace` keeps that order and never sorts. A pin made here moves the row ahead of the next read (`TopicList.repinned`).
+
 **The server sends every message list in its final order.** `ChatStore` never sorts: a page is held as it came, an older page goes above, and a live message goes last or replaces the held one with its id (`Transcript.mergeLatest`, `mergeLive`, `prepend`).
 
 **A stored `approval_card` part always says `pending`.** `ApprovalCard` reads `GET /approvals/:id` before it offers Approve and Reject.

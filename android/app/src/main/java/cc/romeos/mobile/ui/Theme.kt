@@ -67,3 +67,38 @@ fun RomeTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+/**
+ * The drawer's own colors, which no Material role holds, from the iOS `Palette`: its board
+ * (`drawer`), the account row's gear disc (`drawerField`), a selected row's card
+ * (`elevated`) with its hairline and soft shadow, and the unread count's red (`unread`).
+ */
+class DrawerColors(
+    val board: Color,
+    val field: Color,
+    val selected: Color,
+    val hair: Color,
+    val shadow: Color,
+    val unread: Color,
+)
+
+private val LightDrawer = DrawerColors(
+    board = Color(0xFFECE7DF),
+    field = Color(0xFFE3DCD1),
+    selected = Color(0xFFFFFFFF),
+    hair = Color(0x171A130F),
+    shadow = Color(0x0F1A130F),
+    unread = Color(0xFFE80010),
+)
+
+private val DarkDrawer = DrawerColors(
+    board = Color(0xFF050404),
+    field = Color(0xFF1E1A17),
+    selected = Color(0xFF191513),
+    hair = Color(0x14FFFFFF),
+    shadow = Color(0x4D000000),
+    unread = Color(0xFFE80010),
+)
+
+@Composable
+fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else LightDrawer

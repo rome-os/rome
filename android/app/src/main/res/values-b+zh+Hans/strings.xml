@@ -226,4 +226,39 @@
     <string name="status_readingPage">正在阅读网页</string>
     <string name="status_tidyingUp">整理上下文…</string>
     <string name="just_now">刚刚</string>
+    <string name="new_topic_chat">新的话题聊天</string>
+    <string name="older">更早</string>
+    <string name="archived">已归档</string>
+    <string name="expanded">已展开</string>
+    <string name="collapsed">已收起</string>
+    <string name="pinned">已置顶</string>
+    <plurals name="unread_count">
+        <item quantity="other">%d 条未读</item>
+    </plurals>
+    <string name="unread_elsewhere">其他对话有未读消息</string>
+    <string name="settings">设置</string>
+    <string name="pin">置顶</string>
+    <string name="unpin">取消置顶</string>
+    <string name="archive">归档</string>
+    <string name="unarchive">取消归档</string>
+    <string name="delete">删除</string>
+    <string name="chat_archived">这个对话已归档</string>
+    <string name="delete_chat_title">删除“%1$s”？</string>
+    <string name="delete_chat_moves">这个对话会被永久删除。它的关注和未完成的任务会转到 Chat。</string>
+    <string name="delete_chat_body">这个对话会被永久删除。</string>
+    <string name="delete_chat_has">这个对话会被永久删除。其中有：</string>
+    <string name="archive_chat_title">归档“%1$s”？</string>
+    <string name="archive_chat_has">这个对话会被归档。其中有：</string>
+    <string name="unarchive_chat_title">取消归档“%1$s”？</string>
+    <string name="unarchive_chat_moved">这个对话归档时，以下关注转到了 Chat：</string>
+    <string name="following_item">关注 %1$s · %2$s</string>
+    <string name="open_task_item">未完成的任务：%1$s</string>
+    <plurals name="and_more">
+        <item quantity="other">另有 %d 项</item>
+    </plurals>
+    <string name="what_happens_to_them">如何处理它们？</string>
+    <string name="move_to_chat">转到 Chat</string>
+    <string name="stop_them">停止它们</string>
+    <string name="move_them_back">挪回这个对话</string>
+    <string name="keep_in_chat">留在 Chat</string>
 </resources>

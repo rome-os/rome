@@ -6,6 +6,7 @@ import cc.romeos.mobile.agent.TaskLinkStore
 import cc.romeos.mobile.agent.TaskListStore
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
+import cc.romeos.mobile.net.ConciergeChatWork
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
 /** One open Rome: its Concierge chats, the chat on screen, and the live socket they share. */
@@ -32,8 +34,12 @@ class Workspace(
     val live = LiveEvents(api, scope)
 
     private val _chats = MutableStateFlow<List<ConciergeChat>>(emptyList())
-    /** The main Chat first, then the topic chats, newest first. */
+    /** The main Chat first, then the topic chats in the order Rome lists them, pinned first. */
     val chats: StateFlow<List<ConciergeChat>> = _chats.asStateFlow()
+
+    private val _archived = MutableStateFlow<List<ConciergeChat>>(emptyList())
+    /** The archived topic chats, the latest archived first: the drawer's Archived group. */
+    val archived: StateFlow<List<ConciergeChat>> = _archived.asStateFlow()
 
     private val _current = MutableStateFlow<ChatStore?>(null)
     /** The Concierge chat on screen. */
@@ -80,8 +86,13 @@ class Workspace(
         if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
         live.subscribe(LiveTopic.STATUS) { event ->
             when (event) {
-                // A chat started or stopped: a task card's state may have changed.
-                is LiveEvent.Running -> readSessions()
+                // A chat started or stopped: a task card's state may have changed. A turn that ended
+                // in another listed chat may have left a reply there, for the drawer's counts and
+                // its button's dot, or named a topic chat.
+                is LiveEvent.Running -> {
+                    readSessions()
+                    if (!event.running && event.sessionId != _current.value?.sessionId && _chats.value.any { it.id == event.sessionId }) refreshChats()
+                }
                 is LiveEvent.AgentName -> _agentName.value = event.name
                 LiveEvent.Reconnected -> {
                     readSessions()
@@ -95,6 +106,7 @@ class Workspace(
         }
         readSessions()
         readAgentName()
+        refreshArchived()
     }
 
     /** Reads the chat list again; returns the read. */
@@ -132,7 +144,7 @@ class Workspace(
      */
     private suspend fun makeChat(blank: ChatStore): ChatStore {
         val chat = api.startTopicChat()
-        setChats(listOf(chat) + _chats.value.filter { it.id != chat.id })
+        setChats(TopicList.added(_chats.value, chat))
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts)
         if (_current.value === blank) show(store, empty = true)
         return store
@@ -193,6 +205,66 @@ class Workspace(
         }
     }
 
+    /** Reads the archived topic chats again; returns the read. */
+    fun refreshArchived(): Job = scope.launch { runCatching { api.archivedChats() }.onSuccess { _archived.value = it } }
+
+    /** The chat on screen was read: its count leaves the list now, not at the next read. */
+    fun noteRead(chatId: String) {
+        if (_chats.value.any { it.id == chatId && (it.unread ?: 0) > 0 }) {
+            _chats.value = _chats.value.map { if (it.id == chatId) it.copy(unread = 0) else it }
+        }
+    }
+
+    /**
+     * Pins or unpins a topic chat atop the drawer's list. The row moves now; the list is read
+     * again once it has settled, for the server's order.
+     */
+    fun pinTopic(chatId: String, pinned: Boolean) {
+        scope.launch {
+            runCatching { api.pinChat(chatId, pinned) }.onSuccess {
+                _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
+                delay(1_000)
+                refreshChats()
+            }
+        }
+    }
+
+    /** What archiving or deleting a topic chat would move or stop; null when it cannot be read within 3 s, and then it moves. */
+    suspend fun topicWork(chatId: String): ConciergeChatWork? =
+        withTimeoutOrNull(3_000) { runCatching { api.chatWork(chatId) }.getOrNull() }
+
+    /** Archives a topic chat; it leaves the list for Archived. Returns whether the server took it. */
+    suspend fun archiveTopic(chatId: String, stoppingWork: Boolean): Boolean {
+        val chat = _chats.value.firstOrNull { it.id == chatId }
+        if (runCatching { api.archiveChat(chatId, stoppingWork) }.isFailure) return false
+        dropTopic(chatId)
+        _archived.value = listOf((chat ?: ConciergeChat(chatId)).copy(archived = true, pinnedAt = null, unread = 0)) + _archived.value.filter { it.id != chatId }
+        refreshArchived()
+        return true
+    }
+
+    /** Restores an archived topic chat to the list, pinned again if it was. Returns whether the server took it. */
+    suspend fun restoreTopic(chatId: String, movingFollowsBack: Boolean): Boolean {
+        if (runCatching { api.unarchiveChat(chatId, movingFollowsBack) }.isFailure) return false
+        _archived.value = _archived.value.filter { it.id != chatId }
+        refreshChats()
+        return true
+    }
+
+    /** Deletes a topic chat for good. Returns whether the server took it. */
+    suspend fun deleteTopic(chatId: String, stoppingWork: Boolean): Boolean {
+        if (runCatching { api.deleteChat(chatId, stoppingWork) }.isFailure) return false
+        dropTopic(chatId)
+        _archived.value = _archived.value.filter { it.id != chatId }
+        return true
+    }
+
+    /** A topic chat archived or deleted: it leaves the list, and when it is on screen, the main Chat shows. */
+    private fun dropTopic(chatId: String) {
+        _chats.value = _chats.value.filter { it.id != chatId }
+        if (_current.value?.sessionId == chatId) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
+    }
+
     fun close() {
         _current.value?.stop()
         _task.value?.stop()
@@ -239,8 +311,7 @@ class Workspace(
         for (chat in chats) if (chat.id !in activityAt) {
             _activity.value = if (chat.activity == null) _activity.value - chat.id else _activity.value + (chat.id to chat.activity)
         }
-        val (main, topics) = chats.partition { it.main }
-        // Newest first, as the drawers of the web and iOS list them.
-        _chats.value = main + topics.sortedByDescending { it.activityAt ?: "" }
+        // In the order Rome lists them, pinned first, as the web and iOS draw them.
+        _chats.value = chats.filter { it.main } + chats.filter { !it.main }
     }
 }
