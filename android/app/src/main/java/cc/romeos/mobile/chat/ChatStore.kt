@@ -305,9 +305,8 @@ class ChatStore(
         if (failed != null) {
             val files = pendingFiles.remove(failed.id).orEmpty()
             pending = pending.filter { it.id != failed.id }
-            // The copy is kept in its place.
-            if (failed.keepsDraft) drafts?.delivered(sessionId, failed.id)
-            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files)
+            // The copy takes over the failed send's slot once its own is written.
+            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files, replaces = failed.id)
             return
         }
         val messageId = rowKey.substringBefore(':')
@@ -329,12 +328,13 @@ class ChatStore(
     /**
      * Sends a message. One that `keepsDraft` is kept as the chat's draft until the server takes
      * it, so a send that fails or is cut off by a kill comes back into the composer.
-     * `fromComposer`: it left the composer just now, whose draft goes at once.
+     * `fromComposer`: it left the composer just now, whose draft goes at once. `replaces`: the
+     * failed send it retries, whose slot goes once this one's is written.
      */
-    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
+    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false, replaces: String? = null) {
         pending = pending + send
         pendingFiles[send.id] = files
-        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
+        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer, replaces)
         publish { it.copy(running = true) }
         scope.launch {
             try {

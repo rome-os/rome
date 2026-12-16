@@ -251,4 +251,21 @@ class ChatStoreTest {
         assertNull(drafts.open("c1"))
         assertFalse(File(dir, "Drafts/rome/c1").exists())
     }
+
+    @Test fun aFailedSendRetriedAndFailedAgainComesBackOnce() = runBlocking {
+        answer("/api/chat/sessions/c1/turns", json("{}", 500), json("{}", 500))
+        val drafts = drafts()
+        val store = store(drafts)
+        store.send("look", replyTo = Quote("m0", "agent", null, "Where?"))
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        store.retry(store.state.value.rows.first { it is Row.UserText }.key)
+        waitFor { sends().size == 2 && store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        drafts.flush()
+        // One slot: the retry's, written before the failed send's went.
+        assertEquals(1, File(dir, "Drafts/rome/c1").listFiles()!!.count { it.name.startsWith("sending-") })
+        store.stop()
+        val draft = drafts.open("c1")!!
+        assertEquals("look", draft.text)
+        assertEquals("m0", draft.replyTo?.messageId)
+    }
 }
