@@ -10,7 +10,7 @@ Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs 
 |---|---|
 | `app/src/main/java/cc/romeos/mobile/auth` | Rome Cloud sign-in and the instance session (`CloudAuth`), secrets sealed with an Android Keystore key (`SecretStore`) |
 | `app/src/main/java/cc/romeos/mobile/net` | Wire models, the `/api` client (`InstanceApi`) and the live-events socket (`LiveEvents`) |
-| `app/src/main/java/cc/romeos/mobile/chat` | The open Rome (`Workspace`), one chat's transcript (`ChatStore`), its message parts (`Parts`) and rows (`Transcript`) |
+| `app/src/main/java/cc/romeos/mobile/chat` | The open Rome (`Workspace`), one chat's transcript (`ChatStore`), its message parts (`Parts`) and rows (`Transcript`), each chat's draft (`DraftStore`) |
 | `app/src/main/java/cc/romeos/mobile/agent` | The Agent page's data: the chat's task list (`TaskListStore`), its outputs (`OutputsStore`), the Concierge's status line and row rules (`AgentModel`) |
 | `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
 | `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`) |

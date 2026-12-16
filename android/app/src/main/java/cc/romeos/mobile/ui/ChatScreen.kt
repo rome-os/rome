@@ -300,8 +300,10 @@ fun ChatScreen(
                 store = store,
                 workspace = workspace,
                 running = state.running,
+                loaded = state.loaded,
                 replyTo = replyTo,
                 onCancelReply = { replyTo = null },
+                onRestoreReply = { replyTo = it },
                 onSent = {
                     replyTo = null
                     // The guardian's own message brings the list to it.

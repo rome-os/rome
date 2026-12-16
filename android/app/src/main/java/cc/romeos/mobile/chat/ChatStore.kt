@@ -40,8 +40,11 @@ data class ChatState(
     val unread: UnreadSummary? = null,
 )
 
-/** A file picked for the next message, with its local address for the bubble while it uploads. */
-class PickedFile(val file: OutgoingFile, val localUri: String)
+/**
+ * A file picked for the next message, with its local address for the bubble while it uploads.
+ * `id` names it in the chat's draft, which writes each file once.
+ */
+class PickedFile(val file: OutgoingFile, val localUri: String, val id: String = UUID.randomUUID().toString())
 
 /**
  * What core said to a card's press: `answered` when it answered the agent waiting on the
@@ -80,6 +83,8 @@ class ChatStore(
     private val live: LiveEvents,
     private val scope: CoroutineScope,
     val concierge: Boolean = true,
+    /** Where the chat's draft is kept: a send stays there until the server takes it. */
+    private val drafts: DraftStore? = null,
 ) {
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
@@ -95,6 +100,10 @@ class ChatStore(
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
     private var refreshing: Job? = null
     private var refreshAgain = false
+    private var stopped = false
+
+    /** The ids of the guardian's messages held now: a kept send among them got through. */
+    val sentIds: Set<String> get() = messages.filter { it.isUser }.map { it.id }.toSet()
 
     // The open: what was unread when the chat came on screen (`beginOpen` on iOS). The read
     // mark is read before the open marks the chat read, and stays fixed while the chat shows.
@@ -121,6 +130,9 @@ class ChatStore(
         subscription?.let(live::unsubscribe)
         subscription = null
         endOpen()
+        stopped = true
+        // Their bubbles leave the screen: the chat's draft takes them back.
+        for (send in pending) if (send.failed) drafts?.release(send.id)
     }
 
     /**
@@ -280,7 +292,7 @@ class ChatStore(
     fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && files.isEmpty()) return
-        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = replyTo), files)
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = replyTo), files, fromComposer = true)
     }
 
     /**
@@ -293,7 +305,8 @@ class ChatStore(
         if (failed != null) {
             val files = pendingFiles.remove(failed.id).orEmpty()
             pending = pending.filter { it.id != failed.id }
-            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files)
+            // The copy takes over the failed send's slot once its own is written.
+            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files, replaces = failed.id)
             return
         }
         val messageId = rowKey.substringBefore(':')
@@ -307,13 +320,21 @@ class ChatStore(
                 PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
             }
             resent += messageId
-            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote), files)
+            // The stored message stays in the chat whatever happens to the copy: no draft.
+            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote, keepsDraft = false), files)
         }
     }
 
-    private fun go(send: PendingSend, files: List<PickedFile>) {
+    /**
+     * Sends a message. One that `keepsDraft` is kept as the chat's draft until the server takes
+     * it, so a send that fails or is cut off by a kill comes back into the composer.
+     * `fromComposer`: it left the composer just now, whose draft goes at once. `replaces`: the
+     * failed send it retries, whose slot goes once this one's is written.
+     */
+    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false, replaces: String? = null) {
         pending = pending + send
         pendingFiles[send.id] = files
+        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer, replaces)
         publish { it.copy(running = true) }
         scope.launch {
             try {
@@ -328,9 +349,11 @@ class ChatStore(
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 pending = pending.map { if (it.id == send.id) it.copy(failed = true) else it }
+                if (stopped) drafts?.release(send.id)
                 publish { it }
                 return@launch
             }
+            drafts?.delivered(sessionId, send.id)
             refresh()
         }
     }

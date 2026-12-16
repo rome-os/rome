@@ -28,3 +28,5 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 **The task list writes its times as epoch milliseconds, the outputs list as ISO strings.** Read a task row's times with `millisOf`, which takes either; a row that fails to read drops alone, so a wrong type empties the list quietly.
 
 **A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` unless a stored error part of the same turn already says it.
+
+**A send stays in the chat's draft until the server takes it.** `ChatStore` hands each send to `DraftStore` and removes it only when its POST returns. A failed send comes back into the composer once its bubble leaves the screen (the chat closes, or the app is killed), so never drop its slot on failure.
