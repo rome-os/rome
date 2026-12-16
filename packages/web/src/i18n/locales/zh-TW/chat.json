@@ -1020,6 +1020,8 @@
     "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "刪除“{{decision}}”",
+    "model": "模型",
+    "modelOwnerOnly": "只有這個對話的擁有者能選模型。",
     "connectionShared": "這些設定對這個 {{platform}} 對話裡的所有人生效。名稱跟隨 {{platform}}，不能在這裡修改。"
   },
   "connectionChat": {

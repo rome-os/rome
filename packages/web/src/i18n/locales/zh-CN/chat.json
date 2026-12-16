@@ -1020,6 +1020,8 @@
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”",
+    "model": "模型",
+    "modelOwnerOnly": "只有这个对话的所有者能选模型。",
     "connectionShared": "这些设置对这个 {{platform}} 对话里的所有人生效。名称跟随 {{platform}}，不能在这里修改。"
   },
   "connectionChat": {

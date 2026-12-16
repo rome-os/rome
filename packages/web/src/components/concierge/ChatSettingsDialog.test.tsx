@@ -4,7 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeChatSettings } from "@rome/api-types/concierge";
 import i18n from "@/i18n";
-import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-api";
+import {
+  ChatApiError,
+  getChatSettings,
+  getSession,
+  updateChatSettings,
+  updateSessionModel,
+} from "@/lib/chat-api";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import { ChatSettingsDialog } from "./ChatSettingsDialog";
 
@@ -12,6 +18,8 @@ rs.mock("@/lib/chat-api", () => ({
   ...chatApiModule,
   getChatSettings: rs.fn(),
   updateChatSettings: rs.fn(),
+  getSession: rs.fn(),
+  updateSessionModel: rs.fn(),
 }));
 
 rs.mock("@/hooks/use-chat-locations", () => ({
@@ -52,6 +60,8 @@ beforeAll(async () => {
 beforeEach(() => {
   rs.mocked(getChatSettings).mockResolvedValue(settings());
   rs.mocked(updateChatSettings).mockImplementation(async () => settings());
+  rs.mocked(getSession).mockResolvedValue({ largeModelSelection: null } as never);
+  rs.mocked(updateSessionModel).mockResolvedValue({} as never);
 });
 
 afterEach(() => {
@@ -189,6 +199,28 @@ describe("ChatSettingsDialog", () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ decisions }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
     expect(await screen.findByText("This chat keeps 20. Remove one to make room.")).toBeTruthy();
+  });
+
+  it("shows the chat's model, and lets only a chat on a connection's owner pick it", async () => {
+    render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
+    expect(await screen.findByText("Model")).toBeTruthy();
+    const picker = () =>
+      document.querySelector("[data-chat-settings-model] button") as HTMLButtonElement;
+    await waitFor(() => expect(picker()?.disabled).toBe(false));
+    cleanup();
+    rs.mocked(getChatSettings).mockResolvedValue(
+      settings({ fixedName: true, canChangeInstructions: false }),
+    );
+    render(
+      <ChatSettingsDialog
+        open
+        chatId="channel:discord_app:301"
+        connectionPlatform="discord"
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByText("Only the chat's owner picks its model.")).toBeTruthy();
+    expect(picker()?.disabled).toBe(true);
   });
 
   it("keeps a chat on a connection's name, and says its settings are everyone's in it", async () => {

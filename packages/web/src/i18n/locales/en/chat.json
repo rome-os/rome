@@ -1020,6 +1020,8 @@
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”",
+    "model": "Model",
+    "modelOwnerOnly": "Only the chat's owner picks its model.",
     "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
   },
   "connectionChat": {
