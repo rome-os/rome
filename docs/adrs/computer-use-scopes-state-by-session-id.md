@@ -56,4 +56,12 @@ The caller can replace the selection with `computer.observe({session, windows: [
 
 A call to `computer.refresh({session})` reads A and C together when both are listed. An empty selection still returns the window list. A partial list cannot prove closure, so the host keeps the selection until the caller changes it or the session ends.
 
-Skipping the read of B saves work on the Mac. Omitting B's tree saves tokens. Neither extends the [15-second lifetime of element numbers](../design/computer-use.md#constraints). A caller that retains a tree could also accept a description of changes like the Codex example. This API sends the numbered lines of each tree it reads.
+Skipping the read of B saves work on the Mac. Omitting B's tree saves tokens. Neither extends the [15-second lifetime of element numbers](../design/computer-use.md#constraints).
+
+### Changes since a read
+
+The Codex examples rely on a REPL that remembers the last read. A Rome CLI process can exit after one command. Another caller can hold the same session ID. A diff against whatever the device sent last would leave that caller guessing. Instead, a caller opts in with `since: {}` and echoes the opaque revision for each window it remembers. Each eligible read issues a fresh revision, even when the tree matches. A lost reply, handoff or missing revision leads to full lines.
+
+The host retains at most one complete tree per selected window, up to 256 KiB of tree text per session. It compares a baseline for at most 15 seconds. Deselection, missing windows, failed reads, partial trees and session teardown invalidate it. The helper still reads the target on every refresh or action. Only a fresh comparison can yield `unchanged`.
+
+The [device reply](../rome-node.md#screen-control-on-macos) follows the observed Codex notation. It prints changed lines with `~`, additions with `+`, plain ancestors for context and removed IDs by range under each surface. This lets an agent read the result directly. A patch language would require the agent to reconstruct a tree. The host uses element numbers for identity. Moves, reordering, ambiguous sibling edits and diffs at least as large as full output fall back to full lines. Use `disableDiffing: true` to recover context.

@@ -826,6 +826,55 @@ it.each([
   expect(helper.unbind).not.toHaveBeenCalled();
 });
 
+it("issues per-window revisions only on request and forgets them after interrupted or partial reads", async () => {
+  const helper = fakeHelper();
+  const complete = ["window", tree, "menuBar", "popups"].join("\n");
+  const sample = { ...(await helper.get(nativeId, { window: 1 })), tree: complete };
+  helper.get.mockResolvedValue(sample);
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  const target = { session, windowId: 1 };
+  async function read(extra: object) {
+    const reply = await f.json("computer.refresh", { ...target, ...extra });
+    const app = (
+      reply?.result as unknown as {
+        apps: [{ windows: [{ axTree: { type: string; revision: string } }] }];
+      }
+    ).apps[0];
+    return app.windows[0].axTree;
+  }
+  const first = await read({ since: {} });
+  const since = { 1: first.revision };
+  expect(await read({ since })).toMatchObject({ type: "unchanged", baseRevision: first.revision });
+  expect(await read({ since })).toMatchObject({ type: "full" });
+  expect(await read({})).toEqual({ type: "full", lines: complete.split("\n") });
+  const next = await read({ since: {} });
+  expect(await read({ since: { 1: next.revision }, disableDiffing: true })).toMatchObject({
+    type: "full",
+  });
+  const selected = await read({ since: {} });
+  await f.json("computer.observe", { session, windows: [] });
+  expect(await read({ since: { 1: selected.revision } })).not.toHaveProperty("revision");
+  await f.json("computer.observe", { session, windows: [1] });
+  expect(await read({ since: { 1: selected.revision } })).toMatchObject({ type: "full" });
+  const previous = await read({ since: {} });
+  helper.act.mockRejectedValueOnce(new ComputerUseError("action_outcome_unknown"));
+  expect(
+    await f.json("computer.act", { ...input(session), since: { 1: previous.revision } }),
+  ).toMatchObject(error("action_outcome_unknown"));
+  const recovered = await read({ since: { 1: previous.revision } });
+  expect(recovered.type).toBe("full");
+  helper.get.mockResolvedValueOnce({ ...sample, truncated: true });
+  expect(await read({ since: { 1: recovered.revision } })).not.toHaveProperty("revision");
+  expect(await read({ since: { 1: recovered.revision } })).toMatchObject({ type: "full" });
+  for (const since of [null, 13, [], { "01": "opaque" }, { 1: 12 }, { 1: "" }, { 0: "id" }])
+    expect(await f.json("computer.act", { ...input(session), since })).toMatchObject(
+      error("invalid_request"),
+    );
+  expect(helper.act).toHaveBeenCalledTimes(1);
+});
+
 it("replaces a selection, reads additions once and refreshes only the selected windows", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);

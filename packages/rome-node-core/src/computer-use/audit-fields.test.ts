@@ -22,6 +22,7 @@ it("audits an act by its kind, never its input", () => {
     computerUseAuditFields("computer.act", {
       session,
       windowId: 1,
+      since: { 1: "private-revision" },
       action: "type_text",
       text: "private",
     }),

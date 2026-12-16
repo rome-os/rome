@@ -1227,6 +1227,16 @@ Suppose window 9 is selected and a click opens 12. Call `computer.observe` with 
 
 `observed` records the current selection. `axTree` holds only what the helper read on this call. The `full` format lists numbered lines. Check `truncated` before assuming the tree covers the whole window. A targeted refresh and act return a tree for the target even when `observed` is false. Neither changes the selection. Both accept `screenshot: true` with `--output FILE`.
 
+On a device whose guide lists `since`, opt into changes with `since: {}` on bind, observe, refresh or act. A complete read of a selected window can include an opaque `axTree.revision`. Keep it with that window's tree. For example, after reading window 9, send `{"session":"s1","windowId":9,"since":{"9":"<revision>"}}` to `computer.refresh`. A batch can carry one revision per window. Omit `since` for the original full replies.
+
+| `axTree.type` | How to read the result |
+| --- | --- |
+| `full` | Read `lines` as usual. Only keep a revision when supplied. |
+| `diff` | `baseRevision` identifies the previous read. Under `window`, `menuBar` or `popups`, `~` shows a changed line and `+` a new line. Plain ancestors give context. Discard numbers in `Removed element IDs: 4-6, 10`. |
+| `unchanged` | The helper read the tree again and it matched `baseRevision`. There are no lines. |
+
+Keep the new `revision` even for `unchanged`. Only send a revision if you still have that context. Pass `disableDiffing: true` to request fresh full lines after a handoff or uncertain input. Check the result before retrying input. The helper still reads the target. Element numbers expire after 15 seconds.
+
 Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
 
 For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"session":"s1","windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
