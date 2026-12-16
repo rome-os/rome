@@ -63,4 +63,35 @@ class InstanceApiTest {
         server.takeRequest()
         assertEquals("rome_session=fresh", server.takeRequest().headers["Cookie"])
     }
+
+    @Test fun topicChatActionsGoWhereTheWebAndIosSendThem() = runTest {
+        repeat(5) { server.enqueue(ok()) }
+        api().pinChat("c1", pinned = true)
+        api().archiveChat("c1", stoppingWork = true)
+        api().unarchiveChat("c1", movingFollowsBack = true)
+        api().deleteChat("c1", stoppingWork = true)
+        api().deleteChat("c2")
+        server.takeRequest().let {
+            assertEquals("PATCH /api/chat/sessions/c1/pin", "${it.method} ${it.url.encodedPath}")
+            assertEquals("""{"pinned":true}""", it.body!!.utf8())
+        }
+        server.takeRequest().let {
+            assertEquals("PATCH /api/chat/sessions/c1/archive", "${it.method} ${it.url.encodedPath}")
+            assertEquals("""{"archived":true,"followsAndTasks":"stop"}""", it.body!!.utf8())
+        }
+        server.takeRequest().let { assertEquals("""{"archived":false,"follows":"moveBack"}""", it.body!!.utf8()) }
+        server.takeRequest().let {
+            assertEquals("DELETE /api/chat/sessions/c1", "${it.method} ${it.url.encodedPath}")
+            assertEquals("stop", it.url.queryParameter("followsAndTasks"))
+        }
+        server.takeRequest().let { assertEquals(null, it.url.queryParameter("followsAndTasks")) }
+    }
+
+    @Test fun theArchivedListKeepsOnlyArchivedChats() = runTest {
+        // An instance before `status` answers with its active chats.
+        server.enqueue(ok("""{"chats":[{"id":"main","main":true},{"id":"a","archived":true,"appMain":null}]}"""))
+        val archived = api().archivedChats()
+        assertEquals("archived", server.takeRequest().url.queryParameter("status"))
+        assertEquals(listOf("a"), archived.map { it.id })
+    }
 }

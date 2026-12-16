@@ -102,6 +102,40 @@ class InstanceApi(
     suspend fun startTopicChat(): ConciergeChat =
         RomeJson.decodeFromString(call("/concierge/chats", "POST", JsonObject(emptyMap())))
 
+    /** The archived topic chats, the latest archived first. An instance before `status` lists its active chats, none archived. */
+    suspend fun archivedChats(): List<ConciergeChat> =
+        RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats", query = mapOf("status" to "archived"))).chats.filter { it.archived }
+
+    suspend fun pinChat(chatId: String, pinned: Boolean) {
+        call("/chat/sessions/${seg(chatId)}/pin", "PATCH", JsonObject(mapOf("pinned" to JsonPrimitive(pinned))))
+    }
+
+    /** Archives a topic chat; `stoppingWork` ends its follows and open tasks instead of moving them to the main Chat. */
+    suspend fun archiveChat(chatId: String, stoppingWork: Boolean = false) {
+        val body = buildMap {
+            put("archived", JsonPrimitive(true))
+            if (stoppingWork) put("followsAndTasks", JsonPrimitive("stop"))
+        }
+        call("/chat/sessions/${seg(chatId)}/archive", "PATCH", JsonObject(body))
+    }
+
+    /** Restores an archived topic chat; `movingFollowsBack` moves the follows its archive moved to the main Chat back. */
+    suspend fun unarchiveChat(chatId: String, movingFollowsBack: Boolean = false) {
+        val body = buildMap {
+            put("archived", JsonPrimitive(false))
+            if (movingFollowsBack) put("follows", JsonPrimitive("moveBack"))
+        }
+        call("/chat/sessions/${seg(chatId)}/archive", "PATCH", JsonObject(body))
+    }
+
+    /** Deletes a topic chat for good; `stoppingWork` ends its follows and open tasks instead of moving them to the main Chat. */
+    suspend fun deleteChat(chatId: String, stoppingWork: Boolean = false) {
+        call("/chat/sessions/${seg(chatId)}", "DELETE", query = if (stoppingWork) mapOf("followsAndTasks" to "stop") else emptyMap())
+    }
+
+    suspend fun chatWork(chatId: String): ConciergeChatWork =
+        RomeJson.decodeFromString(call("/concierge/chats/${seg(chatId)}/follows-and-tasks"))
+
     suspend fun messages(sessionId: String, before: String? = null, limit: Int = PAGE): MessagePage =
         RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/messages", query = mapOf("limit" to "$limit", "before" to before)))
 

@@ -228,4 +228,41 @@
     <string name="status_readingPage">Reading a page</string>
     <string name="status_tidyingUp">Tidying up context…</string>
     <string name="just_now">now</string>
+    <string name="new_topic_chat">New topic chat</string>
+    <string name="older">Older</string>
+    <string name="archived">Archived</string>
+    <string name="expanded">Expanded</string>
+    <string name="collapsed">Collapsed</string>
+    <string name="pinned">Pinned</string>
+    <plurals name="unread_count">
+        <item quantity="one">%d unread</item>
+        <item quantity="other">%d unread</item>
+    </plurals>
+    <string name="unread_elsewhere">Unread messages in other chats</string>
+    <string name="settings">Settings</string>
+    <string name="pin">Pin</string>
+    <string name="unpin">Unpin</string>
+    <string name="archive">Archive</string>
+    <string name="unarchive">Unarchive</string>
+    <string name="delete">Delete</string>
+    <string name="chat_archived">This chat is archived</string>
+    <string name="delete_chat_title">Delete “%1$s”?</string>
+    <string name="delete_chat_moves">This chat is deleted permanently. Its follows and open tasks move to Chat.</string>
+    <string name="delete_chat_body">This chat is deleted permanently.</string>
+    <string name="delete_chat_has">This chat is deleted permanently. It has:</string>
+    <string name="archive_chat_title">Archive “%1$s”?</string>
+    <string name="archive_chat_has">This chat will be archived. It has:</string>
+    <string name="unarchive_chat_title">Unarchive “%1$s”?</string>
+    <string name="unarchive_chat_moved">When this chat was archived, these follows moved to Chat:</string>
+    <string name="following_item">Following %1$s · %2$s</string>
+    <string name="open_task_item">Open task: %1$s</string>
+    <plurals name="and_more">
+        <item quantity="one">and %d more</item>
+        <item quantity="other">and %d more</item>
+    </plurals>
+    <string name="what_happens_to_them">What happens to them?</string>
+    <string name="move_to_chat">Move to Chat</string>
+    <string name="stop_them">Stop them</string>
+    <string name="move_them_back">Move them back</string>
+    <string name="keep_in_chat">Keep in Chat</string>
 </resources>
