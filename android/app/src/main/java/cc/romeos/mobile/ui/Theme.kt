@@ -6,6 +6,9 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Rome's colors (ios/Rome/Design/Theme.swift `Palette`) laid on Material 3's roles.
@@ -58,14 +61,27 @@ private val Dark = darkColorScheme(
     error = Color(0xFFFF6056),
 )
 
+/** Rome's status hues, which Material 3 has no role for (iOS `Palette.running`, `warning`, `success`). */
+@Immutable
+class StatusColors(val running: Color, val warning: Color, val success: Color)
+
+private val LightStatus = StatusColors(running = Color(0xFF0089ED), warning = Color(0xFFE9AB2B), success = Color(0xFF5B7A4A))
+private val DarkStatus = StatusColors(running = Color(0xFF39A3FF), warning = Color(0xFFF3B94C), success = Color(0xFF4AC06C))
+
+/** The status hues of the theme on screen, light or dark. */
+val LocalStatusColors = staticCompositionLocalOf { LightStatus }
+
 /** Material 3 Expressive with Rome's colors: its components' current shapes and its springier motion. */
 @Composable
 fun RomeTheme(content: @Composable () -> Unit) {
-    MaterialExpressiveTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
-        motionScheme = MotionScheme.expressive(),
-        content = content,
-    )
+    val dark = isSystemInDarkTheme()
+    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
+        MaterialExpressiveTheme(
+            colorScheme = if (dark) Dark else Light,
+            motionScheme = MotionScheme.expressive(),
+            content = content,
+        )
+    }
 }
 
 /**
