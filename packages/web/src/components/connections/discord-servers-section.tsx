@@ -273,6 +273,7 @@ export function DiscordServersSection({
                 </div>
                 {server.installationId && (
                   <CommunityTrustSwitch
+                    community="server"
                     installationId={server.installationId}
                     trusted={server.trusted}
                     readAt={reads}

@@ -781,8 +781,14 @@
       "disconnect": "断开 Discord"
     },
     "community": {
-      "trust": "这里的人都可以使用 Rome",
-      "trustFailed": "无法更改这里谁可以使用 Rome"
+      "trust": {
+        "workspace": "这个工作区里的人都可以使用 Rome",
+        "server": "这个服务器里的人都可以使用 Rome"
+      },
+      "trustFailed": {
+        "workspace": "无法更改这个工作区里谁可以使用 Rome",
+        "server": "无法更改这个服务器里谁可以使用 Rome"
+      }
     },
     "telegramUser": {
       "fallbackName": "Telegram 用户",

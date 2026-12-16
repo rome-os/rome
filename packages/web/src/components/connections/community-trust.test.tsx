@@ -18,7 +18,8 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-const TRUST = "Everyone here can use Rome";
+const TRUST_SERVER = "Everyone in this server can use Rome";
+const TRUST_WORKSPACE = "Everyone in this workspace can use Rome";
 
 /** Rome's API as far as trust goes: the installations someone trusts, the
  *  routes that change that, and `reads` for whatever lists them. */
@@ -62,7 +63,7 @@ const discordServers = (trusted: Set<string>) => ({
 
 const switchOf = async (name: string) => {
   const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
-  return within(tile).queryByRole("switch", { name: TRUST });
+  return within(tile).queryByRole("switch", { name: TRUST_SERVER });
 };
 
 describe("the switch on each Discord server", () => {
@@ -228,7 +229,7 @@ describe("the switch on a Slack connection's page", () => {
     const { trusted } = server({ "/api/connections/slack-app/team": workspaces });
     slackPage("T2/UB");
 
-    const toggle = await screen.findByRole("switch", { name: TRUST });
+    const toggle = await screen.findByRole("switch", { name: TRUST_WORKSPACE });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
@@ -262,13 +263,14 @@ describe("the switch after a trust Rome took", () => {
     const failingRead = async () => {};
     const { rerender } = render(
       <CommunityTrustSwitch
+        community="server"
         installationId="inst-5"
         trusted={false}
         readAt={reads}
         onChanged={failingRead}
       />,
     );
-    const toggle = screen.getByRole("switch", { name: TRUST });
+    const toggle = screen.getByRole("switch", { name: TRUST_SERVER });
     fireEvent.click(toggle);
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     expect(trusted.has("inst-5")).toBe(true);
@@ -279,6 +281,7 @@ describe("the switch after a trust Rome took", () => {
     reads += 1;
     rerender(
       <CommunityTrustSwitch
+        community="server"
         installationId="inst-5"
         trusted={false}
         readAt={reads}

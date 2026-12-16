@@ -19,12 +19,15 @@ import { fetchJson } from "@/lib/fetch-json";
  * reads the server again once a change is done, whether it went through or failed.
  */
 export function CommunityTrustSwitch({
+  community,
   installationId,
   trusted,
   readAt,
   disabled = false,
   onChanged,
 }: {
+  /** What the platform calls the community, which the label names. */
+  community: "workspace" | "server";
   installationId: string;
   trusted: boolean;
   /** Changes with each read of `trusted` that succeeds. */
@@ -45,11 +48,14 @@ export function CommunityTrustSwitch({
     try {
       await fetchJson(`/api/access/trusted-installations/${encodeURIComponent(installationId)}`, {
         method: trust ? "PUT" : "DELETE",
-        fallback: t("channels.community.trustFailed"),
+        fallback: t(`channels.community.trustFailed.${community}`),
       });
       setTaken(trust);
     } catch (error) {
-      toast.error((error instanceof Error && error.message) || t("channels.community.trustFailed"));
+      toast.error(
+        (error instanceof Error && error.message) ||
+          t(`channels.community.trustFailed.${community}`),
+      );
     }
     try {
       await onChanged();
@@ -61,7 +67,7 @@ export function CommunityTrustSwitch({
   return (
     <div className="flex items-center justify-between gap-3">
       <label htmlFor={id} className="text-ui text-foreground">
-        {t("channels.community.trust")}
+        {t(`channels.community.trust.${community}`)}
       </label>
       <Switch
         id={id}
@@ -83,6 +89,7 @@ export function SlackCommunityTrust({ slot }: { slot: ConnectionSlot }) {
   if (!workspace?.installationId) return null;
   return (
     <CommunityTrustSwitch
+      community="workspace"
       installationId={workspace.installationId}
       trusted={workspace.trusted}
       readAt={dataUpdatedAt}
