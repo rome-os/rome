@@ -1,5 +1,3 @@
-import type { ConciergeChatConnection } from "@rome/api-types/concierge";
-
 /** Platforms whose names are not their id capitalized. */
 const PLATFORM_NAMES: Readonly<Record<string, string>> = {
   whatsapp: "WhatsApp",
@@ -16,14 +14,4 @@ export function platformName(platform: string | undefined): string {
     PLATFORM_NAMES[platform] ??
     platform.replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase())
   );
-}
-
-/**
- * Where a chat on a connection is, in one line, such as "Discord · plans":
- * its platform and the platform's name for it, the platform alone for a DM.
- */
-export function connectionPlace(connection: ConciergeChatConnection): string {
-  return [platformName(connection.platform), connection.direct ? "" : (connection.place ?? "")]
-    .filter(Boolean)
-    .join(" · ");
 }

@@ -24,15 +24,14 @@ import {
 } from "@/lib/chat-api";
 import { DEFAULT_LARGE_MODEL_SELECTION } from "@/lib/chat-constants";
 import type { ChatMessage } from "@/lib/chat-types";
-import { connectionPlace, platformName } from "@/lib/connection-chat";
+import { platformName } from "@/lib/connection-chat";
 import { emitSessionsChanged } from "@/lib/session-events";
-import { cn } from "@/lib/utils";
 import { ChatHeaderActions, type HeaderMenu } from "./ChatHeaderActions";
 import { ChatSettingsDialog } from "./ChatSettingsDialog";
 import {
   CONCIERGE_LEADING_SLOT,
   CONCIERGE_TITLEBAR_SLOT,
-  FLOATING_SURFACE,
+  ConciergeHeaderStatus,
 } from "./ConciergeHeaderStatus";
 import { useTaskList } from "./TaskListPane";
 
@@ -159,27 +158,24 @@ export function ConnectionChat({
 
   const name = chat?.name ?? "";
   const platform = platformName(connection?.platform);
-  const title = (
-    <div className="flex min-w-0 items-center gap-2" data-connection-chat-title>
-      <ServiceMark
-        iconUrl={connection?.iconUrl}
-        iconDarkUrl={connection?.iconDarkUrl}
-        className="size-5 rounded-4"
-        fallback={<MessagesSquare aria-hidden className="size-5 shrink-0 text-subtle-foreground" />}
-      />
-      <div className="flex min-w-0 flex-col">
-        <span className="truncate text-ui font-medium text-foreground">{name}</span>
-        {connection ? (
-          <span className="truncate text-aux text-subtle-foreground">
-            {connection.reachable
-              ? connectionPlace(connection)
-              : t("connectionChat.unreachable", {
-                  platform: platform || t("connectionChat.platform"),
-                })}
-          </span>
-        ) : null}
-      </div>
-    </div>
+  // As every chat's header: a round badge with the chat's platform mark cut
+  // round inside it, as an app chat's holds its app's icon, and the chat's
+  // name in the tag under it. The mark says the platform, and the name is the
+  // one the platform gave the chat, so no other line is needed.
+  const badge = (
+    <ConciergeHeaderStatus
+      name={name}
+      showsActivity={false}
+      avatar={
+        <ServiceMark
+          iconUrl={connection?.iconUrl}
+          iconDarkUrl={connection?.iconDarkUrl}
+          label={platform}
+          className="size-8.5 rounded-full object-cover"
+          fallback={<MessagesSquare aria-hidden className="size-5 text-foreground/80" />}
+        />
+      }
+    />
   );
   const actions: ReactNode = (
     <>
@@ -209,15 +205,12 @@ export function ConnectionChat({
         <div className="min-w-0 flex-1" />
         {actions}
       </SlotContent>
-      <SlotContent name={CONCIERGE_TITLEBAR_SLOT}>
-        <div className={cn("flex min-w-0 items-center rounded-full px-3 py-1", FLOATING_SURFACE)}>
-          {title}
-        </div>
-      </SlotContent>
+      <SlotContent name={CONCIERGE_TITLEBAR_SLOT}>{badge}</SlotContent>
     </>
   ) : (
-    // As every chat's header: the chat's badge in the middle, the phone's
-    // drawer button on the left and the chat's buttons on the right.
+    // As every chat's header: the badge in the middle, the phone's drawer
+    // button on the left and the chat's buttons on the right, centred on the
+    // badge.
     <div
       data-connection-chat-header
       className="grid shrink-0 grid-cols-[1fr_minmax(0,max-content)_1fr] items-center gap-x-2 px-2 pt-2 max-md:pt-[calc(var(--rome-safe-area-top)+0.5rem)] md:px-3 md:pt-[var(--control-header-pt)]"
@@ -226,14 +219,7 @@ export function ConnectionChat({
         name={CONCIERGE_LEADING_SLOT}
         className="col-start-1 row-start-1 flex items-center gap-1 justify-self-start md:hidden"
       />
-      <div
-        className={cn(
-          "col-start-2 row-start-1 flex min-w-0 items-center rounded-full px-3 py-1",
-          FLOATING_SURFACE,
-        )}
-      >
-        {title}
-      </div>
+      {badge}
       <div className="col-start-3 row-start-1 flex items-center gap-1 justify-self-end">
         {actions}
       </div>
@@ -241,7 +227,7 @@ export function ConnectionChat({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-connection-chat={chatId}>
+    <div className="@container flex min-h-0 flex-1 flex-col" data-connection-chat={chatId}>
       {header}
       {error ? (
         <div className="m-3 rounded-12 border border-destructive/30 bg-destructive/10 px-3 py-2 text-ui text-destructive">

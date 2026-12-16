@@ -720,7 +720,6 @@
       "stopFallback": "停止生成失敗。",
       "stopStatus": "停止失敗({{status}})。",
       "reconnecting": "暫時連不上 Rome，正在重新連線…",
-      "unreachable": "暫時連不上 Rome，稍後再試。",
       "updating": "正在升級，稍後再試。",
       "updatingReconnecting": "正在更新，正在重新連線…"
     }
@@ -1026,7 +1025,6 @@
   "connectionChat": {
     "loadFailed": "無法載入這個對話。",
     "platform": "原平台",
-    "unreachable": "{{platform}} · 未連線",
     "readOnly": "大家在 {{platform}} 上和 Rome 對話。請在那裡回覆：這個頁面不會傳送任何訊息。",
     "readOnlyUnreachable": "這個對話的帳號已不再連線，仍可閱讀記錄。"
   }

@@ -720,7 +720,6 @@
       "stopFallback": "Failed to stop generation.",
       "stopStatus": "Stop failed ({{status}}).",
       "reconnecting": "Can't reach Rome, reconnecting…",
-      "unreachable": "Can't reach Rome, try again soon.",
       "updating": "Updating now, try again soon.",
       "updatingReconnecting": "Updating now, reconnecting…"
     }
@@ -1026,7 +1025,6 @@
   "connectionChat": {
     "loadFailed": "Couldn't load this chat.",
     "platform": "its platform",
-    "unreachable": "{{platform}} · not connected",
     "readOnly": "People talk with Rome here on {{platform}}. Reply there: Rome doesn't send anything from this page.",
     "readOnlyUnreachable": "This chat's account is no longer connected. You can still read it."
   }
