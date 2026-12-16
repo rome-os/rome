@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { HOLD_STICK_EVENT, useStickToBottom } from "./use-stick-to-bottom";
 
 let observers: Array<() => void> = [];
+let observed: Element[] = [];
 let frames: Array<() => void> = [];
 const resize = () => act(() => observers.forEach((callback) => callback()));
 const runFrames = () =>
@@ -18,6 +19,7 @@ const runFrames = () =>
 
 beforeEach(() => {
   observers = [];
+  observed = [];
   frames = [];
   rs.stubGlobal(
     "ResizeObserver",
@@ -25,7 +27,9 @@ beforeEach(() => {
       constructor(callback: () => void) {
         observers.push(callback);
       }
-      observe() {}
+      observe(target: Element) {
+        observed.push(target);
+      }
       unobserve() {}
       disconnect() {}
     },
@@ -59,6 +63,7 @@ function pinnedChat() {
         <div data-testid="content" ref={stick.contentRef}>
           <button type="button">Hold</button>
         </div>
+        <div data-testid="spacer" ref={stick.spacerRef} />
       </div>
     );
   }
@@ -75,6 +80,7 @@ function pinnedChat() {
   return {
     scrollTo,
     scroller,
+    spacer: view.getByTestId("spacer"),
     press: () =>
       act(() => {
         view
@@ -111,6 +117,29 @@ describe("a control that holds the reading position", () => {
     });
 
     expect(chat.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pinned view at the bottom when the spacer below the content resizes", () => {
+    const chat = pinnedChat();
+    expect(observed).toContain(chat.spacer);
+
+    resize();
+
+    expect(chat.scrollTo).toHaveBeenCalled();
+  });
+
+  // Closing a pinned message's panel as it jumps to the message shrinks the
+  // composer's spacer before the hold ends.
+  it("is not pulled back to the bottom when its jump shrinks the spacer", () => {
+    const chat = pinnedChat();
+    chat.press();
+    chat.scroller.scrollTop = 300;
+
+    resize();
+    runFrames();
+
+    expect(chat.scrollTo).not.toHaveBeenCalled();
+    expect(chat.isAtBottom()).toBe(false);
   });
 
   it("leaves the view unpinned when it ended away from the bottom", () => {

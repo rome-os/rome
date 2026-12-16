@@ -17,6 +17,7 @@ import {
 } from "../../connections/oauth/rome-cloud-oauth.js";
 import { importProviderBundle } from "../../connections/providers-import.js";
 import type { OAuthAttemptIntent } from "../../db/schema.js";
+import { GUARDIAN_OWNER } from "../../webchat/owner.js";
 import type { ApiDeps } from "../deps.js";
 
 /** The Shopify card, where a signed-out browser finishes a Shopify-initiated install. */
@@ -34,6 +35,15 @@ async function attemptIntentOf(c: Context, db: ApiDeps["db"]): Promise<OAuthAtte
 
 export function oauthRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
+
+  // A connect the guardian starts here, from a chat's connect card when it
+  // names `chatId`: what Rome posts once it is connected goes there. Only the
+  // guardian connects through these routes.
+  const rememberOrigin = (provider: string, chatId: string | undefined) =>
+    deps.connectOrigins?.remember(provider, {
+      owner: GUARDIAN_OWNER,
+      ...(chatId?.trim() ? { chatId: chatId.trim() } : {}),
+    });
 
   app.get("/oauth/providers", async (c) => {
     const providers = getEnabledOAuthProviders().map((provider) => {
@@ -85,11 +95,13 @@ export function oauthRoutes(deps: ApiDeps): Hono {
 
     try {
       const reconnect = c.req.query("reconnect") === "1";
+      const intent = await attemptIntentOf(c, deps.db);
       const redirectUrl = await createRomeCloudOAuthStartRedirect(deps.db, provider, {
         reconnect,
         ...(shop ? { shop } : {}),
-        intent: await attemptIntentOf(c, deps.db),
+        intent,
       });
+      if (intent === "connect") rememberOrigin(provider, c.req.query("chatId"));
       return c.redirect(redirectUrl, 303);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to start OAuth flow.";
@@ -108,10 +120,12 @@ export function oauthRoutes(deps: ApiDeps): Hono {
 
     try {
       const reconnect = c.req.query("reconnect") === "1";
+      const intent = await attemptIntentOf(c, deps.db);
       const redirectUrl = await createRomeCloudOAuthStartRedirect(deps.db, provider, {
         reconnect,
-        intent: await attemptIntentOf(c, deps.db),
+        intent,
       });
+      if (intent === "connect") rememberOrigin(provider, c.req.query("chatId"));
       c.header("Cache-Control", "no-store");
       return c.json({ redirectUrl });
     } catch (error) {

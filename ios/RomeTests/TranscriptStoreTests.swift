@@ -654,10 +654,10 @@ final class FakeBackend: RomeBackend {
     }
 
     /// Each OAuth start asked, and the page it answers; nil fails it.
-    var oauthStarts: [(provider: String, reconnect: Bool)] = []
+    var oauthStarts: [(provider: String, reconnect: Bool, chatId: String?)] = []
     var oauthRedirect: String? = "https://romeos.cc/connections/github/authorize?state=s"
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
-        oauthStarts.append((provider, reconnect))
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String {
+        oauthStarts.append((provider, reconnect, chatId))
         guard let oauthRedirect else { throw APIError.server(status: 503, message: nil) }
         return oauthRedirect
     }

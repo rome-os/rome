@@ -67,6 +67,13 @@ import {
   AGENT_CARD_ITINERARY,
   CONNECT_CARD_A2UI,
 } from "../fixtures/agent-cards";
+import {
+  SUGGESTION_GITHUB_INTRO,
+  SUGGESTION_GMAIL_OPEN,
+  SUGGESTION_HEALTH_ON,
+  SUGGESTION_HEALTH_OPEN,
+  SUGGESTION_OUTLOOK_OPEN,
+} from "../fixtures/connection-suggestions";
 import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -1243,6 +1250,25 @@ const settleProviderCard = (messageId: string, change: Record<string, unknown> |
   return false;
 };
 
+// What Rome posts once an account is connected: a card to turn on, one turned
+// on, and an intro for a kind with no card.
+const CONNECTED_CHAT_ID = "mock-topic-connected";
+transcripts[CONNECTED_CHAT_ID] = [
+  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [
+    SUGGESTION_GITHUB_INTRO,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [
+    SUGGESTION_HEALTH_OPEN,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 4, "2026-08-08T09:06:00.000Z", "开了", [SUGGESTION_HEALTH_ON]),
+  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [
+    SUGGESTION_GMAIL_OPEN,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 5, "2026-08-08T09:15:00.000Z", "再连一下 Outlook", [
+    SUGGESTION_OUTLOOK_OPEN,
+  ]),
+];
+
 // A content card beside a question card: the content card reads as wide as a
 // text bubble, the question card keeps its narrow width.
 const CARD_WIDTHS_CHAT_ID = "mock-topic-card-widths";
@@ -1304,6 +1330,7 @@ const chatSessions: ChatSession[] = [
     pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
   },
   session(CARD_WIDTHS_CHAT_ID, "Card widths", "default", CONCIERGE_AGENT_ID),
+  session(CONNECTED_CHAT_ID, "Connected accounts", "default", CONCIERGE_AGENT_ID),
   ...curatedChats.map((chat) => session(chat.id, chat.name, chat.project)),
   // One chat per sidebar mark: running, failed, done with new replies, waiting.
   {

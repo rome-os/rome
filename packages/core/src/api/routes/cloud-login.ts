@@ -45,7 +45,7 @@ import { resolveInstanceSlug } from "../../instance/runtime.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
-import { issueVisitorSession } from "../../access/auth.js";
+import { createVisitorSessionEnvelope, issueVisitorSession } from "../../access/auth.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import {
@@ -72,8 +72,8 @@ const log = createLogger("api:cloud-login");
 //
 // Rome Cloud proves who signed in; Rome decides the role from its own guardian
 // seat (`seatRefuses`). Both legs check the verified `sub` against it, and
-// sign-in never moves the seat. Visitors never use these endpoints: the
-// phone signs them in through the visitor grant. A token that fails verification
+// sign-in never moves the seat. A member's sign-in, in a browser or on the
+// phone, ends at the same callback and never touches the seat. A token that fails verification
 // (bad signature, wrong `iss`/`aud`, nonce mismatch, expiry) fails the
 // sign-in closed; the local password fallback covers a Rome Cloud outage, so
 // the owner is never locked out of their own box.
@@ -310,6 +310,8 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   // instance, then returns that code to `/native/complete`.
   app.post("/auth/cloud/native/start", async (c) => {
     c.header("Cache-Control", "no-store");
+    const body = (await c.req.json().catch(() => null)) as { role?: unknown } | null;
+    if (body?.role === "visitor") return nativeMemberStart(c);
     if (!(await deps.isCloudAuthEnabled())) {
       return c.json({ error: "cloud_auth_disabled" }, 404);
     }
@@ -324,12 +326,43 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     const redirectUri = new URL(CALLBACK_PATH, instanceOrigin).toString();
     const attempt = createPendingLogin("native", redirectUri);
 
-    return c.json({
+    return c.json(nativeRequest(instanceOrigin, redirectUri, "openid", attempt));
+  });
+
+  // A member's sign-in on the phone. Like a member's in a browser, it does
+  // not wait for the guardian's Rome Cloud sign-in to be on, and it may name
+  // any account, because a member has no other way in.
+  function nativeMemberStart(c: Context) {
+    if (!deps.dashboardAccessState.hasSignInEmails()) {
+      return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
+    }
+    if (!getRomeCloudOrigin()) {
+      return c.json({ error: "pantheon_origin_unconfigured" }, 503);
+    }
+    const instanceOrigin = getInstanceOrigin();
+    const redirectUri = new URL(CALLBACK_PATH, instanceOrigin).toString();
+    const attempt = createPendingLogin("native", redirectUri, true, {
+      scope: "dashboard",
+      next: SUCCESS_PATH,
+    });
+    return c.json(
+      nativeRequest(instanceOrigin, redirectUri, `openid ${ANY_ACCOUNT_SCOPE}`, attempt),
+    );
+  }
+
+  // What the phone sends Rome Cloud for a code, and when the attempt ends.
+  function nativeRequest(
+    instanceOrigin: string,
+    redirectUri: string,
+    scope: string,
+    attempt: { state: string; nonce: string; challenge: string; expiresAt: number },
+  ) {
+    return {
       authorization_request: {
         response_type: "code",
         client_id: OAUTH_CLIENT_ID,
         redirect_uri: redirectUri,
-        scope: "openid",
+        scope,
         state: attempt.state,
         code_challenge: attempt.challenge,
         code_challenge_method: "S256",
@@ -337,22 +370,24 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       },
       origin: instanceOrigin,
       expires_at: new Date(attempt.expiresAt).toISOString(),
-    });
-  });
+    };
+  }
 
   app.post("/auth/cloud/native/complete", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!(await deps.isCloudAuthEnabled())) {
-      return c.json({ error: "cloud_auth_disabled" }, 404);
-    }
-
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const state = typeof body?.state === "string" ? body.state : null;
     const code = typeof body?.code === "string" ? body.code : null;
     const presentedIssuer = typeof body?.iss === "string" ? body.iss : null;
     const entry = state ? pending.get(state) : undefined;
+    // A missing attempt is stale whichever sign-in made it, so the phone
+    // starts again instead of reading a refusal.
     if (!state || !entry || entry.channel !== "native") {
       return c.json({ error: "invalid_state" }, 400);
+    }
+    const visitor = entry.visitor;
+    if (!visitor && !(await deps.isCloudAuthEnabled())) {
+      return c.json({ error: "cloud_auth_disabled" }, 404);
     }
     pending.delete(state);
     if (entry.expiresAt <= Date.now()) {
@@ -387,6 +422,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       if (!identity) {
         return c.json({ error: "unverified_identity" }, 401);
       }
+      if (visitor) return await nativeMemberSession(c, visitor, identity, exchange.tokens);
 
       // The phone carries no guardian session, so it links a seat only where
       // Rome Cloud has already checked the owner.
@@ -703,6 +739,42 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       }
     }
     return c.redirect(entry.next);
+  }
+
+  // Ends a member's attempt on the phone with the session a browser would get
+  // as a cookie, answered the way `/auth/visitor/native/complete` answers.
+  async function nativeMemberSession(
+    c: Context,
+    entry: PendingVisitorLoginDraft,
+    identity: CloudIdentity,
+    tokens: TokenResponse,
+  ) {
+    const email = normalizeVisitorEmail(identity.email);
+    const favorViewerToken = favorViewerTokenOf(tokens);
+    if (!email || !favorViewerToken) return c.json({ error: "cloud_unavailable" }, 502);
+    const avatarUrl = identity.avatarUrl ?? null;
+    const admitted = await admitVisitor(deps, visitorProfiles, entry, {
+      accountId: identity.accountId,
+      email,
+      avatarUrl,
+    });
+    if (!admitted.ok) {
+      log.info("native member sign-in refused: not on the dashboard allow-list");
+      return c.json({ error: "not_allowed" }, 403);
+    }
+    const session = createVisitorSessionEnvelope(
+      identity.accountId,
+      email,
+      favorViewerToken,
+      avatarUrl,
+    );
+    return c.json({
+      cookie_name: VISITOR_COOKIE_NAME,
+      session_token: session.token,
+      expires_at: session.expiresAt,
+      origin: getInstanceOrigin(),
+      role: "visitor",
+    });
   }
 
   function favorViewerTokenOf(tokens: TokenResponse): string | null {

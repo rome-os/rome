@@ -61,6 +61,10 @@ data class ChatMessage(
     val sender: MessageSender? = null,
     /** `failed` or `unknown`: the message was not (or may not have been) handed to the agent. */
     val inputState: String? = null,
+    /** The emoji the Concierge reacted to a guardian message with. */
+    val reaction: String? = null,
+    /** Rome's status on a guardian message of its Chat: `working` or `failed`. It shows over the reaction. */
+    val status: String? = null,
 ) {
     val isUser: Boolean get() = role == "user"
     val isTrace: Boolean get() = role == "trace"
@@ -91,3 +95,29 @@ data class CreatedTurn(val turnId: String? = null, val inputId: String? = null, 
 /** One in-flight turn of `GET /chat/sessions/:id/turns`. */
 @Serializable
 data class ActiveTurn(val turnId: String, val status: String? = null, val quiet: Boolean? = null)
+
+/** One row of `GET /chat/sessions`: what a task card reads of its task chat. */
+@Serializable
+data class ChatSession(
+    val id: String,
+    val name: String = "",
+    val running: Boolean? = null,
+    /** The chat waits on the guardian (a question or an approval) and no turn runs. */
+    val awaitingGuardian: Boolean? = null,
+)
+
+/** `GET /approvals/:id`: whether an approval is answered. A stored `approval_card` part always says `pending`. */
+@Serializable
+data class ApprovalRecord(
+    val id: String,
+    val status: String,
+    val executionState: String? = null,
+    val executionError: String? = null,
+)
+
+/** `GET /voice-input`. */
+@Serializable
+data class VoiceInputInfo(val available: Boolean = false)
+
+/** A file the guardian sends with a message. */
+class OutgoingFile(val name: String, val mimeType: String, val bytes: ByteArray)

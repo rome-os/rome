@@ -561,7 +561,7 @@ export class ConnectionRegistry {
       this.raise(
         tx,
         minting
-          ? { kind: "connected", connection: record, profile, account }
+          ? { kind: "connected", connection: record, profile, account, granted: true }
           : { kind: "fixed", connection: { id, connectionKind }, profile, account },
       );
       opts.inTx?.(tx);

@@ -61,6 +61,29 @@ export class SettingsRepository {
     );
   }
 
+  /**
+   * Stores `change(stored)` under `key`, where `stored` is the value there now
+   * or null. The read and the write commit together, so a concurrent update of
+   * the same key is never lost. `change` must not do I/O. Returns the stored value.
+   */
+  update<T>(key: string, change: (stored: unknown) => T): T {
+    return this.db.transaction(
+      (tx) => {
+        const stored =
+          tx.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()
+            ?.value ?? null;
+        const value = change(stored);
+        const updatedAt = new Date();
+        tx.insert(settings)
+          .values({ key, value, updatedAt })
+          .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt } })
+          .run();
+        return value;
+      },
+      { behavior: "immediate" },
+    );
+  }
+
   async delete(key: string): Promise<void> {
     await this.db.delete(settings).where(eq(settings.key, key));
   }

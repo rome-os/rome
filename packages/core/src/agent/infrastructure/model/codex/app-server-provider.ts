@@ -197,7 +197,7 @@ export function codexToolOverrides(
   for (const [key, off, keptBy] of CODEX_TOOL_SWITCHES) {
     if (!keeps(keptBy)) config[key] = off;
   }
-  // An agent that hands its work on reads pages with its shell instead.
+  // An agent that hands its work on reads pages with its shell instead; a visitor's agent must not reach the guardian's linked accounts.
   if (chatgptApps === false) config["features.apps"] = false;
   // Written either way, so an isolated fork's no-builtins config overrides it.
   if (declared.has("ImageGeneration")) Object.assign(config, IMAGEGEN_SKILL_ONLY);

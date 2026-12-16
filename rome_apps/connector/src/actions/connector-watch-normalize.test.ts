@@ -12,21 +12,36 @@ const config: ActionConfig = {
   sideEffects: "read-only",
 };
 const deps = {
-  appContext: { repositories: { settings: { get: async () => null, set: async () => {} } } },
+  appContext: {
+    repositories: { settings: { get: async () => null, set: async () => {} } },
+    // Gmail does not answer the read the event needs.
+    runAction: async () => ({ status: "error", error: "Gmail answered 503" }),
+  },
 } as unknown as AppActionRuntimeDeps;
 
 describe("connector_watch_normalize action", () => {
   it("throws when a read the event needs fails, so the routine retries it", async () => {
-    // No Composio sign-in in tests: reading who the Notion user is fails.
     await expect(
       createAction(config, deps).execute({
+        source: "google",
+        eventName: "provider:event:google.gmail_new_message",
+        payload: { messageId: "m1", emailAddress: "me@example.com" },
+        account: "me@example.com",
+        kinds: ["new_mail"],
+      }),
+    ).rejects.toThrow("Gmail message could not be read: Gmail answered 503");
+  });
+
+  it("drops every event of a retired source, whatever routine still fires", async () => {
+    expect(
+      await createAction(config, deps).execute({
         source: "notion",
         eventName: "provider:event:notion.notion_comment_created",
         payload: { event_id: "ev-1", page_id: "page-1" },
         account: "me@example.com",
         kinds: ["comment_or_mention"],
       }),
-    ).rejects.toThrow("Rome is not signed in to Composio.");
+    ).toEqual({ status: "ok", data: { keep: false, reason: "not followed" } });
   });
 
   it("answers an error, without throwing, for an event no adapter reads", async () => {

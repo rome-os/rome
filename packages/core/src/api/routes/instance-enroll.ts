@@ -18,17 +18,20 @@ import type { ApiDeps } from "../deps.js";
 
 const log = createLogger("api:instance-enroll");
 
-// The in-app port of the self-enroll flow. The durable instance token is
-// minted by Rome Cloud through a PKCE + loopback OAuth exchange, landing in
-// core's own DB — the single runtime read path — rather than a Keychain, so
-// one flow covers both desktop and local.
+// The in-app port of the self-enroll flow. Rome Cloud mints the durable
+// instance token through the standard authorization code flow with PKCE:
+// `/oauth2/authorize` with the `instance:enroll` scope, then `/oauth2/token`.
+// The token lands in core's own DB, the single runtime read path, so one flow
+// covers desktop, local, hosted and self-hosted Romes.
 //
-// Loopback is preserved exactly: `redirect_uri` is core's own callback on the
-// loopback origin the browser is already using, so Rome Cloud's loopback-only
-// validation accepts it unchanged. The plaintext token crosses this process
-// once, straight into the settings store.
+// `redirect_uri` is core's own callback on its own address. Rome Cloud names a
+// self-hosted address on its confirm page and warns before the person goes on.
+// The plaintext token crosses this process once, straight into the settings
+// store.
 
 const CALLBACK_PATH = "/api/instance/enroll/callback";
+const OAUTH_CLIENT_ID = "rome-instance";
+const ENROLL_SCOPE = "openid instance:enroll";
 const PENDING_TTL_MS = 10 * 60_000;
 const COMPLETED_TTL_MS = 2 * 60_000;
 const INSTANCE_CHECK_TIMEOUT_MS = 5_000;
@@ -42,6 +45,7 @@ const CONNECT_PATH = "/connect";
 
 interface PendingEnroll {
   verifier: string;
+  redirectUri: string;
   expiresAt: number;
 }
 
@@ -60,8 +64,8 @@ function errorRedirect(reason: string): string {
 }
 
 interface TokenResponse {
-  instanceToken?: unknown;
-  instanceId?: unknown;
+  instance_token?: unknown;
+  instance_id?: unknown;
 }
 
 export interface InstanceEnrollSeams {
@@ -169,17 +173,21 @@ export function instanceEnrollRoutes(deps: ApiDeps, seams: InstanceEnrollSeams =
 
     const pkce = createPkce();
     const state = randomBytes(16).toString("base64url");
-    pending.set(state, { verifier: pkce.verifier, expiresAt: startedAt + PENDING_TTL_MS });
+    pending.set(state, {
+      verifier: pkce.verifier,
+      redirectUri,
+      expiresAt: startedAt + PENDING_TTL_MS,
+    });
 
-    const authorizeUrl = new URL("/instance/authorize", origin);
+    const authorizeUrl = new URL("/oauth2/authorize", origin);
+    authorizeUrl.searchParams.set("response_type", "code");
+    authorizeUrl.searchParams.set("client_id", OAUTH_CLIENT_ID);
     authorizeUrl.searchParams.set("redirect_uri", redirectUri);
+    authorizeUrl.searchParams.set("scope", ENROLL_SCOPE);
+    authorizeUrl.searchParams.set("state", state);
     authorizeUrl.searchParams.set("code_challenge", pkce.challenge);
     authorizeUrl.searchParams.set("code_challenge_method", "S256");
-    authorizeUrl.searchParams.set("state", state);
     authorizeUrl.searchParams.set("instance_name", hostname());
-    // This flow only ever binds a new instance, so the consent screen and the
-    // token leg both see the register intent.
-    authorizeUrl.searchParams.set("intent", "register");
 
     return c.json({ authorizeUrl: authorizeUrl.toString() });
   });
@@ -218,25 +226,40 @@ export function instanceEnrollRoutes(deps: ApiDeps, seams: InstanceEnrollSeams =
       return c.redirect(errorRedirect("expired"));
     }
 
+    const origin = getRomeCloudOrigin();
+    if (!origin) {
+      return c.redirect(errorRedirect("unconfigured"));
+    }
+    // RFC 9207: Rome Cloud names itself on every authorize response, so a
+    // response that names nobody or someone else did not come from it.
+    if (c.req.query("iss") !== origin) {
+      log.warn("enroll callback iss missing or mismatched", {
+        expected: origin,
+        got: c.req.query("iss") ?? null,
+      });
+      return c.redirect(errorRedirect("iss"));
+    }
+
     const code = c.req.query("code");
     const oauthError = c.req.query("error");
     if (oauthError || !code) {
       return c.redirect(errorRedirect("denied"));
     }
 
-    const origin = getRomeCloudOrigin();
-    if (!origin) {
-      return c.redirect(errorRedirect("unconfigured"));
-    }
-
     // Publish the promise before the exchange starts so duplicates share its result.
     const promise = Promise.resolve()
       .then(async () => {
         try {
-          const response = await fetchImpl(new URL("/api/instance/token", origin), {
+          const response = await fetchImpl(new URL("/oauth2/token", origin), {
             method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ code, code_verifier: entry.verifier }),
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              code_verifier: entry.verifier,
+              client_id: OAUTH_CLIENT_ID,
+              redirect_uri: entry.redirectUri,
+            }),
             signal: AbortSignal.timeout(30_000),
           });
           if (!response.ok) {
@@ -248,8 +271,8 @@ export function instanceEnrollRoutes(deps: ApiDeps, seams: InstanceEnrollSeams =
           }
 
           const data = (await response.json().catch(() => null)) as TokenResponse | null;
-          const token = typeof data?.instanceToken === "string" ? data.instanceToken : null;
-          const instanceId = typeof data?.instanceId === "string" ? data.instanceId : null;
+          const token = typeof data?.instance_token === "string" ? data.instance_token : null;
+          const instanceId = typeof data?.instance_id === "string" ? data.instance_id : null;
           if (!token || !instanceId) {
             return errorRedirect("malformed");
           }

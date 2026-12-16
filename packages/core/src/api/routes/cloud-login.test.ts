@@ -1954,3 +1954,166 @@ describe("/api/auth/cloud/native/complete — guardian seat", () => {
     expect(seat.accountId).toBe("C");
   });
 });
+
+// A member's sign-in on the phone asks for any account and ends at the
+// guardian's callback, so Rome redeems the code at `/oauth2/token`.
+describe("/api/auth/cloud/native — a member's sign-in", () => {
+  interface NativeBody {
+    authorization_request?: Record<string, string>;
+    cookie_name?: string;
+    session_token?: string;
+    role?: string;
+    error?: string;
+  }
+
+  function memberRomeCloud(claims: { sub: string; email: string }, favor: string | null = "fv") {
+    let nonce: string | null = null;
+    let redeemed: URLSearchParams | null = null;
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input instanceof URL ? input : ((input as Request).url ?? input));
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      if (url.endsWith("/oauth2/jwks")) return json({ keys: [KEY.jwk] });
+      if (url.endsWith("/oauth2/token")) {
+        redeemed = new URLSearchParams(String(init?.body));
+        return json({
+          id_token: signIdToken({ ...claims, nonce }),
+          ...(favor ? { favor_viewer_token: favor } : {}),
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    return { fetch: fetchImpl, setNonce: (n: string) => (nonce = n), redeemed: () => redeemed };
+  }
+
+  async function memberApp(
+    romeCloud: ReturnType<typeof memberRomeCloud>,
+    opts: { members?: string[]; cloudAuth?: boolean } = {},
+  ): Promise<Hono> {
+    setInstanceTokenInMemory("romeinst_existing");
+    const dashboardAccessState = new DashboardAccessState();
+    await dashboardAccessState.load(testDb.db);
+    dashboardAccessState.setCloudEmailAccess(opts.members ?? []);
+    return buildRoute(
+      { fetchImpl: romeCloud.fetch },
+      { dashboardAccessState, isCloudAuthEnabled: async () => opts.cloudAuth ?? true },
+    );
+  }
+
+  async function memberStart(app: Hono): Promise<{ res: Response; body: NativeBody }> {
+    const res = await app.request("/api/auth/cloud/native/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ role: "visitor" }),
+    });
+    return { res, body: (await res.json()) as NativeBody };
+  }
+
+  async function memberSignIn(
+    romeCloud: ReturnType<typeof memberRomeCloud>,
+    opts: { members?: string[]; cloudAuth?: boolean } = {},
+  ): Promise<{ res: Response; body: NativeBody }> {
+    const app = await memberApp(romeCloud, opts);
+    const started = (await memberStart(app)).body.authorization_request as Record<string, string>;
+    romeCloud.setNonce(started.nonce);
+    const res = await app.request("/api/auth/cloud/native/complete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ state: started.state, code: "one-time-code", iss: ISSUER }),
+    });
+    return { res, body: (await res.json()) as NativeBody };
+  }
+
+  it("asks for any account at the guardian's callback", async () => {
+    const app = await memberApp(memberRomeCloud({ sub: "M", email: "lin@example.com" }), {
+      members: ["lin@example.com"],
+    });
+
+    const { res, body } = await memberStart(app);
+
+    expect(res.status).toBe(200);
+    expect(body.authorization_request).toMatchObject({
+      client_id: "rome-instance",
+      scope: "openid rome:any_account",
+      code_challenge_method: "S256",
+    });
+    expect(body.authorization_request?.redirect_uri).toContain("/api/auth/cloud/callback");
+  });
+
+  it("refuses to start when no Rome Cloud sign-in can be let in", async () => {
+    const app = await memberApp(memberRomeCloud({ sub: "M", email: "lin@example.com" }));
+
+    const { res, body } = await memberStart(app);
+
+    expect(res.status).toBe(404);
+    expect(body).toEqual({ error: "dashboard_not_cloud_email_restricted" });
+  });
+
+  it("returns a member's visitor session, redeemed at /oauth2/token", async () => {
+    insertGuardian({ accountId: "A", email: "owner@example.com" });
+    const romeCloud = memberRomeCloud({ sub: "M", email: "lin@example.com" });
+
+    const { res, body } = await memberSignIn(romeCloud, { members: ["lin@example.com"] });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(body).toMatchObject({ cookie_name: VISITOR_COOKIE_NAME, role: "visitor" });
+    expect(jwt.verify(body.session_token as string, loginSecret())).toMatchObject({
+      accountId: "M",
+      email: "lin@example.com",
+    });
+    expect(romeCloud.redeemed()?.get("scope")).toBe("openid rome:any_account");
+    expect(romeCloud.redeemed()?.get("redirect_uri")).toContain("/api/auth/cloud/callback");
+    const seat = testDb.db.select().from(guardianAuth).where(eq(guardianAuth.id, "g1")).get();
+    expect(seat?.accountId).toBe("A");
+  });
+
+  it("signs a member in where the guardian signs in with a password", async () => {
+    const { res, body } = await memberSignIn(
+      memberRomeCloud({ sub: "M", email: "lin@example.com" }),
+      { members: ["lin@example.com"], cloudAuth: false },
+    );
+
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ role: "visitor" });
+  });
+
+  it("refuses an account that is not a member", async () => {
+    const { res, body } = await memberSignIn(
+      memberRomeCloud({ sub: "X", email: "stranger@example.com" }),
+      { members: ["lin@example.com"] },
+    );
+
+    expect(res.status).toBe(403);
+    expect(body).toEqual({ error: "not_allowed" });
+  });
+
+  it("answers a stale attempt as stale where the guardian signs in with a password", async () => {
+    const app = await memberApp(memberRomeCloud({ sub: "M", email: "lin@example.com" }), {
+      members: ["lin@example.com"],
+      cloudAuth: false,
+    });
+
+    const res = await app.request("/api/auth/cloud/native/complete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ state: "gone", code: "one-time-code", iss: ISSUER }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_state" });
+  });
+
+  it("fails when Rome Cloud sends nothing to sign the member in with", async () => {
+    const { res, body } = await memberSignIn(
+      memberRomeCloud({ sub: "M", email: "lin@example.com" }, null),
+      { members: ["lin@example.com"] },
+    );
+
+    expect(res.status).toBe(502);
+    expect(body).toEqual({ error: "cloud_unavailable" });
+  });
+});

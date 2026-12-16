@@ -49,3 +49,5 @@ Future diffs must respect:
 - Whoever consumes a relay frame verifies the sender's signature before acting on it and drops what it cannot verify. At-least-once delivery means that consumer also dedupes.
 - Every part of a drained frame is depositor-controlled. Markers the instance trusts are stripped before dispatch, never carried through from the deposit.
 - Routing one mailbox to more than one consuming app is outside this record. A second declarer of `api.relayWebhook` needs its own decision.
+
+The [mailbox design](../design/mailbox.md) replaces the second and the last of these rules: a sender posts to its owner's endpoint, a kind of connection or an app, and the URL routes it.

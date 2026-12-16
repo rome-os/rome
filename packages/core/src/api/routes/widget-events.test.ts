@@ -557,7 +557,8 @@ describe("an event on the connect card core owns", () => {
     );
     const res = await fire("m", { name: "connect", context: { kind: "github" } });
     expect(await res.json()).toEqual({ open: "https://cloud.example/authorize?state=s1" });
-    expect(setups).toEqual([{ idOrKind: "github", grant: "user", force: false }]);
+    // The setup names the chat the card is in, which Rome tells once it connects.
+    expect(setups).toEqual([{ idOrKind: "github", grant: "user", force: false, fromChat: "c1" }]);
     expect(forwarded).toEqual([]);
   });
 
@@ -581,8 +582,14 @@ describe("an event on the connect card core owns", () => {
       { origin: "http://127.0.0.1:4141" },
     );
     expect(setups).toEqual([
-      { idOrKind: "github", grant: "user", force: false, returnOrigin: "http://127.0.0.1:4141" },
-      { idOrKind: "github", grant: "user", force: false },
+      {
+        idOrKind: "github",
+        grant: "user",
+        force: false,
+        returnOrigin: "http://127.0.0.1:4141",
+        fromChat: "c1",
+      },
+      { idOrKind: "github", grant: "user", force: false, fromChat: "c1" },
     ]);
   });
 
@@ -610,7 +617,7 @@ describe("an event on the connect card core owns", () => {
       github("broken", link, "conn-1"),
     );
     await fire("m", { name: "connect", context: { kind: "github" } });
-    expect(setups).toEqual([{ idOrKind: "conn-1", grant: "user", force: true }]);
+    expect(setups).toEqual([{ idOrKind: "conn-1", grant: "user", force: true, fromChat: "c1" }]);
   });
 
   it("opens Shopify's install page, as the page does, and starts no setup", async () => {
@@ -1109,5 +1116,68 @@ describe("a visitor's event on a card of their visitor chat", () => {
     expect((await fire("notes", "meal", { name: "/pick" })).status).toBe(400);
     expect((await fire("other", "q", { name: "rome:answer" })).status).toBe(403);
     expect(forwarded).toEqual([]);
+  });
+});
+
+describe("an event on a connection's suggestion card", () => {
+  const card = {
+    type: "widget",
+    toolUseId: "connection-suggestion:o1",
+    appId: "core",
+    text: "Gmail connected",
+    ui: {
+      components: [
+        { id: "root", component: "Column", children: ["accept", "skip"] },
+        button("accept", "suggestion-accept", { picked: { path: "/picked" } }),
+        button("skip", "suggestion-skip"),
+      ],
+    },
+  };
+  const pressed: [string, string, unknown, string | null][] = [];
+  const answer = {
+    current: { ok: true } as { ok: true } | { ok: false; status: 409; error: string },
+  };
+  const app = widgetEventRoutes({
+    webchatRepo: {
+      askingDeviceOf: async () => null,
+      widgetMessage: async (id) =>
+        id === "m-card" ? { chatId: "main", content: JSON.stringify([card]) } : null,
+      getMessages: (async () => []) as never,
+      getSession: (async () => null) as never,
+    },
+    forward: () => new Response(null, { status: 500 }),
+    callerOwner: async () => "guardian",
+    suggestions: {
+      owns: (toolUseId) => toolUseId.startsWith("connection-suggestion:"),
+      press: async (messageId, event, context, caller) => {
+        pressed.push([messageId, event, context, caller]);
+        return answer.current;
+      },
+    },
+  });
+  const fire = (body: unknown) =>
+    app.request("/chat/widgets/m-card/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("hands the press to core with who pressed it, and starts no turn", async () => {
+    const res = await fire({ name: "suggestion-accept", context: { picked: ["now"] } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({});
+    expect(pressed).toEqual([["m-card", "suggestion-accept", { picked: ["now"] }, "guardian"]]);
+  });
+
+  it("answers a refusal with its reason", async () => {
+    answer.current = { ok: false, status: 409, error: "This card was already answered" };
+    const res = await fire({ name: "suggestion-skip" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "This card was already answered" });
+  });
+
+  it("refuses an event the card does not declare", async () => {
+    const res = await fire({ name: "suggestion-other" });
+    expect(res.status).toBe(400);
   });
 });
