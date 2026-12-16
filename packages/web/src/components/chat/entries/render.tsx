@@ -13,6 +13,7 @@ import { AppComponentView } from "./AppComponentView";
 import { ConnectCard } from "./ConnectCard";
 import { DeviceConnectSettled, isDeviceConnectCard } from "./DeviceConnectSettled";
 import { ErrorRunView } from "./ErrorEventView";
+import { withoutExplainedErrors } from "./parse-entries";
 import { ProviderFailureCard } from "./ProviderFailureCard";
 import { QuestionCard } from "./QuestionCard";
 import { CardBoundary } from "./widget-ui/CardBoundary";
@@ -391,11 +392,7 @@ export function renderSingleEntry(
 // blocks into one expandable row per invocation.
 export function renderFlatEntries(allBlocks: ChatEntry[], options: RenderEntryOptions = {}) {
   const { live = false } = options;
-  // A provider failure card says why the turn did not run and what to do, so
-  // it takes the place of the error it is written beside.
-  const blocks = allBlocks.some((block) => block.type === "provider_failure")
-    ? allBlocks.filter((block) => block.type !== "error")
-    : allBlocks;
+  const blocks = withoutExplainedErrors(allBlocks);
   // Index results by provider tool-use ID (or ordinary tool name as a legacy
   // fallback) so each paired step renders once.
   const resultsByUseId = new Map<string, ToolResultEntry>();

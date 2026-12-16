@@ -79,6 +79,17 @@ function wellFormed(part: unknown): TranscriptPart[] {
   return [part as TranscriptPart];
 }
 
+/**
+ * The parts of one message that are drawn. A provider failure card says why
+ * the turn did not run and what to do, so it takes the place of the error
+ * written beside it, which only older clients draw.
+ */
+export function withoutExplainedErrors<T extends { type: string }>(parts: T[]): T[] {
+  return parts.some((part) => part.type === "provider_failure")
+    ? parts.filter((part) => part.type !== "error")
+    : parts;
+}
+
 // Per-message parse cache. The same message content gets parsed across several
 // derivation passes and every render; this parses each (id, content) version
 // exactly once. Keyed by message id, re-parsed only when its content changes.
