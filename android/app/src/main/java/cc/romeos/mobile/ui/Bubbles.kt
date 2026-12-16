@@ -21,10 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -161,7 +161,15 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-                TextButton(onClick = onSendAgain) { Text(stringResource(R.string.send_again)) }
+                // Send again as a retry icon (iOS: arrow.clockwise); TalkBack still reads its name.
+                IconButton(onClick = onSendAgain) {
+                    Icon(
+                        RomeIcons.Refresh,
+                        contentDescription = stringResource(R.string.send_again),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             else -> Unit
         }
