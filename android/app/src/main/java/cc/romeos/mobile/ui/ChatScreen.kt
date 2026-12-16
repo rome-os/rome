@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
@@ -86,6 +88,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
+    val links = rememberChatLinks(workspace.api)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
@@ -113,37 +116,40 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
             )
         },
     ) {
-        val openTask = task
-        val current = store
-        val page = agentPage
-        when {
-            openTask != null -> ChatScreen(
-                store = openTask,
-                workspace = workspace,
-                title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigation = {
-                    IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                },
-            )
-            page != null -> AgentPage(workspace, page)
-            current != null -> {
-                val chat = chats.firstOrNull { it.id == current.sessionId }
-                val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
-                ChatScreen(
-                    store = current,
+        // A link in a reply opens here: a file of this Rome on the phone, anything else as the system opens it.
+        CompositionLocalProvider(LocalUriHandler provides links) {
+            val openTask = task
+            val current = store
+            val page = agentPage
+            when {
+                openTask != null -> ChatScreen(
+                    store = openTask,
                     workspace = workspace,
-                    header = { modifier ->
-                        FloatingChatHeader(
-                            name = agentDisplayName(agentName),
-                            line = ActivityLine.of(activity[current.sessionId]),
-                            topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
-                            needsYou = needsYou,
-                            onMenu = { scope.launch { drawer.open() } },
-                            onAgent = workspace::openAgentPage,
-                            modifier = modifier,
-                        )
+                    title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigation = {
+                        IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                     },
                 )
+                page != null -> AgentPage(workspace, page)
+                current != null -> {
+                    val chat = chats.firstOrNull { it.id == current.sessionId }
+                    val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                    ChatScreen(
+                        store = current,
+                        workspace = workspace,
+                        header = { modifier ->
+                            FloatingChatHeader(
+                                name = agentDisplayName(agentName),
+                                line = ActivityLine.of(activity[current.sessionId]),
+                                topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                needsYou = needsYou,
+                                onMenu = { scope.launch { drawer.open() } },
+                                onAgent = workspace::openAgentPage,
+                                modifier = modifier,
+                            )
+                        },
+                    )
+                }
             }
         }
     }
