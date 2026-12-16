@@ -293,9 +293,19 @@ struct Composer: View {
             matching: .images
         )
         .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
+            guard !items.isEmpty, let attachments else { return }
             picked = []
-            addFromLibrary(items.map { item in { try? await item.loadTransferable(type: Data.self) } })
+            // The slots are held before loading: a spinner shows, the + and
+            // Send wait, and nothing picked is dropped.
+            let taken = attachments.reserve(items.count)
+            guard taken > 0 else { return }
+            Task {
+                var files: [Data] = []
+                for item in items.prefix(taken) {
+                    if let data = try? await item.loadTransferable(type: Data.self) { files.append(data) }
+                }
+                await attachments.fill(reserved: taken, data: files)
+            }
         }
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in
@@ -472,7 +482,7 @@ struct Composer: View {
             Button {
                 #if DEBUG
                 if let photo = Self.libraryStandIn {
-                    addFromLibrary([{ photo }])
+                    Task { await attachments.add(data: [photo]) }
                     return
                 }
                 #endif
@@ -490,22 +500,6 @@ struct Composer: View {
         // The camera would cover the voice controls while they listen.
         .disabled(attachments.isFull || voice.active || callHere)
         .accessibilityLabel("Add photos")
-    }
-
-    /// Adds the photos picked from the library, one loader each. The slots
-    /// are held before loading: a spinner shows, the + and Send wait, and
-    /// nothing picked is dropped.
-    private func addFromLibrary(_ loaders: [() async -> Data?]) {
-        guard let attachments else { return }
-        let taken = attachments.reserve(loaders.count)
-        guard taken > 0 else { return }
-        Task {
-            var files: [Data] = []
-            for load in loaders.prefix(taken) {
-                if let data = await load() { files.append(data) }
-            }
-            await attachments.fill(reserved: taken, data: files)
-        }
     }
 
     #if DEBUG
