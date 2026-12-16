@@ -432,7 +432,7 @@ struct PhotoViewer: View {
                         if sharesWhenReady == current.id {
                             Spinner(size: 18, color: .white)
                                 .frame(width: 44, height: 44)
-                                .background(.white.opacity(0.14), in: Circle())
+                                .background(Palette.viewerButton, in: Circle())
                         } else {
                             viewerButton("square.and.arrow.up", label: "Share") { share(current) }
                         }
@@ -450,7 +450,7 @@ struct PhotoViewer: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16)
                             .frame(height: 40)
-                            .background(.white.opacity(0.18), in: Capsule())
+                            .background(Palette.viewerPill, in: Capsule())
                     }
                     .padding(.bottom, 24)
                     .accessibilityIdentifier("view-original")
@@ -518,7 +518,7 @@ struct PhotoViewer: View {
                 .romeFont(16, .semibold)
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
-                .background(.white.opacity(0.14), in: Circle())
+                .background(Palette.viewerButton, in: Circle())
         }
         .accessibilityLabel(label)
     }
@@ -643,7 +643,7 @@ private struct ViewerPage: View {
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 16)
                                         .frame(height: 40)
-                                        .background(.white.opacity(0.18), in: Capsule())
+                                        .background(Palette.viewerPill, in: Capsule())
                                 }
                                 .padding(.bottom, 80)
                             } else if !loaded {
