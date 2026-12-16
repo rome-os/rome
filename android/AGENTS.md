@@ -20,7 +20,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **Every request to the instance carries its own origin as `Origin`.** The server takes a cookie on the live socket, and a change on guarded routes, only from its own origin, and a native client sends none. `InstanceApi.signed` sets it; keep it.
 
-**The server never announces the guardian's own message on `chat.session:<id>`.** A pending bubble waits for a fetch. `ChatStore.send` reloads the newest page when the POST returns, and the stored message, whose id is the send's `inputId`, replaces the bubble. Send again on a pending send posts the same `inputId`: the server answers a second send of an id it holds with the first, so a send whose answer was lost does not show twice (as on iOS).
+**The server never announces the guardian's own message on `chat.session:<id>`.** A pending bubble waits for a fetch. `ChatStore.send` reloads the newest page when the POST returns, and the stored message, whose id is the send's `inputId`, replaces the bubble. Send again on a pending send posts the same `inputId`: the server answers a second send of an id it holds with the first, so a send whose answer was lost does not show twice (as on iOS). A message another device sent comes the same way: every `session_running`, a turn's start as well as its end, reloads the newest page (as on iOS).
 
 **The server sends every message list in its final order.** `ChatStore` never sorts: a page is held as it came, an older page goes above, and a live message goes last or replaces the held one with its id (`Transcript.mergeLatest`, `mergeLive`, `prepend`).
 
