@@ -791,7 +791,9 @@ describe("chats on connections", () => {
       channelAgentOf: (channel: string) =>
         channel === "discord_app" ? "core:concierge" : channel === "slack_app" ? "core:main" : undefined,
       channelAccountOf: (channel: string) =>
-        channel === "old_app" ? null : { platform: channel.replace("_app", ""), connected: true },
+        channel === "old_app"
+          ? null
+          : { platform: channel.replace("_app", ""), connectionKind: channel, connected: true },
     } as unknown as ConciergeDeps);
   let dm: string;
   let thread: string;
@@ -877,7 +879,12 @@ describe("chats on connections", () => {
     expect(listed.map((chat) => chat.id).sort()).toEqual(["concierge", dm, old, thread].sort());
     expect(listed.find((chat) => chat.id === dm)).toMatchObject({
       name: "Direct message",
-      connection: { platform: "discord", direct: true, reachable: true },
+      connection: {
+        platform: "discord",
+        iconUrl: expect.stringMatching(/^\/service-icons\/brand-discord\.png\?v=/),
+        direct: true,
+        reachable: true,
+      },
     });
     expect(listed.find((chat) => chat.id === thread)).toMatchObject({
       name: "plans",

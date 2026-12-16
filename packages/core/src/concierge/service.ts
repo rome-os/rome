@@ -111,6 +111,7 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
 import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 
@@ -211,6 +212,8 @@ export interface ConciergeConnectionChat {
   threadId: string;
   /** The platform, such as `discord`, while Rome records the channel's account. */
   platform: string | null;
+  /** The connection kind of that account, such as `discord_app`, which names its mark. */
+  connectionKind: string | null;
   /** The platform's name for the chat, when it gave one. */
   place: string | null;
   /** A DM, rather than a channel or a thread. */
@@ -241,8 +244,13 @@ export function fixedName(chat: { main: boolean; appMain: boolean; onConnection:
 
 /** Where a chat on a connection is, as its list row and its routes say it. */
 export function connectionOf(chat: ConciergeConnectionChat): ConciergeChatConnection {
+  const { iconUrl, iconDarkUrl } = serviceIconUrls(
+    chat.connectionKind ? `brand:${chat.connectionKind}` : null,
+  );
   return {
     ...(chat.platform ? { platform: chat.platform } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
+    ...(iconDarkUrl ? { iconDarkUrl } : {}),
     ...(chat.place ? { place: chat.place } : {}),
     ...(chat.direct ? { direct: true as const } : {}),
     reachable: chat.reachable,
@@ -439,6 +447,7 @@ export interface ConciergeDeps {
     | "deleteSession"
     | "setWorkingFolders"
     | "setChatSettings"
+    | "listConciergeConnectionChats"
   >;
   /** The device connection, which checks a topic chat's new device working
    *  folder. Absent, none can be added. */
@@ -459,7 +468,9 @@ export interface ConciergeDeps {
   /** The platform a channel's account is on, and whether a connection still
    *  backs it, or null when Rome no longer records the channel. Absent, every
    *  channel is connected, on no platform Rome names. */
-  channelAccountOf?: (channel: string) => { platform: string; connected: boolean } | null;
+  channelAccountOf?: (
+    channel: string,
+  ) => { platform: string; connectionKind: string; connected: boolean } | null;
   /** Reacts to message `messageId` of a chat on a connection with `emoji`, as
    *  the account. Rejects when the chat's platform takes no reaction. Absent,
    *  no chat on a connection takes one. */
@@ -1374,9 +1385,10 @@ export class ConciergeService {
    */
   async ownerOfConciergeChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
+    const onConnection = chat?.type === "channel";
     if (ownChat(chat)) return ownerOf(chat);
     // A chat on a connection has settings too, kept by the owner it records.
-    return chat?.type === "channel" ? ((await this.conciergeConnectionChat(chatId))?.owner ?? null) : null;
+    return onConnection ? ((await this.conciergeConnectionChat(chatId))?.owner ?? null) : null;
   }
 
   /** Whose Concierge chat `chatId` is, or null when it is none or archived. */
@@ -1492,6 +1504,7 @@ export class ConciergeService {
       channel,
       threadId,
       platform: account?.platform ?? null,
+      connectionKind: account?.connectionKind ?? null,
       place,
       direct,
       reachable: answers,

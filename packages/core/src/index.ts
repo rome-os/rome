@@ -1607,7 +1607,13 @@ async function main() {
     channelAgentOf: byChannel(channelRecords, accountAgentResolver(accountAgents, agentLoader)),
     channelAccountOf: (channel) => {
       const record = channelRecords.byId(channel);
-      return record ? { platform: record.platform, connected: record.connectionId !== null } : null;
+      return record
+        ? {
+            platform: record.platform,
+            connectionKind: record.connectionKind,
+            connected: record.connectionId !== null,
+          }
+        : null;
     },
     owners: createConciergeOwners({
       settingsRepo,

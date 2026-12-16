@@ -94,6 +94,10 @@ export interface ConciergeChatRef {
 export interface ConciergeChatConnection {
   /** The platform, such as `discord` or `slack`, while Rome still records the account it is on. */
   platform?: string;
+  /** The platform's mark in light mode, a public file of this instance, when it has one. */
+  iconUrl?: string;
+  /** The mark in dark mode, only where it differs from the light one. */
+  iconDarkUrl?: string;
   /** The platform's name for the chat, such as a channel's name, when it gave one. */
   place?: string;
   /** A DM, rather than a channel or a thread. */
