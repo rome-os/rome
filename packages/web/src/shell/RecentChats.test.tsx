@@ -1448,7 +1448,7 @@ describe("RecentChats", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/chat/sessions")) return Response.json([]);
-      if (url === "/api/concierge/chats") {
+      if (url === "/api/concierge/chats?includeChannelChats=1") {
         conciergeCalls += 1;
         return Response.json({
           chats: [
@@ -2322,7 +2322,7 @@ describe("RecentChats", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/chat/sessions")) return Response.json(topics);
-      if (url === "/api/concierge/chats") {
+      if (url === "/api/concierge/chats?includeChannelChats=1") {
         return Response.json({
           chats: [
             { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -2398,7 +2398,7 @@ describe("RecentChats", () => {
       const one = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
       if (one) return Response.json(chats.find((each) => each.id === one));
       if (url.startsWith("/api/chat/sessions")) return Response.json(chats);
-      if (url === "/api/concierge/chats") {
+      if (url === "/api/concierge/chats?includeChannelChats=1") {
         return Response.json({
           chats: [
             { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -2430,19 +2430,19 @@ describe("RecentChats", () => {
           data: { sessionId, running: false },
         }),
       );
-    const before = calls("/api/concierge/chats");
+    const before = calls("/api/concierge/chats?includeChannelChats=1");
     const lists = listCalls();
 
     for (const id of ["task-1", "chat-1"]) stop(id);
     await waitFor(() => expect(calls("/api/chat/sessions/chat-1")).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(calls("/api/concierge/chats")).toBe(before);
+    expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before);
 
     // In Concierge mode the main chat's turn may have started or renamed a topic chat.
     stop("concierge");
-    await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 1));
+    await waitFor(() => expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 1));
     stop("topic-1");
-    await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 2));
+    await waitFor(() => expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 2));
     expect(calls("/api/chat/sessions/topic-1")).toBe(1);
     // Each chat's row was read alone: no list again.
     expect(listCalls()).toBe(lists);

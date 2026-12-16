@@ -190,4 +190,24 @@ describe("ChatSettingsDialog", () => {
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
     expect(await screen.findByText("This chat keeps 20. Remove one to make room.")).toBeTruthy();
   });
+
+  it("keeps a chat on a connection's name, and says its settings are everyone's in it", async () => {
+    rs.mocked(getChatSettings).mockResolvedValue(settings({ name: "plans", fixedName: true }));
+    render(
+      <ChatSettingsDialog open chatId="channel:discord_app:301" connectionPlatform="discord" onClose={() => {}} />,
+    );
+    const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe("plans"));
+    expect(name.disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "Everyone in this Discord chat shares these settings. Its name stays as Discord has it.",
+      ),
+    ).toBeTruthy();
+    // A save sends no name.
+    fireEvent.change(await notesField(), { target: { value: "Tell me less." } });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateChatSettings).toHaveBeenCalled());
+    expect(rs.mocked(updateChatSettings).mock.calls[0]?.[1]).not.toHaveProperty("name");
+  });
 });
