@@ -1,16 +1,20 @@
 import { describe, expect, it } from "@rstest/core";
 import type { DiscordAppCloud } from "../worker.js";
 import { DiscordAppRefused } from "../worker.js";
+import { discordApp } from "../index.js";
 import { discordAppRoutes } from "./routes.js";
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
 type Deps = Parameters<typeof discordAppRoutes>[0];
 
-function app(over: Partial<DiscordAppCloud> = {}, deps: Partial<Deps> = {}) {
-  const cloud = {
+function fakeCloud(over: Partial<DiscordAppCloud> = {}): DiscordAppCloud {
+  return {
     bindings: async () => ({
-      servers: [{ serverId: "5", serverName: "Lab", createdAt: 1 }],
+      servers: [
+        { serverId: "5", serverName: "Lab", createdAt: 1, installationId: "inst-5" },
+        { serverId: "6", serverName: "Old", createdAt: 1 },
+      ],
       users: [{ userId: "7", createdAt: 2 }],
     }),
     servers: async () => [
@@ -24,11 +28,15 @@ function app(over: Partial<DiscordAppCloud> = {}, deps: Partial<Deps> = {}) {
     removeUser: async () => ({ removed: true }),
     ...over,
   } as DiscordAppCloud;
-  return discordAppRoutes({
-    cloud,
+}
+
+function routesDeps(over: Partial<DiscordAppCloud> = {}): Deps {
+  return {
+    cloud: fakeCloud(over),
     nameOf: async (userId) => (userId === "7" ? "Ray" : undefined),
     requester: async () => "acct-member",
     isOn: () => true,
+    isTrusted: async (installationId) => installationId === "inst-5",
     person: async () => "person-1",
     accounts: {
       of: async (personId) =>
@@ -39,8 +47,11 @@ function app(over: Partial<DiscordAppCloud> = {}, deps: Partial<Deps> = {}) {
       guardian: async () => null,
       unlinked: async () => {},
     },
-    ...deps,
-  });
+  };
+}
+
+function app(over: Partial<DiscordAppCloud> = {}, deps: Partial<Deps> = {}) {
+  return discordAppRoutes({ ...routesDeps(over), ...deps });
 }
 
 describe("the dashboard's routes for Rome's Discord bot", () => {
@@ -53,6 +64,17 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
           serverName: "Lab renamed",
           serverIcon: "https://cdn.discordapp.com/icons/5/h.png?size=96",
           createdAt: 1,
+          installationId: "inst-5",
+          trusted: true,
+        },
+        {
+          // Rome Cloud named no installation, so nobody can have trusted it.
+          serverId: "6",
+          serverName: "Old",
+          serverIcon: null,
+          createdAt: 1,
+          installationId: null,
+          trusted: false,
         },
       ],
       users: [{ userId: "7", createdAt: 2, name: "Ray" }],
@@ -65,9 +87,14 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
         throw new DiscordAppRefused("http_503", "Discord is unavailable right now.", 503);
       },
     }).request("/connections/discord-app/servers");
-    expect(((await response.json()) as { servers: unknown[] }).servers).toEqual([
-      { serverId: "5", serverName: "Lab", serverIcon: null, createdAt: 1 },
-    ]);
+    expect(((await response.json()) as { servers: unknown[] }).servers[0]).toEqual({
+      serverId: "5",
+      serverName: "Lab",
+      serverIcon: null,
+      createdAt: 1,
+      installationId: "inst-5",
+      trusted: true,
+    });
   });
 
   it("hands out the link that adds the bot, and removes a server", async () => {
@@ -208,5 +235,12 @@ describe("each person's own Discord account, for Settings → Team", () => {
     ).request("/connections/discord-app/account", { method: "DELETE", headers: SAME_ORIGIN });
     expect(response.status).toBe(502);
     expect(forgot).toBe(false);
+  });
+
+  it("names the installations Rome is in while the bot is on, skipping any Rome Cloud did not name", async () => {
+    const mount = (isOn: () => boolean) =>
+      discordApp({ ...routesDeps(), isOn, depositUrl: async () => null });
+    expect(await mount(() => true).installations?.()).toEqual(["inst-5"]);
+    expect(await mount(() => false).installations?.()).toEqual([]);
   });
 });

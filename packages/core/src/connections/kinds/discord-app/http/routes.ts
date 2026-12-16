@@ -23,6 +23,9 @@ export interface DiscordAppRoutesDeps {
   requester: () => Promise<string | undefined>;
   /** Whether Rome's Discord bot is connected on this Rome. */
   isOn: () => boolean;
+  /** Whether someone trusts the installation. Trust lives outside
+   *  Connections, so this comes in. */
+  isTrusted: (installationId: string) => Promise<boolean>;
   /** The id of the person this request runs for, when their own signed-in
    *  browser made it; null otherwise. */
   person: () => Promise<string | null>;
@@ -70,17 +73,20 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
           return { ...user, ...(name ? { name } : {}) };
         }),
       );
-      return c.json({
-        servers: servers.map((server) => {
+      // A server whose installation Rome Cloud did not name is trusted by nobody.
+      const listed = await Promise.all(
+        servers.map(async ({ installationId, ...server }) => {
           const look = looks.get(server.serverId);
           return {
             ...server,
             serverName: look?.name || server.serverName,
             serverIcon: look?.icon ?? null,
+            installationId: installationId ?? null,
+            trusted: installationId ? await deps.isTrusted(installationId) : false,
           };
         }),
-        users: named,
-      });
+      );
+      return c.json({ servers: listed, users: named });
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);

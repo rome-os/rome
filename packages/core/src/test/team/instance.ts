@@ -118,6 +118,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
       nameOf: async () => undefined,
       requester: async () => undefined,
       isOn: () => false,
+      isTrusted: async () => false,
       person: async () => null,
       accounts: {
         of: async () => null,
@@ -134,6 +135,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
         },
       },
       isOn: () => false,
+      isTrusted: async () => false,
       requester: async () => undefined,
       person: async () => null,
       accounts: {

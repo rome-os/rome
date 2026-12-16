@@ -33,6 +33,7 @@ const WORKSPACE = {
   botUserId: "U_BOT",
   installerUserId: "U_GUARDIAN",
   boundAt: 1700000000000,
+  installationId: "inst-a",
 };
 
 describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", () => {
@@ -52,11 +53,18 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
     ]);
   });
 
-  it("drops a listed workspace with no team or bot", async () => {
+  it("drops a listed workspace with no team or bot, and an installation id that is no string", async () => {
     const { cloud } = answering(200, {
-      workspaces: [WORKSPACE, { teamId: "T_B" }, { botUserId: "U" }, null],
+      workspaces: [
+        WORKSPACE,
+        { ...WORKSPACE, teamId: "T_C", installationId: null },
+        { teamId: "T_B" },
+        { botUserId: "U" },
+        null,
+      ],
     });
-    expect(await cloud.workspaces()).toEqual([WORKSPACE]);
+    const { installationId: _none, ...unnamed } = WORKSPACE;
+    expect(await cloud.workspaces()).toEqual([WORKSPACE, { ...unnamed, teamId: "T_C" }]);
   });
 
   it("disconnects with DELETE on the same address", async () => {
