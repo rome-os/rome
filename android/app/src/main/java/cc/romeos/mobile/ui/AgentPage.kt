@@ -180,7 +180,7 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
     }
     confirm?.let { (row, action) ->
         val (title, body) = when (row) {
-            is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, row.label) to stringResource(R.string.confirm_unfollow_body)
+            is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, row.target) to stringResource(R.string.confirm_unfollow_body)
             is TaskRow.Routine -> stringResource(R.string.confirm_delete, row.name) to stringResource(R.string.confirm_delete_body)
             else -> "" to ""
         }
@@ -306,12 +306,7 @@ private fun RowMark(row: TaskRow) {
     }
 }
 
-private fun rowTitle(row: TaskRow): String = when (row) {
-    is TaskRow.Task -> row.task.title
-    is TaskRow.Check -> row.check.name
-    is TaskRow.Follow -> row.label
-    is TaskRow.Routine -> row.name
-}
+private fun rowTitle(row: TaskRow): String = cc.romeos.mobile.agent.TaskRows.title(row)
 
 /** A row's line: its state, then when, joined by " · ". */
 @Composable
@@ -367,6 +362,8 @@ private fun rowLine(row: TaskRow): String {
             }
         }
         is TaskRow.Follow -> {
+            // The service leads the line; the row is named by what it follows.
+            parts += row.label
             when (row.state) {
                 "unavailable" -> parts += stringResource(R.string.not_available)
                 "off" -> parts += stringResource(R.string.off)
@@ -614,12 +611,18 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
 
 @Composable
 private fun OutputThumb(output: ChatOutput, type: OutputType) {
-    val thumb = output.thumbnailUrl?.takeIf { type == OutputType.Picture && !output.missing && it.startsWith("/api/") }
+    var failed by remember(output.id) { mutableStateOf(false) }
+    val origin = cc.romeos.mobile.ImageAuth.session?.origin
+    val thumb = output.thumbnailUrl
+        ?.takeIf { type == OutputType.Picture && !output.missing && !failed && origin != null }
+        ?.let { Outputs.thumbnailAddress(origin!!, it) }
     if (thumb != null) {
+        // A thumbnail that does not load gives way to the type's icon.
         AsyncImage(
-            model = imageAddress(thumb.substringBefore('?'), 160).let { if ('?' in thumb) "$it&${thumb.substringAfter('?')}" else it },
+            model = thumb,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            onError = { failed = true },
             modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
         )
         return

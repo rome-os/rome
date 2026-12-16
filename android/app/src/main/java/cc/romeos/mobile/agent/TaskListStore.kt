@@ -52,10 +52,15 @@ class TaskListStore(
     private var readAgain = false
     /** The groups as the last read gave them, before older ended pages join. */
     private var firstPage: List<TaskGroup> = emptyList()
-    private var firstCursor: String? = null
-    /** Older ended rows read with Show more, and where the next page starts. */
+    /** Older ended rows read with Show more, and where the next page starts (null: none read yet). */
     private var olderEnded: List<TaskRow> = emptyList()
-    private var endedCursor: String? = null
+    private var olderCursor: String? = null
+    private var olderRead = false
+    /**
+     * Goes up when the first ended page moves (a task ended, rows shifted): older pages read
+     * before then would leave gaps or repeats, so they go, and a page still on its way is dropped.
+     */
+    private var endedGeneration = 0
 
     fun start() {
         if (subscription != null) return
@@ -85,13 +90,13 @@ class TaskListStore(
                 readAgain = false
                 try {
                     val groups = api.taskList(chatId)
-                    val cursor = groups.firstOrNull { it.key == "ended" }?.nextCursor
-                    // A changed first page of ended rows starts Show more over from it.
-                    if (cursor != firstCursor) {
+                    // A first Ended page that moved starts Show more over from the new one.
+                    if (firstEndedKeys(groups) != firstEndedKeys(firstPage)) {
+                        endedGeneration++
                         olderEnded = emptyList()
-                        endedCursor = cursor
+                        olderCursor = null
+                        olderRead = false
                     }
-                    firstCursor = cursor
                     firstPage = groups
                     publish()
                 } catch (e: Exception) {
@@ -104,14 +109,19 @@ class TaskListStore(
 
     /** The next page of ended rows. */
     fun loadMore() {
-        val cursor = endedCursor ?: return
+        val cursor = endedCursor() ?: return
         if (_state.value.loadingMore) return
         _state.update { it.copy(loadingMore = true) }
+        val generation = endedGeneration
         scope.launch {
             try {
                 val page = api.taskList(chatId, endedBefore = cursor).firstOrNull { it.key == "ended" }
-                olderEnded = olderEnded + page?.items.orEmpty()
-                endedCursor = page?.nextCursor
+                // A refresh moved the first page while this one was on its way: it belongs to a list no longer shown.
+                if (generation == endedGeneration) {
+                    olderEnded = olderEnded + page?.items.orEmpty()
+                    olderCursor = page?.nextCursor
+                    olderRead = true
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
             }
@@ -120,11 +130,14 @@ class TaskListStore(
         }
     }
 
+    /** Where the next page of ended rows starts: after the older pages read, else after the first page. */
+    private fun endedCursor(): String? =
+        if (olderRead) olderCursor else firstPage.firstOrNull { it.key == "ended" }?.nextCursor
+
     private fun publish() {
-        val shown = firstPage.map { group ->
-            if (group.key == "ended") group.copy(items = group.items + olderEnded, nextCursor = endedCursor) else group
+        _state.update {
+            it.copy(groups = TaskGroups.ordered(withOlderEnded(firstPage, olderEnded, endedCursor())), loaded = true, failed = false)
         }
-        _state.update { it.copy(groups = TaskGroups.ordered(shown), loaded = true, failed = false) }
     }
 
     /** Whether more ended rows are left to show, and how many. */
@@ -164,6 +177,22 @@ class TaskListStore(
     }
 
     companion object {
+        private fun firstEndedKeys(groups: List<TaskGroup>): List<String> =
+            groups.firstOrNull { it.key == "ended" }?.items.orEmpty().map(::key)
+
+        /**
+         * The groups with the older ended rows read so far under Ended, each row once: a row the
+         * latest read holds anywhere (a task that left Ended, one now on the first page) is never
+         * also drawn from an older page, as the list keys its rows by identity.
+         */
+        fun withOlderEnded(groups: List<TaskGroup>, older: List<TaskRow>, cursor: String?): List<TaskGroup> {
+            val current = groups.flatMap { group -> group.items.map(::key) }.toSet()
+            val extra = older.filter { key(it) !in current }.distinctBy(::key)
+            return groups.map { group ->
+                if (group.key == "ended") group.copy(items = group.items + extra, nextCursor = cursor) else group
+            }
+        }
+
         /** A row's identity in its list. */
         fun key(row: TaskRow): String = when (row) {
             is TaskRow.Task -> "task:${row.task.id}"

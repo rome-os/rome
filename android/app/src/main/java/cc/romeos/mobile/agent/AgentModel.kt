@@ -86,7 +86,30 @@ enum class OutputType { Document, Spreadsheet, Page, Picture, Audio, Video, Code
     }
 }
 
+/** What a task list row is called. */
+object TaskRows {
+    /** A follow is named by what it follows; its service's name leads its line instead. */
+    fun title(row: cc.romeos.mobile.net.TaskRow): String = when (row) {
+        is cc.romeos.mobile.net.TaskRow.Task -> row.task.title
+        is cc.romeos.mobile.net.TaskRow.Check -> row.check.name
+        is cc.romeos.mobile.net.TaskRow.Follow -> row.target
+        is cc.romeos.mobile.net.TaskRow.Routine -> row.name
+    }
+}
+
 object Outputs {
+    /** A thumbnail's width in a row: one the server makes (160, 320, 900 or 2048). */
+    const val THUMB_WIDTH = 160
+
+    /**
+     * Where an output's thumbnail loads from: its `/api/...` link on the instance, with the
+     * width the server needs added to whatever query it already has; null for any other link.
+     */
+    fun thumbnailAddress(origin: String, url: String, width: Int = THUMB_WIDTH): String? {
+        if (!url.startsWith("/api/") || url.startsWith("//")) return null
+        return origin.trimEnd('/') + url + (if ('?' in url) "&" else "?") + "w=$width"
+    }
+
     /** Past this many outputs, the tab offers All, Files and Media. */
     const val FILTER_FROM = 10
 

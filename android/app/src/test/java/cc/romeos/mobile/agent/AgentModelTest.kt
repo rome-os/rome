@@ -53,6 +53,24 @@ class AgentModelTest {
         assertEquals("routine:r1", TaskListStore.key(routine))
     }
 
+    @Test fun aFollowIsNamedByItsTarget() {
+        val follow = TaskRow.Follow("github", "GitHub", "rome-os/rome", "active", emptyList(), null, null)
+        assertEquals("rome-os/rome", TaskRows.title(follow))
+    }
+
+    @Test fun thumbnailAddressesCarryTheWidth() {
+        assertEquals(
+            "https://r.example/api/chat/sessions/c1/outputs/o1/thumbnail?w=160",
+            Outputs.thumbnailAddress("https://r.example/", "/api/chat/sessions/c1/outputs/o1/thumbnail"),
+        )
+        assertEquals(
+            "https://r.example/api/chat/sessions/c1/outputs/o1/thumbnail?v=3&w=160",
+            Outputs.thumbnailAddress("https://r.example", "/api/chat/sessions/c1/outputs/o1/thumbnail?v=3"),
+        )
+        assertNull(Outputs.thumbnailAddress("https://r.example", "https://evil.example/x.png"))
+        assertNull(Outputs.thumbnailAddress("https://r.example", "//evil.example/api/x"))
+    }
+
     @Test fun outputTypesTitlesAndSharing() {
         fun out(name: String, kind: String? = null) = ChatOutput(id = name, name = name, fileKind = kind)
         assertEquals(OutputType.Document, OutputType.of(out("report.pdf", "pdf")))

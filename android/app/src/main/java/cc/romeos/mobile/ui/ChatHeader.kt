@@ -50,7 +50,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -190,11 +194,23 @@ private fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alph
  */
 @Composable
 fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val status = line?.let { activityText(it) }
+    // One element for TalkBack, as on iOS: "name, status", a button that opens the Agent page.
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onOpen, interactionSource = null, indication = null)
+            .clearAndSetSemantics {
+                contentDescription = listOfNotNull(name, status).joinToString(", ")
+                role = Role.Button
+                heading()
+                onClick { onOpen(); true }
+            },
+    ) {
         MascotAvatar(
             50.dp,
             busy = line?.busy == true,
-            modifier = Modifier.shadow(3.dp, CircleShape).clip(CircleShape).clickable(role = Role.Button, onClick = onOpen),
+            modifier = Modifier.shadow(3.dp, CircleShape),
         )
         Capsule(Modifier.offset(y = (-6).dp)) {
             Text(
@@ -214,7 +230,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
             }
             Capsule(Modifier.offset(y = (-2).dp)) {
                 Text(
-                    activityText(line),
+                    status.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse),
                     maxLines = 1,
