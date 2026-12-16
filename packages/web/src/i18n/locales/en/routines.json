@@ -19,12 +19,16 @@
   },
   "filter": {
     "all": "All routines",
-    "active": "Active",
-    "disabled": "Paused",
     "failing": "Failing",
     "schedule": "Schedule",
     "eventBus": "Event",
-    "manual": "Manual"
+    "manual": "Manual",
+    "stateGroup": "Status",
+    "triggerGroup": "Trigger",
+    "showPaused": "Show paused",
+    "withPaused": "+ Paused",
+    "pausedCount_one": "{{count}} paused",
+    "pausedCount_other": "{{count}} paused"
   },
   "relativeDetailed": {
     "starting": "starting",
@@ -275,5 +279,10 @@
     "noTrace": "No execution was recorded for this run.",
     "whatItRuns": "What it runs",
     "action": "Action"
+  },
+  "paused": {
+    "hidden_one": "{{count}} paused routine hidden",
+    "hidden_other": "{{count}} paused routines hidden",
+    "show": "Show"
   }
 }

@@ -28,7 +28,6 @@ export interface BriefInstallDeps {
   repository: ConciergeBriefsRepository;
   mail: ConciergeFollowItemsRepository;
   timezone(owner: string): Promise<string>;
-  ownerJoinedAt?(owner: string): Promise<number | null>;
   connections(): Promise<
     { id: string | null; state: string | null; kindLabel: string; connectionKind: string }[]
   >;
@@ -45,27 +44,23 @@ export async function prepareConciergeBriefs(
     settings: deps.settings,
     routines: deps.routines,
     engine: deps.engine,
+    routineRuns: deps.routineRuns,
     ownerOfChat: (id) => service.ownerOfChat(id),
     timezone: deps.timezone,
-    ownerJoinedAt: deps.ownerJoinedAt,
   });
   const chats = await service.deps.webchatRepo.listSessions("all");
-  const existingOwners = new Set<string>();
-  for (const chat of chats) {
-    if (chat.appId) continue;
-    const owner = await service.ownerOfLiveChat(chat.id);
-    if (owner) existingOwners.add(owner);
-  }
   const newInstance = !(await deps.settings.get("system.lastBootedVersion")) && chats.length === 0;
-  existingOwners.add("guardian");
-  const migration = await schedules.prepare(
-    [...existingOwners].map((owner) => ({
-      owner,
-      existing: !(newInstance && owner === "guardian"),
-    })),
-  );
+  // Everyone else, admins included, gets a routine when they turn briefs on.
+  // Owners of legacy digests are found by prepare itself.
+  const migration = await schedules.prepare([{ owner: "guardian", existing: !newInstance }]);
   if (!migration.mailLifecycleSeeded) {
     if (!newInstance) {
+      const existingOwners = new Set<string>(["guardian"]);
+      for (const chat of chats) {
+        if (chat.appId) continue;
+        const owner = await service.ownerOfLiveChat(chat.id);
+        if (owner) existingOwners.add(owner);
+      }
       for (const view of await deps.connections()) {
         if (!view.id) continue;
         for (const owner of existingOwners) {
