@@ -1922,10 +1922,10 @@ describe("Concierge tools", () => {
       expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]" }),
       "guardian",
     );
-    // Left out, a task runs as task chats always have: by its agent's tier.
+    // Left out, a task runs strong, as the tool says.
     await s.tool("chat_start", { title: "Other", brief: "Other" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { agentName: undefined, projectPath: undefined },
+      { agentName: undefined, projectPath: undefined, model: "anthropic/claude-opus-5-5[1m]" },
       "guardian",
     );
     const refused = await s.tool("chat_start", { title: "X", brief: "X", model: "huge" });
@@ -1993,6 +1993,99 @@ describe("Concierge tools", () => {
       expect.not.objectContaining({ model: expect.anything() }),
       "guardian",
     );
+  });
+
+  it("chat_start keeps a task on the provider its Concierge chat is pinned to, with its subagents", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const held = new Map<string, "anthropic" | "openai">();
+    const keep = rs.fn(async (chatId: string, provider: "anthropic" | "openai") => {
+      s.order.push("keep");
+      held.set(`webchat:${chatId}`, provider);
+      return null;
+    });
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: (key) => held.get(key),
+      release: rs.fn(async () => {}),
+    };
+    // The guardian picked a ChatGPT model for the Concierge chat.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", model: "fast" });
+    // Kept before its first turn, which would otherwise move it to the default.
+    expect(keep).toHaveBeenLastCalledWith("task-1", "openai");
+    expect(s.order).toEqual(["keep", "trigger", "rename", "post", "rename"]);
+    // A chat a card kept on ChatGPT, with no model of its own, keeps its tasks there too.
+    s.sessions.set(CONCIERGE_CHAT, { id: CONCIERGE_CHAT });
+    held.set(`webchat:${CONCIERGE_CHAT}`, "openai");
+    await s.tool("chat_start", { title: "Draft", brief: "Draft it" });
+    expect(keep).toHaveBeenLastCalledWith("task-2", "openai");
+    expect(keep).toHaveBeenCalledTimes(2);
+  });
+
+  it("chat_start keeps no task off the default when its Concierge chat follows it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const keep = rs.fn(async () => null);
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: () => undefined,
+      release: rs.fn(async () => {}),
+    };
+    // A model Rome chose follows the default, whatever it names before its next turn.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.1-sol",
+      largeModelSelectionBy: "auto",
+    });
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
+    // The guardian's pick on the default's own provider.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelectionBy: "owner",
+    });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    // A model the guardian named for the task is theirs: nothing keeps it elsewhere.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    await s.tool("chat_start", {
+      title: "Draft",
+      brief: "Draft it",
+      model: "anthropic/claude-haiku-5-5",
+    });
+    // Rome credits run every chat, and a kept one never runs on them.
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    await s.tool("chat_start", { title: "Sum", brief: "Sum it" });
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("chat_start lets go of a kept task chat it removes when the start fails", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const release = rs.fn(async () => {});
+    s.service.deps.chatProviders = {
+      keep: rs.fn(async () => null),
+      heldProvider: () => undefined,
+      release,
+    };
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    rs.mocked(s.deps.webchatRepo.setSessionTrigger).mockRejectedValueOnce(new Error("disk full"));
+    const result = await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    expect(result.isError).toBe(true);
+    expect(s.deps.webchatRepo.deleteSession).toHaveBeenCalledWith("task-1");
+    expect(release).toHaveBeenCalledWith("task-1");
   });
 
   it("chat_start rejects an unknown project and names the valid ones", async () => {

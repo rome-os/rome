@@ -21,6 +21,7 @@ import type { Account, AgentTurnFailure, BackendTurnParams } from "@rome-os/app-
 import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
+import { pinnedModelOf, type ChatProviders } from "../webchat/chat-providers.js";
 import { webchatSessionKey } from "../core/agent-session-key.js";
 import {
   GUARDIAN_LANGUAGE_SETTING_KEY,
@@ -39,6 +40,7 @@ import {
   providerOfDefault,
   runsOnRomeCredits,
   selectionOfStrength,
+  type AccountedProviderId,
   type DefaultProviders,
   type ModelStrength,
   sameProviderTarget,
@@ -405,6 +407,11 @@ export interface ConciergeDeps {
   defaults?: Pick<DefaultProviders, "current"> & Partial<Pick<DefaultProviders, "signedIn">>;
   /** Whether a chat is held on a provider, off Rome credits. Absent, none is. */
   held?: (chatId: string) => boolean;
+  /**
+   * Keeps a chat on a provider with its subagents, lets it go, and reads
+   * where a conversation is held. Absent, every task chat follows the default.
+   */
+  chatProviders?: Pick<ChatProviders, "keep" | "heldProvider" | "release">;
   agentSessionManager: Pick<Sessions, "find">;
   /** Runs a system turn in a chat and waits for it to end. A quiet turn
    *  shows the guardian no sign that it runs, until the agent speaks. */
@@ -1677,6 +1684,25 @@ export class ConciergeService {
     const provider = this.defaultModelProvider();
     if (!provider) return null;
     return selectionOfStrength(provider, strength, this.deps.accounts.read().openai?.account);
+  }
+
+  /**
+   * The provider a task chat that Concierge chat `chatId` starts is kept on:
+   * the one the chat is pinned to, when that is not the default's, so the
+   * task runs where the chat it came from runs. Null when the chat follows
+   * the default, and while Rome credits are the default, since a kept chat
+   * never runs on them.
+   */
+  async taskProvider(chatId: string): Promise<AccountedProviderId | null> {
+    const current = this.deps.defaults?.current() ?? null;
+    const providers = this.deps.chatProviders;
+    if (!current || current === "rome_credits" || !providers) return null;
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (!chat) return null;
+    const pinned = pinnedModelOf(chat, providers.heldProvider(webchatSessionKey(chatId)));
+    const provider = pinned?.providerId;
+    if (provider !== "anthropic" && provider !== "openai") return null;
+    return provider === providerOfDefault(current) ? null : provider;
   }
 
   /**

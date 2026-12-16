@@ -1431,7 +1431,7 @@ export async function buildConciergeTools(
             type: "string",
             enum: TASK_MODELS,
             description:
-              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both follow the default provider. Defaults to strong. " +
+              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both run on the provider this chat runs on. Defaults to strong. " +
               "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it.",
           },
           effort: {
@@ -1536,17 +1536,19 @@ export async function buildConciergeTools(
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", TASK_MODELS);
             const effort = optionalEnum(args, "effort", ["low", "high"] as const);
-            // Left out, the task runs as a task chat always has: on its agent's
-            // tier, at the dashboard's effort. A strength is Rome's choice and
-            // follows the default; an exact model is the guardian's and stays.
+            // A strength is Rome's choice, strong when left out, and follows the
+            // default; an exact model is the guardian's and stays. Left out, the
+            // effort is the dashboard's.
             const exactModel = isModelSelectionId(requestedModel) ? requestedModel : undefined;
-            const strength =
-              requestedModel === "fast" || requestedModel === "strong" ? requestedModel : undefined;
+            const strength = exactModel ? undefined : requestedModel === "fast" ? "fast" : "strong";
             const model =
               exactModel ??
               (strength
                 ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
                 : undefined);
+            // A Concierge chat pinned off the default keeps the task it starts
+            // on its provider, so the task runs where the chat runs.
+            const keptOn = exactModel ? null : await service.taskProvider(conciergeChatId);
             // The chat exists before its first turn runs, so a start that fails
             // is a task chat whose first turn failed: its owner opens it to read
             // what went wrong, and writes in it to try again.
@@ -1584,6 +1586,8 @@ export async function buildConciergeTools(
             };
             let made = false;
             try {
+              // Kept before the first turn, which would otherwise move it to the default.
+              if (keptOn) await service.deps.chatProviders?.keep(chatId, keptOn);
               // Marked before the first turn, so that turn's event already sees it.
               await webchatRepo.setSessionTrigger(chatId, {
                 triggerKind: TASK_CHAT_TRIGGER_KIND,
@@ -1617,13 +1621,21 @@ export async function buildConciergeTools(
             } catch (error) {
               const reason = error instanceof Error ? error.message : String(error);
               if (!made) {
-                // No task was made: no chat is left behind.
+                // No task was made: no chat is left behind, nor held.
                 await webchatRepo.deleteSession(chatId).catch((cleanup: unknown) =>
                   log.warn("failed to remove a chat that did not become a task", {
                     chatId,
                     error: cleanup instanceof Error ? cleanup.message : String(cleanup),
                   }),
                 );
+                if (keptOn) {
+                  await service.deps.chatProviders?.release(chatId).catch((cleanup: unknown) =>
+                    log.warn("failed to let go of a chat that did not become a task", {
+                      chatId,
+                      error: cleanup instanceof Error ? cleanup.message : String(cleanup),
+                    }),
+                  );
+                }
                 throw error;
               }
               // A task chat whose first turn failed: it ended failed, and its
