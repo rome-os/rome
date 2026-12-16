@@ -294,9 +294,12 @@ export function ChatSettingsDialog({
         }}
       >
         <DialogHeader onClose={onClose} closeLabel={t("chatSettings.cancel")}>
-          <DialogTitle>{main ? t("chatSettings.mainTitle") : t("chatSettings.title")}</DialogTitle>
+          {/* A chat on a connection is no topic: its Settings are only Settings. */}
+          <DialogTitle>
+            {main || connectionPlatform ? t("chatSettings.mainTitle") : t("chatSettings.title")}
+          </DialogTitle>
           <DialogDescription className="sr-only">
-            {main ? t("chatSettings.mainTitle") : t("chatSettings.title")}
+            {main || connectionPlatform ? t("chatSettings.mainTitle") : t("chatSettings.title")}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-5">

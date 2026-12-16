@@ -26,6 +26,9 @@ struct RowInfo: Hashable {
     /// A task chat's message the Concierge wrote on the guardian's side.
     var saidByAgent = false
     var senderName: String?
+    /// A person said it on the platform of a chat on a connection, not the
+    /// guardian here (docs/domains/chats.md#chat-on-a-connection).
+    var saidOnPlatform = false
 
     /// The info of every text and task card row, by row id. `messages` are the ones the
     /// rows were built from, and everything the quote may lead to.
@@ -61,6 +64,7 @@ struct RowInfo: Hashable {
                 info.canShare = message.turnId != nil
                 info.saidByAgent = message.saidByAgent
                 info.senderName = message.sender?.name
+                info.saidOnPlatform = message.sender?.kind == "participant"
                 if let quote = Self.quote(of: message, row: row), Self.drawsQuote(message, row: row, previous: Self.messageAbove(index, rows: rows, byID: byID)) {
                     info.quote = quote
                 }
