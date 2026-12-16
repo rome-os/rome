@@ -456,11 +456,7 @@ final class HelperHub: @unchecked Sendable {
             if desktop != nil { try admission.checkAccessWhileInUse { try access.check() } }
         } catch let failure as Failure where permissions != nil && failure.missingPermission != nil {
             _ = permissions?.windowFailure(failure, from: nil)
-        } catch {
-            // A covered screen stops the helper as a locked one does.
-            let code = (error as? Failure)?.code ?? "session_stopped"
-            admission.terminate(code == "screen_covered" ? "console_unavailable" : code)
-        }
+        } catch { admission.terminate((error as? Failure)?.code ?? "session_stopped") }
     }
 
     private func sealed() {

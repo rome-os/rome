@@ -3381,6 +3381,10 @@ final class SelfTest {
         try expect(ended.drain() == ["cleanup"] && idle.terminating, "stop and terminate schedule one cleanup")
         idle.updateBindings(false)
         try expect(idle.status()["stop"] as? String == "stop_confirmed", "stop confirms once bindings clear")
+        let covered = Admission()
+        covered.terminate("screen_covered")
+        try expect(covered.locallyStopped, "a covered screen stops admission as a lock does")
+        try rejects("screen_covered") { try covered.begin() }
         let early = Admission()
         _ = early.stop()
         early.whenStopped { ended.record("late observer") }
