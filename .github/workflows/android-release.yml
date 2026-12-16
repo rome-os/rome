@@ -7,8 +7,9 @@ name: Android Release
 # ref and keeps it as an artifact only, so the key can be checked before a
 # release.
 #
-# The key: repository secrets ANDROID_KEYSTORE_BASE64 (a PKCS12 keystore with
-# the key "rome") and ANDROID_KEYSTORE_PASSWORD (its store and key password).
+# The key: secrets ANDROID_KEYSTORE_BASE64 (a PKCS12 keystore with the key
+# "rome") and ANDROID_KEYSTORE_PASSWORD (its store and key password) of the
+# android-release environment, limited to main and android-v* tags.
 
 on:
   push:
@@ -27,6 +28,9 @@ jobs:
   build:
     name: Build signed APK
     runs-on: ubuntu-latest
+    # The release key lives in this environment's secrets, which it hands only
+    # to main and android-v* tags.
+    environment: android-release
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -131,7 +135,9 @@ jobs:
             exit 1
           fi
 
-          badging="$("${tools}/aapt2" dump badging "$apk" | head -1)"
+          # sed reads the whole dump: head would close the pipe early, and the
+          # SIGPIPE fails aapt2 under pipefail.
+          badging="$("${tools}/aapt2" dump badging "$apk" | sed -n '1p')"
           echo "$badging"
           if [[ "$badging" != "package: name='cc.romeos.mobile' "* ]]; then
             echo "::error::The APK is not cc.romeos.mobile"
@@ -161,7 +167,7 @@ jobs:
   release:
     name: Publish GitHub release
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

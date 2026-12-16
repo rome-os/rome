@@ -10,8 +10,8 @@ plugins {
 val romeVersion = providers.gradleProperty("romeVersion").getOrElse("0.1.0")
 val romeVersionCode = romeVersion.split(".").let { parts ->
     val numbers = parts.map { it.toIntOrNull() ?: -1 }
-    require(numbers.size == 3 && numbers.all { it in 0..999 } && numbers[0] <= 2099) {
-        "romeVersion must be X.Y.Z with each part 0-999 and X at most 2099, got $romeVersion"
+    require(numbers.size == 3 && numbers.all { it in 0..999 }) {
+        "romeVersion must be X.Y.Z with each part 0-999, got $romeVersion"
     }
     numbers[0] * 1_000_000 + numbers[1] * 1_000 + numbers[2]
 }
