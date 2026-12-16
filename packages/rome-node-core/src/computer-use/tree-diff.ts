@@ -95,7 +95,7 @@ export function changes(before: string[], after: string[]) {
     if (removed.length) lines.push("Removed element IDs: " + ranges(removed.map((r) => r.id)));
     for (const row of rows) {
       const prior = old.get(row.id);
-      const prefix = !prior ? "+ " : prior.line === row.line ? "" : "~ ";
+      const prefix = !prior ? "+ " : prior.line === row.line ? "  " : "~ ";
       lines.push(prefix + row.line);
     }
   }

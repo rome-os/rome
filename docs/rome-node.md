@@ -1232,7 +1232,7 @@ On a device whose guide lists `since`, opt into changes with `since: {}` on bind
 | `axTree.type` | How to read the result |
 | --- | --- |
 | `full` | Read `lines` as usual. A window with `truncated: true` loses its previous revision and gets no new one. Even one text value longer than the preview limit of 160 Unicode scalars can trigger this. |
-| `diff` | `baseRevision` identifies the previous read. Under `window`, `menuBar` or `popups`, `~` shows a changed line and `+` a new line. Plain lines give context. Each group of new siblings precedes the next sibling shown at that depth or comes last under its parent. Discard numbers in `Removed element IDs: 4-6, 10`. |
+| `diff` | `baseRevision` identifies the previous read. Under `window`, `menuBar` or `popups`, `~` shows a changed line and `+` a new line. Context lines start with two spaces so sibling IDs line up. Each group of new siblings precedes the next sibling shown at that depth or comes last under its parent. Discard numbers in `Removed element IDs: 4-6, 10`. |
 | `unchanged` | The helper read the tree again and it matched `baseRevision`. There are no lines. |
 
 Keep the new `revision` even for `unchanged`. After a handoff or uncertain input, call `computer.refresh` with `since: {}` for full lines. Check the result before retrying input. Element numbers expire after 15 seconds.

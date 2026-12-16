@@ -3,6 +3,7 @@ import { changes, TreeHistory } from "./tree-diff.js";
 import { JSON_LIMIT } from "./protocol.js";
 
 const root = "1 AXWindow {}";
+const contextRoot = "  " + root;
 const label = '  2 AXTextField {"value":"Alice"}';
 const edit = '  2 AXTextField {"value":"Bob"}';
 const save = '  3 AXButton {"title":"Save","actions":[]}';
@@ -26,7 +27,7 @@ it("shows current lines in tree order and groups removals by surface", () => {
   const after = frame(edit, enabled, ...group);
   expect(changes(before, after)).toEqual([
     "window",
-    root,
+    contextRoot,
     "~ " + edit,
     "~ " + enabled,
     ...group.map((line) => "+ " + line),
@@ -37,24 +38,24 @@ it("shows current lines in tree order and groups removals by surface", () => {
   const child = '    5 AXButton {"title":"Copy"}';
   expect(changes(after, frame(edit, enabled, group[0], child, group[2]))).toEqual([
     "window",
-    root,
-    group[0],
+    contextRoot,
+    "  " + group[0],
     "~ " + child,
   ]);
 });
 
-it("shows the next sibling after an insertion and none after an append", () => {
+it("aligns the next sibling with the inserted group and omits it after an append", () => {
   const before = frame(label, save);
-  const added = ["window", root, ...group.map((line) => "+ " + line)];
-  expect(changes(before, frame(...group, label, save))).toEqual([...added, label]);
-  expect(changes(before, frame(label, ...group, save))).toEqual([...added, save]);
+  const added = ["window", contextRoot, ...group.map((line) => "+ " + line)];
+  expect(changes(before, frame(...group, label, save))).toEqual([...added, "  " + label]);
+  expect(changes(before, frame(label, ...group, save))).toEqual([...added, "  " + save]);
   expect(changes(before, frame(label, save, ...group))).toEqual(added);
 });
 
 it("falls back on ambiguous edits, moves, reordering and changed roots", () => {
   const copy = save.replace("3 ", "9 ");
   const lines = frame(label, save, copy);
-  expect(changes(lines, frame(edit, save, copy))).toEqual(["window", root, "~ " + edit]);
+  expect(changes(lines, frame(edit, save, copy))).toEqual(["window", contextRoot, "~ " + edit]);
   expect(changes(lines, frame(label, enabled, copy))).toBeUndefined();
   for (const rows of [
     frame(save, label),
@@ -80,7 +81,7 @@ it("bounds revisions by window, bytes, age and what the caller received", () => 
   expect(diff).toMatchObject({
     type: "diff",
     baseRevision: same.revision,
-    lines: ["window", root, "~ " + edit],
+    lines: ["window", contextRoot, "~ " + edit],
   });
   expect(read(diff.revision, tree, 2).type).toBe("full");
   const reset = read(same.revision);
