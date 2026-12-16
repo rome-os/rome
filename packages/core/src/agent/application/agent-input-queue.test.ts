@@ -3,6 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import type { InputStatusEvent } from "@rome-os/app-runtime";
 import type { AgentTurnHandle, AgentTurnInput } from "./agent-session.js";
 import type { ModelSession } from "../domain/model-port.js";
+import type { TurnActor } from "../domain/turn-facts.js";
 import { AgentInputQueue } from "./agent-input-queue.js";
 import { INTERRUPTED_WORK_NOTE, NEW_INPUT_NOTE } from "../domain/input-queue.js";
 
@@ -329,11 +330,7 @@ describe("who an input turn acts for", () => {
       rs.fn(),
       (turnId) => mixed.push(turnId),
     );
-    const submit = (
-      inputId: string,
-      actor?: { kind: string; userId?: string; accountId?: string },
-      priority?: "now",
-    ) =>
+    const submit = (inputId: string, actor?: TurnActor, priority?: "now") =>
       queue.submit(
         { inputId, prompt: inputId },
         { ...(actor ? { actor } : {}), ...(priority ? { priority } : {}) },
@@ -366,6 +363,25 @@ describe("who an input turn acts for", () => {
     await tick();
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(guardian);
+    expect(s.startedWith[1]).not.toHaveProperty("actor");
+  });
+
+  it("starts a turn that bundles two community accounts' inputs as acting for no one", async () => {
+    const s = actorSetup();
+    const community = (id: string, installationId: string) => ({
+      kind: "community",
+      account: { platform: "slack", id },
+      installationId,
+    });
+    const tao = community("U-tao", "inst-1");
+    const a = s.submit("a", tao);
+    s.submit("b", community("U-tao", "inst-1"), "now");
+    s.submit("c", community("U-ana", "inst-1"), "now");
+    s.submit("d", community("U-tao", "inst-2"), "now");
+    s.queue.finish(a.turnId);
+    await tick();
+    expect(s.startedWith).toHaveLength(2);
+    expect(s.startedWith[0]?.actor).toBe(tao);
     expect(s.startedWith[1]).not.toHaveProperty("actor");
   });
 

@@ -52,6 +52,10 @@ export interface RoutineOwner {
   owner: string;
 }
 
+/** Why a community account's routine is refused. */
+export const COMMUNITY_ROUTINE_REFUSAL =
+  "A community account cannot create a routine: a routine acts for a person.";
+
 /**
  * Who a routine created now acts for. One that names its person, or an
  * owner (as {@link RoutineOwner}), acts for them. An app's routine is the
@@ -63,10 +67,6 @@ export interface RoutineOwner {
  * can be the guardian's, and a community account's work never is
  * (docs/product/access/between-concepts.md, requirement 6).
  */
-/** Why a community account's routine is refused. */
-export const COMMUNITY_ROUTINE_REFUSAL =
-  "A community account cannot create a routine: a routine acts for a person.";
-
 export async function routineCreator(
   db: DrizzleDb,
   given: { createdBy?: SessionActor | RoutineOwner; managedBy?: string },
