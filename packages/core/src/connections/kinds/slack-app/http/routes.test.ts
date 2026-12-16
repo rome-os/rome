@@ -52,13 +52,14 @@ const linkRequest = (body: unknown, headers: Record<string, string> = JSON_BODY)
 });
 
 describe("the dashboard's routes for Slack accounts in Settings → Team", () => {
-  it("lists each workspace with its installation, the signed-in person's account and the team's", async () => {
+  it("lists each workspace with its account, its installation, the signed-in person's account and the team's", async () => {
     const response = await app().routes.request("/connections/slack-app/team");
     expect(await response.json()).toEqual({
       workspaces: [
         {
           teamId: "T1",
           teamName: "Lab",
+          accountId: "T1/UB",
           installationId: "inst-1",
           trusted: true,
           you: { userId: "U1", name: "Mei", avatarUrl: null },
@@ -69,6 +70,7 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
           // Rome Cloud named no installation, so nobody can have trusted it.
           teamId: "T2",
           teamName: "Old",
+          accountId: "T2/UB",
           installationId: null,
           trusted: false,
           you: null,

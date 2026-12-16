@@ -18,6 +18,7 @@ import { startPath } from "@rome/api-types/connection-kind-entries";
 import { reservePageTab } from "@/lib/external-page";
 import { openDiscordPage } from "@/components/connections/discord-servers-section";
 import { DiscordAppView } from "@/components/connections/discord-app-view";
+import { SlackCommunityTrust } from "@/components/connections/community-trust";
 
 // Every Talk channel connects through the setup: the card
 // is a thin frame around `useSetup` (drives `/api/connections/:id/grants/:name/
@@ -80,6 +81,9 @@ export interface ChannelConnectConfig {
    *  Rome's Discord bot was added to, in place of the card's header. It puts
    *  its own Disconnect where it fits. */
   connectedSection?: ComponentType<{ onDisconnect: () => void; disconnecting: boolean }>;
+  /** What the card shows under a working connection's header, for a card
+   *  with no `connectedSection`, such as the Slack workspace's switch. */
+  connectedBelow?: ComponentType<{ slot: ConnectionSlot }>;
   /** The one line an unconnected card shows in place of its bullets, for a
    *  card with a `connectedSection`, which shows no bullets either. */
   blurbKey?: string;
@@ -138,6 +142,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   },
   slack_app: {
     service: "slack_app",
+    connectedBelow: SlackCommunityTrust,
   },
   discord_app: {
     service: "discord_app",
@@ -361,6 +366,8 @@ export function ChannelConnectCard({
             }
             disconnecting={disconnecting}
           />
+        ) : config.connectedBelow && !broken ? (
+          <config.connectedBelow slot={slot} />
         ) : null
       ) : setupRenderer ? (
         <SlotCeremonyFrame>{setupRenderer}</SlotCeremonyFrame>

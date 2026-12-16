@@ -780,6 +780,10 @@
       "manage": "更多",
       "disconnect": "断开 Discord"
     },
+    "community": {
+      "trust": "这里的人都可以使用 Rome",
+      "trustFailed": "无法更改这里谁可以使用 Rome"
+    },
     "telegramUser": {
       "fallbackName": "Telegram 用户",
       "disconnectFailedFallback": "断开 Telegram 用户账号失败。"

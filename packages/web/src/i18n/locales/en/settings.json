@@ -780,6 +780,10 @@
       "manage": "More",
       "disconnect": "Disconnect Discord"
     },
+    "community": {
+      "trust": "Everyone here can use Rome",
+      "trustFailed": "Could not change who can use Rome here"
+    },
     "telegramUser": {
       "fallbackName": "Telegram user",
       "disconnectFailedFallback": "Failed to disconnect Telegram user account."

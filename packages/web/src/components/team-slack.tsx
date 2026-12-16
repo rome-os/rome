@@ -26,6 +26,12 @@ export interface SlackAccountSeen {
 export interface TeamSlackWorkspace {
   teamId: string;
   teamName: string;
+  /** The id of the account its Slack connection reaches. */
+  accountId: string;
+  /** The installation, or null while Rome Cloud names none. */
+  installationId: string | null;
+  /** Whether someone trusts the installation. */
+  trusted: boolean;
   /** The signed-in person's Slack account, or null. */
   you: SlackAccountSeen | null;
   /** The guardian's Slack account, or null. */

@@ -1,0 +1,168 @@
+// @rstest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import i18n from "@/i18n";
+import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
+import { DiscordServersSection } from "@/components/connections/discord-servers-section";
+import type { ConnectionSlot } from "@/lib/connection-cards";
+import { statusOfState } from "@/test/connection-state";
+
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
+
+afterEach(() => {
+  cleanup();
+  rs.restoreAllMocks();
+});
+
+const TRUST = "Everyone here can use Rome";
+
+/** Rome's API as far as trust goes: the installations someone trusts, the
+ *  routes that change that, and `reads` for whatever lists them. */
+function server(
+  reads: Record<string, (trusted: Set<string>) => unknown>,
+  refuse: string | null = null,
+) {
+  const trusted = new Set<string>();
+  const calls: string[] = [];
+  rs.spyOn(globalThis, "fetch").mockImplementation((async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const method = init?.method ?? "GET";
+    const url = String(input);
+    calls.push(`${method} ${url}`);
+    const read = reads[url];
+    if (method === "GET" && read) return Response.json(read(trusted));
+    const id = url.match(/^\/api\/access\/trusted-installations\/(.+)$/)?.[1];
+    if (!id) return new Response(null, { status: 404 });
+    if (refuse) return Response.json({ error: refuse }, { status: 503 });
+    if (method === "PUT") trusted.add(decodeURIComponent(id));
+    if (method === "DELETE") trusted.delete(decodeURIComponent(id));
+    return Response.json({ installationId: id, trusted: method === "PUT" });
+  }) as typeof fetch);
+  return { trusted, calls };
+}
+
+const discordServers = (trusted: Set<string>) => ({
+  servers: [
+    { serverId: "5", serverName: "Ray's Lab", serverIcon: null, installationId: "inst-5" },
+    { serverId: "6", serverName: "Old Hikes", serverIcon: null, installationId: null },
+  ].map((each) => ({
+    ...each,
+    trusted: each.installationId ? trusted.has(each.installationId) : false,
+  })),
+  users: [],
+});
+
+const switchOf = async (name: string) => {
+  const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
+  return within(tile).queryByRole("switch", { name: TRUST });
+};
+
+describe("the switch on each Discord server", () => {
+  it("trusts the server and stops trusting it, showing what Rome read back", async () => {
+    const { trusted, calls } = server({
+      "/api/connections/discord-app/servers": discordServers,
+    });
+    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+
+    const toggle = (await switchOf("Ray's Lab"))!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(trusted.has("inst-5")).toBe(true);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(trusted.has("inst-5")).toBe(false);
+    expect(calls).toContain("PUT /api/access/trusted-installations/inst-5");
+    expect(calls).toContain("DELETE /api/access/trusted-installations/inst-5");
+  });
+
+  it("offers no switch on a server whose installation Rome Cloud did not name", async () => {
+    server({ "/api/connections/discord-app/servers": discordServers });
+    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+
+    expect(await switchOf("Old Hikes")).toBeNull();
+  });
+
+  it("goes back to what Rome read when the change is refused", async () => {
+    const { trusted } = server(
+      { "/api/connections/discord-app/servers": discordServers },
+      "Rome can't tell which communities it is in right now. Try again later.",
+    );
+    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+
+    const toggle = (await switchOf("Ray's Lab"))!;
+    fireEvent.click(toggle);
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(trusted.size).toBe(0);
+  });
+});
+
+describe("the switch on a Slack connection's page", () => {
+  const workspaces = (trusted: Set<string>) => ({
+    workspaces: [
+      { teamId: "T1", accountId: "T1/UB", installationId: "inst-T1" },
+      { teamId: "T2", accountId: "T2/UB", installationId: "inst-T2" },
+    ].map((each) => ({
+      ...each,
+      teamName: each.teamId,
+      trusted: trusted.has(each.installationId),
+      you: null,
+      guardian: null,
+      members: {},
+    })),
+  });
+
+  function slackPage(accountId: string) {
+    const slot: ConnectionSlot = {
+      key: "bot",
+      connectionId: "slack-app-1",
+      grant: "bot",
+      state: "working",
+      status: statusOfState("working"),
+      identity: "Rome (T2)",
+      display: null,
+      activeSetupCid: null,
+      link: null,
+      account: { platform: "slack", id: accountId },
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ChannelConnectCard
+          config={CHANNEL_CONFIGS.slack_app!}
+          slot={slot}
+          role="primary"
+          onRefresh={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("trusts the installation of the workspace the connection is in", async () => {
+    const { trusted } = server({ "/api/connections/slack-app/team": workspaces });
+    slackPage("T2/UB");
+
+    const toggle = await screen.findByRole("switch", { name: TRUST });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect([...trusted]).toEqual(["inst-T2"]);
+  });
+
+  it("offers no switch while no workspace Rome Cloud lists is the connection's", async () => {
+    const { calls } = server({ "/api/connections/slack-app/team": workspaces });
+    slackPage("T9/UB");
+
+    await waitFor(() => expect(calls).toContain("GET /api/connections/slack-app/team"));
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+});

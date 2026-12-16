@@ -780,6 +780,10 @@
       "manage": "更多",
       "disconnect": "中斷連線： Discord"
     },
+    "community": {
+      "trust": "這裡的人都可以使用 Rome",
+      "trustFailed": "無法更改這裡誰可以使用 Rome"
+    },
     "telegramUser": {
       "fallbackName": "Telegram 使用者",
       "disconnectFailedFallback": "無法中斷 Telegram 使用者帳號的連線。"

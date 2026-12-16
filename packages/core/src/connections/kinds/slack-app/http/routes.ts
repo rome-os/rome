@@ -4,6 +4,7 @@
 
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
+import { slackAppAccountId } from "../descriptor.js";
 import { type SlackAppCloud, SlackAppRefused } from "../rome-cloud.js";
 
 /** A Slack account someone connected, with the name and avatar it showed. */
@@ -54,10 +55,10 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
   const app = new Hono();
   const base = "/connections/slack-app";
 
-  // The workspaces connected to this Rome, each with its installation and
-  // whether someone trusts it, and in each the signed-in person's own Slack
-  // account and those of the guardian and the members, which no one but each
-  // person can change. No workspaces while Rome Cloud cannot say. A workspace
+  // The workspaces connected to this Rome, each with the account its
+  // connection reaches, its installation and whether someone trusts it, and in
+  // each the signed-in person's own Slack account and those of the guardian and
+  // the members, which no one but each person can change. No workspaces while Rome Cloud cannot say. A workspace
   // whose installation Rome Cloud did not name is trusted by nobody.
   app.get(`${base}/team`, async (c) => {
     if (!deps.isOn()) return c.json({ workspaces: [] });
@@ -66,7 +67,7 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
       deps.cloud.workspaces().catch(() => []),
     ]);
     const workspaces = await Promise.all(
-      held.map(async ({ teamId, teamName, installationId }) => {
+      held.map(async ({ teamId, teamName, botUserId, installationId }) => {
         const [you, members, guardian, trusted] = await Promise.all([
           personId ? deps.accounts.of(personId, teamId) : null,
           deps.accounts.teamNames(teamId),
@@ -76,6 +77,7 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
         return {
           teamId,
           teamName,
+          accountId: slackAppAccountId({ teamId, botUserId }),
           installationId: installationId ?? null,
           trusted,
           you,
