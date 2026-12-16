@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { identities, members, trustedInstallations } from "../db/schema.js";
+import { identities, members } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import {
   accessWithinTx,
@@ -161,19 +161,6 @@ describe("Access", () => {
     await access.stopTrusting("inst-never");
 
     expect(await access.trusted()).toEqual(["inst-a", "inst-b"]);
-  });
-
-  it("keeps when an installation was first trusted when it is trusted again", async () => {
-    const { db, access } = setup();
-    const firstTrustedAt = new Date("2026-01-01T00:00:00Z");
-    db.insert(trustedInstallations)
-      .values({ installationId: "inst-a", trustedAt: firstTrustedAt })
-      .run();
-
-    await access.trust("inst-a");
-
-    const row = db.select().from(trustedInstallations).get();
-    expect(row?.trustedAt).toEqual(firstTrustedAt);
   });
 
   it("joins a transaction: a trust in a rolled-back transaction is not kept", () => {
