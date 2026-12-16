@@ -10,7 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -31,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,7 +48,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -192,13 +189,8 @@ fun Composer(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (replyTo != null) QuoteBar(replyTo, onCancelReply)
-        Surface(
-            shape = RoundedCornerShape(25.dp),
-            color = composerFill(),
-            shadowElevation = 2.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        // Glass over the chat, which scrolls on under it (Backdrop.kt).
+        GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
                 notice?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
@@ -303,14 +295,6 @@ fun Composer(
     }
 }
 
-/**
- * The field's and the reply capsule's fill: iOS's frosted glass as it reads over the page, a
- * warm off-white. Opaque, since Android blurs nothing behind it, and a see-through surface shows
- * its own shadow through.
- */
-@Composable
-private fun composerFill() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.6f).compositeOver(MaterialTheme.colorScheme.background)
-
 /** A 36 dp round control of the composer, on `fill`. */
 @Composable
 private fun ComposerButton(
@@ -337,11 +321,9 @@ private fun ComposerButton(
 private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
     val label = stringResource(R.string.reply_to, quote.line)
     val cancel = stringResource(R.string.cancel_reply)
-    Surface(
+    GlassSurface(
         shape = CircleShape,
-        color = composerFill(),
         shadowElevation = 1.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).semantics { contentDescription = label },
     ) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

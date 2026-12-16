@@ -276,8 +276,12 @@ fun ChatScreen(
     val density = LocalDensity.current
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         val headerPx = with(density) { top.roundToPx() }
-        Column(modifier.imePadding()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+        // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
+        // it, seen blurred through its glass, and its last row rests above it.
+        val backdrop = rememberBackdrop()
+        var composerHeight by remember { mutableStateOf(0.dp) }
+        Box(modifier.imePadding()) {
+            Box(Modifier.fillMaxSize().backdropSource(backdrop, MaterialTheme.colorScheme.background)) {
                 when {
                     state.loaded -> Transcript(
                         state = state,
@@ -288,6 +292,7 @@ fun ChatScreen(
                         onJump = jump,
                         scroll = scroll,
                         top = top,
+                        bottom = composerHeight,
                     )
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -296,7 +301,7 @@ fun ChatScreen(
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
                 if (state.loaded) {
-                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + 8.dp))
                     TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), headerPx)
                     UnreadPillButton(
                         store = store,
@@ -323,23 +328,27 @@ fun ChatScreen(
                     )
                 }
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
-                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight))
             }
-            Composer(
-                store = store,
-                workspace = workspace,
-                running = state.running,
-                loaded = state.loaded,
-                replyTo = replyTo,
-                onCancelReply = { replyTo = null },
-                onRestoreReply = { replyTo = it },
-                onSent = {
-                    replyTo = null
-                    // The guardian's own message brings the list to it.
-                    scroll.follow(true)
-                    scope.launch { list.animateScrollToItem(0) }
-                },
-            )
+            Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
+                CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                    Composer(
+                        store = store,
+                        workspace = workspace,
+                        running = state.running,
+                        loaded = state.loaded,
+                        replyTo = replyTo,
+                        onCancelReply = { replyTo = null },
+                        onRestoreReply = { replyTo = it },
+                        onSent = {
+                            replyTo = null
+                            // The guardian's own message brings the list to it.
+                            scroll.follow(true)
+                            scope.launch { list.animateScrollToItem(0) }
+                        },
+                    )
+                }
+            }
         }
     }
     if (header == null) {
@@ -383,6 +392,8 @@ private fun Transcript(
     scroll: TranscriptScroll,
     /** How far down the transcript starts: under a floating header, which it scrolls beneath. */
     top: Dp = 0.dp,
+    /** How far up it ends: over the composer, which it scrolls beneath. */
+    bottom: Dp = 0.dp,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     // Newest at the bottom: the list runs upward from the composer.
@@ -398,7 +409,7 @@ private fun Transcript(
         state = list,
         reverseLayout = true,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp + bottom),
     ) {
         if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp)) { Working() } }
         items(rows, key = { it.key }) { row ->

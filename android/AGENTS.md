@@ -34,4 +34,6 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` unless a stored error part of the same turn already says it.
 
+**Android blurs nothing behind a view.** A see-through surface over the chat shows the chat sharp and, under it, its own shadow as a pale box. A control that floats over a page is a `GlassSurface` (`ui/Backdrop.kt`) inside `LocalBackdrop`, with the page a `backdropSource`: the page draws itself into a layer once more, and the control draws that layer blurred inside its shape. Android 11 and older cannot blur a layer, so there the control is opaque.
+
 **A send stays in the chat's draft until the server takes it.** `ChatStore` hands each send to `DraftStore` and removes it only when its POST returns. A failed send comes back into the composer once its bubble leaves the screen (the chat closes, or the app is killed), so never drop its slot on failure.
