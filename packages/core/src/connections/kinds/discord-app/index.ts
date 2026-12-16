@@ -14,7 +14,7 @@ export { isDiscordFrame, type DiscordAppAccountLink } from "./adapter.js";
 
 export function discordApp(
   deps: DiscordAppDescriptorDeps &
-    Pick<DiscordAppRoutesDeps, "requester" | "isOn" | "person" | "accounts">,
+    Pick<DiscordAppRoutesDeps, "requester" | "isOn" | "isTrusted" | "person" | "accounts">,
 ): KindMount {
   return {
     descriptor: createDiscordAppDescriptor(deps),
@@ -23,8 +23,15 @@ export function discordApp(
       nameOf: deps.nameOf,
       requester: deps.requester,
       isOn: deps.isOn,
+      isTrusted: deps.isTrusted,
       person: deps.person,
       accounts: deps.accounts,
     }),
+    installations: async () =>
+      deps.isOn()
+        ? (await deps.cloud.bindings()).servers.flatMap((server) =>
+            server.installationId ? [server.installationId] : [],
+          )
+        : [],
   };
 }

@@ -23,6 +23,9 @@ export interface DiscordAppRoutesDeps {
   requester: () => Promise<string | undefined>;
   /** Whether Rome's Discord bot is connected on this Rome. */
   isOn: () => boolean;
+  /** Whether someone trusts the installation. Trust lives outside
+   *  Connections, so this comes in. */
+  isTrusted: (installationId: string) => Promise<boolean>;
   /** The id of the person this request runs for, when their own signed-in
    *  browser made it; null otherwise. */
   person: () => Promise<string | null>;
@@ -53,6 +56,7 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
   const base = "/connections/discord-app";
 
   app.get(`${base}/servers`, async (c) => {
+    let shown;
     try {
       const [{ servers, users }, live] = await Promise.all([
         deps.cloud.bindings(),
@@ -70,21 +74,32 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
           return { ...user, ...(name ? { name } : {}) };
         }),
       );
-      return c.json({
-        servers: servers.map((server) => {
+      shown = {
+        servers: servers.map(({ installationId, ...server }) => {
           const look = looks.get(server.serverId);
           return {
             ...server,
             serverName: look?.name || server.serverName,
             serverIcon: look?.icon ?? null,
+            installationId: installationId ?? null,
           };
         }),
         users: named,
-      });
+      };
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);
     }
+    // Read outside the try, so a fault of Rome's own database is not blamed on
+    // Discord or Rome Cloud. A server whose installation Rome Cloud did not
+    // name is trusted by nobody.
+    const listed = await Promise.all(
+      shown.servers.map(async (server) => ({
+        ...server,
+        trusted: server.installationId ? await deps.isTrusted(server.installationId) : false,
+      })),
+    );
+    return c.json({ servers: listed, users: shown.users });
   });
 
   app.post(`${base}/install-link`, async (c) => {
