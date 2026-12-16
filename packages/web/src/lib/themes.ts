@@ -477,11 +477,12 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-700)",
 
-    // On a dark canvas the coral stays and its label turns to ink (6.0:1). A
-    // white label on the coral reads at 3.3:1.
-    primary: "var(--orange-300)",
-    "primary-foreground": "var(--neutral-950)",
-    "primary-hover": "var(--orange-200)",
+    // The fill is the light half's rust, so a sent message and a button keep a
+    // white label (5.1:1). As text the rust reads at only 3.9:1 on this
+    // canvas, so links and highlighted labels keep the coral (6.0:1).
+    primary: "var(--orange-650)",
+    "primary-foreground": "var(--neutral-0)",
+    "primary-hover": "var(--orange-850)",
     "primary-text": "var(--orange-300)",
 
     brand: "var(--orange-300)",
