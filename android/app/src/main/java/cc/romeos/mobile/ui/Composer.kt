@@ -29,9 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -239,7 +236,7 @@ fun Composer(
                     )
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
                         ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment)) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                            Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
                         RomeMenu(
                             expanded = menu,
@@ -346,7 +343,7 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = cancel, onClick = onCancel).semantics { contentDescription = cancel },
             ) {
-                Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -386,7 +383,7 @@ private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) 
                         .semantics { contentDescription = remove },
                 ) {
                     Box(Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Icon(RomeIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
                     }
                 }
             }

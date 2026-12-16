@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Rome mark on the launch screen, which draws an icon without a background at 288 dp:
+     the insets leave about 96 dp of mark in the middle, as large as on the sign-in page. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/rome_logo"
+    android:insetLeft="51dp"
+    android:insetRight="51dp"
+    android:insetTop="53dp"
+    android:insetBottom="53dp" />

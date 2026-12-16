@@ -34,9 +34,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
@@ -245,7 +242,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    ViewerButton(Icons.Filled.Close, stringResource(R.string.close), onClose)
+                    ViewerButton(RomeIcons.Close, stringResource(R.string.close), onClose)
                     Spacer(Modifier.weight(1f))
                     if (sharing == current) {
                         Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.14f), modifier = Modifier.size(44.dp)) {
@@ -254,7 +251,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                             }
                         }
                     } else if (page?.drawn == true) {
-                        ViewerButton(Icons.Filled.Share, stringResource(R.string.share)) { share(current) }
+                        ViewerButton(RomeIcons.Share, stringResource(R.string.share)) { share(current) }
                     }
                 }
                 Column(

@@ -92,9 +92,8 @@ class Workspace(
         readAgentName()
     }
 
-    fun refreshChats() {
-        scope.launch { runCatching { setChats(api.conciergeChats()) } }
-    }
+    /** Reads the chat list again; returns the read. */
+    fun refreshChats(): Job = scope.launch { runCatching { setChats(api.conciergeChats()) } }
 
     fun open(chatId: String) {
         closeTask()

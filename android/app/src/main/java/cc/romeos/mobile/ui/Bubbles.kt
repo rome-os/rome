@@ -20,9 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -264,7 +261,12 @@ fun imageAddress(link: String, width: Int): String = Pictures.address(link, Imag
 @Composable
 private fun FileChip(name: String, onPrimary: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-        Text("📎", style = MaterialTheme.typography.bodyMedium)
+        Icon(
+            RomeIcons.AttachFile,
+            contentDescription = null,
+            tint = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
         Spacer(Modifier.size(6.dp))
         Text(
             name,
@@ -281,7 +283,7 @@ private fun FileChip(name: String, onPrimary: Boolean) {
 fun Line(text: String, warning: Boolean) {
     val color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (warning) Icons.Filled.Warning else Icons.Filled.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        Icon(if (warning) RomeIcons.Warning else RomeIcons.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.size(8.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
     }
