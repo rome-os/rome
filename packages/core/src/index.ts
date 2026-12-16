@@ -82,6 +82,7 @@ import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attrib
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
 import {
+  type CommunityActor,
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
@@ -187,7 +188,7 @@ import {
 } from "./chats/connected-accounts/connection-ports.js";
 import { ChannelRecordsRepository } from "./db/repositories/channel-records.js";
 import { ConnectedAccountsRepository } from "./db/repositories/connected-accounts.js";
-import { accountEntry } from "./access/application/account-entry.js";
+import { accountEntryPort } from "./wiring/entry.js";
 import { backfillMembers } from "./access/application/backfill-members.js";
 import { ownAccountConnected } from "./access/application/own-account-connect.js";
 import {
@@ -891,9 +892,7 @@ async function main() {
   const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
   // What people say or press on a connection passes this before it starts
   // anything (docs/domains/participation.md#entry).
-  const entrance = entranceOf<TeamActor>({
-    enter: accountEntry({ db }),
-  });
+  const entrance = entranceOf<TeamActor | CommunityActor>(accountEntryPort({ db }));
   const readBotsOfPersons = botsOfPersons(createIdentity(db));
   // The platform a message's sender is on. A grant that recorded no account
   // still names its platform by its channel.

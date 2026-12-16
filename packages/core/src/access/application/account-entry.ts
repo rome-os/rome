@@ -3,7 +3,7 @@
 
 import type { DrizzleDb } from "../../db/index.js";
 import { createLogger } from "../../logger.js";
-import { guardianActor } from "../session-actor.js";
+import { type CommunityActor, guardianActor } from "../session-actor.js";
 import type { TeamActor } from "../team.js";
 import { VisitorProfilesRepository } from "../visitor-profiles.js";
 import { memberContext, ROME_CLOUD_EMAIL_PLATFORM } from "./members.js";
@@ -21,6 +21,8 @@ export interface AccountEntryDeps {
 /** Who an account lets in, or whether Rome knows it at all. */
 export type AccountEntry =
   | { kind: "entered"; person: TeamActor }
+  /** An account that belongs to nobody, in a trusted community. */
+  | { kind: "community"; account: CommunityActor }
   | { kind: "unknown" }
   | { kind: "refused" };
 
@@ -28,8 +30,10 @@ const REFUSED: AccountEntry = { kind: "refused" };
 
 /**
  * Answers who `account` lets in, as the actor of the work it starts: the
- * guardian or a member at the moment of the call. An account nobody holds is
- * unknown. A person with no role, an
+ * guardian or a member at the moment of the call. An account nobody holds is a
+ * community account when `installation`, the one the platform says the sender
+ * belongs to, is trusted at the moment of the call, and unknown otherwise.
+ * A person with no role, an
  * account not named or verified and, logged, a member whose sign-in cannot be
  * found and an answer that cannot be had are refused.
  */
@@ -59,14 +63,12 @@ export function accountEntry(deps: AccountEntryDeps) {
     return { kind: "entered", person: { kind: "visitor", accountId, email } };
   };
 
-  // `installation` is the one the platform says the sender belongs to, absent
-  // for none. No answer reads it yet.
   return async (account: {
     platform: string;
     id: string;
     installation?: string;
   }): Promise<AccountEntry> => {
-    const { platform, id } = account;
+    const { platform, id, installation } = account;
     if (!platform || !id.trim()) return REFUSED;
     if (platform === "email" && id.trim().toLowerCase().startsWith(UNVERIFIED_EMAIL))
       return REFUSED;
@@ -75,7 +77,18 @@ export function accountEntry(deps: AccountEntryDeps) {
       const role = person ? await members.access.roleOf(person.id) : null;
       if (role === "guardian") return await guardian();
       if (person && role === "member") return await member(person.id);
-      return person ? REFUSED : { kind: "unknown" };
+      if (person) return REFUSED;
+      return installation && (await members.access.isTrusted(installation))
+        ? {
+            kind: "community",
+            account: {
+              kind: "community",
+              account: { platform, id },
+              installationId: installation,
+              role: "member",
+            },
+          }
+        : { kind: "unknown" };
     } catch (err) {
       log.warn("could not tell who an account is", {
         platform,
