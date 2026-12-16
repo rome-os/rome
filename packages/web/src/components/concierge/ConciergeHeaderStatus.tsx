@@ -35,9 +35,9 @@ export const CONCIERGE_TITLEBAR_SLOT = "conciergeTitlebar";
  * a round badge, a small name tag overlapping the badge's lower edge, and, in
  * a Concierge chat, a capsule under it with what the Concierge is doing right
  * now. The name and the status are separate, so a short name stays under the
- * badge whatever the status's length. Idle, the status capsule is gone, and
- * the mascot only blinks. The status line is a live region, so a screen
- * reader hears it change; idle, it stays in the page, read but not drawn.
+ * badge whatever the status's length. When idle, the mascot stays still and
+ * the status capsule disappears. The status line remains in the page as a
+ * live region so screen readers announce changes.
  *
  * The badge and the name tag are no actions: what a chat opens is in the
  * header's buttons (`ChatHeaderActions`).
