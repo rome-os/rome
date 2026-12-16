@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { AuthError, AuthScreen } from "@/components/auth-screen";
+import { Button } from "@/components/ui/button";
 import { takeLoginReturn } from "@/lib/login-return";
 import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
 import { followSetupForEnded } from "@/components/setup/use-setup";
@@ -345,43 +347,35 @@ export default function CallbackPage() {
   const displayError = readable(error);
   const displayConnectionFailure = readable(connectionFailed);
 
+  const title = displayConnectionFailure
+    ? t("callback.connectionFailedTitle")
+    : setupCancelled
+      ? t("callback.cancelledTitle")
+      : delivered
+        ? t("callback.deliveredTitle")
+        : t("callback.title");
+  const description = displayConnectionFailure
+    ? t("callback.connectionFailedBody")
+    : setupCancelled
+      ? t("callback.cancelledBody")
+      : delivered
+        ? t("callback.deliveredBody")
+        : undefined;
+
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-surface-muted px-4 pb-safe pt-safe">
-      <div className="w-full max-w-md rounded-12 border border-border bg-surface p-6 shadow-1">
-        <h1 className="text-title text-foreground">
-          {displayConnectionFailure
-            ? t("callback.connectionFailedTitle")
-            : setupCancelled
-              ? t("callback.cancelledTitle")
-              : delivered
-                ? t("callback.deliveredTitle")
-                : t("callback.title")}
-        </h1>
-        {displayConnectionFailure ? (
-          // No login link: this browser was connecting an account, not signing
-          // in, and it has no session to return to anyway.
-          <>
-            <p className="mt-3 text-ui text-destructive-fg">{displayConnectionFailure}</p>
-            <p className="mt-3 text-ui text-muted-foreground">
-              {t("callback.connectionFailedBody")}
-            </p>
-          </>
-        ) : displayError ? (
-          <>
-            <p className="mt-3 text-ui text-destructive-fg">{displayError}</p>
-            <a
-              href="/login"
-              className="mt-5 inline-flex rounded-8 bg-primary px-4 py-2 text-ui text-primary-foreground hover:bg-primary-hover"
-            >
-              {t("callback.returnToLogin")}
-            </a>
-          </>
-        ) : setupCancelled ? (
-          <p className="mt-3 text-ui text-muted-foreground">{t("callback.cancelledBody")}</p>
-        ) : delivered ? (
-          <p className="mt-3 text-ui text-muted-foreground">{t("callback.deliveredBody")}</p>
-        ) : null}
-      </div>
-    </main>
+    <AuthScreen title={title} description={description}>
+      {displayConnectionFailure ? (
+        // No login link: this browser was connecting an account, not signing
+        // in, and it has no session to return to anyway.
+        <AuthError>{displayConnectionFailure}</AuthError>
+      ) : displayError ? (
+        <>
+          <Button asChild size="md" className="w-full touch-target">
+            <a href="/login">{t("callback.returnToLogin")}</a>
+          </Button>
+          <AuthError>{displayError}</AuthError>
+        </>
+      ) : null}
+    </AuthScreen>
   );
 }

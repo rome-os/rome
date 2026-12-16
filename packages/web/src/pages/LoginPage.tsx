@@ -66,7 +66,7 @@ function MacAppLogin({ account }: { account: DesktopAccountBridge }) {
     else setFailed(true);
   });
 
-  if (!failed) return <AuthScreen title={t("login.signingIn")}>{null}</AuthScreen>;
+  if (!failed) return <AuthScreen title={t("login.signingIn")} />;
   return (
     <AuthScreen title={t("login.title")}>
       <AuthActionButton

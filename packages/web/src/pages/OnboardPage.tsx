@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 
-import { RomeLogo } from "@/components/logo";
+import { AuthScreen } from "@/components/auth-screen";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -39,18 +39,9 @@ export default function OnboardPage() {
   if (stranded) return null;
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-surface-muted px-4 pb-[calc(3rem+var(--rome-safe-area-bottom))] pt-[calc(3rem+var(--rome-safe-area-top))]">
-      <div className="w-full max-w-xl">
-        <div className="mb-2 flex items-center justify-center gap-2 text-foreground">
-          <RomeLogo className="h-7 w-7" aria-hidden />
-          <h1 className="text-title">{t("page.title")}</h1>
-        </div>
-        <p className="mb-7 text-center text-ui text-muted-foreground">{t("account.tagline")}</p>
-        <div className="rounded-12 border border-border bg-surface p-6 shadow-1 sm:p-8">
-          <AccountStep />
-        </div>
-      </div>
-    </main>
+    <AuthScreen title={t("page.heading")} description={t("account.tagline")}>
+      <AccountStep />
+    </AuthScreen>
   );
 }
 

@@ -6,19 +6,32 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /**
- * The frame of the pre-auth pages (/login, /connect): the Rome mark, one
- * title, the page's actions in a narrow centred column, and the language
- * picker at the foot of the page. No card: the page holds one action, so a
- * box around it would frame nothing else.
+ * The frame of the pre-auth pages (/login, /connect, /join): one card on the
+ * page background holding the Rome mark, a large left-aligned title, an
+ * optional description, and the page's actions; the language picker sits at
+ * the foot of the page. The card groups the mark, title and actions into one
+ * object, so the screen reads as a single step. No shadow: a resting surface
+ * carries none (DESIGN.md, State Shadow Rule).
  */
-export function AuthScreen({ title, children }: { title: string; children: ReactNode }) {
+export function AuthScreen({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <main className="flex min-h-dvh flex-col bg-background px-4 pb-safe pt-safe">
       <div className="flex flex-1 items-center justify-center py-12">
-        <div className="flex w-full max-w-[320px] flex-col items-center text-center">
-          <RomeLogo cutoutFace className="h-10 w-10 text-foreground" aria-hidden />
-          <h1 className="mt-5 mb-8 text-display [text-wrap:balance] text-foreground">{title}</h1>
-          {children}
+        <div className="w-full max-w-[26rem] rounded-12 border border-border bg-surface p-6 sm:p-8">
+          <RomeLogo cutoutFace className="h-8 w-8 text-foreground" aria-hidden />
+          <h1 className="mt-6 text-display [text-wrap:balance] text-foreground">{title}</h1>
+          {description ? (
+            <p className="mt-2 text-ui [text-wrap:pretty] text-muted-foreground">{description}</p>
+          ) : null}
+          {children ? <div className="mt-6 flex flex-col">{children}</div> : null}
         </div>
       </div>
       <div className="flex justify-center pb-4">
