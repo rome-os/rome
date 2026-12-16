@@ -8,7 +8,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 - When porting a flow from the iOS app, read its Swift source and its traps in [`../ios/AGENTS.md`](../ios/AGENTS.md) first: the server behaves the same for both apps.
 - When reading a new wire field, add it to `net/Models.kt` with a default, so an older server keeps decoding. `RomeJson` ignores unknown fields.
 - When adding text, put it in `res/values/strings.xml` in English, following [`docs/ui/VOICE.md`](../docs/ui/VOICE.md), and its Simplified Chinese in `res/values-b+zh+Hans/strings.xml`. Call the main conversation Chat, never Concierge, in zh-Hans too.
-- When adding a color, set it on the Material roles in `ui/Theme.kt`, light and dark, from the iOS `Palette`.
+- When adding a color, set it on the Material roles in `ui/Theme.kt`, light and dark, from the iOS `Palette`. A status hue Material has no role for (running, warning, success) goes on `StatusColors` there.
 - When adding a dependency, add it to `gradle/libs.versions.toml`.
 - When adding an icon, download its Material Symbols Rounded 24 dp vector (`symbols/android/<name>/materialsymbolsrounded/<name>_24px.xml` in google/material-design-icons) into `res/drawable/ic_<name>.xml` without its `android:tint`, and name it in `RomeIcons`.
 - When adding a list that the server can change, wrap it in `Refreshable` so a pull reads it again.

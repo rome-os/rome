@@ -3,13 +3,11 @@ package cc.romeos.mobile.ui
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -123,23 +121,74 @@ fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
 }
 
 /**
- * A task's status mark, as its row on the Agent page draws it: a dot while it needs its owner,
- * the running ring while active, a clock for later, and how it ended. It fills its box.
+ * A task's status mark, the one its task link and its row on the Agent page both draw, in the
+ * iOS app's set and colours (`TaskLinkInfo.symbol`, `TaskMarkTone`): needs you an alert, active
+ * the running ring, later a clock, and done, failed, stopped and no response each a circle of
+ * their own. It fills its box.
  */
 @Composable
 fun TaskMark(status: String, endReason: String?, modifier: Modifier = Modifier, strokeWidth: Dp = 2.dp) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val color = TaskMarkTone.of(status, endReason).color()
     Box(modifier, contentAlignment = Alignment.Center) {
-        when (status) {
-            "needs_you" -> Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape, modifier = Modifier.fillMaxSize(10f / 24)) {}
-            "later" -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.fillMaxSize(20f / 24))
+        val icon = when (status) {
+            "needs_you" -> RomeIcons.Error
+            "later" -> RomeIcons.Schedule
             "ended" -> when (endReason) {
-                "failed" -> Icon(RomeIcons.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxSize(20f / 24))
-                "stopped", "no_response" -> Icon(RomeIcons.Close, contentDescription = null, tint = muted, modifier = Modifier.fillMaxSize(20f / 24))
-                else -> Icon(RomeIcons.CheckCircle, contentDescription = null, tint = muted, modifier = Modifier.fillMaxSize(20f / 24))
+                "failed" -> RomeIcons.Cancel
+                "stopped" -> RomeIcons.StopCircle
+                "no_response" -> RomeIcons.Circle
+                else -> RomeIcons.CheckCircleOutline
             }
             // A status this build does not know reads as active.
-            else -> CircularProgressIndicator(Modifier.fillMaxSize(18f / 24), strokeWidth = strokeWidth)
+            else -> null
+        }
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.fillMaxSize(20f / 24))
+        } else {
+            CircularProgressIndicator(
+                Modifier.fillMaxSize(18f / 24),
+                color = color,
+                strokeWidth = strokeWidth,
+                trackColor = color.copy(alpha = color.alpha * 0.22f),
+            )
+        }
+    }
+}
+
+/**
+ * The colour family of a task's status mark, as iOS `TaskMarkTone`: the running blue while active,
+ * warning while it needs its owner, green for done, red for failed, and the quiet grey for later,
+ * stopped and no response. A status this build does not know is active, and an ended task with no
+ * reason is done.
+ */
+enum class TaskMarkTone {
+    Running, NeedsYou, Done, Failed, Quiet;
+
+    /** The hue at 80%, a little softer than the full-strength token; the quiet grey stays as it is. */
+    @Composable
+    fun color(): Color {
+        val status = LocalStatusColors.current
+        return when (this) {
+            Running -> status.running.copy(alpha = HUE)
+            NeedsYou -> status.warning.copy(alpha = HUE)
+            Done -> status.success.copy(alpha = HUE)
+            Failed -> MaterialTheme.colorScheme.error.copy(alpha = HUE)
+            Quiet -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    }
+
+    companion object {
+        private const val HUE = 0.8f
+
+        fun of(status: String, endReason: String?): TaskMarkTone = when (status) {
+            "needs_you" -> NeedsYou
+            "later" -> Quiet
+            "ended" -> when (endReason) {
+                "failed" -> Failed
+                "stopped", "no_response" -> Quiet
+                else -> Done
+            }
+            else -> Running
         }
     }
 }
