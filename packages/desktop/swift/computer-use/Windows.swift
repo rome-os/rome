@@ -502,6 +502,15 @@ final class WindowBindings<Context> {
         return id
     }
 
+    /// The first readable window can replace a stopped stream even when its old window is gone.
+    func batchCapture(_ id: String?, start: () throws -> String) rethrows -> String {
+        if let id, let binding = bindings[id] {
+            if binding.capture.isActive { return id }
+            remove(id)
+        }
+        return try start()
+    }
+
     /// Starts the binding's capture again when a capture end stopped it. A running capture is kept.
     func restart(_ id: String, context: Context,
                  makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
@@ -1033,7 +1042,6 @@ final class Windows: @unchecked Sendable {
         requestDeadline = min(outer - 0.5, ProcessInfo.processInfo.systemUptime + 10)
         defer { requestDeadline = outer }
         let budget = (Wire.metadataLimit - 72 * 1024) / max(1, selected.count)
-        if let current = session.selected, (try? bindings.current(current)) == nil { session.selected = nil }
         for (index, match) in matches.enumerated() where selected.contains(match.row.id) {
             let window = match.row.id
             let fields = try Self.initialTree {
@@ -1042,8 +1050,8 @@ final class Windows: @unchecked Sendable {
                 let current = try checkedMatch(match)
                 let elements = elementsForWindow(current, in: session)
                 // The stream shows the indicator. Reading AX for a sibling needs no new stream.
-                if session.selected == nil {
-                    session.selected = try start(current, owner: session.owner, numbers: session.numbers, elements: elements)
+                session.selected = try bindings.batchCapture(session.selected) {
+                    try start(current, owner: session.owner, numbers: session.numbers, elements: elements)
                 }
                 let (state, _) = try readTree(current, numbers: session.numbers, refs: elements,
                                               element: nil, treeLimit: budget, image: { nil })
