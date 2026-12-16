@@ -237,10 +237,10 @@ describe("each person's own Discord account, for Settings → Team", () => {
     expect(forgot).toBe(false);
   });
 
-  it("names the installations Rome is in while the bot is on, skipping any Rome Cloud did not name", async () => {
+  it("names the installations Rome is in, with their places, while the bot is on, skipping any Rome Cloud did not name", async () => {
     const mount = (isOn: () => boolean) =>
       discordApp({ ...routesDeps(), isOn, depositUrl: async () => null });
-    expect(await mount(() => true).installations?.()).toEqual(["inst-5"]);
+    expect(await mount(() => true).installations?.()).toEqual([{ id: "inst-5", name: "Lab" }]);
     expect(await mount(() => false).installations?.()).toEqual([]);
   });
 

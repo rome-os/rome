@@ -152,8 +152,10 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
     expect(crossSite.status).toBe(403);
   });
 
-  it("names the installations Rome is in while Slack is on, skipping any Rome Cloud did not name", async () => {
-    expect(await slackAppTeam(slackDeps()).installations?.()).toEqual(["inst-1"]);
+  it("names the installations Rome is in, with their places, while Slack is on, skipping any Rome Cloud did not name", async () => {
+    expect(await slackAppTeam(slackDeps()).installations?.()).toEqual([
+      { id: "inst-1", name: "Lab" },
+    ]);
     const off = slackAppTeam({ ...slackDeps(), isOn: () => false });
     expect(await off.installations?.()).toEqual([]);
   });

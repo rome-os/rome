@@ -20,6 +20,8 @@ const NAMES = [
   "system:rename_device",
   "system:remove_device",
   "system:read_telemetry",
+  "system:trust_community",
+  "system:stop_trusting_community",
 ];
 
 // The verbs a tool's name opens with. A new verb joins the list with the first
@@ -35,6 +37,7 @@ const VERBS = [
   "rename",
   "remove",
   "disconnect",
+  "trust",
 ];
 
 // Older names this check refuses, which stay since a tool is never renamed.
