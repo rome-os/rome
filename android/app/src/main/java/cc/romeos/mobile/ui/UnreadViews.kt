@@ -66,11 +66,11 @@ fun UnreadDividerLine() {
 
 /** Where the unread line is in a list laid out upward from its newest row (item 0). */
 object UnreadLine {
-    /** The line's item index, the "Working on it" row below the newest counted; -1 when the chat draws none. */
+    /** The line's item index, counted from the newest row; -1 when the chat draws none. */
     fun index(state: ChatState): Int {
         val at = state.rows.indexOf(TranscriptRow.UnreadDivider)
         if (at < 0) return -1
-        return state.rows.size - 1 - at + if (state.running) 1 else 0
+        return state.rows.size - 1 - at
     }
 
     /**
