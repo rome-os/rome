@@ -62,13 +62,13 @@ Mei trusts her family's Discord server. Her brother Tao is in the server and has
 
 - Always: the guardian and a member trust a community, and stop trusting it.
 - Always: an account is an insider's when it belongs to nobody, it is not a bot, the platform says it belongs to a trusted community, and its message comes from a chat in that community. Every other account that belongs to nobody is a stranger's. Tao is an insider when he writes in the server, and Ana is a stranger.
-- Always: on Slack, an account belongs to the workspace when Slack says it is an account of that workspace and not a guest. An account from another workspace that writes in a shared chat does not belong to it.
+- Always: on Slack, an account belongs to the workspace when Slack says it is an account of that workspace and not a guest. An account from another workspace that writes in a shared chat does not belong to it. A direct message to Rome from an account of the workspace is in the workspace.
 - Always: on Discord, an account belongs to the server when its message is written in a chat of that server. A direct message to Rome is in no server, so Tao is a stranger there.
 - Always: Rome decides it again for each message, and keeps no list of insiders.
 - Always: when the platform cannot tell whether an account belongs to the community, the account is a stranger's.
 - Whenever an insider becomes a member and an account of theirs belongs to them, what they send from it counts as theirs, with their role.
 
-When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there is an insider's. His request at the dashboard is still refused. Mei keeps Lin out of the community only by stopping to trust it, or by having him removed from it on the platform.
+When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there is an insider's. His request at the dashboard is still refused. Mei keeps Lin out of the community only by no longer trusting it, or by having him removed from it on the platform.
 
 ## Undecided
 
