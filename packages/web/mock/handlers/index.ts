@@ -1,4 +1,5 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { appConnectionAccessHandlers } from "./app-connection-access";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -1859,25 +1860,50 @@ export const handlers = [
   // The Concierge: the guardian's main chat, and the topic chats started here.
   http.get("/api/concierge/session", () => HttpResponse.json({ id: CONCIERGE_CHAT_ID, unread: 0 })),
   http.put("/api/concierge/timezone", () => new HttpResponse(null, { status: 204 })),
-  http.get("/api/concierge/chats", () =>
-    HttpResponse.json({
-      chats: chatSessions
-        .filter((s) => s.agentName === CONCIERGE_AGENT_ID && !s.archivedAt)
-        .sort(
-          (a, b) =>
-            Number(b.id === CONCIERGE_CHAT_ID) - Number(a.id === CONCIERGE_CHAT_ID) ||
-            a.createdAt.localeCompare(b.createdAt),
-        )
-        // Mock mode runs no turns, so every chat is idle.
-        .map((s) => ({
+  // As the server lists them: the main chat, then the topic chats, pinned
+  // first, then latest activity first, each marked when it is in Older.
+  http.get("/api/concierge/chats", ({ request }) => {
+    const status = new URL(request.url).searchParams.get("status") ?? "active";
+    const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+    const listed = chatSessions.filter(
+      (s) =>
+        s.agentName === CONCIERGE_AGENT_ID &&
+        (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
+    );
+    const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
+    const topics = orderTopicChats(
+      listed.filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt),
+      (s) => ({
+        activityAt: time(s.activityAt),
+        pinnedAt: s.pinnedAt ? time(s.pinnedAt) : null,
+        unread: topicChatUnread[s.id] ?? 0,
+      }),
+      Date.now(),
+    );
+    // Archived ones after the rest, the latest archived first, never pinned or older.
+    const archived = listed
+      .filter((s) => s.archivedAt)
+      .map((s) => ({ ...s, pinnedAt: null, older: false }))
+      .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
+    return HttpResponse.json({
+      chats: [...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
+        const unread = topicChatUnread[s.id] ?? 0;
+        const main = s.id === CONCIERGE_CHAT_ID;
+        return {
           id: s.id,
           name: s.name,
-          main: s.id === CONCIERGE_CHAT_ID,
-          unread: topicChatUnread[s.id] ?? 0,
+          main,
+          unread,
+          // Mock mode runs no turns, so every chat is idle.
           activity: { kind: "idle" as const },
-        })),
-    } satisfies ConciergeChatsResponse),
-  ),
+          activityAt: s.activityAt,
+          pinnedAt: s.pinnedAt ?? null,
+          ...(s.archivedAt ? { archived: true as const } : {}),
+          ...(s.older ? { older: true as const } : {}),
+        };
+      }),
+    } satisfies ConciergeChatsResponse);
+  }),
   http.post("/api/concierge/chats", async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as ConciergeChatStartRequest;
     const id = `mock-topic-${chatSessions.length + 1}`;
@@ -2101,6 +2127,7 @@ export const handlers = [
     if (!found) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     found.unread = false;
     found.lastSeenActivityAt = found.activityAt;
+    delete topicChatUnread[found.id];
     return HttpResponse.json({
       sessionId: found.id,
       lastSeenActivityAt: found.lastSeenActivityAt,

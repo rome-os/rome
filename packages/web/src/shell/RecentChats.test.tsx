@@ -16,6 +16,7 @@ import {
   fakeSocketLiveEventsClient,
 } from "@/test/fake-websocket";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
+import type { ConciergeChatDto } from "@rome/api-types/concierge";
 import { chatSessionTopicName } from "@rome/api-types/live-events";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { RecentChats } from "./RecentChats";
@@ -24,7 +25,7 @@ import { RecentChats } from "./RecentChats";
 // serve; each test that needs the entry sets the id here.
 const concierge = rs.hoisted(() => ({
   chatId: null as string | null,
-  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number }>,
+  chats: [] as ConciergeChatDto[],
   // Reads the Concierge's list from the server, so a refetch shows.
   fromServer: false,
 }));
@@ -39,6 +40,15 @@ rs.mock("@/hooks/use-concierge", () => ({
   }),
   useConciergeChats: () =>
     concierge.fromServer ? conciergeModule.useConciergeChats() : concierge.chats,
+  // The topic chats as the server lists them under the status filter: in
+  // `concierge.chats` order, an archived one only under archived and all.
+  useTopicChats: (status: "active" | "archived" | "all") =>
+    concierge.fromServer
+      ? conciergeModule.useTopicChats(status)
+      : concierge.chats.filter(
+          (chat) =>
+            !chat.main && (status === "all" || (status === "archived") === Boolean(chat.archived)),
+        ),
 }));
 
 beforeAll(async () => {
@@ -606,22 +616,27 @@ describe("RecentChats", () => {
       ];
     });
 
-    it("lists pinned topic chats first, the latest pin on top, each with a pin", async () => {
-      mockSessions([
-        topic("concierge", "Concierge"),
-        topic("topic-old", "Old pin", {
-          activityAt: "2026-07-01T10:00:00.000Z",
-          pinnedAt: "2026-07-02T10:00:00.000Z",
-        }),
-        topic("topic-new", "New pin", {
-          activityAt: "2026-07-01T09:00:00.000Z",
+    it("draws pinned topic chats in the server's order, each with a pin", async () => {
+      concierge.chats = [
+        { id: "concierge", name: "Concierge", main: true, unread: 0 },
+        {
+          id: "topic-new",
+          name: "New pin",
+          main: false,
+          unread: 0,
           pinnedAt: "2026-07-03T10:00:00.000Z",
-        }),
-        // The latest activity, but not pinned: under the pins.
-        topic("topic-busy", "Busy", { activityAt: "2026-07-09T10:00:00.000Z" }),
-      ]);
+        },
+        {
+          id: "topic-old",
+          name: "Old pin",
+          main: false,
+          unread: 0,
+          pinnedAt: "2026-07-02T10:00:00.000Z",
+        },
+        { id: "topic-busy", name: "Busy", main: false, unread: 0, pinnedAt: null },
+      ];
+      mockSessions([topic("concierge", "Concierge")]);
       const { container } = renderRecentChats();
-      // The pins come with the chat list, after the Concierge's own list.
       await waitFor(() =>
         expect(
           screen.getByRole("link", { name: "New pin" }).querySelector("[data-topic-pinned]"),
@@ -635,6 +650,7 @@ describe("RecentChats", () => {
     });
 
     it("pins and unpins a topic chat from its menu", async () => {
+      concierge.chats[1] = { ...concierge.chats[1]!, pinnedAt: "2026-07-02T10:00:00.000Z" };
       const spy = mockSessions([
         topic("concierge", "Concierge"),
         topic("topic-old", "Old pin", { pinnedAt: "2026-07-02T10:00:00.000Z" }),
@@ -658,6 +674,16 @@ describe("RecentChats", () => {
 
     it("shows an archived topic chat unpinned, with no pin in its menu", async () => {
       localStorage.setItem("rome-recent-chats-status-filter", "archived");
+      concierge.chats = [
+        {
+          id: "old-topic",
+          name: "Old topic",
+          main: false,
+          unread: 0,
+          pinnedAt: null,
+          archived: true,
+        },
+      ];
       mockSessions([
         topic("concierge", "Concierge"),
         topic("old-topic", "Old topic", {
@@ -852,6 +878,15 @@ describe("RecentChats", () => {
     };
     const unarchive = async (user: ReturnType<typeof userEvent.setup>) => {
       localStorage.setItem("rome-recent-chats-status-filter", "archived");
+      concierge.chats = concierge.chats.filter((chat) => chat.id !== "old-topic");
+      concierge.chats.push({
+        id: "old-topic",
+        name: "Old topic",
+        main: false,
+        unread: 0,
+        pinnedAt: null,
+        archived: true,
+      });
       renderRecentChats();
       await user.click(await screen.findByRole("button", { name: "Actions for Old topic" }));
       await user.click(await screen.findByRole("menuitem", { name: "Unarchive chat" }));
@@ -2105,6 +2140,7 @@ describe("RecentChats", () => {
       concierge.chats = [
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
         { id: "topic-1", name: "Live topic", main: false, unread: 0 },
+        { id: "topic-2", name: "Old topic", main: false, unread: 0, archived: true },
       ];
       mockSessions([
         topic("concierge", "Concierge"),
@@ -2147,31 +2183,18 @@ describe("RecentChats", () => {
     });
   });
 
-  it("lists every topic chat latest first, with no More row", async () => {
+  it("lists every topic chat in the server's order, with no More row", async () => {
     concierge.chatId = "concierge";
     concierge.chats = [
       { id: "concierge", name: "Concierge", main: true, unread: 0 },
-      ...Array.from({ length: 7 }, (_, index) => ({
-        id: `topic-${index + 1}`,
-        name: `Topic ${index + 1}`,
+      ...[7, 6, 5, 4, 3, 2, 1].map((n) => ({
+        id: `topic-${n}`,
+        name: `Topic ${n}`,
         main: false,
         unread: 0,
       })),
     ];
-    // The list's activity times decide the order: topic 7 moved last.
-    mockSessions(
-      concierge.chats.slice(1).map((chat, index) => ({
-        id: chat.id,
-        name: chat.name,
-        agentName: "core:concierge",
-        createdAt: "2026-07-01T00:00:00.000Z",
-        activityAt: new Date(Date.UTC(2026, 6, 2 + index)).toISOString(),
-        lastSeenActivityAt: null,
-        unread: false,
-        projectName: "default",
-        projectPath: "default",
-      })) as MockSession[],
-    );
+    mockSessions([]);
     renderRecentChats();
 
     await waitFor(() =>
@@ -2188,6 +2211,7 @@ describe("RecentChats", () => {
     concierge.chatId = "concierge";
     concierge.fromServer = true;
     const unread: Record<string, number> = {};
+    const older = new Set(["topic-1"]);
     const topics = Array.from({ length: 6 }, (_, index) => ({
       id: `topic-${index + 1}`,
       name: `Topic ${index + 1}`,
@@ -2199,7 +2223,6 @@ describe("RecentChats", () => {
       projectName: "default",
       projectPath: "default",
     }));
-    topics[0].activityAt = "2026-06-01T00:00:00Z";
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/chat/sessions")) return Response.json(topics);
@@ -2212,6 +2235,7 @@ describe("RecentChats", () => {
               name: t.name,
               main: false,
               unread: unread[t.id] ?? 0,
+              ...(older.has(t.id) ? { older: true } : {}),
             })),
           ],
         });
@@ -2235,8 +2259,8 @@ describe("RecentChats", () => {
       ),
     ).toEqual([]);
 
-    topics[0].activityAt = new Date(Date.now()).toISOString();
     unread["topic-1"] = 2;
+    older.delete("topic-1");
     act(() =>
       socket.receive({
         type: "event",
