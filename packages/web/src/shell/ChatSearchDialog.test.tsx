@@ -82,6 +82,9 @@ function installedApp(
     isPublic: false,
     cloudAllowedEmails: [],
     canManagePublicAccess: true,
+    isInLauncher: true,
+    canRemix: false,
+    canPin: true,
     source: { mode: "bundle", path: `/tmp/${id}.tar.gz` },
     projectPath: null,
     origin: "local",
@@ -637,10 +640,8 @@ describe("ChatSearchDialog", () => {
           href: null,
           fullHref: null,
         }),
-        // A carrier opens fine but is plumbing, not a destination.
-        installedApp("user-skills", "Notes Skills"),
-        // So does an app whose app.yaml opts out of the launcher.
-        installedApp("notes-hidden", "Notes Hidden", { hideInLauncher: true }),
+        // An app off the launcher opens fine but is not a destination.
+        installedApp("notes-hidden", "Notes Hidden", { isInLauncher: false }),
       ],
     );
     const user = userEvent.setup();

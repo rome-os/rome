@@ -1363,8 +1363,9 @@ export function Chat({
       }
       try {
         await apiMarkSessionRead(id);
-        // A read changes only this chat's unread mark: clear it in the cached
-        // lists rather than refetch every list that holds it.
+        // A read changes this chat's unread mark: clear it in the cached
+        // lists rather than refetch every list that holds it. The Concierge's
+        // lists are read again only when the read can move a topic chat into Older.
         void markChatSessionReadInCache(queryClient, id);
         void markConciergeChatReadInCache(queryClient, id);
       } catch {

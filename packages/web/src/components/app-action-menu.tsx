@@ -17,7 +17,6 @@ import type { ComponentType } from "react";
 import type { TFunction } from "i18next";
 import { Link } from "react-router-dom";
 import type { InstalledAppCard } from "@rome/api-types/apps";
-import { canRemixApp } from "@/components/app-remix-dialog";
 import { TileIcon } from "@/components/app-tile-icon";
 import { Button } from "@/components/ui/button";
 import {
@@ -70,9 +69,9 @@ export interface AppActionMenuOptions {
   t: TFunction<"apps">;
   /** True while any lifecycle/access write is in flight — grays mutating entries. */
   disabled: boolean;
-  /** Pin/Unpin shows only for an app with an embedded frontend href. */
+  /** Pin/Unpin shows only when the app card's `canPin` is true. */
   pin: { pinned: boolean; onToggle: () => void };
-  /** Remix shows only when canRemixApp passes. */
+  /** Remix shows only when the app card's `canRemix` is true. */
   onRemix: () => void;
 }
 
@@ -91,7 +90,7 @@ export function getAppActionMenuEntries({
   const embeddedHref = app.hasFrontend && app.href ? app.href : null;
   const entries: AppActionMenuEntry[] = [];
 
-  if (canRemixApp(app)) {
+  if (app.canRemix) {
     entries.push({
       type: "action",
       key: "remix",
@@ -164,7 +163,7 @@ export function getAppActionMenuEntries({
       onSelect: () => assignShareShortcut(shareShortcut, app, t),
     });
   }
-  if (embeddedHref) {
+  if (app.canPin) {
     entries.push({
       type: "action",
       key: "pin",

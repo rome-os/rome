@@ -45,6 +45,7 @@ const weatherApp = {
   accessMode: "private",
   isPublic: false,
   cloudAllowedEmails: [],
+  isInLauncher: true,
   iconUrl: null,
 };
 

@@ -274,7 +274,29 @@ final class DemoBackend: RomeBackend {
             chat.pinnedAt = topicPins[chat.id].map(RomeDate.string)
             return chat
         }
-        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: mainUnread, activity: Self.storeShots ? nil : .working)] + topics
+        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: mainUnread, activity: Self.storeShots ? nil : .working)] + Self.listedAsInstance(topics)
+    }
+
+    /// Topic chats as an instance lists them, for a stand-in instance: the
+    /// pinned ones first, the latest pinned on top, then the rest, latest
+    /// activity first, each marked older after seven days with no new
+    /// message, unless it is pinned or unread (docs/domains/chats.md#topic-chat).
+    nonisolated static func listedAsInstance(_ topics: [ConciergeChat], now: Date = .now) -> [ConciergeChat] {
+        let pin = { (chat: ConciergeChat) in chat.pinnedAt.flatMap(RomeDate.parse) ?? .distantPast }
+        let time = { (chat: ConciergeChat) in chat.activityAt.flatMap(RomeDate.parse) ?? .distantFuture }
+        let cutoff = now.addingTimeInterval(-7 * 86400)
+        let order = topics.indices.sorted { a, b in
+            let (x, y) = (topics[a], topics[b])
+            if pin(x) != pin(y) { return pin(x) > pin(y) }
+            return time(x) != time(y) ? time(x) > time(y) : a > b
+        }
+        return order.map { index in
+            var chat = topics[index]
+            let at = chat.activityAt.flatMap(RomeDate.parse)
+            let older = at.map { $0 <= cutoff } == true && chat.pinnedAt == nil && (chat.unread ?? 0) == 0
+            chat.older = older ? true : nil
+            return chat
+        }
     }
 
     /// The header's states, in turn, so each can be seen on a phone: working,
@@ -441,11 +463,11 @@ final class DemoBackend: RomeBackend {
         topicChats.removeAll { $0.id == id }
     }
 
-    func archivedTopicChats() async throws -> [ChatSession] {
+    func archivedTopicChats() async throws -> [ConciergeChat] {
         try await pause(0.2)
-        // Latest archived first, an hour apart.
-        return archivedTopics.enumerated().map { index, chat in
-            ChatSession(id: chat.id, name: chat.name, agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now.addingTimeInterval(Double(-index * 3600))), activityAt: topicActivity[chat.id].map(RomeDate.string), pinnedAt: nil)
+        // Latest archived first, as an instance lists them.
+        return archivedTopics.map { chat in
+            ConciergeChat(id: chat.id, name: chat.name, main: false, activityAt: topicActivity[chat.id].map(RomeDate.string), archived: true)
         }
     }
 

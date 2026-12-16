@@ -140,5 +140,8 @@ export const firstPartyApps: InstalledAppCard[] = definitions.map((app) => ({
   origin: "builtin",
   iconUrl: app.iconUrl,
   hideInLauncher: app.hideInLauncher ?? false,
+  isInLauncher: !app.hideInLauncher,
+  canRemix: false,
+  canPin: app.hasFrontend && !app.hideInLauncher,
   installedAt: bootedAt,
 }));

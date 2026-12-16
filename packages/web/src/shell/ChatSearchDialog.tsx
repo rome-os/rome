@@ -44,7 +44,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppsList } from "@/hooks/use-apps";
 import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useChatSessions } from "@/hooks/use-chat-sessions";
-import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { filterAgentCatalog } from "@/lib/agent-catalog-filter";
 import { prettyAgentName } from "@/lib/agent-name";
 import {
@@ -152,7 +151,7 @@ function matchingOpenableApps(apps: InstalledAppCard[], normalizedQuery: string)
 
   return apps
     .map((app, originalIndex) => {
-      if (isHiddenInLauncher(app)) return null;
+      if (!app.isInLauncher) return null;
       const href = openableAppHref(app);
       if (!href) return null;
       const name = normalizeSearchText(app.displayName);

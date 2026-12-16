@@ -61,9 +61,10 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Archives a topic chat. `stoppingWork` ends its follows and open tasks
     /// instead of moving them to the main chat.
     func archiveChat(_ id: String, stoppingWork: Bool) async throws
-    /// The guardian's archived topic chats, from `GET /chat/sessions?status=archived`,
-    /// in the server's order.
-    func archivedTopicChats() async throws -> [ChatSession]
+    /// The guardian's archived topic chats, from
+    /// `GET /concierge/chats?status=archived`, in the instance's order: the
+    /// latest archived first.
+    func archivedTopicChats() async throws -> [ConciergeChat]
     /// Restores an archived topic chat. `movingFollowsBack` moves the follows
     /// its archive moved to the main chat back to it.
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws
@@ -380,9 +381,11 @@ final class LiveBackend: RomeBackend {
         try await client.patch("/chat/sessions/\(escape(id))/archive", json: .object(body))
     }
 
-    func archivedTopicChats() async throws -> [ChatSession] {
-        let sessions: [ChatSession] = try await client.get("/chat/sessions", query: [URLQueryItem(name: "status", value: "archived")])
-        return sessions.filter(\.isArchivedTopicChat)
+    func archivedTopicChats() async throws -> [ConciergeChat] {
+        let response: ConciergeChatsResponse = try await client.get("/concierge/chats", query: [URLQueryItem(name: "status", value: "archived")])
+        // An instance before `status` answers with its active chats, none
+        // marked archived: the Archived group is then empty.
+        return response.chats.filter { $0.archived == true }
     }
 
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {
@@ -961,7 +964,7 @@ extension RomeBackend {
     func linkedFile(_ file: LinkedFile) async throws -> URL { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
     /// Test doubles archive nothing for good.
-    func archivedTopicChats() async throws -> [ChatSession] { [] }
+    func archivedTopicChats() async throws -> [ConciergeChat] { [] }
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws { throw APIError.notFound }
     /// Test doubles keep no pins.
     func pinChat(_ id: String, pinned: Bool) async throws { throw APIError.notFound }
