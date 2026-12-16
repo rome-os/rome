@@ -10,12 +10,13 @@ A speaker is one of Rome's accounts in a place, with the agent that speaks for i
 
 ## Entry
 
-Whether what someone says or presses on a connection may start anything. [Access](../design/access.md) answers it, once, for the account the connection names, when the connection hands it in. A message, a command and a press all pass the one place that asks, before any agent or app sees them.
+Whether what someone says or presses on a connection may start anything. [Access](../design/access.md) answers it, once, for the account the connection names and the installation the connection says the sender belongs to, when the connection hands it in. A message, a command and a press all pass the one place that asks, before any agent or app sees them.
 
 - The guardian and a member are let in by any account of theirs, as they are at that moment. The account of an agent in the guardian's own Rome Cloud account is one of the guardian's ([Access](../design/access.md)).
-- Someone nobody in Rome holds is **unknown**. Anyone else is refused: a person with no role, a member whose sign-in Rome cannot find, a sender whose address the connection could not verify, and everyone when no answer can be had.
+- An account nobody holds is let in as a **community account** when the installation the connection reported for it is trusted. Entry hands Access that report as the connection made it, and never the installation of the chat in place of the sender's.
+- Anyone else nobody in Rome holds is **unknown**. Anyone else is refused: a person with no role, a member whose sign-in Rome cannot find, a sender whose address the connection could not verify, and everyone when no answer can be had.
 - The answer is asked before anything hears the message, and stays with it. The message of someone not let in is recorded in its chat and wakes no agent, and no app hears it. An agent woken later may read it.
-- What a message starts is the work of who said it, so a turn acts for the guardian or the member it was let in for, and nothing inside asks again. The one exception is what belongs to the guardian as a person, their personal data and their devices: those actions refuse any turn that is not for the guardian.
+- What a message starts is the work of who said it, so a turn acts for the guardian, the member or the community account it was let in for, and nothing inside asks again. The one exception is what belongs to the guardian as a person, their personal data and their devices: those actions refuse any turn that is not for the guardian.
 - A [command](../design/connections.md) and `/stop` pass the same entry. Anyone let in uses every command, and stops any turn. Anyone else's does nothing, and a refusal shows only to them. A press on a card passes the same entry, and a Feishu group's settings card is sent only when someone let in asks for it. A press by anyone else gets no answer at all, and their ask for a card is recorded as any message of theirs is.
 - Whom the wake gate would wake for, and what Rome starts itself, are other questions: entry comes before the one and never asks about the other.
 - A message from an unknown sender that addresses one of Rome's [own accounts](chats.md#own-account) can be told of once it is on record, at most once, and nothing waits for that. What a bot or an app posted, and what one of Rome's accounts said, is never told of.
