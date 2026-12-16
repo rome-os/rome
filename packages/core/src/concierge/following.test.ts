@@ -2528,3 +2528,31 @@ describe("whether a source can be followed now", () => {
     s.stop();
   });
 });
+
+it("cannot recreate a migrated owner's paused digest or bypass the new ledger through the legacy action", async () => {
+  const s = setup();
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: {
+      guardian: {
+        phase: "active",
+        plan: {
+          status: "ready",
+          morning: { time: "09:00", enabled: false },
+          evening: { time: "18:00", enabled: false },
+        },
+        old: [],
+      },
+    },
+  });
+  await s.following().follow({ source: "gmail" });
+  await s.following().reconcile();
+  expect([...s.routines.values()].some((row) => row.key?.startsWith("concierge-digest:"))).toBe(
+    false,
+  );
+  const before = s.turns.length;
+  await s.action("core:concierge_digest").execute({ owner: "guardian" }, {} as never);
+  expect(s.turns.length).toBe(before);
+  s.stop();
+});

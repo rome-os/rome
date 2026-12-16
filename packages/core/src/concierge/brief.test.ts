@@ -198,3 +198,17 @@ describe("brief schedule migration", () => {
     }
   });
 });
+
+it("does not put the following day's facts into an evening brief held past midnight", () => {
+  const evening = { ...context, slot: "evening" as const, daylightEnd: 180, now: 250 };
+  expect(
+    briefCandidates(
+      [
+        candidate("today", { firstObservedAt: 150 }),
+        candidate("tomorrow", { firstObservedAt: 200 }),
+      ],
+      evening,
+      new Set(),
+    ).map((item) => item.id),
+  ).toEqual(["today"]);
+});
