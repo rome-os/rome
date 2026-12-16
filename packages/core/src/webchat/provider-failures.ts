@@ -871,10 +871,12 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       return;
     }
     if (!alternatives(card.runsOn).includes(change.provider)) throw new StaleOption();
-    // The button named a model: a switch that would run another one now, as
-    // after the account's plan changed, refreshes the card to name it.
+    // The button named the model this chat alone moves to: a switch that
+    // would run another one now, as after the account's plan changed,
+    // refreshes the card to name it. Making the provider the default instead
+    // lets the chat follow it, on whatever a chat that follows it runs.
     const advertised = card.part.alternativeModels?.[change.provider];
-    if (advertised) {
+    if (advertised && !change.makeDefault) {
       const runs = await switchModels({ ...chat, id: chatId }, [change.provider]);
       if (runs[change.provider] !== advertised) throw new StaleOption();
     }

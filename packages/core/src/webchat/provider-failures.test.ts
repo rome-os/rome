@@ -992,11 +992,7 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     // The plan serves Astra by the time the guardian clicks.
     reports.openai = reportOf("available");
     expect(
-      await h.failures.switchCard(card!.messageId, {
-        kind: "provider",
-        provider: "openai",
-        makeDefault: true,
-      }),
+      await h.failures.switchCard(card!.messageId, { kind: "provider", provider: "openai" }),
     ).toBe("refreshed");
     await flush();
     expect(h.runs).toEqual([]);
@@ -1006,6 +1002,34 @@ describe("a card's options stay as written, and Retry is on every card", () => {
     const [fresh] = await h.failures.cards();
     expect(fresh?.messageId).not.toBe(card!.messageId);
     expect(fresh?.part.alternativeModels).toEqual({ openai: "gpt-6.3-astra" });
+  });
+
+  it("making the provider the default goes ahead whatever model the button named", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      openai: reportOf("available", { modelsDenied: ["gpt-6.3-astra"] }),
+    };
+    const chats: Record<string, Row> = {
+      chat: {
+        largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+        largeModelSelectionBy: "owner",
+      },
+    };
+    const h = harness(chats, reports);
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
+    expect(card?.part.alternativeModels).toEqual({ openai: "gpt-6.1-sol" });
+    reports.openai = reportOf("available");
+    // The chat follows the new default, which the button's name does not decide.
+    expect(
+      await h.failures.switchCard(card!.messageId, {
+        kind: "provider",
+        provider: "openai",
+        makeDefault: true,
+      }),
+    ).toBeUndefined();
+    expect(h.chose).toEqual([{ provider: "openai", moveExisting: true }]);
+    expect(h.picked).toEqual([{ chatId: "chat", selection: "openai/gpt-6.3-astra" }]);
   });
 
   it("a stale Use Rome credits writes a fresh card instead of failing", async () => {
