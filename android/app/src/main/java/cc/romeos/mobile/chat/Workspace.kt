@@ -101,23 +101,63 @@ class Workspace(
     fun refreshChats(): Job = scope.launch { runCatching { setChats(api.conciergeChats()) } }
 
     fun open(chatId: String) {
+        if (_current.value?.sessionId == chatId) {
+            closeTask()
+            closeAgentPage()
+            return
+        }
+        show(ChatStore(chatId, api, live, scope, drafts = drafts))
+    }
+
+    /**
+     * New chat: a blank page, as on iOS. The topic chat is made only by its first send
+     * (`makeChat`), so a New chat left without one leaves nothing behind.
+     */
+    fun newChat() {
+        if (_current.value?.blank == true) {
+            closeTask()
+            closeAgentPage()
+            return
+        }
+        // Each blank page starts empty. A first message whose chat a kill cut off being made
+        // stays in its own slot, and comes back into the next blank page.
+        drafts?.save(NEW_CHAT, Draft("", emptyList()))
+        show(ChatStore(NEW_CHAT, api, live, scope, drafts = drafts, make = ::makeChat))
+    }
+
+    /**
+     * Makes the topic chat a blank page's first send starts, and lists it. Answers the chat's
+     * store, which takes the send: the one on screen in place of the blank page, or, when the
+     * guardian has left it meanwhile, one that only sends.
+     */
+    private suspend fun makeChat(blank: ChatStore): ChatStore {
+        val chat = api.startTopicChat()
+        setChats(listOf(chat) + _chats.value.filter { it.id != chat.id })
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts)
+        if (_current.value === blank) show(store, empty = true)
+        return store
+    }
+
+    private fun show(store: ChatStore, empty: Boolean = false) {
         closeTask()
         closeAgentPage()
-        if (_current.value?.sessionId == chatId) return
         _current.value?.stop()
-        _current.value = ChatStore(chatId, api, live, scope, drafts = drafts).also { it.start() }
+        _current.value = store.also { it.start(empty) }
+        // A blank page has no tasks yet.
         _tasks.value?.stop()
-        _tasks.value = TaskListStore(chatId, api, live, scope).also { it.start() }
+        _tasks.value = if (store.blank) null else TaskListStore(store.sessionId, api, live, scope).also { it.start() }
         _taskLinks.value?.stop()
-        _taskLinks.value = TaskLinkStore(chatId, api, live, scope).also { it.start() }
+        _taskLinks.value = if (store.blank) null else TaskLinkStore(store.sessionId, api, live, scope).also { it.start() }
     }
 
     /** Opens the Agent page of the Concierge chat on screen, on `tab`. */
     fun openAgentPage(tab: AgentTab) {
-        val chatId = _current.value?.sessionId ?: return
+        val current = _current.value ?: return
+        val chatId = current.sessionId
         if (_outputs.value?.chatId != chatId) {
             _outputs.value?.stop()
-            _outputs.value = OutputsStore(chatId, api, live, scope)
+            // A blank page has no outputs yet.
+            _outputs.value = if (current.blank) null else OutputsStore(chatId, api, live, scope)
         }
         _outputs.value?.start()
         _agentPage.value = tab
@@ -137,15 +177,6 @@ class Workspace(
     fun closeTask() {
         _task.value?.stop()
         _task.value = null
-    }
-
-    fun newChat() {
-        scope.launch {
-            runCatching { api.startTopicChat() }.onSuccess { chat ->
-                setChats(listOf(chat) + _chats.value.filter { it.id != chat.id })
-                open(chat.id)
-            }
-        }
     }
 
     fun foreground(on: Boolean) {
@@ -196,6 +227,11 @@ class Workspace(
             delay(300)
             runCatching { api.sessions() }.onSuccess { list -> _sessions.value = list.associateBy { it.id } }
         }
+    }
+
+    companion object {
+        /** The blank page's key, for its draft, before its chat exists. */
+        const val NEW_CHAT = "new-chat"
     }
 
     private fun setChats(chats: List<ConciergeChat>) {

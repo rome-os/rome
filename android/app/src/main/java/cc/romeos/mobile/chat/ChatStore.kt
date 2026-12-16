@@ -78,6 +78,10 @@ data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: S
  * `concierge`: a Concierge chat (the main Chat or a topic chat), whose sends take the turn
  * now and whose guardian messages carry the Concierge's marks. A task chat's sends join
  * its running turn.
+ *
+ * `make`: a new topic chat's blank page, as on iOS. Nothing exists on the server until the
+ * first send: it makes the chat and hands what was sent to the chat's own store, which it
+ * answers. Until then the page reads nothing and its sends wait as pending bubbles.
  */
 class ChatStore(
     val sessionId: String,
@@ -87,7 +91,11 @@ class ChatStore(
     val concierge: Boolean = true,
     /** Where the chat's draft is kept: a send stays there until the server takes it. */
     private val drafts: DraftStore? = null,
+    private val make: (suspend (ChatStore) -> ChatStore)? = null,
 ) {
+    /** A new topic chat's blank page: no chat on the server yet. */
+    val blank: Boolean get() = make != null
+
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
@@ -105,6 +113,8 @@ class ChatStore(
     private var stopped = false
     /** The reply chain in focus. A read for a chain closed since is dropped. */
     private var thread: ThreadFocus? = null
+    /** The blank page's chat being made; the sends meanwhile go to it too. */
+    private var making: Job? = null
 
     /** The ids of the guardian's messages held now: a kept send among them got through. */
     val sentIds: Set<String> get() = messages.filter { it.isUser }.map { it.id }.toSet()
@@ -124,7 +134,10 @@ class ChatStore(
     /** How long an open waits for the read mark before it reads the chat anyway. */
     var readMarkWait = 2_000L
 
-    fun start() {
+    /** `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read. */
+    fun start(empty: Boolean = false) {
+        if (blank || empty) publish { it.copy(loaded = true) }
+        if (blank) return
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
         beginOpen()
         refresh()
@@ -146,7 +159,7 @@ class ChatStore(
      * messages start; what the chat holds waits for the next read of the newest page.
      */
     fun beginOpen() {
-        if (!concierge || openRead != null) return
+        if (!concierge || blank || openRead != null) return
         openFetched = false
         openedThrough = Long.MIN_VALUE
         openRead = scope.launch {
@@ -215,6 +228,7 @@ class ChatStore(
 
     /** Reads the newest page and whether a turn runs. */
     fun refresh() {
+        if (blank) return
         if (refreshing?.isActive == true) {
             refreshAgain = true
             return
@@ -447,6 +461,9 @@ class ChatStore(
         }
     }
 
+    /** Takes a send the blank page made this chat for, and sends it as its own. */
+    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send.copy(failed = false), files)
+
     /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
     private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
         pending = pending + send
@@ -461,6 +478,11 @@ class ChatStore(
      */
     private fun deliver(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
         if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
+        if (blank) {
+            publish { it }
+            makeChat()
+            return
+        }
         publish { it.copy(running = true) }
         scope.launch {
             try {
@@ -484,6 +506,31 @@ class ChatStore(
         }
     }
 
+    /**
+     * Makes the blank page's chat, once: every send waiting then, a failed one sent again
+     * included, goes to it in order. When it cannot be made, they all show as failed, each
+     * sent again from its bubble, and stay the blank page's draft.
+     */
+    private fun makeChat() {
+        val make = make ?: return
+        if (making?.isActive == true) return
+        making = scope.launch {
+            val chat = try {
+                make(this@ChatStore)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                pending = pending.map { it.copy(failed = true) }
+                if (stopped) for (send in pending) drafts?.release(send.id)
+                publish { it }
+                return@launch
+            }
+            val sends = pending
+            for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
+            // The chat keeps each one as its draft now; the blank page's copy goes.
+            for (send in sends) drafts?.handedOver(sessionId, send.id)
+        }
+    }
+
     private fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
@@ -497,6 +544,7 @@ class ChatStore(
 
     /** Stops every running turn of the chat. */
     fun stopTurn() {
+        if (blank) return
         scope.launch {
             runCatching { api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) } }
             refresh()
