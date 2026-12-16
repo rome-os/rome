@@ -7,6 +7,8 @@ import cc.romeos.mobile.net.OutgoingFile
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +37,8 @@ class ChatStoreTest {
     private val server = MockWebServer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
+    /** While set, a read of the newest page waits for it. */
+    @Volatile private var holdPage: CountDownLatch? = null
     /** What a POST to a path answers; GETs answer an empty page. */
     private val answers = mutableMapOf<String, ArrayDeque<MockResponse>>()
 
@@ -43,6 +47,7 @@ class ChatStoreTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 val path = request.url.encodedPath
+                if (path.endsWith("/messages")) holdPage?.await(10, TimeUnit.SECONDS)
                 answers[path]?.removeFirstOrNull()?.let { return it }
                 if (path == "/ws/events") return MockResponse.Builder().webSocketUpgrade(socketListener).build()
                 return when {
@@ -218,6 +223,30 @@ class ChatStoreTest {
         assertEquals(0, store.state.value.arrivals)
         store.refresh()
         waitFor { store.state.value.arrivals == 1 }
+    }
+
+    @Test fun aReadAsksForTheTurnsWithoutWaitingForThePage() {
+        // The page is held back until the turns were asked: a read that waited for it would never ask them.
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
+        val store = store()
+        store.refresh()
+        waitFor { requests.any { it.method == "GET" && it.url.encodedPath == "/api/chat/sessions/c1/turns" } }
+        assertFalse(store.state.value.loaded)
+        pageHeld.countDown()
+        // The page and the running turn show together.
+        waitFor { store.state.value.loaded }
+        assertTrue(store.state.value.running)
+    }
+
+    @Test fun aFailedReadOfTheTurnsStillShowsThePage() {
+        answer("/api/chat/sessions/c1/turns", json("{}", 500))
+        val store = store()
+        store.refresh()
+        waitFor { store.state.value.loaded }
+        assertFalse(store.state.value.failed)
+        assertFalse(store.state.value.running)
     }
 
     @Test fun anOpenReadsTheReadMarkBeforeItMarksTheChatReadAndDrawsTheLine() {
