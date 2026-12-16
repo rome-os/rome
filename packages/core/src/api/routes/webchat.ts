@@ -1659,7 +1659,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   /**
    * A chat on a connection whose own settings the caller changes, such as its
-   * pin: only the owner who keeps them, since they are the
+   * pin and its model: only the owner who keeps them, since they are the
    * whole chat's (docs/domains/chats.md#chat-on-a-connection). A 403 answers
    * anyone else; null for a chat that is not one.
    */
@@ -3450,7 +3450,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ? {
             name: onConnection.chat.name,
             connection: connectionOf(onConnection.chat),
-            // Whether the caller keeps its settings and its pin.
+            // Whether the caller keeps its settings, its model and its pin.
             canChangeSettings: onConnection.chat.owner === (await currentChatOwner()),
           }
         : {}),
@@ -3616,11 +3616,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // clears the pick.
   app.patch("/chat/sessions/:id/model", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getTopLevelWebchatSession(c, sessionId);
+    // A chat on a connection's model is the whole chat's, picked in its
+    // Settings: only the owner who keeps them picks it.
+    const onConnection = await ownConnectionChat(c, sessionId);
+    const lookup = onConnection ?? (await getTopLevelWebchatSession(c, sessionId));
     if ("response" in lookup) return lookup.response;
     // A fork chat promoted to a chat runs on its branch's thread; picking a
     // model for it waits on the fork-chat review (#1384).
-    if (lookup.session.parentSessionId) {
+    // A platform thread's row names its channel's row as its parent, and
+    // runs its own session: it is no fork.
+    if (!onConnection && lookup.session.parentSessionId) {
       return c.json({ error: "A fork chat keeps the model it branched with" }, 409);
     }
     const body = await c.req.json<unknown>().catch(() => undefined);
@@ -3636,6 +3641,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
     if (
+      !onConnection &&
       !isConciergeChat(lookup.session) &&
       (await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY)) !== true
     ) {

@@ -988,24 +988,31 @@ export class ConciergeService {
 
   /**
    * What a Concierge turn in chat on a connection `chatId` takes from the
-   * chat: its header (`connectionTurnHeader`), and the model it runs, chosen
-   * as a topic chat's is: the strong model of the provider the chat runs on,
-   * which is the default's unless a change of the default kept the chat's
-   * conversation where it was, stored on the chat as Rome's choice. It is
-   * read again on every turn, so it follows the default, and a session that
-   * opens anew runs it too. Null for any other chat.
+   * chat: its header (`connectionTurnHeader`), and the model it runs: the one
+   * its owner picked in its Settings, else, as a topic chat's, the strong
+   * model of the provider the chat runs on, which is the default's unless a
+   * change of the default kept the chat's conversation where it was, stored
+   * on the chat as Rome's choice. It is read on every turn, so the session
+   * runs it whether it is open, resumed or opened anew. Null for any other
+   * chat.
    */
   async connectionTurnSetup(
     chatId: string,
   ): Promise<{ opening: string | null; model: ModelSelectionId | null } | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (chat?.type !== "channel") return null;
+    const opening = await this.connectionTurnHeader(chatId);
+    // The owner's pick stays: only Auto (none picked) is Rome's to choose.
+    const stored = chat.largeModelSelection;
+    if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) {
+      return { opening, model: stored };
+    }
     const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
     const model = this.taskModel("strong", held);
-    if (chat.largeModelSelection !== model || chat.largeModelSelectionBy !== "auto") {
+    if (stored !== model || chat.largeModelSelectionBy !== "auto") {
       await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, model, "auto");
     }
-    return { opening: await this.connectionTurnHeader(chatId), model };
+    return { opening, model };
   }
 
   /**

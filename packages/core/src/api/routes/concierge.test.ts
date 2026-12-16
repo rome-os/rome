@@ -984,6 +984,9 @@ describe("chats on connections", () => {
     const row = await webchatRepo.getSession(thread);
     expect(row).toMatchObject({ largeModelSelection: setup?.model, largeModelSelectionBy: "auto" });
     expect(setup?.opening).toContain(`<chat_instructions chat="${thread}"`);
+    // Its owner's pick in Settings stays, whatever the default.
+    await webchatRepo.updateSessionLargeModelSelection(thread, "openai/gpt-6.3-astra", "owner");
+    expect((await concierge.connectionTurnSetup(thread))?.model).toBe("openai/gpt-6.3-astra");
     // A dashboard chat takes nothing from it.
     expect(await concierge.connectionTurnSetup("concierge")).toBeNull();
   });

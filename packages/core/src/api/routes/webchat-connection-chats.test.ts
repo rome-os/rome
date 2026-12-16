@@ -106,21 +106,19 @@ describe("a chat on a connection on the chat routes", () => {
     await expect(sent.json()).resolves.toMatchObject({ code: "on_connection" });
   });
 
-  it("lets only the owner who keeps it pin it, and picks no model for it", async () => {
+  it("lets only the owner who keeps it pin it or pick its model", async () => {
     expect((await request(ann, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(403);
     expect((await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(
       200,
     );
-    // Rome chooses its model, as a topic chat's before its owner picks one:
-    // the dashboard has no picker for it.
     expect(
-      (await request(guardian, at("/model"), json("PATCH", { largeModelSelection: "auto" })))
-        .status,
-    ).toBe(404);
+      (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
+    ).toBe(403);
+    // A platform thread is no fork: its owner picks its model too.
+    const thread = `/chat/sessions/${encodeURIComponent(threadId)}/model`;
     expect(
-      (await request(guardian, `/chat/sessions/${encodeURIComponent(threadId)}/model`, json("PATCH", { largeModelSelection: "auto" })))
-        .status,
-    ).toBe(404);
+      (await request(guardian, thread, json("PATCH", { largeModelSelection: "auto" }))).status,
+    ).toBe(200);
     // It is never renamed, archived or deleted here.
     expect((await request(guardian, at("/name"), json("PATCH", { name: "Plans" }))).status).toBe(
       404,
