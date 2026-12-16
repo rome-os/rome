@@ -297,16 +297,20 @@ class ChatStore(
 
     /**
      * Sends a message again, whole: its text, its files and the message it replies to. A
-     * pending send that failed goes again as it was; a message the server stored as failed
-     * or unknown goes again with its files read back, and the copy takes its place.
+     * pending send that failed goes again as it was, under its own id: the server keeps a
+     * message under the id it came with and answers a second send of it with the first, so
+     * a send that got through but whose answer was lost does not show twice (as on iOS). A
+     * message the server stored as failed or unknown goes again as a new message, since the
+     * server would drop it under its old id, with its files read back, and the copy takes its place.
      */
     fun retry(rowKey: String) {
         val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
         if (failed != null) {
-            val files = pendingFiles.remove(failed.id).orEmpty()
-            pending = pending.filter { it.id != failed.id }
-            // The copy takes over the failed send's slot once its own is written.
-            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files, replaces = failed.id)
+            // A send going out already goes once.
+            if (!failed.failed) return
+            val again = failed.copy(failed = false)
+            pending = pending.map { if (it.id == again.id) again else it }
+            deliver(again, pendingFiles[again.id].orEmpty())
             return
         }
         val messageId = rowKey.substringBefore(':')
@@ -325,16 +329,20 @@ class ChatStore(
         }
     }
 
-    /**
-     * Sends a message. One that `keepsDraft` is kept as the chat's draft until the server takes
-     * it, so a send that fails or is cut off by a kill comes back into the composer.
-     * `fromComposer`: it left the composer just now, whose draft goes at once. `replaces`: the
-     * failed send it retries, whose slot goes once this one's is written.
-     */
-    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false, replaces: String? = null) {
+    /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
+    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
         pending = pending + send
         pendingFiles[send.id] = files
-        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer, replaces)
+        deliver(send, files, fromComposer)
+    }
+
+    /**
+     * Posts a pending send, the first time or again. One that `keepsDraft` is kept as the
+     * chat's draft until the server takes it, so a send that fails or is cut off by a kill
+     * comes back into the composer; a retry writes its slot again, under the same id.
+     */
+    private fun deliver(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
+        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
         publish { it.copy(running = true) }
         scope.launch {
             try {
