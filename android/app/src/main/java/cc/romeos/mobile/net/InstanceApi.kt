@@ -9,6 +9,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -165,6 +169,96 @@ class InstanceApi(
 
     suspend fun resolveApproval(id: String, approve: Boolean) {
         call("/approvals/${seg(id)}/${if (approve) "approve" else "reject"}", "POST")
+    }
+
+    /** The Concierge's name, as the guardian named it; null when none is set. */
+    suspend fun agentName(): String? =
+        (RomeJson.parseToJsonElement(call("/settings")) as? JsonObject)?.get("agentName")
+            ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }?.takeIf { it.isNotEmpty() }
+
+    /** A chat's task list, ordered by the server; `endedBefore` reads the next page of ended rows. */
+    suspend fun taskList(chatId: String, endedBefore: String? = null): List<TaskGroup> {
+        val body = RomeJson.parseToJsonElement(call("/chats/${seg(chatId)}/tasks", query = mapOf("grouping" to "panel", "endedBefore" to endedBefore)))
+        return ((body as? JsonObject)?.get("groups") as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { group ->
+            val obj = group as? JsonObject ?: return@mapNotNull null
+            val key = (obj["key"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val items = (obj["items"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { runCatching { taskRow(it as JsonObject) }.getOrNull() }
+            TaskGroup(key, items, (obj["total"] as? JsonPrimitive)?.intOrNull, (obj["nextCursor"] as? JsonPrimitive)?.contentOrNull)
+        }
+    }
+
+    private fun taskRow(obj: JsonObject): TaskRow? {
+        fun s(key: String) = (obj[key] as? JsonPrimitive)?.contentOrNull
+        return when (s("kind")) {
+            "task" -> TaskRow.Task(
+                RomeJson.decodeFromJsonElement(TaskDto.serializer(), obj["task"]!!),
+                obj["schedule"]?.takeIf { it is JsonObject }?.let { RomeJson.decodeFromJsonElement(TaskSchedule.serializer(), it) },
+                obj["check"]?.takeIf { it is JsonObject }?.let { RomeJson.decodeFromJsonElement(TaskCheckRef.serializer(), it) },
+            )
+            "check" -> TaskRow.Check(RomeJson.decodeFromJsonElement(PendingCheck.serializer(), obj["check"]!!))
+            "follow" -> TaskRow.Follow(
+                source = s("source")!!,
+                label = s("label") ?: s("source")!!,
+                target = s("target")!!,
+                state = s("state") ?: "active",
+                digestTimes = (obj["digestTimes"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                nextAt = millisOf(obj["nextAt"]),
+                createdAt = millisOf(obj["createdAt"]),
+            )
+            "routine" -> TaskRow.Routine(
+                id = s("id")!!,
+                name = s("name").orEmpty(),
+                trigger = runCatching { RomeJson.decodeFromJsonElement(RoutineTrigger.serializer(), obj["trigger"]!!) }.getOrDefault(RoutineTrigger()),
+                enabled = (obj["enabled"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                nextRunAt = millisOf(obj["nextRunAt"]),
+                lastRun = obj["lastRun"]?.takeIf { it is JsonObject }?.let { RomeJson.decodeFromJsonElement(RoutineRun.serializer(), it) },
+                fromTask = obj["fromTask"]?.takeIf { it is JsonObject }?.let { RomeJson.decodeFromJsonElement(RoutineFrom.serializer(), it) },
+                createdAt = millisOf(obj["createdAt"]),
+            )
+            else -> null
+        }
+    }
+
+    /**
+     * A row's action on the task list: `tasks/<id>/stop`, `tasks/<id>/done`,
+     * `tasks/checks/<id>/cancel`, `tasks/routines/<id>/pause|resume`, or DELETE
+     * `tasks/routines/<id>`; an unfollow names its source and target.
+     */
+    suspend fun taskAction(chatId: String, path: String, method: String = "POST", body: JsonObject? = null) {
+        call("/chats/${seg(chatId)}/$path", method, body)
+    }
+
+    /** A chat's outputs, newest first; a row the app cannot read drops alone. */
+    suspend fun outputs(chatId: String): ChatOutputsResponse {
+        val body = RomeJson.parseToJsonElement(call("/chat/sessions/${seg(chatId)}/outputs")) as? JsonObject ?: return ChatOutputsResponse()
+        val rows = (body["outputs"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull {
+            runCatching { RomeJson.decodeFromJsonElement(ChatOutput.serializer(), it) }.getOrNull()
+        }
+        return ChatOutputsResponse(rows, (body["indexing"] as? JsonPrimitive)?.booleanOrNull ?: false)
+    }
+
+    /** A file of the instance, by its `/api/...` route, written to `file`; false when it is past `limit` bytes. */
+    suspend fun downloadTo(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+        require(link.startsWith("/api/")) { "not an instance file" }
+        val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
+        http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
+            if (!response.isSuccessful) throw ApiException(response.code, "")
+            val length = response.body.contentLength()
+            if (length > limit) return@withContext false
+            var total = 0L
+            file.outputStream().use { out ->
+                val input = response.body.byteStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > limit) return@withContext false
+                    out.write(buffer, 0, n)
+                }
+            }
+            true
+        }
     }
 
     suspend fun voiceInput(): VoiceInputInfo = RomeJson.decodeFromString(call("/voice-input"))

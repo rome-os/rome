@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -29,6 +30,14 @@ sealed interface LiveEvent {
     data class Status(val sessionId: String, val messageId: String, val status: String?) : LiveEvent
     /** A task's question or approval that a card in the chat shows ended. */
     data class CardSettled(val sessionId: String) : LiveEvent
+    /** A chat's task list changed; `list` is false when only rows it does not show did. */
+    data class TasksChanged(val chatId: String, val list: Boolean) : LiveEvent
+    /** A chat's outputs changed. */
+    data class OutputsChanged(val chatId: String) : LiveEvent
+    /** What the Concierge does in a chat now; `at` (epoch ms) orders them. */
+    data class Activity(val chatId: String, val activity: JsonObject?, val at: Double?) : LiveEvent
+    /** The guardian renamed the Concierge (null: no name). */
+    data class AgentName(val name: String?) : LiveEvent
     /** The topic is confirmed again after a drop: what was said meanwhile was missed. */
     data object Reconnected : LiveEvent
 }
@@ -68,6 +77,12 @@ sealed interface LiveFrame {
                     if (id != null && message != null) LiveEvent.Status(id, message, data.string("status")) else null
                 }
                 "chat_card_settled" -> data.string("sessionId")?.let(LiveEvent::CardSettled)
+                "tasks_changed" -> data.string("chatId")?.let { LiveEvent.TasksChanged(it, data.bool("list") != false) }
+                "outputs_changed" -> data.string("chatId")?.let(LiveEvent::OutputsChanged)
+                "concierge_activity" -> data.string("chatId")?.let {
+                    LiveEvent.Activity(it, data["activity"] as? JsonObject, (data["at"] as? kotlinx.serialization.json.JsonPrimitive)?.doubleOrNull)
+                }
+                "agent_name_changed" -> LiveEvent.AgentName(data.string("agentName")?.trim()?.takeIf { it.isNotEmpty() })
                 else -> null
             } ?: return null
             return Event(topic, event)
@@ -80,8 +95,11 @@ sealed interface LiveFrame {
 
 object LiveTopic {
     fun chat(sessionId: String) = "chat.session:$sessionId"
-    /** Every chat's running state, as `session_running`. */
+    /** Every chat's running state, as `session_running`, and the Concierge's name. */
     const val STATUS = "chat.status"
+    /** What the Concierge does in each chat (`concierge_activity`). */
+    const val ACTIVITY = "concierge.activity"
+    fun tasks(chatId: String) = "chat.tasks:$chatId"
 }
 
 /**
