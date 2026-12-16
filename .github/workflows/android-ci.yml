@@ -1,8 +1,10 @@
 name: Android CI
 
-# Builds the native app in android/, runs its unit tests and Android lint. The
-# app is a Gradle project outside the pnpm workspace, so the main CI never sees
-# it; this job runs only when android/ or this file changes.
+# Builds the native app in android/, debug and release, and runs its unit tests
+# and Android lint. The release build goes through R8, so an R8 error fails a PR
+# rather than a release tag. The app is a Gradle project outside the pnpm
+# workspace, so the main CI never sees it; this job runs only when android/ or
+# this file changes.
 
 on:
   pull_request:
@@ -41,7 +43,7 @@ jobs:
       # Gradle's downloads between runs.
       - uses: gradle/actions/setup-gradle@v6
       - name: Build, test and lint
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+        run: ./gradlew --no-daemon assembleDebug assembleRelease testDebugUnitTest lintDebug
       - name: Upload the debug APK
         uses: actions/upload-artifact@v7
         with:

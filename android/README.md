@@ -21,7 +21,7 @@ Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs 
 Needs JDK 17 and the Android SDK (platform 37.2, build tools 36). Point `local.properties` at the SDK (`sdk.dir=...`) or set `ANDROID_HOME`.
 
 ```bash
-./gradlew assembleDebug testDebugUnitTest lintDebug
+./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug
 ```
 
 The debug APK is `app/build/outputs/apk/debug/app-debug.apk`, with the application id `cc.romeos.mobile.dev` and the name "Rome Dev". CI (`.github/workflows/android-ci.yml`) runs the same command on each PR that touches `android/`, and keeps the APK as an artifact.

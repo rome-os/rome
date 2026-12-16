@@ -55,7 +55,11 @@ android {
         }
         release {
             resValue("string", "app_name", "Rome")
-            isMinifyEnabled = false
+            // R8 drops the code and resources the app never reaches. The
+            // libraries bring their own keep rules; proguard-rules.pro holds the app's.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
     }

@@ -41,3 +41,5 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 **A send stays in the chat's draft until the server takes it.** `ChatStore` hands each send to `DraftStore` and removes it only when its POST returns. A failed send comes back into the composer once its bubble leaves the screen (the chat closes, or the app is killed), so never drop its slot on failure.
 
 **A reply's Markdown is parsed a few frames after its bubble first composes.** Until then the bubble draws empty and short, and grows when the words come. A chat's first rows and a reply chain's rows pass `parseNow`, which parses at once, so neither opens on empty bubbles that then push the rows apart.
+
+**Release builds go through R8.** It drops code nothing calls and resources nothing names, and keeps class names. Code reached only by name (reflection, `ServiceLoader`, a resource looked up with `getIdentifier`) needs a rule in `app/proguard-rules.pro`; CI builds the release APK on each PR, so a missing class fails there.
