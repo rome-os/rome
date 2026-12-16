@@ -14,7 +14,9 @@ export function slackAppTeam(deps: SlackAppRoutesDeps): KindMount {
     installations: async () =>
       deps.isOn()
         ? (await deps.cloud.workspaces()).flatMap((workspace) =>
-            workspace.installationId ? [workspace.installationId] : [],
+            workspace.installationId
+              ? [{ id: workspace.installationId, name: workspace.teamName }]
+              : [],
           )
         : [],
   };

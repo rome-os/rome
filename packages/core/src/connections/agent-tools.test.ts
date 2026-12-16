@@ -1,10 +1,13 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import { approvalOf, callTool } from "../apps/actions/agent-tool-contract.js";
+import { approvalOf, callTool, GUARDIAN_TURN } from "../apps/actions/agent-tool-contract.js";
+import type { ToolTurn } from "../apps/actions/agent-tool.js";
 import {
   type ConnectionToolDeps,
   disconnectService,
   type ListedConnection,
   readConnections,
+  stopTrustingCommunity,
+  trustCommunity,
 } from "./agent-tools.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -54,17 +57,28 @@ function operations(overrides: Partial<ConnectionToolDeps> = {}) {
     getDescriptor: rs.fn(() => ({ label: "Slack", onDisconnect: async () => {} }) as never),
     disconnect: rs.fn(async () => ({})),
   };
+  // Access's record, which the wiring hands in.
+  const trusted = new Set<string>();
   const deps: ConnectionToolDeps = {
     connections: async () => [slack, github],
     registry,
+    communities: async () => ({ communities: [], complete: true }),
+    trust: {
+      trust: async (id) => void trusted.add(id),
+      stopTrusting: async (id) => void trusted.delete(id),
+    },
     ...overrides,
   };
   const ops = {
     read: (input: Record<string, unknown>) => callTool(readConnections, deps, input),
     disconnect: (input: Record<string, unknown>) => callTool(disconnectService, deps, input),
     approval: (input: Record<string, unknown>) => approvalOf(disconnectService, deps, input),
+    trust: (input: Record<string, unknown>, turn?: ToolTurn) =>
+      callTool(trustCommunity, deps, input, turn),
+    stop: (input: Record<string, unknown>, turn?: ToolTurn) =>
+      callTool(stopTrustingCommunity, deps, input, turn),
   };
-  return { ops, registry };
+  return { ops, registry, trusted, deps };
 }
 
 describe("reading the connections", () => {
@@ -85,6 +99,8 @@ describe("reading the connections", () => {
           },
         ],
         notConnected: [{ kind: "github", name: "GitHub" }],
+        communities: [],
+        communitiesComplete: true,
       },
     });
   });
@@ -148,6 +164,32 @@ describe("reading the connections", () => {
       accountPermissions: ["emails", "gists"],
     });
   });
+
+  it("lists the communities Rome's official apps are in, and whether the list is complete", async () => {
+    const family = { installationId: "inst-family", name: "Family", trusted: true };
+
+    const partial = await operations({
+      communities: async () => ({ communities: [family], complete: false }),
+    }).ops.read({});
+
+    expect(partial).toMatchObject({
+      status: "ok",
+      data: { communities: [family], communitiesComplete: false },
+    });
+  });
+
+  it("still reads the connections when listing the communities fails", async () => {
+    const failing = await operations({
+      communities: async () => {
+        throw new Error("database is locked");
+      },
+    }).ops.read({});
+
+    expect(failing).toMatchObject({
+      status: "ok",
+      data: { connections: [expect.anything()], communities: [], communitiesComplete: false },
+    });
+  });
 });
 
 describe("disconnecting a connection", () => {
@@ -171,7 +213,7 @@ describe("disconnecting a connection", () => {
       registry.register(descriptor);
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-      const deps: ConnectionToolDeps = { connections: async () => [], registry };
+      const deps = { ...operations().deps, connections: async () => [], registry };
 
       const result = await callTool(disconnectService, deps, { connectionId: conn.id });
 
@@ -221,5 +263,115 @@ describe("disconnecting a connection", () => {
       title: "Disconnect a connection",
       summary: expect.stringContaining("system:read_connections"),
     });
+  });
+});
+
+const MEMBER_TURN: ToolTurn = {
+  actor: { kind: "visitor", accountId: "acct-ada", email: "ada@example.com" },
+  channelContext: { channel: "discord-app", threadId: "family-chat" },
+};
+const COMMUNITY_TURN: ToolTurn = {
+  actor: {
+    kind: "community",
+    account: { platform: "discord", id: "tao" },
+    installationId: "inst-family",
+    role: "member",
+  },
+  channelContext: { channel: "discord-app", threadId: "family-chat" },
+};
+
+describe("trusting a community from a chat", () => {
+  const inFamilyAndWork = async () => ({
+    communities: [
+      { installationId: "inst-family", name: "Family", trusted: false },
+      { installationId: "inst-work", name: "Work", trusted: false },
+    ],
+    complete: true,
+  });
+
+  it("trusts whichever community Rome is in that it is given, whoever asks", async () => {
+    const { ops, trusted } = operations({ communities: inFamilyAndWork });
+
+    expect(await ops.trust({ installationId: "inst-family" }, GUARDIAN_TURN)).toEqual({
+      status: "ok",
+      data: { installationId: "inst-family", trusted: true },
+    });
+    await ops.trust({ installationId: "inst-work" }, MEMBER_TURN);
+
+    expect([...trusted]).toEqual(["inst-family", "inst-work"]);
+  });
+
+  it("takes the community a community account's message came from when none is named", async () => {
+    const { ops, trusted } = operations({ communities: inFamilyAndWork });
+
+    await ops.trust({}, COMMUNITY_TURN);
+    expect([...trusted]).toEqual(["inst-family"]);
+
+    expect(await ops.stop({}, COMMUNITY_TURN)).toEqual({
+      status: "ok",
+      data: { installationId: "inst-family", trusted: false },
+    });
+    expect([...trusted]).toEqual([]);
+  });
+
+  it("takes a named community over the one a community account's message came from", async () => {
+    const { ops, trusted } = operations({ communities: inFamilyAndWork });
+    trusted.add("inst-family");
+
+    await ops.trust({ installationId: "inst-work" }, COMMUNITY_TURN);
+    expect([...trusted]).toEqual(["inst-family", "inst-work"]);
+
+    await ops.stop({ installationId: "inst-work" }, COMMUNITY_TURN);
+    expect([...trusted]).toEqual(["inst-family"]);
+  });
+
+  it("asks for the installation when the message reports no community", async () => {
+    const { ops, trusted } = operations({ communities: inFamilyAndWork });
+
+    expect(await ops.trust({}, MEMBER_TURN)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("system:read_connections"),
+    });
+    expect(await ops.stop({ installationId: " " })).toMatchObject({ status: "error" });
+    expect([...trusted]).toEqual([]);
+  });
+
+  it("refuses to trust a community Rome is not in now, or when Rome Cloud cannot say", async () => {
+    const left = operations({ communities: async () => ({ communities: [], complete: true }) });
+    expect(await left.ops.trust({}, COMMUNITY_TURN)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("not in a community"),
+    });
+
+    const unknown = operations({
+      communities: async () => ({ communities: [], complete: false }),
+    });
+    expect(await unknown.ops.trust({ installationId: "inst-family" })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("can't tell"),
+    });
+    expect([...left.trusted, ...unknown.trusted]).toEqual([]);
+  });
+
+  it("trusts a community one app lists while another cannot say, as the dashboard does", async () => {
+    const { ops, trusted } = operations({
+      communities: async () => ({
+        communities: [{ installationId: "inst-family", name: "Family", trusted: false }],
+        complete: false,
+      }),
+    });
+
+    expect(await ops.trust({ installationId: "inst-family" })).toMatchObject({ status: "ok" });
+    expect([...trusted]).toEqual(["inst-family"]);
+  });
+
+  it("stops trusting a community Rome has left", async () => {
+    const { ops, trusted } = operations({
+      communities: async () => ({ communities: [], complete: true }),
+    });
+    trusted.add("inst-gone");
+
+    expect(await ops.stop({ installationId: "inst-gone" })).toMatchObject({ status: "ok" });
+    expect([...trusted]).toEqual([]);
   });
 });
