@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { ActionEngine } from "../apps/actions/engine.js";
+import { guardianOwnGate } from "../apps/actions/agent-tool-contract.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { createActionEngineRepos, createTestDb, type TestDb } from "../test/db.js";
 import { registerPersonalDataActions } from "./actions.js";
@@ -39,6 +40,7 @@ describe("personal-data actions", () => {
     registerPersonalDataActions(registry, {
       personalData: repo,
       guardianTimeZone: async () => TZ,
+      guardianOwn: guardianOwnGate("chat-1"),
       connections: createLiveRoutes(devices, () => NOV_10 + 2 * DAY + 9 * HOUR),
       now: () => NOV_10 + 2 * DAY + 9 * HOUR,
     });
@@ -144,6 +146,7 @@ describe("personal-data actions", () => {
     registerPersonalDataActions(registry, {
       personalData: new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES),
       guardianTimeZone: async () => TZ,
+      guardianOwn: guardianOwnGate("chat-1"),
       connections: createLiveRoutes(devices, () => NOV_10 + 9 * HOUR),
       now: () => NOV_10 + 9 * HOUR,
     });
@@ -209,10 +212,11 @@ describe("personal-data actions", () => {
     expect(result).toMatchObject({ status: "error" });
   });
 
-  it("runs both actions for the guardian and in a turn no person started", async () => {
+  it("runs both actions for the guardian, and for no one where only the guardian reads", async () => {
     const guardian = { kind: "guardian", userId: "guardian-1", via: "account" } as const;
+    const guardianChat = { channel: "webchat", threadId: "chat-1" };
     for (const name of ["core:personal_data_catalog", "core:personal_data_query"]) {
-      for (const context of [{}, { actor: guardian }]) {
+      for (const context of [{}, { actor: guardian }, { channelContext: guardianChat }]) {
         const result = await engine.run(
           name,
           { source: "apple_health", type: "stepCount" },
@@ -223,14 +227,17 @@ describe("personal-data actions", () => {
     }
   });
 
-  it("refuses both actions to a member and to a session that names no one", async () => {
+  it("refuses both actions to a member, a session that names no one, and a mixed turn", async () => {
     const member = { kind: "visitor", accountId: "lin", email: "lin@example.test" } as const;
+    // A turn that holds two people's input acts for no one (agent-input-queue.ts),
+    // so it reaches the actions with no actor, in the chat they share.
+    const mixed = { channelContext: { channel: "webchat", threadId: "team-chat" } };
     for (const name of ["core:personal_data_catalog", "core:personal_data_query"]) {
-      for (const actor of [member, { kind: "anonymous" } as const]) {
+      for (const context of [{ actor: member }, { actor: { kind: "anonymous" } as const }, mixed]) {
         const result = await engine.run(
           name,
           { source: "apple_health", type: "stepCount" },
-          { actor },
+          context,
         );
         expect(result).toEqual({
           status: "error",
@@ -289,6 +296,7 @@ describe("personal-data actions", () => {
     registerPersonalDataActions(registry, {
       personalData: new PersonalDataRepository(testDb.db, PERSONAL_DATA_SOURCES),
       guardianTimeZone: async () => TZ,
+      guardianOwn: guardianOwnGate("chat-1"),
       connections: createLiveRoutes(devices, () => NOV_10 + 2 * DAY + 9 * HOUR),
     });
     engine = new ActionEngine(registry, createActionEngineRepos(), {

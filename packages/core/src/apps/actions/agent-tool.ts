@@ -10,12 +10,21 @@ import {
   type PreviewPayload,
 } from "@rome-os/app-runtime";
 import type { z } from "zod";
-import { GUARDIAN_OWN_REFUSED, reachesGuardianOwn } from "../../access/guardian-own.js";
 import { type ActionExecutionStore, actionExecutionContext } from "./context.js";
 import { withApprovalPerCall } from "./types.js";
 
 /** The turn a tool runs for: who it acts for, and where. */
 export type ToolTurn = Pick<ActionExecutionStore, "actor" | "channelContext">;
+
+/** Whether `turn` may reach what belongs to the guardian as a person
+ *  (app-host/caller-notify.ts), as core's wiring hands it to a page's deps. */
+export type GuardianOwnGate = (turn: ToolTurn) => Promise<boolean>;
+
+/** The error an action answers when its {@link GuardianOwnGate} refuses its turn. */
+export const GUARDIAN_OWN_REFUSED =
+  "guardian_only: Only the guardian reaches their own personal data and devices, and this " +
+  "turn is not the guardian's alone, so nothing was read or changed. Say so plainly: the " +
+  "guardian can ask Rome themselves.";
 
 /** What `run` and `approval` get besides their input: the deps their page
  * was handed, and the turn the tool runs for. */
@@ -41,10 +50,10 @@ export interface AgentToolSpec<D, S extends z.ZodType> {
   /** The tool's arguments, each with a `.describe()` the agent reads. An
    *  argument that does not fit answers the agent with what is wrong. */
   input: S;
-  /** True for a tool on what belongs to the guardian as a person, such as
-   *  their devices. A turn for anyone else gets an error and no approval card,
-   *  and nothing runs. */
-  guardianOnly?: true;
+  /** Present for a tool on what belongs to the guardian as a person, such as
+   *  their devices: the gate in its deps. A turn the gate refuses gets an
+   *  error and no approval card, and nothing runs. */
+  guardianOnly?: (deps: D) => GuardianOwnGate;
   /** Present when the guardian approves a call on a card first: the card's
    *  words for the parsed input, or undefined for an input that runs without
    *  approval. A call whose approval throws does not run. */
@@ -109,7 +118,7 @@ function toolAction<D, S extends z.ZodType>(spec: AgentToolSpec<D, S>, deps: D):
     schema: spec.input,
     execute: async (input) => {
       const turn = runningTurn();
-      if (spec.guardianOnly && !reachesGuardianOwn(turn.actor)) {
+      if (spec.guardianOnly && !(await spec.guardianOnly(deps)(turn))) {
         return { status: "error", error: GUARDIAN_OWN_REFUSED };
       }
       return resultOf(await spec.run(input, { deps, turn }));
@@ -127,7 +136,7 @@ function toolAction<D, S extends z.ZodType>(spec: AgentToolSpec<D, S>, deps: D):
       if (!parsed.success) return undefined;
       const turn = runningTurn();
       // A refused turn runs to the error `execute` answers it with.
-      if (spec.guardianOnly && !reachesGuardianOwn(turn.actor)) return undefined;
+      if (spec.guardianOnly && !(await spec.guardianOnly(deps)(turn))) return undefined;
       const words = await approval(parsed.data, { deps, turn });
       return words ? { kind: "generic", ...words } : undefined;
     },

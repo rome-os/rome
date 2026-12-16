@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { DevicesStatus } from "@rome/api-types/devices";
-import { approvalOf, callTool, GUARDIAN_TURN } from "../../apps/actions/agent-tool-contract.js";
+import {
+  approvalOf,
+  callTool,
+  GUARDIAN_TURN,
+  guardianOwnGate,
+} from "../../apps/actions/agent-tool-contract.js";
 import type { DeviceManageResult, DeviceRunResult } from "../../desktops/node-devices.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import {
@@ -95,6 +100,8 @@ describe("the Devices page's tools", () => {
         runs.push({ deviceId, action, args });
         return answer;
       },
+      // Of the dashboard chats, only the guardian's own is private to them.
+      guardianOwn: guardianOwnGate(GUARDIAN_TURN.channelContext!.threadId!),
       now: () => NOW,
     };
   });

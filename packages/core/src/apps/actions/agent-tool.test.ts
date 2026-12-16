@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@rstest/core";
 import { z } from "zod";
-import { approvalOf, callTool, GUARDIAN_TURN } from "./agent-tool-contract.js";
-import { agentToolsOf, toolError } from "./agent-tool.js";
+import { approvalOf, callTool, GUARDIAN_TURN, guardianOwnGate } from "./agent-tool-contract.js";
+import { agentToolsOf, type GuardianOwnGate, toolError } from "./agent-tool.js";
 import { decidesApprovalPerCall } from "./types.js";
 
 interface Deps {
   names: Map<string, string>;
+  guardianOwn: GuardianOwnGate;
 }
 
 const agentTool = agentToolsOf<Deps>();
@@ -37,7 +38,11 @@ const showThing = agentTool({
   run: async ({ thingId }) => ({ thingId }),
 });
 
-const deps = (): Deps => ({ names: new Map([["t-1", "Old"]]) });
+// Of the dashboard chats, only the guardian's own is private to them.
+const deps = (): Deps => ({
+  names: new Map([["t-1", "Old"]]),
+  guardianOwn: guardianOwnGate(GUARDIAN_TURN.channelContext!.threadId!),
+});
 
 describe("an agent tool's action", () => {
   it("carries the declaration's name, description and side effects", () => {
@@ -144,7 +149,7 @@ describe("a guardian-only agent tool", () => {
     name: "system:rename_own_thing",
     description: "Rename one of the guardian's things",
     sideEffects: "write",
-    guardianOnly: true,
+    guardianOnly: (deps) => deps.guardianOwn,
     input: z.object({ thingId: z.string(), name: z.string() }),
     approval: ({ name }) => ({ title: "Rename", summary: name }),
     run: async (input) => {
@@ -155,9 +160,17 @@ describe("a guardian-only agent tool", () => {
   const input = { thingId: "t-1", name: "New" };
   const card = { kind: "generic", title: "Rename", summary: "New" };
 
+  // A turn with more than one person's input acts for no one, as work no
+  // person started does: only where no one but the guardian reads it.
+  const shared = { channel: "webchat", threadId: "team-chat" };
   it.each([
     ["the guardian's turn", GUARDIAN_TURN],
-    ["work no person started", { channelContext: GUARDIAN_TURN.channelContext }],
+    ["the guardian's turn in a shared chat", { ...GUARDIAN_TURN, channelContext: shared }],
+    ["work no person started, with no chat", {}],
+    [
+      "a turn for no one in the guardian's private chat",
+      { channelContext: GUARDIAN_TURN.channelContext },
+    ],
   ] as const)("runs for %s and shows its card", async (_, turn) => {
     runs.length = 0;
 
@@ -170,11 +183,15 @@ describe("a guardian-only agent tool", () => {
   });
 
   it.each([
-    ["a member", { kind: "visitor" as const, accountId: "lin", email: "lin@example.test" }],
-    ["someone signed in as no one", { kind: "anonymous" as const }],
-  ] as const)("refuses a turn for %s, with no card, and runs nothing", async (_, actor) => {
+    [
+      "a member",
+      { ...GUARDIAN_TURN, actor: { kind: "visitor", accountId: "lin", email: "l@x.test" } },
+    ],
+    ["someone signed in as no one", { ...GUARDIAN_TURN, actor: { kind: "anonymous" } }],
+    ["more than one person, in a shared chat", { channelContext: shared }],
+    ["no one, in a connection's thread", { channelContext: { channel: "slack", threadId: "C1" } }],
+  ] as const)("refuses a turn for %s, with no card, and runs nothing", async (_, turn) => {
     runs.length = 0;
-    const turn = { ...GUARDIAN_TURN, actor };
 
     expect(await approvalOf(renameOwnThing, deps(), input, turn)).toBeUndefined();
     expect(await callTool(renameOwnThing, deps(), input, turn)).toEqual({

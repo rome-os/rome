@@ -11,7 +11,7 @@
 
 ## Decision
 
-The personal-data and device actions refuse any turn that is not for the guardian, with a `guardian_only` error, and read or change nothing. A refused call shows no approval card, so a member cannot approve it themselves. Work no person started carries no actor and still acts for the guardian.
+The personal-data and device actions refuse any turn that is not for the guardian, with a `guardian_only` error, and read or change nothing. A refused call shows no approval card, so a member cannot approve it themselves. A turn with no actor is either work no person started or a turn that holds more than one person's input, which acts for no one. It passes only where no one but the guardian reads what it says: with no chat at all, or in a dashboard chat private to the guardian. In a shared chat or a chat on a connection it is refused. This is the rule that picks whom `system:send_notification` rings (`app-host/caller-notify.ts`), and it reads no new field: a mixed turn already clears its actor.
 
 ## Alternatives
 
@@ -23,5 +23,5 @@ The `/api` routes are an open question. `GET /api/personal-data/*` and `GET /api
 
 Future diffs must respect:
 
-- A new action on the guardian's personal data or devices refuses a turn whose actor is not the guardian. An agent tool sets `guardianOnly`.
+- A new action on the guardian's personal data or devices asks the `guardianOwn` gate core's wiring hands it (`reachesGuardianOwn`) and refuses a turn the gate refuses. An agent tool sets `guardianOnly`.
 - The check is "not the guardian", so an actor kind added later is refused until someone decides otherwise.

@@ -52,6 +52,27 @@ export async function notifyRecipient(
   return caller.chatId ? "unknown" : { recipient: recipientOf(GUARDIAN_OWNER) };
 }
 
+/**
+ * Whether work with `context` may reach what belongs to the guardian as a
+ * person, such as their personal data and their devices (product rule:
+ * docs/product/access/between-concepts.md, requirement 5). The guardian's own
+ * work may; a member, a session that names no one, and every other actor may
+ * not. Work with no actor is either work no person started or a turn that
+ * holds more than one person's input, which acts for no one. By the rule of
+ * {@link notifyRecipient}, it may only where no one but the guardian reads
+ * what it says: with no chat at all, or in a dashboard chat private to the
+ * guardian. A shared chat or a chat on a connection is refused.
+ */
+export async function reachesGuardianOwn(
+  context: Pick<ActionExecutionStore, "actor" | "channelContext">,
+  privateOwnerOf: (chatId: string) => Promise<ConciergeOwner | null>,
+): Promise<boolean> {
+  if (context.actor) return context.actor.kind === "guardian";
+  if (!context.channelContext) return true;
+  const { chatId } = actionCaller(context);
+  return !!chatId && (await privateOwnerOf(chatId)) === GUARDIAN_OWNER;
+}
+
 /** Sends `content` to the person `caller` stands for; sends nothing when that is unknown. */
 export async function sendForCaller(
   notify: { send(content?: SystemNotifyContent): Promise<SendOutcome> },

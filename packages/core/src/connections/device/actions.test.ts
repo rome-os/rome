@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { ActionEngine } from "../../apps/actions/engine.js";
+import { guardianOwnGate } from "../../apps/actions/agent-tool-contract.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import type { DeviceRunResult } from "../../desktops/node-devices.js";
 import { createActionEngineRepos, createTestDb, type TestDb } from "../../test/db.js";
@@ -76,6 +77,7 @@ describe("device actions", () => {
         calls.push({ deviceId, action, args });
         return answer;
       },
+      guardianOwn: guardianOwnGate("chat-1"),
     });
     engine = new ActionEngine(registry, createActionEngineRepos(), {
       processRole: "main",
@@ -84,9 +86,10 @@ describe("device actions", () => {
   });
   afterEach(() => testDb.close());
 
-  // A turn in a chat on a connection unless the test names its chat.
+  // The guardian's turn in a chat on a connection unless the test names its chat.
   const run = (name: string, args: Record<string, unknown>, context: RunContext = {}) =>
     engine.run(name, args, {
+      actor: GUARDIAN,
       channelContext: { channel: "telegram", threadId: "tg-1" },
       ...context,
     });
@@ -227,7 +230,7 @@ describe("device actions", () => {
     devices.report(report("dev-1", "iPhone", [lights]), NOW);
     // A routine with no actor, the guardian, and the guardian through loopback.
     for (const turn of [
-      {},
+      { actor: undefined, channelContext: undefined },
       { actor: GUARDIAN },
       { actor: { ...GUARDIAN, via: "loopback" as const } },
     ]) {

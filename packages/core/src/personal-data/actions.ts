@@ -1,7 +1,7 @@
 // `core:personal_data_catalog` and `core:personal_data_query`: how an Agent reads user
 // data. Contract: docs/personal-data.md#agent-access.
 
-import { GUARDIAN_OWN_REFUSED, reachesGuardianOwn } from "../access/guardian-own.js";
+import { GUARDIAN_OWN_REFUSED, type GuardianOwnGate } from "../apps/actions/agent-tool.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { ActionRegistry } from "../apps/actions/types.js";
 import { askingDeviceOf, type LiveTurn } from "../connections/device/live-route.js";
@@ -32,6 +32,8 @@ export interface PersonalDataActionDeps {
   guardianTimeZone: () => Promise<string>;
   /** The device connections, which a source's pointer names. */
   connections?: ConnectionLookup;
+  /** Whether a turn may reach the guardian's personal data (app-host/caller-notify.ts). */
+  guardianOwn: GuardianOwnGate;
   now?: () => number;
 }
 
@@ -40,15 +42,12 @@ function liveTurn(): LiveTurn {
   return { askingDeviceId: askingDeviceOf(actionExecutionContext.getStore()?.channelContext) };
 }
 
-function forTheGuardian(): boolean {
-  return reachesGuardianOwn(actionExecutionContext.getStore()?.actor);
-}
-
 export function registerPersonalDataActions(
   actions: Pick<ActionRegistry, "register">,
   deps: PersonalDataActionDeps,
 ): void {
   const now = deps.now ?? Date.now;
+  const forTheGuardian = () => deps.guardianOwn(actionExecutionContext.getStore() ?? {});
   const connections = deps.connections ?? NO_CONNECTIONS;
   actions.register({
     config: {
@@ -67,7 +66,7 @@ export function registerPersonalDataActions(
     },
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
-      if (!forTheGuardian()) return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      if (!(await forTheGuardian())) return { status: "error", error: GUARDIAN_OWN_REFUSED };
       const turn = liveTurn();
       // The envelope's connectionId is no longer read: the connection layer
       // chooses, by the asking device and the origin's install.
@@ -169,7 +168,7 @@ export function registerPersonalDataActions(
       additionalProperties: false,
     },
     execute: async (args) => {
-      if (!forTheGuardian()) return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      if (!(await forTheGuardian())) return { status: "error", error: GUARDIAN_OWN_REFUSED };
       // A routine's fire adds the payload that fired it, which a query does not read.
       const { __triggerPayload: _payload, ...query } = args;
       const input = queryInputSchema.safeParse(query);
