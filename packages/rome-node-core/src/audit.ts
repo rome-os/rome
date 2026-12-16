@@ -282,8 +282,13 @@ CREATE TABLE content (
 PRAGMA user_version = ${AUDIT_SCHEMA_VERSION};
 COMMIT;`);
         }
-        db.exec(`CREATE INDEX IF NOT EXISTS idx_events_cu_grant_v8 ON events(action, kind, outcome, start_seq)
-          WHERE ${COMPUTER_USE_GRANT_WHERE}`);
+        db.exec(`BEGIN IMMEDIATE;
+CREATE INDEX IF NOT EXISTS idx_events_cu_grant_v8 ON events(action, kind, outcome, start_seq)
+  WHERE ${COMPUTER_USE_GRANT_WHERE};
+DROP INDEX IF EXISTS idx_events_cu_grant;
+DROP INDEX IF EXISTS idx_events_cu_grant_v6;
+DROP INDEX IF EXISTS idx_events_cu_grant_v7;
+COMMIT;`);
         // SQLite opens a read-only file without an error, so a rolled-back write proves access.
         db.exec(`BEGIN IMMEDIATE; PRAGMA user_version = ${AUDIT_SCHEMA_VERSION}; ROLLBACK;`);
       }
