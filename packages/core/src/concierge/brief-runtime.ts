@@ -162,6 +162,7 @@ export class ConciergeBriefRuntime {
   }
 
   async reconcile(context: BriefContext): Promise<void> {
+    await this.deps.repository.maintenance(context.owner, new Date(context.now - 30 * 86400000));
     await this.inOwnerQueue(context.owner, () => this.recoverOwner(context));
   }
 

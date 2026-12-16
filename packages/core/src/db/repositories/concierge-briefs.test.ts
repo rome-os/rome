@@ -86,3 +86,22 @@ describe("brief publication journal", () => {
     expect(await repo.toldFor("guardian", ["mail:123"])).toHaveProperty("size", 0);
   });
 });
+
+it("expires settled traces without a source pool while retaining active non-mail ledger entries and pending drafts", async () => {
+  const repo = setup();
+  const lease = await repo.reserve(input, at);
+  await repo.stage(
+    lease!,
+    [{ id: "task:active", fingerprint: "v1", text: "Still waiting" }],
+    "main",
+    "sent",
+    at,
+  );
+  await repo.published(lease!, "brief", at);
+  const pending = await repo.reserve({ ...input, runKey: "pending-safe" }, at);
+  await repo.stage(pending!, draft, "main", "uncertain", at);
+  await repo.maintenance("guardian", new Date(at.getTime() + 31 * 86400000));
+  expect(await repo.settled(input.runKey, "guardian")).toBe(false);
+  expect(await repo.toldFor("guardian", ["task:active"])).toHaveProperty("size", 1);
+  expect((await repo.pending("guardian")).map((row) => row.id)).toEqual([pending!.id]);
+});

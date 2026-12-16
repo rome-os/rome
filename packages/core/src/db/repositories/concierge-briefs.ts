@@ -207,8 +207,12 @@ export class ConciergeBriefsRepository {
     return result;
   }
 
-  /** Retains active source keys and uncertain outbox drafts, but not obsolete run traces. */
-  async prune(owner: string, before: Date, activeTopics: readonly string[]): Promise<void> {
+  /** Safe without a complete candidate pool: settled traces and mail with no retained source. */
+  async maintenance(
+    owner: string,
+    before: Date,
+    protectedTopics: readonly string[] = [],
+  ): Promise<void> {
     await this.db
       .delete(conciergeBriefRuns)
       .where(
@@ -224,6 +228,33 @@ export class ConciergeBriefsRepository {
           ),
         ),
       );
+    const activeMail = this.db
+      .select({ id: conciergeFollowItems.id })
+      .from(conciergeFollowItems)
+      .where(
+        and(
+          eq(conciergeFollowItems.ownerKey, owner),
+          eq(conciergeTold.topicKey, sql`'mail:' || ${conciergeFollowItems.eventId}`),
+        ),
+      );
+    await this.db
+      .delete(conciergeTold)
+      .where(
+        and(
+          eq(conciergeTold.ownerKey, owner),
+          lt(conciergeTold.toldAt, before),
+          sql`${conciergeTold.topicKey} LIKE 'mail:%'`,
+          protectedTopics.length
+            ? notInArray(conciergeTold.topicKey, [...new Set(protectedTopics)])
+            : undefined,
+          not(exists(activeMail)),
+        ),
+      );
+  }
+
+  /** Retains active source keys and uncertain outbox drafts, but not obsolete run traces. */
+  async prune(owner: string, before: Date, activeTopics: readonly string[]): Promise<void> {
+    await this.maintenance(owner, before, activeTopics);
     const activeMail = this.db
       .select({ id: conciergeFollowItems.id })
       .from(conciergeFollowItems)

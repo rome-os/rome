@@ -416,3 +416,24 @@ it("sweeps spent quiet-hours one-offs on the next run without deleting pending h
   await s.fire();
   expect(await s.routines.findById(held.id)).toBeNull();
 });
+
+it("includes facts after an early custom morning occurrence in the evening brief", async () => {
+  const s = await setup();
+  await s.service.briefSchedules!.configure("guardian", true, ["07:30", "18:00"]);
+  rs.setSystemTime(new Date("2026-12-16T02:00:00Z"));
+  s.pool.calendar = [
+    {
+      id: "early",
+      owner: "guardian",
+      source: "calendar",
+      fingerprint: "v1",
+      firstObservedAt: Date.parse("2026-12-15T16:00:00Z"),
+      title: "Update",
+      facts: "Arrived at eight",
+      allowed: true,
+    },
+  ];
+  s.pool.choice = [{ id: "early", fingerprint: "v1", text: "Arrived at eight" }];
+  await s.fire("evening");
+  expect(s.messages.size).toBe(1);
+});

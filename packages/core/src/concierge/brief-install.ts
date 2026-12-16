@@ -221,6 +221,10 @@ export async function prepareConciergeBriefs(
             : intendedTime < "12:00"
               ? "morning"
               : "evening";
+        const morningTime =
+          dailyClockTimes((row.trigger as { rrule: string }).rrule, trigger.localTime)?.find(
+            (time) => time < "12:00",
+          ) ?? "09:00";
         const context = localBriefContext(
           owner,
           slot,
@@ -229,6 +233,7 @@ export async function prepareConciergeBriefs(
           typeof args.localDate === "string"
             ? args.localDate
             : `${clock.year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`,
+          morningTime,
         );
         return await outsideAction(async () => {
           const quietUntil = await service.following.quietUntil(Date.now(), owner);
@@ -287,6 +292,7 @@ export async function prepareConciergeBriefs(
       if (!state) return;
       for (const owner of Object.keys(state.owners)) {
         await sweepHeld(owner);
+        await deps.mail.expireBriefItems(owner, new Date(Date.now() - 14 * 86400000));
         await runtime.reconcile(
           localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
         );

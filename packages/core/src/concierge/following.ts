@@ -286,6 +286,7 @@ export interface ConciergeFollowingDeps {
     | "recentImportant"
     | "prune"
     | "moveToMainChat"
+    | "expireBriefItems"
   >;
   /** Runs the triage agent. */
   agentRunner: AgentRunnerInterface;
@@ -949,6 +950,7 @@ export function startConciergeFollowing(
   };
 
   const triageFor = async (owner: ConciergeOwner, events: FollowEvent[]) => {
+    await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
     const known = await deps.items.known(
       events.map((e) => e.id),
       owner,
@@ -1215,6 +1217,8 @@ export function startConciergeFollowing(
     const owedOwners = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
     const owed: string[] = [];
     for (const owner of owedOwners) {
+      await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
+      if (managed.installed) continue;
       const items = await deps.items.owedToDigest(owner);
       if (
         items.some((item) => {

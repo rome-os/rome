@@ -67,8 +67,7 @@ export async function collectBriefSources(
     }
   };
   await read("mail", async () => {
-    if (context.slot !== "now")
-      await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
+    await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
     const pending = await deps.mail.briefItems(context.owner, context.mailEventIds);
     const evidence =
       context.slot === "now"

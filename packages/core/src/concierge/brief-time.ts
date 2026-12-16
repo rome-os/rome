@@ -7,6 +7,7 @@ export function localBriefContext(
   timeZone: string,
   now: number,
   intendedDate?: string,
+  morningTime = "09:00",
 ): BriefContext & { timeZone: string } {
   const clock = wallClock(now, timeZone);
   const localDate =
@@ -22,7 +23,13 @@ export function localBriefContext(
     localDate,
     timeZone,
     now,
-    daylightStart: fromWallClock(timeZone, year, month, day, 9),
+    daylightStart: fromWallClock(
+      timeZone,
+      year,
+      month,
+      day,
+      ...(morningTime.split(":").map(Number) as [number, number]),
+    ),
     daylightEnd: fromWallClock(timeZone, year, month, day + 1),
   };
 }

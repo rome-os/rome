@@ -294,6 +294,12 @@ it("rezones system-fixed legacy visitor digests while preserving a different exp
   expect((await s.routines.findByKey(briefRoutineKey("visitor:ann")))?.trigger).toMatchObject({
     tzid: "Europe/Paris",
   });
+  const deleted = await s.routines.findByKey(briefRoutineKey("visitor:ann"));
+  await s.routines.deleteIfNoActiveRuns(deleted!.id);
+  await s.schedules.configure("visitor:ann", true);
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:ann")))?.trigger).toMatchObject({
+    tzid: "Europe/Paris",
+  });
 });
 
 it("does not resume an ambiguous paused single-evening migration without a morning choice", async () => {
@@ -303,4 +309,19 @@ it("does not resume an ambiguous paused single-evening migration without a morni
   await s.schedules.apply();
   await expect(s.schedules.configure("guardian", true)).rejects.toThrow("morning occurrence");
   expect((await s.routines.findByKey(briefRoutineKey("guardian")))?.enabled).toBe(false);
+});
+
+it("recreates a deleted brief only on an explicit configure request and keeps its last chosen times", async () => {
+  const s = setup();
+  await s.schedules.prepare([{ owner: "guardian", existing: false }]);
+  await s.schedules.apply();
+  await s.schedules.configure("guardian", false, ["07:30", "18:30"]);
+  const old = await s.routines.findByKey(briefRoutineKey("guardian"));
+  await s.routines.deleteIfNoActiveRuns(old!.id);
+  await s.schedules.apply();
+  expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toBeNull();
+  expect(await s.schedules.configure("guardian", true)).toEqual({
+    enabled: true,
+    times: ["07:30", "18:30"],
+  });
 });

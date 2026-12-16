@@ -202,6 +202,7 @@ export class ConciergeBriefSchedules {
                 tzid: migration.ownerZone,
                 tzMode: owner === "guardian" ? "floating" : "fixed",
               }),
+              ...(migration.pinned === false ? { tzid: migration.ownerZone } : {}),
               ...rule,
             },
           });
@@ -259,7 +260,14 @@ export class ConciergeBriefSchedules {
         await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
         return { enabled: false, times: [] };
       }
-      const row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+      let row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+      if (!row) {
+        migration.phase = "planned";
+        migration.enabled = false;
+        await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+        await this.applyState(state);
+        row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+      }
       if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
       const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
@@ -273,6 +281,9 @@ export class ConciergeBriefSchedules {
       });
       const updated = (await this.deps.routines.findById(row.id))!;
       if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
+      migration.times = nextTimes;
+      migration.enabled = nextEnabled;
+      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       return {
         enabled: nextEnabled,
         times: dailyClockTimes(
