@@ -109,12 +109,10 @@
   display: none;
 }
 
-/* The Concierge header's mascot (RomeMascot): a blink now and then at rest,
-   a soft bob and a glance while something is being done. */
+/* Keep the eyes still at rest. A looping animation makes Chromium rebuild layers between blinks. */
 .rome-mascot-eyes {
   transform-box: fill-box;
   transform-origin: center;
-  animation: rome-mascot-blink 4.5s ease-in-out infinite;
 }
 
 .rome-mascot[data-alive] .rome-mascot-figure {

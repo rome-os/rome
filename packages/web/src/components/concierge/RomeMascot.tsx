@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
  * face, two eyes, a body. The head and body take the text colour, the screen
  * the chat canvas, so it reads in both themes.
  *
- * At rest it blinks now and then. `alive` makes it bob and glance while
+ * It stays still at rest. `alive` makes it bob, blink and glance while
  * something is being done. A press squashes it and makes it blink once, and
  * does nothing else, so it stays out of the accessibility tree. Reduced motion
  * keeps it still.
