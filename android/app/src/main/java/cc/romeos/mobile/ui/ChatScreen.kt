@@ -58,6 +58,7 @@ import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.BlankChat
 import cc.romeos.mobile.chat.ChatState
+import cc.romeos.mobile.chat.ChatSettingsRequest
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.ThreadView
@@ -100,8 +101,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    // A chat's Settings, over everything while open.
-    var settings by remember { mutableStateOf<ChatSettingsRequest?>(null) }
+    // A chat's Settings, over everything while open; the workspace keeps them and their edits.
+    val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
@@ -126,7 +127,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                 },
                 onSignOut = onSignOut,
                 onSettings = { chat ->
-                    settings = ChatSettingsRequest(chat.id, appMain = chat.appMain)
+                    workspace.openChatSettings(ChatSettingsRequest(chat.id, appMain = chat.appMain))
                     scope.launch { drawer.close() }
                 },
             )
@@ -179,7 +180,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                                     onCloseThread = onCloseThread,
                                     modifier = modifier,
                                     menuDot = !drawer.isOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                    onSettings = if (current.blank || chat?.archived == true) null else { { settings = ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true) } },
+                                    onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                 )
                             },
                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -192,7 +193,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     }
                 }
             }
-            settings?.let { asked -> ChatSettingsPage(workspace, asked, onClose = { settings = null }) }
+            chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
         }
     }
 }

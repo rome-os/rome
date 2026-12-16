@@ -32,19 +32,13 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -54,26 +48,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatSettingsChanges
+import cc.romeos.mobile.chat.ChatSettingsSession
 import cc.romeos.mobile.chat.Workspace
-import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.ChatDecision
-import cc.romeos.mobile.net.ChatSettings
 import cc.romeos.mobile.net.WorkingFolder
-import cc.romeos.mobile.net.adding
-import cc.romeos.mobile.net.serverError
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-
-/**
- * Settings asked for a Concierge chat: a topic chat's, from its header's ⋮ or its row in the
- * drawer, or the main Chat's, from its header's ⋮. The main Chat and an app's main chat keep
- * their names.
- */
-data class ChatSettingsRequest(val chatId: String, val main: Boolean = false, val appMain: Boolean = false)
 
 /**
  * A Concierge chat's Settings, as iOS's `ChatSettingsSheet`: its name, its working folders,
@@ -81,90 +63,31 @@ data class ChatSettingsRequest(val chatId: String, val main: Boolean = false, va
  * (docs/domains/chats.md#chat-instructions). The main Chat keeps its name. Changes wait for
  * Save, which sends only what changed; when the folders or the notes changed elsewhere
  * meanwhile, they are read again and the guardian is told. Only the chat's own person changes
- * its instructions: anyone else reads them.
+ * its instructions: anyone else reads them. What it shows and the edits live in [session],
+ * which the workspace keeps, so turning the phone keeps them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatSettingsPage(workspace: Workspace, request: ChatSettingsRequest, onClose: () -> Unit) {
+fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose: () -> Unit) {
+    val request = session.request
     val main = request.main
-    // An app's main chat keeps the app's name: shown, never changed here.
-    val keepsName = main || request.appMain
-    val chatId = request.chatId
-    var loaded by remember { mutableStateOf<ChatSettings?>(null) }
-    var loadFailed by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var folders by remember { mutableStateOf(emptyList<WorkingFolder>()) }
-    var notes by remember { mutableStateOf("") }
-    // Decisions taken out here, which go on Save.
-    val removed = remember { mutableStateListOf<String>() }
-    var picking by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val resources = LocalResources.current
-
-    fun show(settings: ChatSettings) {
-        loaded = settings
-        name = settings.name
-        folders = settings.workingFolders
-        notes = settings.notes.orEmpty()
-    }
-
-    LaunchedEffect(chatId) {
-        try {
-            show(workspace.api.chatSettings(chatId))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            loadFailed = true
-        }
-    }
-
-    val settings = loaded
+    val state by session.state.collectAsStateWithLifecycle()
+    val settings = state.loaded
+    val loadFailed = state.loadFailed
+    val name = state.name
+    val folders = state.folders
+    val notes = state.notes
+    val saving = state.saving
     // The caller changes the instructions: only the chat's own person does.
     val canChange = settings?.canChangeInstructions != false
-    val trimmedName = name.trim()
-    val update = settings?.let { ChatSettingsChanges.update(it, keepsName = keepsName, name = trimmedName, folders = folders, notes = notes, removed = removed.toList()) }
-    val canSave = update != null && !saving && (keepsName || trimmedName.isNotEmpty()) && !update.isEmpty &&
-        ChatSettingsChanges.length(notes) <= ChatSettingsChanges.NOTES_MAX
-
-    fun save() {
-        val sending = update ?: return
-        val baseline = settings
-        saving = true
-        notice = null
-        scope.launch {
-            try {
-                workspace.api.updateChatSettings(chatId, sending)
-                // A new name shows in the drawer and the header.
-                workspace.refreshChats()
-                onClose()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ApiException) {
-                notice = if (e.status == 409) {
-                    // The folders or the notes changed elsewhere, as the Concierge may change them, or the chat
-                    // cannot change now (archived): read them again to tell which.
-                    val fresh = runCatching { workspace.api.chatSettings(chatId) }.getOrNull()
-                    val merged = fresh?.let { ChatSettingsChanges.afterConflict(baseline, it, folders, notes) }
-                    if (merged != null) {
-                        loaded = merged.loaded
-                        folders = merged.folders
-                        notes = merged.notes
-                        resources.getString(R.string.settings_changed_meanwhile)
-                    } else {
-                        e.serverError ?: resources.getString(R.string.settings_save_failed)
-                    }
-                } else {
-                    e.serverError ?: resources.getString(R.string.settings_save_failed)
-                }
-            } catch (_: Exception) {
-                notice = resources.getString(R.string.settings_save_failed)
-            } finally {
-                saving = false
-            }
-        }
+    val canSave = session.canSave(state)
+    val notice = when (val n = state.notice) {
+        null -> null
+        ChatSettingsSession.Notice.ChangedMeanwhile -> stringResource(R.string.settings_changed_meanwhile)
+        ChatSettingsSession.Notice.Failed -> stringResource(R.string.settings_save_failed)
+        is ChatSettingsSession.Notice.Server -> n.message
     }
+    val save = session::save
 
     FullScreenDialog(onDismiss = onClose) {
         Scaffold(
@@ -179,7 +102,7 @@ fun ChatSettingsPage(workspace: Workspace, request: ChatSettingsRequest, onClose
                         if (saving) {
                             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(horizontal = 20.dp).size(20.dp))
                         } else {
-                            TextButton(onClick = ::save, enabled = canSave) { Text(stringResource(R.string.save)) }
+                            TextButton(onClick = save, enabled = canSave) { Text(stringResource(R.string.save)) }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -206,18 +129,18 @@ fun ChatSettingsPage(workspace: Workspace, request: ChatSettingsRequest, onClose
                             } else {
                                 FormField(
                                     value = name,
-                                    onValueChange = { name = it },
+                                    onValueChange = session::setName,
                                     placeholder = stringResource(R.string.settings_name),
                                     singleLine = true,
                                 )
                             }
                         }
-                        FoldersSection(folders, onRemove = { gone -> folders = folders.filter { it.id != gone.id } }, onAdd = { picking = true })
-                        NotesSection(notes, onChange = { notes = it }, canChange = canChange)
+                        FoldersSection(folders, onRemove = session::removeFolder, onAdd = { session.setPicking(true) })
+                        NotesSection(notes, onChange = session::setNotes, canChange = canChange)
                         DecisionsSection(
-                            shown = ChatSettingsChanges.shown(settings.decisions.orEmpty(), removed),
+                            shown = ChatSettingsChanges.shown(settings.decisions.orEmpty(), state.removed),
                             canChange = canChange,
-                            onRemove = { removed.add(it.id) },
+                            onRemove = { session.removeDecision(it.id) },
                         )
                         notice?.let {
                             FormSection {
@@ -236,8 +159,8 @@ fun ChatSettingsPage(workspace: Workspace, request: ChatSettingsRequest, onClose
                 }
             }
         }
-        if (picking) {
-            WorkingFolderPicker(workspace.api, onDismiss = { picking = false }) { folders = folders.adding(it) }
+        if (state.picking) {
+            WorkingFolderPicker(workspace.api, onDismiss = { session.setPicking(false) }, onPick = session::addFolder)
         }
     }
 }
