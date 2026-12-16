@@ -28,7 +28,7 @@ When this requirement and another one disagree, this one wins.
 
 Mei removes Lin on Monday at noon.
 
-- Whenever a member is removed, their next request is refused, also when they are still signed in. A live connection that is already open, such as a terminal, stays until it closes.
+- Whenever a member is removed, they have no role from their next request on, also when they are still signed in. A live connection that is already open, such as a terminal, stays until it closes.
 - Whenever a member is removed, Rome forgets the person, and their accounts belong to nobody.
 - Whenever an app stops being shared, the next person without a role who opens its link gets nothing.
 
@@ -68,7 +68,7 @@ Mei trusts her family's Discord server. Her brother Tao is in the server and has
 - Always: when the platform cannot tell whether an account belongs to the community, the account is a stranger's.
 - Whenever the person behind a community account becomes a member and the account belongs to them, what they send from it counts as theirs, with their role.
 
-When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there comes from a community account. His request at the dashboard is still refused. Mei keeps Lin out of the community only by no longer trusting it, or by having him removed from it on the platform.
+Removing a member and trusting a community are two decisions, and each counts at once. Lin is removed and stays in a workspace that Mei trusts: he has no role, his account belongs to nobody, and his next message there comes from a community account like any other. To keep his account out, Mei stops trusting the community, or has him removed from it on the platform.
 
 ## Undecided
 
