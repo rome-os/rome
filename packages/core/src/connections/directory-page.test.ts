@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { directoryCursorOffset, directoryPage } from "./talk-features.js";
+import { directoryCursorOffset, directoryPage } from "./directory-page.js";
 
 describe("directoryPage", () => {
   it("pages an in-memory directory to its end, however deep", () => {
