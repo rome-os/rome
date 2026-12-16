@@ -226,7 +226,8 @@ async function hostsOnSharedWorker() {
   return { helper, first, host, run, bind };
 }
 
-describe("Computer Use Unix socket bridge", () => {
+// The helper is a Mac app's, reached over a Unix socket; Windows has neither.
+describe.skipIf(process.platform === "win32")("Computer Use Unix socket bridge", () => {
   it("joins the user's helper with no launch secret and closes idempotently", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();

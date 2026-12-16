@@ -16,9 +16,10 @@ export const TITLEBAR_SLOT = "titlebar";
 export const TITLEBAR_END_SLOT = "titlebarEnd";
 
 /**
- * The Mac app's title bar: one row across the top of the window that holds the
- * traffic lights, the sidebar toggle, and back and forward, since the window
- * has no browser toolbar. To its right is the page's own bar, which a page
+ * The desktop app's title bar: one row across the top of the window that holds
+ * the traffic lights on a Mac, the sidebar toggle, and back and forward, since
+ * the window has no browser toolbar. On Windows the system draws minimize,
+ * maximize and close over the row's right end. To its right is the page's own bar, which a page
  * moves in through {@link TITLEBAR_SLOT} instead of drawing a second row.
  *
  * The bar draws no line of its own: the content box under it carries the
@@ -120,7 +121,11 @@ export function DesktopTitlebar({
           />
         </div>
       </div>
-      <SlotOutlet name={TITLEBAR_END_SLOT} className="flex h-full shrink-0" />
+      {/* Where the system draws the window buttons, as on Windows, this ends
+          clear of them (see globals.css). */}
+      <div data-titlebar-end className="flex h-full shrink-0">
+        <SlotOutlet name={TITLEBAR_END_SLOT} className="flex h-full shrink-0" />
+      </div>
     </div>
   );
 }

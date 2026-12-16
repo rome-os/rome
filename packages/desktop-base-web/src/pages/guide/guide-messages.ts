@@ -254,6 +254,42 @@ export const guideMessages: Record<DesktopLocale, GuideMessages> = {
   ja,
 };
 
+/**
+ * This computer's step on Windows: a PC, and no app windows to use, since
+ * Computer Use reaches those only on a Mac.
+ */
+const pcWords: Record<DesktopLocale, { name: string; title: string; body: string }> = {
+  en: {
+    name: "This PC",
+    title: "Let Rome use this PC",
+    body: "Run programs, read and write files.",
+  },
+  "zh-Hans": { name: "这台电脑", title: "让 Rome 使用这台电脑", body: "运行程序、读写文件。" },
+  "zh-Hant": { name: "這台電腦", title: "讓 Rome 使用這台電腦", body: "執行程式、讀寫檔案。" },
+  ja: {
+    name: "この PC",
+    title: "Rome にこの PC の使用を許可",
+    body: "プログラムの実行、ファイルの読み書き。",
+  },
+};
+
+/** Whether the guide runs in the Windows app, which names this computer a PC. */
+function onWindows(platform = globalThis.navigator?.platform ?? ""): boolean {
+  return /^win/i.test(platform);
+}
+
+/** The guide's words for `locale`, with this computer named as the platform names it. */
+export function guideMessagesFor(locale: DesktopLocale, windows = onWindows()): GuideMessages {
+  const t = guideMessages[locale];
+  if (!windows) return t;
+  const pc = pcWords[locale];
+  return {
+    ...t,
+    steps: { ...t.steps, mac: pc.name },
+    mac: { ...t.mac, title: pc.name, use: { ...t.mac.use, title: pc.title, body: pc.body } },
+  };
+}
+
 export const localeNames: Record<DesktopLocale, string> = {
   en: "English",
   "zh-Hans": "简体中文",

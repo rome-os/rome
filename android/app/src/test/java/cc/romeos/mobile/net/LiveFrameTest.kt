@@ -52,6 +52,15 @@ class LiveFrameTest {
             LiveFrame.Event("t", LiveEvent.TasksChanged("c1", list = true)),
             LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1","follows":true}}"""),
         )
+        // The task chats it names, for task links: empty when only a check, a routine or a follow changed.
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.TasksChanged("c1", list = false, taskIds = listOf("t1", "t2"))),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1","list":false,"taskIds":["t1","t2"]}}"""),
+        )
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.TasksChanged("c1", list = true, taskIds = emptyList())),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1","taskIds":[]}}"""),
+        )
         assertEquals(LiveFrame.Event("t", LiveEvent.OutputsChanged("c1")), LiveFrame.parse("""{"type":"event","topic":"t","event":"outputs_changed","data":{"chatId":"c1"}}"""))
         val activity = LiveFrame.parse("""{"type":"event","topic":"concierge.activity","event":"concierge_activity","data":{"chatId":"c1","activity":{"kind":"working"},"at":12}}""") as LiveFrame.Event
         assertEquals(12.0, (activity.event as LiveEvent.Activity).at)

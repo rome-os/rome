@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { RomeLogo } from "@/components/RomeLogo";
 import { romeApi, type RuntimeStatus, type RuntimeView } from "@/lib/rome-api";
 import { GuideShell, type StepId, type StepView } from "@/pages/guide/GuideShell";
-import { type GuideMessages, guideMessages } from "@/pages/guide/guide-messages";
+import { type GuideMessages, guideMessagesFor } from "@/pages/guide/guide-messages";
 import { StatusCard, viewOf } from "@/pages/guide/StatusCard";
 import { ThisMacStep } from "@/pages/guide/ThisMacStep";
 import { useDesktopLocale } from "@/pages/guide/use-desktop-locale";
@@ -44,7 +44,7 @@ function stepsFor(status: RuntimeStatus, t: GuideMessages): StepView[] {
  */
 export function OnboardingPage() {
   const locale = useDesktopLocale();
-  const t = guideMessages[locale];
+  const t = guideMessagesFor(locale);
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
   const [shown, setShown] = useState<RuntimeStatus | null>(null);
   const [mode, setMode] = useState<"launch" | "guide" | null>(null);
@@ -130,9 +130,11 @@ export function OnboardingPage() {
     );
   }
 
-  if (shown.macSetup && shown.phase === "ready" && romeApi.macPermissions) {
+  // Main asks for this step only where the app has it: a Mac, with its
+  // permissions, and Windows, with the device switch alone.
+  if (shown.macSetup && shown.phase === "ready") {
     return (
-      <GuideShell locale={locale} steps={stepsFor(shown, t)} wide>
+      <GuideShell locale={locale} steps={stepsFor(shown, t)} wide={!!romeApi.macPermissions}>
         <ThisMacStep api={romeApi.macPermissions} locale={locale} />
       </GuideShell>
     );

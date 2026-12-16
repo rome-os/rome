@@ -22,7 +22,8 @@ async function fakeSigner(handler: Parameters<typeof createServer>[1]) {
   return socketPath;
 }
 
-describe("signer client", () => {
+// The signer is a Unix socket beside a hosted Rome, which runs on Linux.
+describe.skipIf(process.platform === "win32")("signer client", () => {
   it("requests a token with POST /v1/token each time", async () => {
     let calls = 0;
     const socketPath = await fakeSigner((req, res) => {

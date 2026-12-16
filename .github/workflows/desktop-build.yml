@@ -267,3 +267,133 @@ jobs:
             packages/desktop/release/latest-mac.yml
           if-no-files-found: error
           retention-days: 30
+
+  # The Windows app is not released yet: its installer is unsigned and no
+  # update feed serves it. Until it is, this job reports and never blocks a Mac
+  # release, which needs the whole run to succeed (desktop-publish-updates.yml).
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build desktop app
+        working-directory: packages/desktop
+        run: pnpm build
+        env:
+          ROME_DESKTOP_NATIVE_ARCH: x64
+
+      # A tag build carries the tag's version; build-mac checks the tag itself.
+      - name: Package Windows app (unsigned)
+        working-directory: packages/desktop
+        run: |
+          version=()
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            version=("-c.extraMetadata.version=${GITHUB_REF_NAME#desktop-v}")
+          fi
+          pnpm exec electron-builder --win --x64 --publish never "${version[@]}"
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify Windows package
+        working-directory: packages/desktop
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(release/Rome-Setup-*.exe)
+          test "${#installers[@]}" -eq 1
+          app=release/win-unpacked
+          test -f "$app/Rome.exe"
+          test -f "$app/resources/app.asar"
+          test -f "$app/resources/native/better_sqlite3.node"
+          test -f "$app/resources/tray/icon.ico"
+          grep -q 'win32/x64' "$app/resources/app-update.yml"
+          node --input-type=module -e '
+            import fuses from "@electron/fuses";
+            import { REQUIRED_FUSES } from "./scripts/check-hardening.mjs";
+            const wire = await fuses.getCurrentFuseWire("release/win-unpacked/Rome.exe");
+            const want = (on) => (on ? "1" : "0").charCodeAt(0);
+            const off = Object.entries(REQUIRED_FUSES).filter(([o, on]) => wire[o] !== want(on));
+            if (off.length) throw new Error(`fuses not as required: ${off.map(([o]) => fuses.FuseV1Options[o]).join(", ")}`);
+            console.log("Fuses as required");
+          '
+
+      - name: Install and open the packaged app
+        shell: pwsh
+        working-directory: packages/desktop
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem release/Rome-Setup-*.exe | Select-Object -First 1
+          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          # A per-user install goes under %LOCALAPPDATA%\Programs, in a folder
+          # electron-builder names after the package.
+          $exe = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs") -Recurse -Filter Rome.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { throw "The installer put no Rome.exe under $env:LOCALAPPDATA\Programs" }
+          Write-Output "Installed at $exe"
+          $shortcut = Join-Path $env:APPDATA "Microsoft/Windows/Start Menu/Programs/Rome.lnk"
+          if (-not (Test-Path $shortcut)) { throw "No Start menu shortcut at $shortcut" }
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+          if ($app.HasExited) { throw "Rome exited with code $($app.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
+          $bitmap.Save((Join-Path $PWD "smoke/0-installed-screen.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+          $log = Join-Path $env:USERPROFILE ".rome-desktop/debug.log"
+          Get-Content $log -Tail 40
+          if (-not (Select-String -Path $log -Pattern "Bootstrap complete" -Quiet)) { throw "Rome did not finish starting" }
+          Get-Process Rome -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+
+      - name: Build the mock dashboard
+        run: pnpm build:web:mock
+
+      - name: Open the development build against the mock dashboard
+        working-directory: packages/desktop
+        run: node scripts/windows-smoke.mjs ../web/dist-mock smoke
+
+      # Last, so a failing test still leaves the installer and screenshots.
+      - name: Test rome-node-core
+        if: ${{ !cancelled() }}
+        working-directory: packages/rome-node-core
+        run: |
+          pnpm build
+          NODE_ENV=test TZ=UTC pnpm exec rstest
+
+      - name: Upload Windows screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rome-desktop-windows-smoke
+          path: packages/desktop/smoke/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Windows installer
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rome-desktop-windows-x64-unsigned
+          path: |
+            packages/desktop/release/Rome-Setup-*.exe
+            packages/desktop/release/Rome-Setup-*.exe.blockmap
+            packages/desktop/release/latest.yml
+          if-no-files-found: error
+          retention-days: 30
+

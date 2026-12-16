@@ -1,0 +1,373 @@
+package cc.romeos.mobile.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.LocalMarkdownTypography
+import com.mikepenz.markdown.compose.MarkdownElement
+import com.mikepenz.markdown.compose.components.MarkdownComponentModel
+import com.mikepenz.markdown.compose.components.MarkdownComponents
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
+import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
+import com.mikepenz.markdown.compose.elements.MarkdownHeader
+import com.mikepenz.markdown.compose.elements.MarkdownListItems
+import com.mikepenz.markdown.compose.elements.MarkdownTableBasicText
+import com.mikepenz.markdown.compose.elements.listDepth
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.MarkdownColors
+import com.mikepenz.markdown.model.MarkdownDimens
+import com.mikepenz.markdown.model.MarkdownPadding
+import com.mikepenz.markdown.model.MarkdownTypography
+import com.mikepenz.markdown.model.State
+import com.mikepenz.markdown.model.markdownDimens
+import com.mikepenz.markdown.model.markdownPadding
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.MarkdownTokenTypes
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.flavours.gfm.GFMElementTypes
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes
+
+/*
+ * A chat message's Markdown, laid out as the iOS app draws it (ios/Rome/Markdown/Markdown.swift
+ * `MarkdownText`, the design's chat type): one body size for text, lists, quotes and table cells,
+ * headings only a step or two larger, 10 dp between blocks, code in a quiet rounded panel.
+ */
+
+/** The body size of a message, as iOS's 16 pt. */
+private val BodySize = 16.sp
+
+/** The space between two blocks: paragraphs, a heading and its text, a list, a table. */
+private val BlockSpacing = 10.dp
+
+/** A line of message text: iOS's 16 pt with 5 pt between lines, which runs 24 pt a line in Latin and Chinese alike. */
+val ChatTextStyle = TextStyle(
+    fontSize = BodySize,
+    lineHeight = 24.sp,
+    letterSpacing = 0.sp,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+)
+
+/** Headings: semibold, `#` 4 sp over the body, `##` 2 sp over, the rest at body size, with 3 sp between lines. */
+private fun heading(size: TextUnit) = TextStyle(
+    fontSize = size,
+    fontWeight = FontWeight.SemiBold,
+    lineHeight = (size.value * 1.2f + 3f).sp,
+    letterSpacing = 0.sp,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+)
+
+/** The message's type, in `color` (a quote's text is the secondary color). */
+@Composable
+fun chatMarkdownTypography(color: Color = Color.Unspecified): MarkdownTypography {
+    val text = ChatTextStyle.copy(color = color)
+    val h1 = heading(20.sp).copy(color = color)
+    val h2 = heading(18.sp).copy(color = color)
+    val h3 = heading(BodySize).copy(color = color)
+    return markdownTypography(
+        h1 = h1,
+        h2 = h2,
+        h3 = h3,
+        h4 = h3,
+        h5 = h3,
+        h6 = h3,
+        text = text,
+        code = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+        inlineCode = text.copy(fontFamily = FontFamily.Monospace, fontSize = TextUnit.Unspecified),
+        quote = text,
+        paragraph = text,
+        ordered = text,
+        bullet = text,
+        list = text,
+        textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.tertiary)),
+        table = text.copy(fontSize = 15.sp, lineHeight = 21.sp),
+    )
+}
+
+/** Text in the theme's text color; inline code on the quiet fill code blocks take. */
+@Composable
+fun chatMarkdownColors(): MarkdownColors {
+    val fill = MaterialTheme.colorScheme.surfaceContainerHighest
+    return markdownColor(
+        text = MaterialTheme.colorScheme.onSurface,
+        codeBackground = fill,
+        inlineCodeBackground = fill,
+        dividerColor = hairline(),
+        tableBackground = Color.Transparent,
+    )
+}
+
+/** No padding of the library's own: the blocks space themselves ([ChatMarkdownBlocks]) and a list's items 4 dp apart. */
+@Composable
+fun chatMarkdownPadding(): MarkdownPadding = markdownPadding(
+    block = 0.dp,
+    list = 0.dp,
+    listItemTop = 2.dp,
+    listItemBottom = 2.dp,
+    listIndent = 0.dp,
+)
+
+@Composable
+fun chatMarkdownDimens(): MarkdownDimens = markdownDimens(dividerThickness = 1.dp)
+
+/** A hairline: a rule, or the line between a table's rows. */
+@Composable
+private fun hairline() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
+
+/**
+ * The message's blocks, one under another, [BlockSpacing] apart. The library's own column puts a
+ * spacer before every node, blank lines included, so its gaps grew with the source's line breaks.
+ */
+val ChatMarkdownBlocks: @Composable (State.Success, MarkdownComponents, Modifier) -> Unit = { state, components, modifier ->
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(BlockSpacing)) {
+        for (node in state.node.children.filter(::isBlock)) {
+            MarkdownElement(node, components, state.content, includeSpacer = false)
+        }
+    }
+}
+
+/** Whether `node` draws something: line breaks and spaces between blocks, and a quote's `>`, do not. */
+private fun isBlock(node: ASTNode) = node.type != MarkdownTokenTypes.EOL &&
+    node.type != MarkdownTokenTypes.WHITE_SPACE &&
+    node.type != MarkdownTokenTypes.BLOCK_QUOTE
+
+/** How a message draws each kind of block. */
+fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
+    heading1 = { Header(it) { it.typography.h1 } },
+    heading2 = { Header(it) { it.typography.h2 } },
+    heading3 = { Header(it) { it.typography.h3 } },
+    heading4 = { Header(it) { it.typography.h4 } },
+    heading5 = { Header(it) { it.typography.h5 } },
+    heading6 = { Header(it) { it.typography.h6 } },
+    codeFence = { MarkdownCodeFence(it.content, it.node, block = { code, _, _ -> CodePanel(code) }) },
+    codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, _, _ -> CodePanel(code) }) },
+    orderedList = { ChatList(it, ordered = true) },
+    unorderedList = { ChatList(it, ordered = false) },
+    blockQuote = { Quote(it) },
+    horizontalRule = { Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(hairline())) },
+    table = { Table(it) },
+)
+
+/** A heading, 2 dp lower than the block above it leaves room for. */
+@Composable
+private fun Header(model: MarkdownComponentModel, style: () -> TextStyle) {
+    Box(Modifier.padding(top = 2.dp)) {
+        MarkdownHeader(model.content, model.node, style = style())
+    }
+}
+
+/** A fenced code block: 13 sp monospace, unwrapped in a sideways scroll, on the fill with 14 dp corners. */
+@Composable
+private fun CodePanel(code: String) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(14.dp)),
+    ) {
+        Text(
+            code,
+            style = LocalMarkdownTypography.current.code,
+            color = MaterialTheme.colorScheme.onSurface,
+            softWrap = false,
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+        )
+    }
+}
+
+/**
+ * A list: each item's marker in the secondary color, at least 12 dp wide and 8 dp from its text, a
+ * bold dot or the item's number. A nested list sits under its item's text, so each level steps in
+ * by one marker's width.
+ */
+@Composable
+private fun ChatList(model: MarkdownComponentModel, ordered: Boolean) {
+    val style = model.typography.bullet
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    // The marker sits on its item's first baseline: a Latin marker and a Chinese line trim their
+    // line heights differently, so tops alone would set the marker high.
+    MarkdownListItems(
+        model.content,
+        model.node,
+        depth = model.listDepth,
+        markerModifier = { Modifier.alignByBaseline() },
+        listModifier = { Modifier.alignByBaseline() },
+    ) { index, listNumber, _ ->
+        Text(
+            if (ordered) "${listNumber + index}." else "•",
+            style = style.copy(
+                color = sub,
+                fontWeight = if (ordered) FontWeight.Normal else FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                textAlign = TextAlign.End,
+            ),
+            modifier = Modifier.widthIn(min = 12.dp).padding(end = 8.dp),
+        )
+    }
+}
+
+/** A quote: a 3 dp bar in the secondary color, faint, and its text 10 dp past it in the secondary color. */
+@Composable
+private fun Quote(model: MarkdownComponentModel) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    val typography = chatMarkdownTypography(color = sub)
+    val components = LocalMarkdownComponents.current
+    Row(Modifier.height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(sub.copy(alpha = 0.5f), RoundedCornerShape(1.5.dp)))
+        Spacer(Modifier.width(10.dp))
+        CompositionLocalProvider(LocalMarkdownTypography provides typography) {
+            Column(verticalArrangement = Arrangement.spacedBy(BlockSpacing)) {
+                for (child in model.node.children.filter(::isBlock)) {
+                    MarkdownElement(child, components, model.content, includeSpacer = false)
+                }
+            }
+        }
+    }
+}
+
+/** How a table's column lines its cells up, from the `:` of its separator row. */
+private enum class Align { Start, Center, End }
+
+/** The alignments of a table's columns, from the row of dashes under its header. */
+private fun alignments(node: ASTNode, content: String): List<Align> {
+    val separator = node.children.firstOrNull { it.type == GFMTokenTypes.TABLE_SEPARATOR } ?: return emptyList()
+    return content.substring(separator.startOffset, separator.endOffset)
+        .trim().trim('|').split('|')
+        .map { it.trim() }
+        .map {
+            when {
+                it.startsWith(':') && it.endsWith(':') -> Align.Center
+                it.endsWith(':') -> Align.End
+                else -> Align.Start
+            }
+        }
+}
+
+/** The widest a table's column grows before its cells wrap. */
+private val MaxColumn = 220.dp
+
+/** The space between a table's columns. */
+private val ColumnGap = 16.dp
+
+/**
+ * A table: the header in medium weight, hairlines between rows, no borders or fills. Each column is
+ * as wide as its widest cell up to [MaxColumn], past which its cells wrap; wider than the bubble, it
+ * scrolls sideways inside it.
+ */
+@Composable
+private fun Table(model: MarkdownComponentModel) {
+    val rows = remember(model.node) {
+        model.node.children.filter { it.type == GFMElementTypes.HEADER || it.type == GFMElementTypes.ROW }
+            .map { row -> row.children.filter { it.type == GFMTokenTypes.CELL } }
+    }
+    if (rows.isEmpty()) return
+    val columns = rows.first().size
+    val aligns = remember(model.node, model.content) { alignments(model.node, model.content) }
+    val style = model.typography.table
+    val line = hairline()
+    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        TableLayout(columns = columns, rows = rows.size, line = line) {
+            for ((rowIndex, row) in rows.withIndex()) {
+                for (column in 0 until columns) {
+                    val cell = row.getOrNull(column)
+                    val align = when (aligns.getOrNull(column)) {
+                        Align.Center -> TextAlign.Center
+                        Align.End -> TextAlign.End
+                        else -> TextAlign.Start
+                    }
+                    Box(Modifier.padding(vertical = 7.dp)) {
+                        if (cell != null) {
+                            MarkdownTableBasicText(
+                                content = model.content,
+                                cell = cell,
+                                style = style.copy(fontWeight = if (rowIndex == 0) FontWeight.Medium else FontWeight.Normal, textAlign = align),
+                                maxLines = Int.MAX_VALUE,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Lays a table's cells (row by row, `columns` to a row) in a grid: each column as wide as its
+ * widest cell up to [MaxColumn], [ColumnGap] between columns, a hairline between rows.
+ */
+@Composable
+private fun TableLayout(columns: Int, rows: Int, line: Color, content: @Composable () -> Unit) {
+    var rowTops = IntArray(0)
+    Layout(
+        content = content,
+        modifier = Modifier.drawBehind {
+            val stroke = 0.5.dp.toPx()
+            for (top in rowTops.drop(1)) {
+                drawLine(line, Offset(0f, top - stroke / 2), Offset(size.width, top - stroke / 2), stroke)
+            }
+        },
+    ) { measurables, _ ->
+        val cap = MaxColumn.roundToPx()
+        val widths = IntArray(columns) { column ->
+            (0 until rows).maxOf { row -> measurables[row * columns + column].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(cap) }
+        }
+        val placeables = measurables.mapIndexed { index, measurable ->
+            val width = widths[index % columns]
+            measurable.measure(Constraints(minWidth = width, maxWidth = width))
+        }
+        val gap = ColumnGap.roundToPx()
+        // A row's cells line up on their first line's baseline, as iOS's grid rows do: a Latin cell
+        // and a Chinese one start their text at different heights.
+        fun baseline(index: Int) = placeables[index][FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: 0
+        val baselines = IntArray(rows) { row -> (0 until columns).maxOf { baseline(row * columns + it) } }
+        val heights = IntArray(rows) { row -> (0 until columns).maxOf { placeables[row * columns + it].height + baselines[row] - baseline(row * columns + it) } }
+        val tops = IntArray(rows).also { for (row in 1 until rows) it[row] = it[row - 1] + heights[row - 1] }
+        rowTops = tops
+        val width = widths.sum() + gap * (columns - 1).coerceAtLeast(0)
+        layout(width, heights.sum()) {
+            for ((index, placeable) in placeables.withIndex()) {
+                val row = index / columns
+                val column = index % columns
+                val x = (0 until column).sumOf { widths[it] + gap }
+                placeable.place(x, tops[row] + baselines[row] - baseline(index))
+            }
+        }
+    }
+}

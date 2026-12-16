@@ -76,6 +76,9 @@ class ChatStoreTest {
 
     private fun sends() = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/c1/turns" }
 
+    private fun inputIdOf(send: RecordedRequest): String =
+        Regex("inputId\"[\\s\\S]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})").find(send.body!!.utf8())!!.groupValues[1]
+
     @Test fun everyPressGoesToCoreByTheCardsMessage() = runBlocking {
         answer("/api/chat/widgets/m1/events", json("""{"answered":true}"""))
         val reply = store().cardEvent("m1", "meals/42/eaten", JsonObject(mapOf("n" to JsonPrimitive(1))))
@@ -115,8 +118,32 @@ class ChatStoreTest {
         assertTrue(again.contains("name=\"replyToMessageId\""))
         assertTrue(again.contains("m0"))
         assertTrue(again.contains("look"))
+        // Under the same id, so the server takes it once.
+        assertEquals(inputIdOf(sends()[0]), inputIdOf(sends()[1]))
         // The failed bubble gives way to the one going out.
         waitFor { store.state.value.rows.none { it is Row.UserText && it.state == SendState.Failed } }
+    }
+
+    @Test fun aRetryOfASendThatGotThroughShowsOnce() {
+        // The server took the message, but its answer was lost.
+        answer("/api/chat/sessions/c1/turns", json("{}", 500))
+        val store = store()
+        store.send("look")
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val id = inputIdOf(sends()[0])
+        val stored = """{"messages":[{"id":"$id","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-16T10:00:00Z",
+            "content":"[{\"type\":\"text\",\"content\":\"look\"}]"}]}"""
+        answer("/api/chat/sessions/c1/messages", json(stored), json(stored), json(stored))
+        // The server answers a second send of an id it holds with the first.
+        answer("/api/chat/sessions/c1/turns", json("""{"inputId":"$id","turnId":"t1","disposition":"queued"}"""))
+        val key = store.state.value.rows.first { it is Row.UserText }.key
+        store.retry(key)
+        // A second tap while it goes sends nothing more.
+        store.retry(key)
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == id } }
+        assertEquals(2, sends().size)
+        assertEquals(id, inputIdOf(sends()[1]))
+        assertEquals(1, store.state.value.rows.count { it is Row.UserText })
     }
 
     @Test fun aSendOfFilesAloneGoesAgainToo() {
@@ -261,11 +288,66 @@ class ChatStoreTest {
         store.retry(store.state.value.rows.first { it is Row.UserText }.key)
         waitFor { sends().size == 2 && store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         drafts.flush()
-        // One slot: the retry's, written before the failed send's went.
+        // One slot: the send's own, written again by its retry.
         assertEquals(1, File(dir, "Drafts/rome/c1").listFiles()!!.count { it.name.startsWith("sending-") })
         store.stop()
         val draft = drafts.open("c1")!!
         assertEquals("look", draft.text)
         assertEquals("m0", draft.replyTo?.messageId)
+    }
+
+    private val chain = """{"messages":[
+        {"id":"a","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:00:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Which day?\"}]"},
+        {"id":"x","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:01:00Z","chatThreadId":"x","content":"[{\"type\":\"text\",\"content\":\"Other\"}]"},
+        {"id":"b","sessionId":"c1","role":"user","createdAt":"2026-12-16T10:02:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Friday\"}]"}]}"""
+
+    @Test fun aQuoteOpensItsChainAndASendJoinsIt() = runBlocking {
+        answer("/api/chat/sessions/c1/messages", json(chain))
+        answer("/api/chat/sessions/c1/messages/b/thread", json("""{"messages":[
+            {"id":"a","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:00:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Which day?\"}]"},
+            {"id":"b","sessionId":"c1","role":"user","createdAt":"2026-12-16T10:02:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Friday\"}]"}],
+            "hasOlder":false,"hasNewer":false}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.size >= 3 }
+        assertNull(store.openThread("b", "b:0", "a"))
+        val thread = store.state.value.thread!!
+        assertEquals(null, thread.read)
+        assertEquals(listOf("a", "b"), thread.rows.mapNotNull { (it as? Row.AgentText)?.messageId ?: (it as? Row.UserText)?.messageId })
+        val read = requests.first { it.url.encodedPath.endsWith("/thread") }
+        assertEquals("10", read.url.queryParameter("limit"))
+
+        // No reply picked: the send answers the chain's last message.
+        store.send("Make it Saturday")
+        waitFor { sends().isNotEmpty() }
+        assertTrue(sends()[0].body!!.utf8().contains("\"replyToMessageId\":\"b\""))
+        waitFor { store.state.value.thread!!.rows.any { it is Row.UserText && it.text == "Make it Saturday" } }
+
+        store.closeThread()
+        assertNull(store.state.value.thread)
+    }
+
+    @Test fun aServerWithoutChainsGoesToTheOriginal() = runBlocking {
+        answer("/api/chat/sessions/c1/messages", json(chain))
+        answer("/api/chat/sessions/c1/messages/b/thread", json("""{"error":"Not found"}""", 404))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.size >= 3 }
+        assertEquals("a", store.openThread("b", "b:0", "a"))
+        assertNull(store.state.value.thread)
+    }
+
+    @Test fun aFailedReadOffersRetry() = runBlocking {
+        answer("/api/chat/sessions/c1/messages", json(chain))
+        answer("/api/chat/sessions/c1/messages/b/thread", json("{}", 500))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.size >= 3 }
+        assertNull(store.openThread("b", "b:0", "a"))
+        assertEquals(ThreadRead.Failed, store.state.value.thread?.read)
+        // What the chat held of the chain still shows.
+        assertEquals(2, store.state.value.thread!!.rows.count { it is Row.UserText || it is Row.AgentText })
+        store.retryThread()
+        waitFor { store.state.value.thread?.read == null }
     }
 }

@@ -45,10 +45,11 @@ function crossOriginBlocked(c: Context): Response | null {
 
 /** The Rome Cloud account of the person this request runs for, when they
  *  signed in through Rome Cloud: a member, or a guardian whose seat is bound
- *  to a Rome Cloud account. */
+ *  to a Rome Cloud account. A community account's is an account on its
+ *  platform, never one of Rome Cloud's. */
 export async function requestRomeCloudAccount(): Promise<string | undefined> {
   const actor = await currentSessionActor();
-  return actor && "accountId" in actor ? actor.accountId : undefined;
+  return actor?.kind === "visitor" || actor?.kind === "guardian" ? actor.accountId : undefined;
 }
 
 /**

@@ -30,12 +30,17 @@ export interface SlackWireMessage {
   edited?: { ts?: string };
 }
 
-/** A member as Slack's directory names them. */
+/** A member as Slack's directory names them. Each mark is absent when
+ *  Slack's answer did not carry it. */
 export interface SlackMember extends SlackUserName {
   /** The member's home workspace. */
   teamId?: string;
   /** Every workspace of an Enterprise Grid org the member belongs to. */
   teams?: readonly string[];
+  /** A single- or multi-channel guest of the workspace. */
+  guest?: boolean;
+  bot?: boolean;
+  deleted?: boolean;
 }
 
 /** The text of a message that was only the app's mention. */
