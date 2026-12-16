@@ -131,11 +131,15 @@ fun PictureViewerHost(content: @Composable () -> Unit) {
     open?.let { PictureViewer(it.pictures, it.start, onClose = { open = null }) }
 }
 
-/** A reply's pictures, drawn by Coil as before; a tap opens the viewer at that picture. */
-class ViewerImages(private val onOpen: (String) -> Unit) : ImageTransformer {
+/**
+ * A reply's pictures: what opens the viewer at a picture, for [ReplyPicture] and
+ * [ReplyPictureSet]. A picture in a line of text is drawn by Coil, at the width the chat loads.
+ */
+class ViewerImages(val onOpen: (String) -> Unit) : ImageTransformer {
     @Composable
     override fun transform(link: String): ImageData =
-        Coil3ImageTransformerImpl.transform(link).copy(modifier = Modifier.clickable { onOpen(link) })
+        Coil3ImageTransformerImpl.transform(Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH))
+            .copy(modifier = Modifier.clickable { onOpen(link) })
 
     @Composable
     override fun intrinsicSize(painter: Painter): Size = Coil3ImageTransformerImpl.intrinsicSize(painter)
@@ -245,7 +249,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                     ViewerButton(RomeIcons.Close, stringResource(R.string.close), onClose)
                     Spacer(Modifier.weight(1f))
                     if (sharing == current) {
-                        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.14f), modifier = Modifier.size(44.dp)) {
+                        Surface(shape = CircleShape, color = ButtonFill, modifier = Modifier.size(44.dp)) {
                             Box(contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             }
@@ -288,9 +292,17 @@ private fun HideStatusBar() {
     }
 }
 
+/**
+ * The fills under the viewer's buttons and pills: the greys iOS's white at 14% and 18%
+ * make on black, but opaque, so a light picture under them (a screenshot fills the
+ * screen to its top) cannot wash out their white icons and text.
+ */
+private val ButtonFill = Color(0xFF242424)
+private val PillFill = Color(0xFF2E2E2E)
+
 @Composable
 private fun ViewerButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = Color.White.copy(alpha = 0.14f), modifier = Modifier.size(44.dp)) {
+    Surface(onClick = onClick, shape = CircleShape, color = ButtonFill, modifier = Modifier.size(44.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
         }
@@ -299,7 +311,7 @@ private fun ViewerButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 
 @Composable
 private fun Pill(text: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = Color.White.copy(alpha = 0.18f)) {
+    Surface(onClick = onClick, shape = CircleShape, color = PillFill) {
         Text(text, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
     }
 }

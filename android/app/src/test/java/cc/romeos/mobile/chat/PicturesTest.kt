@@ -76,4 +76,58 @@ class PicturesTest {
         assertEquals("notes.jpg", Pictures.fileName("notes.txt", null))
         assertEquals("Image.jpg", Pictures.fileName("", null))
     }
+
+    @Test fun aPicturesFenceIsASetOfPictures() {
+        val body = """
+            ![Oʻahu](https://example.com/oahu.jpg) Waikiki and Diamond Head
+            not a picture
+            ![Fuji](https://x.example/Mount_Fuji_(Japan).jpg)
+            ![\[1\] Local]($asset) the instance's own
+            ![Plain](http://x.example/a.jpg) not https
+            ![Other](javascript:alert) no
+        """.trimIndent()
+        val set = Pictures.pictureSet("pictures grid", body, origin)!!
+        assertEquals(PictureLayout.Grid, set.layout)
+        assertEquals(listOf("https://example.com/oahu.jpg", "https://x.example/Mount_Fuji_(Japan).jpg", asset), set.items.map { it.link })
+        assertEquals(listOf("Oʻahu", "Fuji", "[1] Local"), set.items.map { it.title })
+        assertEquals(listOf("Waikiki and Diamond Head", "", "the instance's own"), set.items.map { it.note })
+        assertEquals(PictureLayout.List, Pictures.pictureSet(" pictures list", body, origin)!!.layout)
+        assertEquals(PictureLayout.Grid, Pictures.pictureSet("pictures", body, origin)!!.layout)
+        assertEquals(null, Pictures.pictureSet("kotlin", body, origin))
+        assertEquals(null, Pictures.pictureSet("pictures", "just text", origin))
+    }
+
+    @Test fun aPicturesFencesPicturesAreInTheGallery() {
+        val text = "Two:\n```pictures grid\n![A](https://x.example/a.jpg) note\n![B](https://x.example/b.jpg)\n```\n![C](https://x.example/c.jpg)"
+        assertEquals(
+            listOf("https://x.example/a.jpg", "https://x.example/b.jpg", "https://x.example/c.jpg"),
+            Pictures.ofMarkdown(text, "Image").map { it.link },
+        )
+    }
+
+    @Test fun anOutsidePictureNamesItsHost() {
+        assertEquals("example.com", Pictures.hostLabel("https://www.example.com/a.jpg", origin))
+        assertEquals(null, Pictures.hostLabel("$origin$asset", origin))
+        assertEquals(null, Pictures.hostLabel(asset, origin))
+    }
+
+    @Test fun aReplysPictureIsAsWideAsTheBubbleAndAtMostSoTall() {
+        // Wide: its own shape.
+        assertEquals(300f to 150f, Pictures.replySize(300f, 1600f, 800f, 240f))
+        // Tall: cut to the cap.
+        assertEquals(300f to 240f, Pictures.replySize(300f, 900f, 2000f, 240f))
+        // Small: its own size, never blown up.
+        assertEquals(40f to 30f, Pictures.replySize(300f, 40f, 30f, 240f))
+        assertEquals(null, Pictures.replySize(300f, 0f, 30f, 240f))
+    }
+
+    @Test fun onePhotoFitsItsBoxAtItsOwnShape() {
+        fun check(expected: Pair<Float, Float>, actual: Pair<Float, Float>) {
+            assertEquals(expected.first, actual.first, 0.01f)
+            assertEquals(expected.second, actual.second, 0.01f)
+        }
+        check(320f to 160f, Pictures.fitted(900f, 450f, 320f, 240f))
+        check(108f to 240f, Pictures.fitted(405f, 900f, 320f, 240f))
+        check(100f to 80f, Pictures.fitted(100f, 80f, 320f, 240f))
+    }
 }

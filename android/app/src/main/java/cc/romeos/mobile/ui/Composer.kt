@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -78,6 +80,7 @@ import cc.romeos.mobile.voice.VoiceWire
 import coil3.compose.AsyncImage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -161,6 +164,13 @@ fun Composer(
     DisposableEffect(store.sessionId) { onDispose { dictation?.cancel() } }
 
     var focused by remember { mutableStateOf(false) }
+    // A new chat's blank page is for typing: the field takes the keyboard once the drawer has closed, as on iOS.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(store) {
+        if (!store.blank) return@LaunchedEffect
+        delay(350)
+        runCatching { focus.requestFocus() }
+    }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
     // Whether the text wraps at the width it has on one line beside + and Send. Measured there
     // whatever the shape, as on iOS: a line count taken at the current width would flip the
@@ -233,6 +243,7 @@ fun Composer(
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
                             .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
+                            .focusRequester(focus)
                             .onFocusChanged { focused = it.isFocused },
                     )
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
