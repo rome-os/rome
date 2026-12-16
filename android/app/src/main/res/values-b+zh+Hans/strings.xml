@@ -92,6 +92,10 @@
     <string name="files">文件</string>
     <string name="remove">移除</string>
     <string name="too_large">太大，无法发送</string>
+    <string name="image">图片</string>
+    <string name="share">分享</string>
+    <string name="view_original">查看原图（%1$s MB）</string>
+    <string name="page_of">第 %1$d 张，共 %2$d 张</string>
 
     <string name="start_voice_input">开始语音输入</string>
     <string name="stop_voice_input">停止语音输入</string>

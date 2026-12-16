@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the outputs the Agent page downloaded to open. -->
+<!-- Only the outputs the Agent page downloaded to open, and the pictures the viewer shares. -->
 <paths>
     <cache-path name="outputs" path="outputs/" />
+    <cache-path name="pictures" path="pictures/" />
 </paths>
