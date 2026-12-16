@@ -35,6 +35,7 @@ interface BriefScope {
   candidates: BriefCandidate[];
   published: boolean;
   itemCount: number;
+  superseded?: boolean;
 }
 
 /** One shared publication queue checks actual delivery, across immediate and scheduled exits. */
@@ -222,6 +223,7 @@ export class ConciergeBriefRuntime {
       throw new Error("No brief publication for this chat and turn");
     return this.inOwnerQueue(scope.context.owner, async () => {
       if (scope.published) throw new Error("This brief already published or chose silence");
+      if (scope.superseded) throw new Error("Source facts changed; restart this proactive run");
       const limit = scope.context.slot === "now" ? MAX_IMPORTANT_LINES : 6;
       const selected = validateBriefDraft(draft, scope.candidates, limit);
       const context = { ...scope.context, now: this.now() };
@@ -230,6 +232,16 @@ export class ConciergeBriefRuntime {
       const fresh = await this.collect(context);
       const told = await this.deps.repository.told(context.owner, new Date(0));
       const allowed = briefCandidates(fresh, context, told, true);
+      if (
+        scope.candidates.some((old) =>
+          allowed.some(
+            (current) => current.id === old.id && current.fingerprint !== old.fingerprint,
+          ),
+        )
+      ) {
+        scope.superseded = true;
+        throw new Error("Source facts changed; restart this proactive run");
+      }
       const keys = new Set(allowed.map(briefFactKey));
       const items = validateDeadlineRisks(
         selected.filter((item) => keys.has(briefFactKey(item))),

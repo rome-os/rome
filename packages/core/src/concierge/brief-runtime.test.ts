@@ -279,3 +279,17 @@ it("can ground a postponed task's new risk in an important fact already told by 
   expect(s.messages.size).toBe(1);
   expect(s.turns[0]).toContain('"evidence"');
 });
+
+it("restarts instead of silently settling now-only mail when its facts or preference change mid-selection", async () => {
+  const s = setup();
+  s.beforePublish(() => {
+    s.pool.current = [{ ...candidate(), fingerprint: "new-preference" }];
+  });
+  await expect(s.runtime.run({ ...context, slot: "now" })).rejects.toThrow("Source facts changed");
+  expect(s.messages.size).toBe(0);
+  expect(await s.repository.told("guardian", new Date(0))).toEqual(new Set());
+  s.beforePublish(() => {});
+  s.output({ items: [{ ...selected(), fingerprint: "new-preference" }] });
+  await s.runtime.run({ ...context, slot: "now" });
+  expect(s.messages.size).toBe(1);
+});
