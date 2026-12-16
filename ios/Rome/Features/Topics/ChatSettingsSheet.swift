@@ -8,6 +8,9 @@ struct ChatSettingsRequest: Identifiable, Equatable {
     var main = false
     /// An app's main chat, which keeps the app's name.
     var appMain = false
+    /// A chat on a connection, which keeps its platform's name, and whose
+    /// settings everyone in it shares.
+    var connection: ChatConnection? = nil
     var id: String { chatId }
 }
 
@@ -25,6 +28,9 @@ struct ChatSettingsSheet: View {
     var main = false
     /// An app's main chat: its name is the app's, shown, never changed here.
     var appMain = false
+    /// A chat on a connection: its name is its platform's, shown, never
+    /// changed here, and its settings are everyone's in it.
+    var connection: ChatConnection? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: ChatSettings?
     @State private var name = ""
@@ -40,6 +46,10 @@ struct ChatSettingsSheet: View {
     /// The caller changes the instructions: only the chat's own person does.
     private var canChange: Bool { loaded?.canChangeInstructions != false }
 
+    /// The chat keeps its name: the app's, or a chat on a connection's, as the
+    /// instance says.
+    private var keepsName: Bool { main || appMain || loaded?.fixedName == true }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -48,11 +58,18 @@ struct ChatSettingsSheet: View {
                         if main {
                             // The main Chat keeps its name: shown, never changed.
                             Text("Main chat").foregroundStyle(Palette.sub)
-                        } else if appMain {
+                        } else if keepsName {
                             Text(verbatim: name).foregroundStyle(Palette.sub)
                         } else {
                             TextField("Name", text: $name)
                                 .submitLabel(.done)
+                        }
+                    }
+                    if let connection {
+                        Section {
+                            Text("Everyone in this \(connection.platformName.isEmpty ? String(localized: "chat") : connection.platformName) chat shares these settings.")
+                                .romeFont(13)
+                                .foregroundStyle(Palette.sub)
                         }
                     }
                     foldersSection
@@ -205,11 +222,11 @@ struct ChatSettingsSheet: View {
 
     private var update: ChatSettingsUpdate? {
         // An app main chat keeps its name as the main Chat does: none is sent.
-        loaded.map { ChatSettingsChanges.update(loaded: $0, main: main || appMain, name: trimmedName, folders: folders, notes: notes, removed: removed) }
+        loaded.map { ChatSettingsChanges.update(loaded: $0, main: keepsName, name: trimmedName, folders: folders, notes: notes, removed: removed) }
     }
 
     private var canSave: Bool {
-        guard let update, !saving, main || appMain || !trimmedName.isEmpty else { return false }
+        guard let update, !saving, keepsName || !trimmedName.isEmpty else { return false }
         return !update.isEmpty && ChatSettingsChanges.length(notes) <= ChatSettingsChanges.notesMax
     }
 
