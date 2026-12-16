@@ -70,6 +70,10 @@
     <string name="task_working">Working</string>
     <string name="task_needs_you">Needs you</string>
     <string name="open_task_to_answer">Open the task chat to answer</string>
+    <string name="ask_unavailable">This question or approval can no longer be shown</string>
+    <string name="ask_expired">Expired: no answer within a day</string>
+    <string name="ask_closed">Closed: the task ended</string>
+    <string name="ask_waiting_below">Waiting: answer the card below</string>
     <string name="back">Back</string>
 
     <string name="approval">Approval</string>

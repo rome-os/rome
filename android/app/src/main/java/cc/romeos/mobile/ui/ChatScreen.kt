@@ -520,6 +520,7 @@ private fun TranscriptRowView(
         )
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
         is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
         is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
         is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
