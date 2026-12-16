@@ -4,6 +4,23 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// A release carries the version of its android-vX.Y.Z tag (-PromeVersion=X.Y.Z,
+// see .github/workflows/android-release.yml). The version code follows from it,
+// so a newer release always installs over an older one.
+val romeVersion = providers.gradleProperty("romeVersion").getOrElse("0.1.0")
+val romeVersionCode = romeVersion.split(".").let { parts ->
+    val numbers = parts.map { it.toIntOrNull() ?: -1 }
+    require(numbers.size == 3 && numbers.all { it in 0..999 } && numbers[0] <= 2099) {
+        "romeVersion must be X.Y.Z with each part 0-999 and X at most 2099, got $romeVersion"
+    }
+    numbers[0] * 1_000_000 + numbers[1] * 1_000 + numbers[2]
+}
+
+// The release key comes from the environment, and only on the release workflow:
+// a PKCS12 keystore with the key "rome", whose key password is the store's.
+// Without it a release build comes out unsigned.
+val releaseKeystore = providers.environmentVariable("ROME_ANDROID_KEYSTORE").orNull
+
 android {
     namespace = "cc.romeos.mobile"
     compileSdk {
@@ -14,9 +31,21 @@ android {
         applicationId = "cc.romeos.mobile"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = romeVersionCode
+        versionName = romeVersion
         buildConfigField("String", "CLOUD_ORIGIN", "\"https://romeos.cc\"")
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                val password = providers.environmentVariable("ROME_ANDROID_KEYSTORE_PASSWORD").get()
+                storeFile = file(releaseKeystore)
+                storePassword = password
+                keyAlias = "rome"
+                keyPassword = password
+            }
+        }
     }
 
     buildTypes {
@@ -27,6 +56,7 @@ android {
         release {
             resValue("string", "app_name", "Rome")
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

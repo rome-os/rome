@@ -26,6 +26,14 @@ Needs JDK 17 and the Android SDK (platform 37.2, build tools 36). Point `local.p
 
 The debug APK is `app/build/outputs/apk/debug/app-debug.apk`, with the application id `cc.romeos.mobile.dev` and the name "Rome Dev". CI (`.github/workflows/android-ci.yml`) runs the same command on each PR that touches `android/`, and keeps the APK as an artifact.
 
+## Release
+
+A pushed `android-vX.Y.Z` tag publishes the app on a GitHub release (`.github/workflows/android-release.yml`): `Rome-X.Y.Z.apk`, signed with the release key, and its `SHA256SUMS`. The tag sets the version name, and the version code is `X*1000000 + Y*1000 + Z`, so each part stays under 1000 and a newer tag always installs over an older APK. Running the workflow by hand builds and signs the same APK as an artifact, without a release.
+
+The release key is a PKCS12 keystore with the key `rome`, kept in the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` (the store and key password). Gradle signs a release build only when `ROME_ANDROID_KEYSTORE` and `ROME_ANDROID_KEYSTORE_PASSWORD` are set, so a local `assembleRelease` comes out unsigned.
+
+The release app is `cc.romeos.mobile`, named "Rome". The debug app `cc.romeos.mobile.dev`, "Rome Dev", stays installed next to it, signed in on its own. Both take the sign-in callback `cc.romeos.mobile:/oauth/callback`, so with both installed Android asks which app opens it: pick the app that started the sign-in.
+
 ## Run on an emulator
 
 ```bash
