@@ -380,12 +380,14 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     const code = typeof body?.code === "string" ? body.code : null;
     const presentedIssuer = typeof body?.iss === "string" ? body.iss : null;
     const entry = state ? pending.get(state) : undefined;
-    const visitor = entry?.visitor;
-    if (!visitor && !(await deps.isCloudAuthEnabled())) {
-      return c.json({ error: "cloud_auth_disabled" }, 404);
-    }
+    // A missing attempt is stale whichever sign-in made it, so the phone
+    // starts again instead of reading a refusal.
     if (!state || !entry || entry.channel !== "native") {
       return c.json({ error: "invalid_state" }, 400);
+    }
+    const visitor = entry.visitor;
+    if (!visitor && !(await deps.isCloudAuthEnabled())) {
+      return c.json({ error: "cloud_auth_disabled" }, 404);
     }
     pending.delete(state);
     if (entry.expiresAt <= Date.now()) {
