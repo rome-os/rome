@@ -11,8 +11,10 @@ export interface EntryAccount {
 }
 
 export type Entry<Person = unknown> =
+  /** Let in as a person with a role, or as a community account of a trusted
+   *  installation. */
   | { kind: "entered"; person: Person }
-  /** Nobody holds the account. */
+  /** Nobody holds the account, and it reported no trusted installation. */
   | { kind: "unknown" }
   /** The account's person has no role or is a member whose sign-in cannot be
    *  found, its connection could not verify it, or no answer could be had. */

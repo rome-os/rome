@@ -618,8 +618,9 @@ class ChatStore(
             is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
             is LiveEvent.Running -> if (event.sessionId == sessionId) {
                 publish { it.copy(running = event.running, writing = event.running && it.writing) }
-                // The turn's reply and trace are final now.
-                if (!event.running) refresh()
+                // A turn started: its message may come from another device, which the server
+                // never announces. A turn ended: its reply and trace are final now.
+                refresh()
             }
             is LiveEvent.Reaction -> if (event.sessionId == sessionId) {
                 messages = messages.map { if (it.id == event.messageId) it.copy(reaction = event.reaction) else it }
