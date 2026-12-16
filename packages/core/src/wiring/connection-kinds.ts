@@ -32,27 +32,6 @@ import {
 import { createWhatsAppDescriptor } from "../connections/kinds/whatsapp/descriptor.js";
 import type { ChatSettingsPort } from "../connections/types.js";
 
-export {
-  makeTelegramDescriptor,
-  isTelegramAuthError,
-} from "../connections/kinds/telegram/descriptor.js";
-export {
-  makeDiscordDescriptor,
-  isDiscordAuthError,
-} from "../connections/kinds/discord/descriptor.js";
-export { makeTelegramUserDescriptor } from "../connections/kinds/telegram-user/descriptor.js";
-export { makeEmailDescriptor } from "../connections/kinds/email/descriptor.js";
-export { makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
-export { createWhatsAppDescriptor } from "../connections/kinds/whatsapp/descriptor.js";
-export {
-  makeOAuthProviderDescriptor,
-  OAUTH_PROVIDER_GRANTS,
-} from "../connections/oauth/descriptor.js";
-export {
-  makeSlackAppDescriptor,
-  SLACK_APP_KIND,
-} from "../connections/kinds/slack-app/descriptor.js";
-
 /**
  * The runtime dependencies the descriptor factories need, threaded from index.ts
  * where the repos/adapters exist (the registry itself is repo-free). Each field
