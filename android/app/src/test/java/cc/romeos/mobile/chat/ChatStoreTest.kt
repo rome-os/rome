@@ -76,6 +76,9 @@ class ChatStoreTest {
 
     private fun sends() = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/c1/turns" }
 
+    private fun inputIdOf(send: RecordedRequest): String =
+        Regex("inputId\"[\\s\\S]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})").find(send.body!!.utf8())!!.groupValues[1]
+
     @Test fun everyPressGoesToCoreByTheCardsMessage() = runBlocking {
         answer("/api/chat/widgets/m1/events", json("""{"answered":true}"""))
         val reply = store().cardEvent("m1", "meals/42/eaten", JsonObject(mapOf("n" to JsonPrimitive(1))))
@@ -115,8 +118,32 @@ class ChatStoreTest {
         assertTrue(again.contains("name=\"replyToMessageId\""))
         assertTrue(again.contains("m0"))
         assertTrue(again.contains("look"))
+        // Under the same id, so the server takes it once.
+        assertEquals(inputIdOf(sends()[0]), inputIdOf(sends()[1]))
         // The failed bubble gives way to the one going out.
         waitFor { store.state.value.rows.none { it is Row.UserText && it.state == SendState.Failed } }
+    }
+
+    @Test fun aRetryOfASendThatGotThroughShowsOnce() {
+        // The server took the message, but its answer was lost.
+        answer("/api/chat/sessions/c1/turns", json("{}", 500))
+        val store = store()
+        store.send("look")
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val id = inputIdOf(sends()[0])
+        val stored = """{"messages":[{"id":"$id","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-16T10:00:00Z",
+            "content":"[{\"type\":\"text\",\"content\":\"look\"}]"}]}"""
+        answer("/api/chat/sessions/c1/messages", json(stored), json(stored), json(stored))
+        // The server answers a second send of an id it holds with the first.
+        answer("/api/chat/sessions/c1/turns", json("""{"inputId":"$id","turnId":"t1","disposition":"queued"}"""))
+        val key = store.state.value.rows.first { it is Row.UserText }.key
+        store.retry(key)
+        // A second tap while it goes sends nothing more.
+        store.retry(key)
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == id } }
+        assertEquals(2, sends().size)
+        assertEquals(id, inputIdOf(sends()[1]))
+        assertEquals(1, store.state.value.rows.count { it is Row.UserText })
     }
 
     @Test fun aSendOfFilesAloneGoesAgainToo() {
@@ -261,7 +288,7 @@ class ChatStoreTest {
         store.retry(store.state.value.rows.first { it is Row.UserText }.key)
         waitFor { sends().size == 2 && store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         drafts.flush()
-        // One slot: the retry's, written before the failed send's went.
+        // One slot: the send's own, written again by its retry.
         assertEquals(1, File(dir, "Drafts/rome/c1").listFiles()!!.count { it.name.startsWith("sending-") })
         store.stop()
         val draft = drafts.open("c1")!!
