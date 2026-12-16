@@ -136,6 +136,7 @@ import {
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { renderFlatEntries, renderSingleEntry } from "@/components/chat/entries";
+import { loadWidgetCards } from "@/components/chat/entries/widget-ui/WidgetCard";
 import { MessageList, type BlockActions, type ChatVariant } from "@/components/chat/MessageList";
 import {
   ChatComposer,
@@ -594,6 +595,12 @@ export function Chat({
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const traceArchivedSessionsRef = useRef(new Set<string>());
+  // Cards draw with the A2UI renderer, a chunk of its own. It loads while the
+  // messages do, so the cards draw in the same frame as the rest of the chat.
+  // A failed load is tried again by the first card.
+  useEffect(() => {
+    loadWidgetCards().catch(() => {});
+  }, []);
   const [subagentIconByName, setSubagentIconByName] = useState<ReadonlyMap<string, string | null>>(
     () => new Map(),
   );

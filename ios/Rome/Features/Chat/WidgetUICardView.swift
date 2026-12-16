@@ -23,11 +23,25 @@ struct WidgetUICardView: View {
     var waiting: Waiting? = nil
 
     /// Used where no list keeps the card's surface.
-    @StateObject private var own = WidgetSurface()
+    @State private var own = OwnSurface()
     @Environment(\.widgetSurfaces) private var kept
 
     var body: some View {
-        WidgetCardBody(part: part, call: call, press: press, waiting: waiting, surface: kept?.surface(for: part.toolUseId) ?? own)
+        WidgetCardBody(part: part, call: call, press: press, waiting: waiting, surface: kept?.surface(for: part) ?? own.surface(for: part))
+    }
+}
+
+/// The surface of a card no list keeps, built the first time the card
+/// draws, from its part, so that first layout has the card at its height.
+@MainActor
+private final class OwnSurface {
+    private var surface: WidgetSurface?
+
+    func surface(for part: WidgetUIPart) -> WidgetSurface {
+        if let surface { return surface }
+        let surface = WidgetSurface(part)
+        self.surface = surface
+        return surface
     }
 }
 
@@ -39,10 +53,12 @@ final class WidgetSurfaces {
     private var surfaces: [String: WidgetSurface] = [:]
 
     /// A tool use id repeats across turns, so a card is known by its row too.
-    func surface(row: String, card: String) -> WidgetSurface {
-        let key = "\(row)/\(card)"
+    /// A new surface is built from `part` at once, so the row's first layout
+    /// has the card at its height.
+    func surface(row: String, card part: WidgetUIPart) -> WidgetSurface {
+        let key = "\(row)/\(part.toolUseId)"
         if let surface = surfaces[key] { return surface }
-        let surface = WidgetSurface()
+        let surface = WidgetSurface(part)
         surfaces[key] = surface
         return surface
     }
@@ -55,7 +71,7 @@ final class WidgetSurfaces {
         let surfaces: WidgetSurfaces
         let id: String
 
-        func surface(for card: String) -> WidgetSurface { surfaces.surface(row: id, card: card) }
+        func surface(for card: WidgetUIPart) -> WidgetSurface { surfaces.surface(row: id, card: card) }
     }
 }
 
@@ -202,6 +218,14 @@ final class WidgetSurface: ObservableObject, ActionHandling {
     /// a newer one and put back an older value.
     private var reads = 0
 
+    init() {}
+
+    /// A surface with `part` drawn already: a view that shows it has the
+    /// card's content, and its height, in its first layout.
+    init(_ part: WidgetUIPart) {
+        build(part)
+    }
+
     func show(
         _ part: WidgetUIPart,
         call: @escaping (String, String, Rome.JSONValue?) async throws -> ConnectReply,
@@ -211,11 +235,17 @@ final class WidgetSurface: ObservableObject, ActionHandling {
     ) {
         self.open = open
         self.connectDevice = connectDevice
-        guard self.part != part else { return }
-        self.part = part
         self.call = call
         self.send = press
-        loaded = false
+        guard self.part != part else { return }
+        build(part)
+    }
+
+    /// Draws `part` into a new surface. A card that reads nothing from its
+    /// app is loaded at once, so it never shows as a placeholder.
+    private func build(_ part: WidgetUIPart) {
+        self.part = part
+        loaded = part.bind.isEmpty
         failed = false
         sendFailed = false
         // A stored part is read back as data, so it is checked again here.
