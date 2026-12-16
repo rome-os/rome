@@ -1,5 +1,5 @@
 ---
-status: agreed
+status: draft
 ---
 
 # Between concepts
@@ -16,7 +16,7 @@ A numbered requirement says why the lines under it exist. The lines under it say
 
 Mei is the guardian, Lin is a member, and Ana has no role.
 
-- Never: Ana sees or does anything in this Rome, except what someone in it opened to people outside on purpose: an app shared with her or with anyone who has its link, chat turns shared by a link, and an address that an app opens to anyone so that outside services can call it.
+- Never: Ana sees or does anything in this Rome, except what someone in it opened to people outside on purpose: an app shared with her or with anyone who has its link, chat turns shared by a link, an address that an app opens to anyone so that outside services can call it, and a trusted community, where she is an insider (requirement 6).
 - Never: a verified email address alone lets someone in. After Ana signs in, Rome still looks for her role or for a share that names her.
 - Always: an app shared with a list opens, for someone without a role, only when they are signed in with an address on the list.
 - Always: a visitor chats about a shared app only after signing in.
@@ -56,6 +56,26 @@ Mei invited Lin to share the work of her Rome, so Lin does that work without wai
 - Never: a member handles billing, deletes this Rome, changes the guardian's own sign-in, or reaches what belongs to the guardian as a person, such as their personal data and their devices.
 - Always: on a hosted Rome, only the person who owns it becomes its guardian. Lin opens a Rome that has no guardian yet, and is refused.
 
+## 6. Always: the people of a trusted community reach Rome there without being let in one by one
+
+Mei trusts her family's Discord server. Her brother Tao is in the server and has no person in this Rome. Ana is not in the server.
+
+- Always: the guardian and a member trust a community, and stop trusting it.
+- Always: an account is an insider's when it belongs to nobody, it is not a bot, the platform says it belongs to a trusted community, and its message comes from a chat in that community. Every other account that belongs to nobody is a stranger's. Tao is an insider when he writes in the server, and Ana is a stranger.
+- Always: on Slack, an account belongs to the workspace when Slack says it is an account of that workspace and not a guest. An account from another workspace that writes in a shared chat does not belong to it.
+- Always: on Discord, an account belongs to the server when its message is written in a chat of that server. A direct message to Rome is in no server, so Tao is a stranger there.
+- Always: Rome decides it again for each message, and keeps no list of insiders.
+- Always: when the platform cannot tell whether an account belongs to the community, the account is a stranger's.
+- Whenever a community stops being trusted, the next message from each of its insiders is a stranger's.
+- Whenever an insider becomes a member and an account of theirs belongs to them, what they send from it counts as theirs, with their role.
+- Never: an account is an insider's on a platform that has no community, such as Telegram, LINE or email.
+
+When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there is an insider's. His request at the dashboard is still refused.
+
 ## Undecided
+
+- What an insider may do. Until it is decided, Rome answers an insider as it answers a stranger.
+- Whether an insider may approve what an agent asks to do. Until it is decided, an insider's press does nothing.
+- Whether a Feishu tenant is a community. It waits for a test that Feishu tells an account of the tenant from one outside it. Until then it is not a community.
 
 - Whether a person can take any of their accounts off themselves. Today a person can do it for an account they added on the platform's page, and an account added with a code stays until the person is removed.
