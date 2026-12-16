@@ -1006,6 +1006,27 @@ describe("Concierge tools", () => {
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
     });
 
+    it("starts no task for a community account, which is no person, and never the guardian's", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const result = await run(
+        {
+          ...there(s, chatId),
+          getTurnActor: () => ({
+            kind: "community",
+            account: { platform: "discord", id: "tao" },
+            installationId: "inst-1",
+            role: "member",
+          }),
+        },
+        s,
+        "chat_start",
+        { title: "Flights", brief: "Find flights" },
+      );
+      expect(result.isError).toBe(true);
+      expect(s.chats.startChat).not.toHaveBeenCalled();
+    });
+
     it("reacts to the message of the turn through the chat's account", async () => {
       const s = setup();
       const chatId = await connectionChat(s);

@@ -4,6 +4,7 @@ import { RoutinesRepository } from "../db/repositories/routines.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
+import { runWithSessionActor } from "../access/session-actor.js";
 import { prepareConciergeBriefs } from "./brief-install.js";
 import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import type { ConciergeService, SystemTurnOptions } from "./service.js";
@@ -400,6 +401,23 @@ it("keeps a late occurrence's intended slot/date but collects facts available at
   expect(s.messages.size).toBe(1);
   expect(s.turns[0]?.inputLabel).toBe("Morning brief");
   expect(JSON.parse(s.prompts[0]!.split("\n\n").at(-1)!).localDate).toBe("2026-12-15");
+});
+
+it("runs the brief for its owner only, and for no community account, which owns nothing", async () => {
+  const s = await setup();
+  const community = {
+    kind: "community" as const,
+    account: { platform: "discord", id: "tao" },
+    installationId: "inst-1",
+    role: "member" as const,
+  };
+  expect(await runWithSessionActor(community, () => s.fire())).toEqual({
+    status: "error",
+    error: "Only the owner of the brief runs it",
+  });
+  const member = { kind: "visitor" as const, accountId: "ada", email: "ada@example.com" };
+  expect(await runWithSessionActor(member, () => s.fire())).toMatchObject({ status: "error" });
+  expect(s.messages.size).toBe(0);
 });
 
 it("sweeps spent quiet-hours one-offs on the next run without deleting pending holds", async () => {

@@ -201,9 +201,10 @@ export async function prepareConciergeBriefs(
       try {
         const owner = typeof args.owner === "string" ? args.owner : "guardian";
         const actor = await currentSessionActor();
-        const actorOwner = sessionOwnerKey(actor);
-        if (actor?.kind === "anonymous" || (actorOwner && actorOwner !== owner))
-          throw new Error("The brief belongs to another owner");
+        // Only the brief's owner runs it. Whoever owns nothing, such as a
+        // community account, which is no person, runs no one's brief.
+        if (actor && sessionOwnerKey(actor) !== owner)
+          throw new Error("Only the owner of the brief runs it");
         await sweepHeld(owner);
         const row = await deps.routines.findByKey(briefRoutineKey(owner));
         if (!row?.enabled || row.actionName !== BRIEF_ACTION)

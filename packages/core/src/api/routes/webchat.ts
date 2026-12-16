@@ -269,6 +269,13 @@ async function sessionActorLogAttributes(): Promise<Record<string, string>> {
       };
     case "visitor":
       return { actorKind: actor.kind, actorAccountId: actor.accountId, actorEmail: actor.email };
+    case "community":
+      return {
+        actorKind: actor.kind,
+        actorPlatform: actor.account.platform,
+        actorPlatformAccountId: actor.account.id,
+        actorInstallationId: actor.installationId,
+      };
     case "anonymous":
       return { actorKind: actor.kind };
   }
@@ -6293,16 +6300,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 }
 
 /**
- * The person a sent message's turn acts for: the guardian or a visitor who
- * wrote it. A message said as an agent account, or with no person behind
- * it, gives none.
+ * Whom a sent message's turn acts for: the guardian, a visitor or a community
+ * account who wrote it. A message said as an agent account, or with no one
+ * behind it, gives none.
  */
 export function turnActor(
   actor: SessionActor | undefined,
   saidBy: Account | undefined,
 ): SessionActor | undefined {
-  if (saidBy !== undefined) return undefined;
-  return actor?.kind === "guardian" || actor?.kind === "visitor" ? actor : undefined;
+  if (saidBy !== undefined || actor?.kind === "anonymous") return undefined;
+  return actor;
 }
 
 /**

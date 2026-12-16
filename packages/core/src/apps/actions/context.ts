@@ -42,7 +42,9 @@ setCurrentActionContextResolver(() => {
 
   return {
     initiator: store.initiator,
-    actorKind: store.actor?.kind,
+    // Apps know no community account: it counts as a member, whom they know
+    // as a visitor.
+    actorKind: store.actor?.kind === "community" ? "visitor" : store.actor?.kind,
     actionName: store.actionName,
     executionId: store.executionId,
     rootExecutionId: store.rootExecutionId,

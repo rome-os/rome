@@ -1758,6 +1758,28 @@ describe("create_routine — for an action in an app's worker", () => {
     expect(await repo.creatorOf(id)).toEqual({ kind: "anonymous" });
   });
 
+  it("is refused for a community account, which is no person", async () => {
+    const community = {
+      kind: "community" as const,
+      account: { platform: "discord", id: "tao" },
+      installationId: "inst-1",
+      role: "member" as const,
+    };
+    await expect(
+      createRoutine(
+        { name: "nudge", trigger: { type: "manual" }, actionName: "do_thing", args: {} },
+        {
+          routinesRepo: repo,
+          actionRegistry: allActions,
+          routineEngine: makeFakeEngine(),
+          resolveOneOffDate,
+        },
+        { kind: "action", origin: { actor: community, chatId: "chat-1" } },
+      ),
+    ).rejects.toThrow("A community account cannot create a routine");
+    expect(await repo.findAll()).toEqual([]);
+  });
+
   it("acts for no one when the worker's action acts for no one", async () => {
     const result = await createRoutine(
       { name: "nudge", trigger: { type: "manual" }, actionName: "do_thing", args: {} },
