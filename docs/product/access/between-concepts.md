@@ -56,7 +56,7 @@ Mei invited Lin to share the work of her Rome, so Lin does that work without wai
 - Never: a member handles billing, deletes this Rome, changes the guardian's own sign-in, or reaches what belongs to the guardian as a person, such as their personal data and their devices.
 - Always: on a hosted Rome, only the person who owns it becomes its guardian. Lin opens a Rome that has no guardian yet, and is refused.
 
-## 6. Always: an account that the platform says belongs to a trusted community counts with that community's default role, without anyone letting it in
+## 6. Always: an account that the platform says belongs to a trusted community counts with that community's default role, without anyone letting it in one by one
 
 Mei trusts her family's Discord server. Her brother Tao is in the server and has no person in this Rome. Ana is not in the server.
 
