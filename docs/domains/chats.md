@@ -450,16 +450,16 @@ The Mac app's way to ask about something on the screen: the user points at it, a
 
 ## Tray
 
-The Mac app's menu bar icon: a way into a [Concierge chat](#concierge-chat), and how many of the Concierge's messages wait unread.
+The desktop app's icon in the Mac menu bar or the Windows notification area: a way into a [Concierge chat](#concierge-chat), and how many of the Concierge's messages wait unread.
 
-- A click opens its menu. It never brings the main window forward on its own.
+- On a Mac a click opens its menu, and never brings the main window forward on its own. On Windows a right click opens the menu and a left click brings the main window forward, as other apps there do.
 - The menu lists the [main chat](#main-chat), then the pinned [topic chats](#topic-chat), the latest pinned first. Under a line come the other topic chats with unread messages, the latest active first. A chat that is read and not pinned is not listed, since the chat list holds it. An [app chat](#app-chat) reads as its app's name and its own, such as "Notes · Draft", and an [app main chat](#app-main-chat) as its app's name alone. The menu ends with **[Point and Chat](#point-and-chat)**, with its key beside it, and **Quit Rome**.
-- Each row shows its chat's unread count, the chat list's. The icon shows the [app icon badge](#app-icon-badge) beside it, the open Rome's own count. Both read 99+ from 100. From macOS 14 a row shows its count as a badge, and before that in its label, such as "Rome dev (5)".
-- The Dock icon shows the same count as a badge. macOS draws it only while System Settings allows Rome's notifications, and Rome asks for nothing more to show it.
+- Each row shows its chat's unread count, the chat list's. On a Mac the icon shows the [app icon badge](#app-icon-badge) beside it, the open Rome's own count, and on Windows its tooltip says it. Both read 99+ from 100. From macOS 14 a row shows its count as a badge, and before that and on Windows in its label, such as "Rome dev (5)".
+- The Dock icon shows the same count as a badge. macOS draws it only while System Settings allows Rome's notifications, and Rome asks for nothing more to show it. On Windows the taskbar button carries a red dot, with no number, while the count is above zero.
 - Choosing a row opens that chat in the main window.
 - Before a Rome is open, or while its dashboard has not said which chats it holds, the menu offers **Open Rome** in place of the chats, and the main window says why.
 - The dashboard sends the chats once they load and each time its list of Concierge chats changes, whatever the window shows. It recounts when a turn of one of them ends, when a turn ends in a chat it does not know yet, such as a topic chat just started, and when its live events reconnect. A hidden window marks no chat read, so a message that arrives meanwhile stays counted.
-- Settings, Updates, Logs (with the Computer Use Logs), Instances and Log Out are in the app menu, and the quick start key, the Point and Chat key and the share shortcut are in Settings → General → Shortcuts.
+- Settings, Updates, Logs (with the Computer Use Logs), Instances and Log Out are in the app menu, and the quick start key, the Point and Chat key and the share shortcut are in Settings → General → Shortcuts. Windows shows no menu bar, so these items sit in the tray menu above **Quit Rome**. Point and Chat and the keys are Mac only.
 
 ## App icon badge
 

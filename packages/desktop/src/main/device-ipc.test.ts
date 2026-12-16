@@ -117,7 +117,7 @@ describe("Computer use confirmation", () => {
     expect(dialog.showMessageBox).toHaveBeenCalledWith(
       window,
       expect.objectContaining({
-        message: expect.stringMatching(/let Rome use this Mac/i),
+        message: expect.stringMatching(/let Rome use this (Mac|PC)/i),
         buttons: ["Cancel", "Turn On"],
         defaultId: 0,
         cancelId: 0,
