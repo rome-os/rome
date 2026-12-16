@@ -12,6 +12,7 @@ import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
+import { systemRoutineOf } from "./system-routine.js";
 import type { Routine, Trigger } from "./types.js";
 
 const log = createLogger("create-routine");
@@ -442,6 +443,14 @@ export async function createRoutine(
   // authoritative backstop against a create/create race). A taken key is a
   // caller error — surface it rather than silently creating an unkeyed twin.
   const key = input.key?.trim() || undefined;
+  // A key of Rome's own routines would hide the routine from the Routines page
+  // and from its generic controls; only core makes those, through the repository.
+  if (systemRoutineOf(key)) {
+    return {
+      status: "error",
+      error: `key "${key}" names one of Rome's own routines; choose a key without its prefix`,
+    };
+  }
   if (key) {
     const existing = await deps.routinesRepo.findByKey(key);
     if (existing) {
