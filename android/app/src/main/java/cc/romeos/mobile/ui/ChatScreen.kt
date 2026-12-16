@@ -424,7 +424,7 @@ fun ChatScreen(
 private suspend fun scrollTo(list: LazyListState, state: ChatState, messageId: String) {
     val rows = state.rows.asReversed()
     val index = rows.indexOfLast { rowMessageId(it) == messageId }
-    if (index >= 0) list.animateScrollToItem(index + if (state.running) 1 else 0)
+    if (index >= 0) list.animateScrollToItem(index)
 }
 
 private fun rowMessageId(row: TranscriptRow): String? = when (row) {
@@ -458,7 +458,7 @@ private fun Transcript(
     LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
     // New rows at the bottom come into view while the list follows the newest row. The list
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
-    val bottomKey = if (state.running) "working" else rows.firstOrNull()?.key
+    val bottomKey = rows.firstOrNull()?.key
     LaunchedEffect(bottomKey) { if (scroll.following && !covered) list.animateScrollToItem(0) }
 
     LazyColumn(
@@ -470,7 +470,6 @@ private fun Transcript(
     ) {
         // Under a reply chain each row fades on its own, so a row that glides stays whole.
         val fade = Modifier.graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) }
-        if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp).then(fade)) { Working() } }
         items(rows, key = { it.key }) { row ->
             Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
                 TranscriptRowView(row, store, workspace, onReply, onQuote)
@@ -534,13 +533,3 @@ internal fun rowGap(row: TranscriptRow) = when (row) {
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }
-
-@Composable
-private fun Working() {
-    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
-        Text(stringResource(R.string.working_on_it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
