@@ -66,6 +66,9 @@ import cc.romeos.mobile.net.ConciergeChat
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -227,6 +230,9 @@ fun ChatScreen(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
+    val scroll = rememberTranscriptScroll(list, store)
+    // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
+    LaunchedEffect(store) { store.state.map { it.arrivals }.distinctUntilChanged().drop(1).collect { scroll.arrived() } }
     val jump: (String) -> Unit = { messageId ->
         scope.launch {
             if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
@@ -243,6 +249,7 @@ fun ChatScreen(
                         workspace = workspace,
                         onReply = { replyTo = it },
                         onJump = jump,
+                        scroll = scroll,
                         top = top,
                     )
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -251,6 +258,7 @@ fun ChatScreen(
                     }
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
+                if (state.loaded) BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
             }
             Composer(
                 store = store,
@@ -258,7 +266,12 @@ fun ChatScreen(
                 running = state.running,
                 replyTo = replyTo,
                 onCancelReply = { replyTo = null },
-                onSent = { replyTo = null },
+                onSent = {
+                    replyTo = null
+                    // The guardian's own message brings the list to it.
+                    scroll.follow(true)
+                    scope.launch { list.animateScrollToItem(0) }
+                },
             )
         }
     }
@@ -301,6 +314,7 @@ private fun Transcript(
     workspace: Workspace,
     onReply: (Quote) -> Unit,
     onJump: (String) -> Unit,
+    scroll: TranscriptScroll,
     /** How far down the transcript starts: under a floating header, which it scrolls beneath. */
     top: Dp = 0.dp,
 ) {
@@ -309,16 +323,10 @@ private fun Transcript(
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
     LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
-    // New rows at the bottom scroll into view when the bottom was showing. The list keeps its
-    // place on the row it showed, so the rows that came in below it are counted.
-    val keys = remember(rows, state.running) { (if (state.running) listOf("working") else emptyList()) + rows.map { it.key } }
-    var shownBottom by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(keys.firstOrNull()) {
-        val before = shownBottom
-        shownBottom = keys.firstOrNull()
-        val added = before?.let { keys.indexOf(it) } ?: 0
-        if (added >= 0 && list.firstVisibleItemIndex <= added + 1) list.animateScrollToItem(0)
-    }
+    // New rows at the bottom come into view while the list follows the newest row. The list
+    // keeps its place on the row it showed, so a guardian reading above stays where they are.
+    val bottomKey = if (state.running) "working" else rows.firstOrNull()?.key
+    LaunchedEffect(bottomKey) { if (scroll.following) list.animateScrollToItem(0) }
 
     LazyColumn(
         state = list,
