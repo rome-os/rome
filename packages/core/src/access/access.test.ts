@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { identities, members } from "../db/schema.js";
+import { identities, members, trustedInstallations } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
-import { createAccess, GuardianRemovalError, GuardianTakenError } from "./access.js";
+import {
+  accessWithinTx,
+  createAccess,
+  GuardianRemovalError,
+  GuardianTakenError,
+} from "./access.js";
 
 describe("Access", () => {
   let testDb: TestDb | undefined;
@@ -123,5 +128,64 @@ describe("Access", () => {
         .values({ identityId: "other", role: "guardian", createdAt: new Date() })
         .run(),
     ).toThrow();
+  });
+
+  it("trusts an installation until someone stops trusting it", async () => {
+    const { access } = setup();
+
+    expect(await access.isTrusted("inst-a")).toBe(false);
+    await access.trust("inst-a");
+    expect(await access.isTrusted("inst-a")).toBe(true);
+    expect(await access.isTrusted("inst-b")).toBe(false);
+
+    await access.stopTrusting("inst-a");
+    expect(await access.isTrusted("inst-a")).toBe(false);
+    expect(await access.trusted()).toEqual([]);
+  });
+
+  it("lists trusted installations in the order they were trusted", async () => {
+    const { access } = setup();
+    await access.trust("inst-b");
+    await access.trust("inst-a");
+    await access.trust("inst-c");
+    await access.stopTrusting("inst-a");
+
+    expect(await access.trusted()).toEqual(["inst-b", "inst-c"]);
+  });
+
+  it("changes nothing when trusting a trusted installation or stopping an untrusted one", async () => {
+    const { access } = setup();
+    await access.trust("inst-a");
+    await access.trust("inst-b");
+    await access.trust("inst-a");
+    await access.stopTrusting("inst-never");
+
+    expect(await access.trusted()).toEqual(["inst-a", "inst-b"]);
+  });
+
+  it("keeps when an installation was first trusted when it is trusted again", async () => {
+    const { db, access } = setup();
+    const firstTrustedAt = new Date("2026-01-01T00:00:00Z");
+    db.insert(trustedInstallations)
+      .values({ installationId: "inst-a", trustedAt: firstTrustedAt })
+      .run();
+
+    await access.trust("inst-a");
+
+    const row = db.select().from(trustedInstallations).get();
+    expect(row?.trustedAt).toEqual(firstTrustedAt);
+  });
+
+  it("joins a transaction: a trust in a rolled-back transaction is not kept", () => {
+    const { db } = setup();
+    expect(() =>
+      db.transaction((tx) => {
+        accessWithinTx(tx).trust("inst-a");
+        expect(accessWithinTx(tx).isTrusted("inst-a")).toBe(true);
+        throw new Error("roll back");
+      }),
+    ).toThrow("roll back");
+
+    expect(createAccess(db).sync.isTrusted("inst-a")).toBe(false);
   });
 });
