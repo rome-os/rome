@@ -143,13 +143,21 @@ export function useConciergeChats(): ConciergeChatDto[] {
   return useConciergeChatsQuery().data?.chats ?? [];
 }
 
+export function conciergeChatsQueryKey(
+  status: "active" | "archived" | "all",
+  scope: "mine" | "all",
+) {
+  if (status !== "active") return [...CONCIERGE_CHATS_QUERY_KEY, status, scope];
+  return scope === "mine" ? CONCIERGE_CHATS_QUERY_KEY : [...CONCIERGE_CHATS_QUERY_KEY, scope];
+}
+
 /**
  * The query behind {@link useConciergeChats}, for a reader that tells a list
  * still loading (`data` undefined) from an empty one.
  */
 export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
   return useQuery({
-    queryKey: scope === "mine" ? CONCIERGE_CHATS_QUERY_KEY : [...CONCIERGE_CHATS_QUERY_KEY, scope],
+    queryKey: conciergeChatsQueryKey("active", scope),
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>(
         scope === "mine" ? "/api/concierge/chats" : "/api/concierge/chats?scope=all",

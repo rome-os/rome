@@ -76,6 +76,7 @@ import {
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
   CONCIERGE_CHATS_QUERY_KEY,
+  conciergeChatsQueryKey,
   useConciergeChat,
   useConciergeChats,
   useTopicChats,
@@ -455,7 +456,6 @@ export function RecentChats({
   );
   const { chatId: conciergeChatId, loading: conciergeLoading } = useConciergeChat();
   const conciergeChats = useConciergeChats();
-  const scopedTopics = useTopicChats(statusFilter, scope);
   // Without a Concierge there is nothing to switch to: the list is the
   // ordinary chats alone.
   const hasConcierge = conciergeChatId !== null;
@@ -522,6 +522,9 @@ export function RecentChats({
   // shows. In Chat mode it does not, and the switch's dot needs the same count
   // from the Concierge's chats alone.
   const queryClient = useQueryClient();
+  const topicStatus = mode === "concierge" ? statusFilter : "active";
+  const topicScope = mode === "concierge" ? scope : "mine";
+  const scopedTopics = useTopicChats(topicStatus, topicScope);
   const recountConciergeChats = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
   }, [queryClient]);
@@ -585,9 +588,19 @@ export function RecentChats({
       return;
     }
     refetchedFor.current.add(sessionId);
-    void refetch()
-      .then((result) => {
-        if (!result.data?.some((s) => s.id === sessionId)) {
+    const scopedRefresh =
+      mode === "concierge" && scope === "all"
+        ? queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY })
+        : Promise.resolve();
+    void Promise.all([refetch(), scopedRefresh])
+      .then(([result]) => {
+        const scoped = queryClient.getQueryData<{ chats: Array<{ id: string }> }>(
+          conciergeChatsQueryKey(topicStatus, topicScope),
+        );
+        if (
+          !result.data?.some((s) => s.id === sessionId) &&
+          !scoped?.chats.some((chat) => chat.id === sessionId)
+        ) {
           absentAfterRefetch.current.add(sessionId);
         }
       })

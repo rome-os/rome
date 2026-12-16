@@ -1180,18 +1180,22 @@ describe("RecentChats", () => {
     });
   });
 
-  it("refreshes another owner's listed topic after its running and stop events", async () => {
+  it.each([
+    false,
+    true,
+  ])("refreshes foreign topics on running and stop, initially listed %s", async (initiallyListed) => {
     concierge.chatId = "concierge";
     concierge.fromServer = true;
     localStorage.setItem("rome-recent-chats-scope", "all");
     let title = "Foreign topic";
+    let listed = initiallyListed;
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/concierge/chats"))
         return Response.json({
           chats: [
             { id: "concierge", name: "Main chat", main: true, unread: 0 },
-            { id: "foreign", name: title, main: false, unread: 0 },
+            ...(listed ? [{ id: "foreign", name: title, main: false, unread: 0 }] : []),
           ],
         });
       if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
@@ -1208,7 +1212,12 @@ describe("RecentChats", () => {
     }) as typeof fetch);
     FakeWebSocket.instances = [];
     renderRecentChats("/chat/concierge", fakeSocketLiveEventsClient());
-    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    if (initiallyListed) expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    else {
+      await screen.findByRole("link", { name: "Main chat" });
+      expect(screen.queryByRole("link", { name: title })).toBeNull();
+    }
+    listed = true;
     let socket!: FakeWebSocket;
     act(() => {
       socket = acceptLatestSocket();
@@ -1221,6 +1230,7 @@ describe("RecentChats", () => {
         data: { sessionId: "foreign", running: true },
       }),
     );
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     title = "Foreign renamed";
     act(() =>
