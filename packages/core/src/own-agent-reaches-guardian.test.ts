@@ -7,7 +7,7 @@ import { accountEntry } from "./access/application/account-entry.js";
 import { guardianSeatCreated, memberContext, seatAccounts } from "./access/application/members.js";
 import { channelMessageOf } from "./chats/connected-accounts/channel-message.js";
 import { ownAgentAccount } from "./access/application/own-agent-account.js";
-import { ownAccountAgentOf, toAgentInboundMessage } from "./connections/integrations/agents.js";
+import { ownAccountAgentOf, toAgentInboundMessage } from "./connections/kinds/agents/descriptor.js";
 import { guardianAuth } from "./db/schema.js";
 import { createIdentity } from "./identity/identity.js";
 import { createTestDb, type TestDb } from "./test/db.js";

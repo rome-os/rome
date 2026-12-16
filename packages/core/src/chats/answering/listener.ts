@@ -11,7 +11,7 @@ import type {
   MessagesSaid,
   SaidInboundEvent,
 } from "@rome-os/app-runtime";
-import { AGENTS_KIND } from "../../connections/integrations/agents.js";
+import { AGENTS_KIND } from "../../connections/kinds/agents/descriptor.js";
 import { createLogger } from "../../logger.js";
 import type { WakeGateFor } from "../../participation/wake-gate/index.js";
 import type { AnswerRequest } from "./answer.js";

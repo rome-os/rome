@@ -21,7 +21,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { tokenPaste } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
-import { addressIsConversationFeature } from "../../integrations/talk-features.js";
+import { addressIsConversationFeature } from "../../talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /**
@@ -210,7 +210,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     connectionKind: "telegram",
     label: "Telegram bot",
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         {

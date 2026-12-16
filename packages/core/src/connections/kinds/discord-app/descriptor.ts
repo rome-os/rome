@@ -146,7 +146,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     needsRomeCloud: true,
     label: "Discord",
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         {

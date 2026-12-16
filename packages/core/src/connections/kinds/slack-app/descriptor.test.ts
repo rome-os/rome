@@ -1,19 +1,19 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { SlackApiError } from "../kinds/slack/slack.js";
-import { depositSignature, SLACK_SIGNATURE_HEADER } from "../kinds/slack-app/deposit.js";
-import type { SlackAppCloud, SlackAppWorkspace } from "../kinds/slack-app/rome-cloud.js";
-import { SlackAppRefused } from "../kinds/slack-app/rome-cloud.js";
-import { ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "../kinds/slack-app/web-api.js";
-import type { SetupForm, SetupInteraction, SetupView } from "../setup/types.js";
-import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../types.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { SlackApiError } from "../slack/slack.js";
+import { depositSignature, SLACK_SIGNATURE_HEADER } from "./deposit.js";
+import type { SlackAppCloud, SlackAppWorkspace } from "./rome-cloud.js";
+import { SlackAppRefused } from "./rome-cloud.js";
+import { ROME_CLOUD_UNAVAILABLE, type SlackAppWebApi } from "./web-api.js";
+import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
+import type { MailboxDelivery, MailboxRead, RuntimeKit } from "../../types.js";
 import {
   makeSlackAppDescriptor,
   makeSlackAppSetup,
   REAPPROVE_FOR_GATEWAY,
   type SlackAppDescriptorDeps,
   slackAppAccountId,
-} from "./slack-app.js";
+} from "./descriptor.js";
 
 const DEPOSIT_URL = "https://ingest.test/h/mbx.sig";
 const INSTALL_URL = "https://slack.com/oauth/v2/authorize?state=s";

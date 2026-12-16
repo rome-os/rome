@@ -11,12 +11,12 @@
 //     rendering a silently sparse display.
 
 import { describe, expect, it } from "@rstest/core";
-import type { ConnectionDescriptor, ProfileRecord } from "../types.js";
-import { makeDiscordDescriptor } from "../kinds/discord/descriptor.js";
-import { makeEmailDescriptor } from "../kinds/email/descriptor.js";
-import { createFeishuDescriptor } from "../kinds/feishu/descriptor.js";
-import { makeTelegramDescriptor } from "../kinds/telegram/descriptor.js";
-import { makeTelegramUserDescriptor } from "../kinds/telegram-user/descriptor.js";
+import type { ConnectionDescriptor, ProfileRecord } from "./types.js";
+import { makeDiscordDescriptor } from "./kinds/discord/descriptor.js";
+import { makeEmailDescriptor } from "./kinds/email/descriptor.js";
+import { createFeishuDescriptor } from "./kinds/feishu/descriptor.js";
+import { makeTelegramDescriptor } from "./kinds/telegram/descriptor.js";
+import { makeTelegramUserDescriptor } from "./kinds/telegram-user/descriptor.js";
 
 // Descriptor factories only STORE their deps (construction never calls them), so
 // unit tests pass empty stubs to reach the pure `reviveProfile` getter.

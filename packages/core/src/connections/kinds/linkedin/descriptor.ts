@@ -277,7 +277,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     connectionKind: "linkedin",
     label: "LinkedIn",
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         { en: "Who messaged me on LinkedIn lately?", "zh-CN": "LinkedIn 上最近谁给我发了消息？" },

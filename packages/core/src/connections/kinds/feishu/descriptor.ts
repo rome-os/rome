@@ -49,7 +49,7 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { addressIsConversationFeature, directoryPage } from "../../integrations/talk-features.js";
+import { addressIsConversationFeature, directoryPage } from "../../talk-features.js";
 import { createLogger } from "../../../logger.js";
 import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { ChatSettingsPort } from "../../types.js";
@@ -565,7 +565,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     connectionKind: "feishu",
     label: "Feishu",
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         {

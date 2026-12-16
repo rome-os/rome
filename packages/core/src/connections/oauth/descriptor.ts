@@ -30,8 +30,8 @@ import {
   normalizeShopifyShopDomain,
   OAUTH_PROVIDER_DESCRIPTORS,
   type OAuthProvider,
-} from "../oauth/oauth-providers.js";
-import { clearProviderTokenFile, syncProviderTokenFile } from "../oauth/provider-token-files.js";
+} from "./oauth-providers.js";
+import { clearProviderTokenFile, syncProviderTokenFile } from "./provider-token-files.js";
 import { romeCloudOAuth } from "../schemes.js";
 import type { SetupFn } from "../setup/types.js";
 import type {

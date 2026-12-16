@@ -54,7 +54,7 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { directoryCursorOffset, directoryPage } from "../../integrations/talk-features.js";
+import { directoryCursorOffset, directoryPage } from "../../talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 // The `session` grant's profile — the non-secret half of the user-account login

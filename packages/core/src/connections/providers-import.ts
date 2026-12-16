@@ -14,7 +14,7 @@ import {
   notionGrantProfileSchema,
   shopifyGrantProfileSchema,
   type OAuthProviderGrantProfile,
-} from "./integrations/oauth-providers.js";
+} from "./oauth/descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Credential, SecretRecord } from "./types.js";
 

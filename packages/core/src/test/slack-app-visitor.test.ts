@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { platformOf } from "@rome/api-types/platform";
-import { SLACK_APP_KIND } from "../connections/integrations/slack-app.js";
+import { SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
 import {
   depositSignature,
   SLACK_DEPOSIT_HEADER,

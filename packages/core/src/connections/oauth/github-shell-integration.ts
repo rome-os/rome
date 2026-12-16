@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
-import { GITHUB_PROVIDERS, type OAuthProvider } from "../oauth/oauth-providers.js";
+import { GITHUB_PROVIDERS, type OAuthProvider } from "./oauth-providers.js";
 
 const log = createLogger("github-shell-integration");
 

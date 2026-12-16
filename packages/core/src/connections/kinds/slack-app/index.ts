@@ -1,5 +1,5 @@
 // The dashboard routes of Rome's own Slack app. Its descriptor is registered
-// with the built-in connections (connections/integrations/slack-app.ts), so
+// with the built-in connections (connections/kinds/slack-app/descriptor.ts), so
 // this mount carries routes only.
 
 import type { KindMount } from "../../kind-mount.js";

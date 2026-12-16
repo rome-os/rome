@@ -2,7 +2,7 @@ import { afterEach, expect, it, rs } from "@rstest/core";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { createTestDb } from "../../test/db.js";
 import { RenewalUnavailable } from "../errors.js";
-import { makeOAuthProviderDescriptor } from "../integrations/oauth-providers.js";
+import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import { GMAIL_READ_ACTION, registerGmailActions } from "./actions.js";
@@ -11,7 +11,7 @@ rs.mock("../oauth/provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(),
   clearProviderTokenFile: rs.fn(),
 }));
-rs.mock("../integrations/github-shell-integration.js", () => ({
+rs.mock("../oauth/github-shell-integration.js", () => ({
   syncGithubShellIntegrationForProvider: rs.fn(),
   clearGithubShellIntegrationForProvider: rs.fn(),
 }));
