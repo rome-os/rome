@@ -43,15 +43,14 @@ describe("trusting an installation from the dashboard", () => {
   const call = (app: Hono, method: "PUT" | "DELETE", id: string, headers = SAME_ORIGIN) =>
     app.request(`/access/trusted-installations/${id}`, { method, headers });
 
-  it("lets a member trust an installation Rome is in, and lists it", async () => {
+  it("lets a member trust an installation Rome is in", async () => {
     const app = appFor(member, [holding("inst-slack"), holding("inst-discord")]);
 
     const trusted = await call(app, "PUT", "inst-discord");
 
     expect(trusted.status).toBe(200);
     expect(await trusted.json()).toEqual({ installationId: "inst-discord", trusted: true });
-    const listed = await app.request("/access/trusted-installations");
-    expect(await listed.json()).toEqual({ installationIds: ["inst-discord"] });
+    expect(await createAccess(testDb.db).trusted()).toEqual(["inst-discord"]);
   });
 
   it("refuses to trust an installation Rome is not in", async () => {

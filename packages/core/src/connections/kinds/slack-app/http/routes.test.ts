@@ -157,4 +157,20 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
     const off = slackAppTeam({ ...slackDeps(), isOn: () => false });
     expect(await off.installations?.()).toEqual([]);
   });
+
+  // The trust route tells "Rome is not in it" from "Rome Cloud can't say" only
+  // while this rejects.
+  it("fails to name the installations when Rome Cloud cannot say", async () => {
+    const deps = slackDeps();
+    const down = slackAppTeam({
+      ...deps,
+      cloud: {
+        ...deps.cloud,
+        workspaces: async () => {
+          throw new Error("Rome Cloud is down");
+        },
+      },
+    });
+    await expect(down.installations?.()).rejects.toThrow("Rome Cloud is down");
+  });
 });

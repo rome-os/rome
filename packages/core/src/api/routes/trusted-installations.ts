@@ -1,4 +1,5 @@
-// Trusting an installation, and stopping that, from the dashboard. The entry
+// Trusting an installation, and stopping that, from the dashboard. Whether
+// each installation is trusted is read with the connection that holds it. The entry
 // step lets only the guardian and members this far. Contract:
 // docs/design/access.md, behavior 11.
 
@@ -27,9 +28,6 @@ export function trustedInstallationsRoutes(deps: Pick<ApiDeps, "db" | "connectio
   const app = new Hono();
   const base = "/access/trusted-installations";
   const access = createAccess(deps.db);
-
-  // Every id someone trusted, including those of installations Rome has left.
-  app.get(base, async (c) => c.json({ installationIds: await access.trusted() }));
 
   // Trusting needs an installation Rome is in now, so an id of one Rome left,
   // which a later binding never takes again, cannot be trusted.

@@ -243,4 +243,30 @@ describe("each person's own Discord account, for Settings → Team", () => {
     expect(await mount(() => true).installations?.()).toEqual(["inst-5"]);
     expect(await mount(() => false).installations?.()).toEqual([]);
   });
+
+  // The trust route tells "Rome is not in it" from "Rome Cloud can't say" only
+  // while this rejects.
+  it("fails to name the installations when Rome Cloud cannot say", async () => {
+    const down = discordApp({
+      ...routesDeps({
+        bindings: async () => {
+          throw new Error("Rome Cloud is down");
+        },
+      }),
+      depositUrl: async () => null,
+    });
+    await expect(down.installations?.()).rejects.toThrow("Rome Cloud is down");
+  });
+
+  it("does not blame Discord when Rome cannot read which installations are trusted", async () => {
+    const response = await app(
+      {},
+      {
+        isTrusted: async () => {
+          throw new Error("database is locked");
+        },
+      },
+    ).request("/connections/discord-app/servers");
+    expect(response.status).toBe(500);
+  });
 });
