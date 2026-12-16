@@ -1,3 +1,4 @@
+import { BRIEF_SETTINGS_KEY, managedBriefOwners } from "./brief-schedules.js";
 // What the Concierge follows for the guardian. What can be followed belongs to
 // the connections: the connector app answers which services it connects and,
 // for each one it can watch, its status, kinds and options
@@ -285,6 +286,7 @@ export interface ConciergeFollowingDeps {
     | "recentImportant"
     | "prune"
     | "moveToMainChat"
+    | "expireBriefItems"
   >;
   /** Runs the triage agent. */
   agentRunner: AgentRunnerInterface;
@@ -900,17 +902,19 @@ export function startConciergeFollowing(
       const kindLabel = kindLabelsOf(await readSources().catch(() => [] as WatchSource[]));
       const ran =
         chatId !== null &&
-        (await service.runSystemTurn(chatId, renderImportantTurn(items, held, at, kindLabel), {
-          quiet: true,
-          inputLabel: `Following · important (${items.length})`,
-          // Its replies are labelled with what it follows: the kind of
-          // events, when they are all of one kind.
-          inputSource: {
-            type: "following",
-            name: oneKind(items, kindLabel),
-          },
-          pushLevel: "active",
-        }));
+        (service.deliverImportant && !(await service.connectionChat(chatId))
+          ? await service.deliverImportant(items, owner, chatId)
+          : await service.runSystemTurn(chatId, renderImportantTurn(items, held, at, kindLabel), {
+              quiet: true,
+              inputLabel: `Following · important (${items.length})`,
+              // Its replies are labelled with what it follows: the kind of
+              // events, when they are all of one kind.
+              inputSource: {
+                type: "following",
+                name: oneKind(items, kindLabel),
+              },
+              pushLevel: "active",
+            }));
       // Items the Concierge never had stay owed, and the delivery tries again.
       if (!ran) throw new Error("the Concierge's important turn did not run to its end");
       await deps.items.markOffered(
@@ -945,7 +949,13 @@ export function startConciergeFollowing(
     await delivery.deliver();
   };
 
+  const expireBriefBacklog = async (owner: ConciergeOwner) => {
+    if (!managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY)).legacyOwners.has(owner))
+      await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
+  };
+
   const triageFor = async (owner: ConciergeOwner, events: FollowEvent[]) => {
+    await expireBriefBacklog(owner);
     const known = await deps.items.known(
       events.map((e) => e.id),
       owner,
@@ -1042,6 +1052,14 @@ export function startConciergeFollowing(
             ? "important"
             : decision.decision,
         reason: decision.reason,
+        triageStatus:
+          decision.reason === "triage failed"
+            ? ("failed" as const)
+            : decision.reason === "triage gave no decision"
+              ? ("missing" as const)
+              : decision.uncertain
+                ? ("unsure" as const)
+                : ("ok" as const),
         line: decision.uncertain ? `Not classified: ${decision.line}` : decision.line,
         url: event.url ?? null,
         // An event queued before its follow went reports to its owner's main
@@ -1085,6 +1103,8 @@ export function startConciergeFollowing(
    * its end, so one chat's failure leaves only its own owed.
    */
   const deliverDigest = async (owner: ConciergeOwner): Promise<{ items: number }> => {
+    if (managedBriefOwners(await deps.settings.get("conciergeBriefs")).owners.has(owner))
+      return { items: 0 };
     const allOwed = await deps.items.owedToDigest(owner);
     // A follow with no digest leaves its items out, whenever they were kept.
     const { follows: stored } = await readStored();
@@ -1198,9 +1218,12 @@ export function startConciergeFollowing(
    */
   const syncDigestRoutines = async () => {
     const stored = await readStored();
+    const managed = managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY));
     const owedOwners = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
     const owed: string[] = [];
     for (const owner of owedOwners) {
+      await expireBriefBacklog(owner);
+      if (managed.installed) continue;
       const items = await deps.items.owedToDigest(owner);
       if (
         items.some((item) => {
@@ -1219,6 +1242,7 @@ export function startConciergeFollowing(
     ];
     const wanted = new Map<string, { owner: ConciergeOwner; localTime: string }>();
     for (const owner of owners) {
+      if (managed.installed) continue;
       for (const localTime of rulesOf(stored, owner).digestTimes) {
         const key =
           owner === GUARDIAN_OWNER
@@ -1229,6 +1253,7 @@ export function startConciergeFollowing(
     }
     for (const routine of await deps.routines.listRoutines()) {
       if (!routine.key?.startsWith(DIGEST_KEY_PREFIX)) continue;
+      if (managed.oldKeys.has(routine.key)) continue;
       if (!wanted.has(routine.key)) await removeRoutine(routine.id);
     }
     for (const [key, { owner, localTime }] of wanted) {
@@ -1440,6 +1465,20 @@ export function startConciergeFollowing(
     const stored = await readStored();
     const ending = stored.follows.filter((follow) => retiredOf(follow));
     if (ending.length === 0) return;
+    // Retiring a source ends collection, not the delivery permissions of its queued items.
+    const retiredDelivery = (await deps.settings.get("conciergeRetiredDelivery")) as {
+      follows?: FollowRecord[];
+    } | null;
+    const retained = (retiredDelivery?.follows ?? []).filter(
+      (old) =>
+        !ending.some(
+          (follow) =>
+            old.source === follow.source &&
+            old.target === follow.target &&
+            ownerOfFollow(old) === ownerOfFollow(follow),
+        ),
+    );
+    await deps.settings.set("conciergeRetiredDelivery", { follows: [...retained, ...ending] });
     // Stored first: a routine left behind finds no follow and does nothing.
     await writeStored({ ...stored, follows: stored.follows.filter((f) => !ending.includes(f)) });
     for (const follow of ending) {
@@ -1735,6 +1774,7 @@ export function startConciergeFollowing(
       // Check first, so a refusal (no admin rights for a webhook) leaves nothing behind.
       await ensure(source.provider, next, true);
       await ensure(source.provider, next, false);
+      await service.briefSchedules?.ensure(owner);
       armCached(source, next.kinds);
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({
@@ -1789,9 +1829,33 @@ export function startConciergeFollowing(
           f.source === sourceName && (f.target === target || (!target && f.target === f.account)),
       );
       const followed = existing?.target ?? target;
+      let revokedRetired = false;
+      const retiredDelivery = (await deps.settings.get("conciergeRetiredDelivery")) as {
+        follows?: FollowRecord[];
+      } | null;
+      if (
+        retiredDelivery?.follows?.some(
+          (follow) =>
+            follow.source === sourceName &&
+            ownerOfFollow(follow) === owner &&
+            (!target || follow.target === target),
+        )
+      ) {
+        revokedRetired = true;
+        await deps.settings.set("conciergeRetiredDelivery", {
+          follows: retiredDelivery.follows.filter(
+            (follow) =>
+              !(
+                follow.source === sourceName &&
+                ownerOfFollow(follow) === owner &&
+                (!target || follow.target === target)
+              ),
+          ),
+        });
+      }
       // Another person's follow of the same target keeps the routines it needs.
       const others = othersOn(stored, sourceName, followed, owner);
-      let removed = false;
+      let removed = revokedRetired;
       if (others.length > 0) {
         const source = (await readSources().catch(() => [])).find((s) => s.source === sourceName);
         if (source) await syncRoutines(source, { source: sourceName, target: followed }, others);
@@ -1848,6 +1912,13 @@ export function startConciergeFollowing(
     quietUntil,
 
     async setRules(change, owner = GUARDIAN_OWNER) {
+      if (
+        change.digestTimes &&
+        managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY)).installed
+      )
+        throw new Error(
+          "Change brief times with brief_configure; a custom legacy schedule must be changed through its actual routines.",
+        );
       const stored = await readStored();
       const next = parseFollowRules({ ...rulesOf(stored, owner), ...change });
       await writeStored(

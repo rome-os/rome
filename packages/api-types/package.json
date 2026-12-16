@@ -57,7 +57,8 @@
     "./connection-suggestions": "./src/connection-suggestions.ts",
     "./models": "./src/models.ts",
     "./service-icons": "./src/service-icons.ts",
-    "./service-icon-files": "./src/service-icon-files.ts"
+    "./service-icon-files": "./src/service-icon-files.ts",
+    "./daily-clock-times": "./src/daily-clock-times.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

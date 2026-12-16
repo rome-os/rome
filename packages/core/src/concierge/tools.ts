@@ -976,10 +976,32 @@ export async function buildConciergeTools(
 
   // Says `parts`. A message that replies to `replyTo` shows its quote
   // (docs/domains/chats.md#chat-thread), and joins its thread.
+  const briefRunId = () => {
+    const value = context.getTurnSharedContext?.()?.conciergeBriefRun;
+    return typeof value === "string" ? value : undefined;
+  };
+
+  const assertPublication = (permit?: { runId: string; messageId: string }) => {
+    if (briefRunId() && permit?.runId !== briefRunId())
+      throw new Error("Publish this brief with brief_publish, not say or a card");
+  };
+  const postMessage = (
+    chatId: string,
+    turnId: string,
+    parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
+    options: Parameters<typeof webchatRepo.addBackendMessage>[3] = {},
+    permit?: { runId: string; messageId: string },
+  ) => {
+    assertPublication(permit);
+    return webchatRepo.addBackendMessage(chatId, turnId, parts, options);
+  };
+
   const addMessage = async (
     parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
     replyTo?: { id: string; role: "user" | "assistant"; content: string; senderId?: string | null },
+    publishedBrief?: { runId: string; messageId: string },
   ) => {
+    assertPublication(publishedBrief);
     // On a connection the platform draws only text: the parts' text goes there.
     if (onConnection) {
       const text = parts
@@ -993,11 +1015,15 @@ export async function buildConciergeTools(
           taskCardLine(service.taskCardSources(), card, waitedOn),
         )
       : null;
-    const { id } = await webchatRepo.addBackendMessage(
+    const { id } = await postMessage(
       chatId,
       turnId,
       quote ? [quote, ...parts] : parts,
-      replyTo ? { replyTo: replyTo.id } : {},
+      {
+        ...(replyTo ? { replyTo: replyTo.id } : {}),
+        ...(publishedBrief ? { id: publishedBrief.messageId } : {}),
+      },
+      publishedBrief,
     );
     return id;
   };
@@ -1221,7 +1247,7 @@ export async function buildConciergeTools(
     const id =
       context.widgets === "card"
         ? (
-            await webchatRepo.addBackendMessage(
+            await postMessage(
               chatId,
               turnId,
               [{ type: "task_chat", chatId: taskChatId, title, show: "ask", waitedOn }],
@@ -1269,7 +1295,7 @@ export async function buildConciergeTools(
           `The task chat's card cannot be shown: ${issued.problems.join("; ")}. Nothing was sent. Tell the result yourself with say, replying to the task's start message.`,
         );
       }
-      ({ id } = await webchatRepo.addBackendMessage(
+      ({ id } = await postMessage(
         chatId,
         turnId,
         [{ ...issued.part, forwardedFrom: from }],
@@ -1293,6 +1319,101 @@ export async function buildConciergeTools(
   };
 
   const tools: RomeTool[] = [
+    {
+      name: "brief_configure",
+      description:
+        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+      inputSchema: {
+        type: "object",
+
+        properties: {
+          enabled: { type: "boolean" },
+          times: {
+            type: "array",
+            minItems: 1,
+            maxItems: 2,
+            items: { type: "string" },
+            description:
+              "Exact local HH:mm times: one morning occurrence is required, with at most one optional evening occurrence. One pause control covers both.",
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("brief_configure", input, async (args) => {
+          if (briefRunId())
+            throw new Error("A proactive input cannot change the owner's notification consent");
+          const { chatId } = currentTurn();
+          const chat = await webchatRepo.getSession(chatId);
+          if (onConnection || chat?.appId || !service.briefSchedules)
+            throw new Error("Change private briefs in the owner's private main or topic chat");
+          const owner = await service.ownerOfChat(chatId);
+          if (!owner) throw new Error("No owner");
+          if (args.enabled !== undefined && typeof args.enabled !== "boolean")
+            throw new Error("enabled must be true or false");
+          if (args.enabled === undefined && args.times === undefined)
+            throw new Error("Name whether to enable, pause, or change the time");
+          if (
+            args.times !== undefined &&
+            (!Array.isArray(args.times) || args.times.some((time) => typeof time !== "string"))
+          )
+            throw new Error("times must be an array of local HH:mm values");
+          return service.briefSchedules.configure(
+            owner,
+            args.enabled as boolean | undefined,
+            args.times as string[] | undefined,
+          );
+        }),
+    },
+    {
+      name: "brief_publish",
+      description:
+        "Publish this proactive selection: at most six items for a scheduled brief, or the supplied important-mail batch. This works only in a code-started brief turn. Use the ids and fingerprints supplied, and plain factual text without URLs. The code adds source links and checks permissions, duplicate facts and the six-item limit. Empty items means silence.",
+      inputSchema: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            maxItems: 40,
+            items: {
+              type: "object",
+              required: ["id", "fingerprint", "text"],
+              properties: {
+                id: { type: "string" },
+                fingerprint: { type: "string" },
+                text: { type: "string", maxLength: 1000 },
+                deadlineRisk: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["evidenceId", "evidenceFingerprint", "quote", "deadlineAt"],
+                  properties: {
+                    evidenceId: { type: "string" },
+                    evidenceFingerprint: { type: "string" },
+                    quote: { type: "string", maxLength: 500 },
+                    deadlineAt: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("brief_publish", input, async (args) => {
+          const runId = briefRunId();
+          if (!runId || !service.briefPublisher)
+            throw new Error("No active proactive brief in this turn");
+          const { chatId, turnId } = currentTurn();
+          return service.briefPublisher.publish(runId, chatId, args, async (text, messageId) => {
+            const id = await addMessage([{ type: "text", content: text }], undefined, {
+              runId,
+              messageId,
+            });
+            said(chatId, turnId, text);
+            return id;
+          });
+        }),
+    },
     {
       name: "say",
       description: onConnection
@@ -1936,6 +2057,11 @@ export async function buildConciergeTools(
               "What you keep for your later self about the task. The guardian never sees it.",
           },
           archived: { type: "boolean", description: "Archive the task chat, or bring it back." },
+          putOffUntil: {
+            type: "string",
+            description:
+              "Only with putOff true and only when the guardian named when to resume: an ISO date and time with timezone. Never invent a three-day delay.",
+          },
           putOff: {
             type: "boolean",
             description:
@@ -2011,11 +2137,20 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
+          if (args.putOffUntil !== undefined && args.putOff !== true)
+            throw new Error("putOffUntil requires putOff true");
           if (args.putOff === true) {
             if (status?.status !== "needs_you") {
               throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
             }
-            service.putOff(chatId, status.waitingSince ?? null);
+            const until = optionalString(args, "putOffUntil");
+            const date = until ? new Date(until) : null;
+            if (
+              date &&
+              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
+            )
+              throw new Error("putOffUntil must be an ISO date with a timezone");
+            await service.putOff(chatId, status.waitingSince ?? null, date);
           }
           return {
             chatId,
@@ -2281,6 +2416,7 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("card_forward", input, async (args) => {
+          assertPublication();
           const cardId = requireString(args, "cardId");
           currentTurn();
           const replyTo = await replyTargetOf(optionalString(args, "replyTo"));
@@ -2361,6 +2497,7 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("connect_card", input, async (args) => {
+          assertPublication();
           const wanted = requireString(args, "service");
           const { chatId, turnId } = currentTurn();
           const { connectors } = await service.following.list(await ownerHere());
@@ -2446,7 +2583,7 @@ export async function buildConciergeTools(
               `The card was not shown: ${card.problems.join("; ")}. Fix it and call show_card once more, or say the content with say instead.`,
             );
           }
-          const { id } = await webchatRepo.addBackendMessage(chatId, turnId, [card.part]);
+          const { id } = await postMessage(chatId, turnId, [card.part]);
           said(chatId, turnId, card.part.text);
           await settleAnswered(undefined, undefined);
           return {

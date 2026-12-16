@@ -58,6 +58,7 @@ export interface TurnFacts {
   /** Where the running turn stands, else where the session does. */
   threadContext(): ThreadContext | undefined;
   sharedContext(): Record<string, unknown> | undefined;
+  turnSharedContext?(): Record<string, unknown> | undefined;
   /** The level the running turn pushes its messages at, or undefined when it pushes none. */
   pushLevel(): PushLevel | undefined;
   /** Who the running turn acts for, or undefined for a turn no person started. */

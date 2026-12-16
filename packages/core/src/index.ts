@@ -1,3 +1,6 @@
+import { prepareConciergeBriefs } from "./concierge/brief-install.js";
+import { collectBriefCalendar } from "./concierge/brief-calendar.js";
+import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { STICKY_HEADERS } from "./core/sticky-headers.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
@@ -2178,8 +2181,42 @@ async function main() {
             ),
   });
   // The Concierge reaches the connector's watch actions as itself.
+  const briefs = await prepareConciergeBriefs(concierge, {
+    settings: settingsRepo,
+    routines: routinesRepo,
+    routineRuns: routineRunsRepo,
+    engine: routineEngine,
+    actions: actionRegistry,
+    repository: new ConciergeBriefsRepository(db),
+    mail: new ConciergeFollowItemsRepository(db),
+    timezone: ownerTimezone,
+    ownerJoinedAt: async (owner) => {
+      if (!owner.startsWith("visitor:")) return null;
+      const ctx = memberContext(db);
+      const person = await ctx.identity.personOf({
+        platform: "rome-cloud-email",
+        accountId: owner.slice(8),
+      });
+      return person ? ((await ctx.access.joinedAt(person.id))?.getTime() ?? null) : null;
+    },
+    connections: () =>
+      listConnectionViews({
+        connectionRegistry,
+        setupManager,
+        db,
+        githubAppInstall: readGithubAppInstall,
+      }),
+    calendar: async (context) =>
+      collectBriefCalendar(personalDataRepo, {
+        ...context,
+        timeZone: context.timeZone ?? (await ownerTimezone(context.owner)),
+      }),
+  });
   startConciergeFollowing(concierge, {
-    timezoneMoved: (owner, timezone) => taskSchedules.rezone(owner, timezone),
+    timezoneMoved: async (owner, timezone) => {
+      await taskSchedules.rezone(owner, timezone);
+      await briefs.rezone(owner, timezone);
+    },
     routines: routinesRepo,
     routineEngine,
     actions: actionRegistry,
@@ -2202,6 +2239,8 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+
+  await briefs.apply();
 
   const approvalHandler = new ApprovalHandler(
     approvalsRepo,

@@ -1,3 +1,4 @@
+import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 import { artifactLocalName } from "./artifact-name";
 
 // Pure, client-side derivation of every guardian-facing routine sentence from
@@ -199,9 +200,18 @@ export function describeSchedule(trigger: ScheduleTrigger): string {
       return `Every ${monthName} ${ordinal(Number(r.BYMONTHDAY))} at ${time}${suffix}`;
     }
     if (freq === "DAILY") {
+      let dailyTime = time;
+      try {
+        dailyTime =
+          dailyClockTimes(trigger.rrule, trigger.localTime)
+            ?.map(formatLocalTime12h)
+            .join(" and ") ?? time;
+      } catch {
+        /* Invalid stored rules retain their declared time. */
+      }
       return interval === 1
-        ? `Every day at ${time}${suffix}`
-        : `Every ${interval} days at ${time}${suffix}`;
+        ? `Every day at ${dailyTime}${suffix}`
+        : `Every ${interval} days at ${dailyTime}${suffix}`;
     }
     // Unknown FREQ shape: render the time honestly without inventing a cadence.
     return `On a schedule at ${time}${suffix}`;

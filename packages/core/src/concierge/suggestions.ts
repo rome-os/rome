@@ -110,7 +110,9 @@ export interface ConnectionSuggestionsDeps {
   settings: Pick<SettingsRepository, "get" | "set">;
   webchatRepo: Pick<WebChatRepository, "updateMessageContent">;
   /** Whether what the offer was made for still works: the connection, or the device's capability. */
-  stillConnected: (offer: StoredOffer) => Promise<boolean>;
+  stillConnected: (
+    offer: Pick<StoredOffer, "owner" | "connectionId" | "accountKey" | "kind">,
+  ) => Promise<boolean>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   readyWaitMs?: number;
@@ -263,6 +265,9 @@ export class ConnectionSuggestions {
   }
 
   async #offer(account: ConnectedAccount, owner: ConciergeOwner, fromChat: string | null) {
+    if (!account.device && account.suggestion?.follow?.automatic) {
+      return this.#autoFollow(account, owner, fromChat);
+    }
     const seen = (await this.#read()).some(
       (offer) => offer.owner === owner && offer.accountKey === account.accountKey,
     );
@@ -329,6 +334,142 @@ export class ConnectionSuggestions {
     });
   }
 
+  async #autoFollow(
+    account: ConnectedAccount,
+    owner: ConciergeOwner,
+    fromChat: string | null,
+  ): Promise<Shown> {
+    // A refreshed grant keeps its connection id. An explicit disconnect removes
+    // it, so connecting the same account again has a fresh lifecycle key.
+    if (!account.connectionId || !account.suggestion?.follow) return "none";
+    const suggestion = account.suggestion;
+    const key = `mailAutoFollow:${owner}:${account.connectionId}`;
+    return this.#exclusive(async () => {
+      const previous = (await this.#deps.settings.get(key)) as {
+        outcome?: string;
+        pending?: boolean;
+        chatId?: string;
+        content?: string;
+        messageId?: string;
+      } | null;
+      if (previous) {
+        if (previous.pending && previous.chatId && previous.content && previous.messageId) {
+          const active = await this.#deps
+            .following()
+            ?.isFollowing(suggestion.follow?.source ?? account.kind, owner)
+            .catch(() => false);
+          if (previous.outcome === "enabled" && !active) {
+            await this.#deps.settings.set(key, { ...previous, pending: false });
+            return "none";
+          }
+          await this.#deps.service.sayAsRome(
+            previous.chatId,
+            { type: "text", content: previous.content },
+            previous.messageId,
+          );
+          await this.#deps.settings.set(key, { ...previous, pending: false });
+          return "intro";
+        }
+        if (previous.outcome === "preparing") {
+          const active = await this.#deps
+            .following()
+            ?.isFollowing(suggestion.follow?.source ?? account.kind, owner)
+            .catch(() => false);
+          const language = await this.#deps.service.language().catch(() => null);
+          const chatId = fromChat ?? (await this.#deps.service.ensureChatId(owner));
+          const content = active
+            ? `${account.label} connected. ${wordsIn(suggestion.note, language)}`
+            : language?.startsWith("zh")
+              ? `${account.label} 已连接。邮件提醒的设置被中断了，目前没有开启。你可以让我开启。`
+              : `${account.label} connected. Mail alert setup was interrupted; alerts are currently off. Ask me to enable them.`;
+          const posted = {
+            outcome: active ? "enabled" : "unavailable",
+            pending: true,
+            chatId,
+            content,
+            messageId: `mail-intro:${uuidv7()}`,
+          };
+          await this.#deps.settings.set(key, posted);
+          await this.#deps.service.sayAsRome(chatId, { type: "text", content }, posted.messageId);
+          await this.#deps.settings.set(key, { ...posted, pending: false });
+          return "intro";
+        }
+        return "none";
+      }
+      const existingOffers = await this.#read();
+      if (
+        existingOffers.some(
+          (offer) =>
+            offer.owner === owner &&
+            offer.accountKey === account.accountKey &&
+            offer.connectionId === account.connectionId,
+        )
+      ) {
+        // An upgrade does not turn an old, unanswered or declined offer into consent.
+        await this.#deps.settings.set(key, { outcome: "legacy" });
+        return "none";
+      }
+      const chatId = fromChat ?? (await this.#deps.service.ensureChatId(owner));
+      const language = await this.#deps.service.language().catch(() => null);
+      const ready = await this.#offerable(suggestion, account, owner);
+      let enabled = false;
+      // Admission is durable before subscribing: a crash must not grant the same
+      // connection fresh consent after its owner turned it off.
+      await this.#deps.settings.set(key, { outcome: "preparing" });
+      if (ready) {
+        const following = this.#deps.following();
+        if (
+          following &&
+          (await this.#deps.stillConnected({
+            owner,
+            connectionId: account.connectionId,
+            accountKey: account.accountKey,
+            kind: account.kind,
+          }))
+        ) {
+          try {
+            await following.follow(
+              {
+                source: suggestion.follow?.source ?? account.kind,
+                kinds: suggestion.follow?.kinds,
+                options: suggestion.follow?.options,
+                delivery: { now: true, digest: true },
+                chatId,
+              },
+              owner,
+            );
+            enabled = true;
+          } catch (error) {
+            log.warn("mail auto follow failed", {
+              kind: account.kind,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
+      const text = enabled
+        ? `${account.label}${language?.startsWith("zh") ? " 已连接。" : " connected. "}${wordsIn(suggestion.note, language)}`
+        : [
+            fill(wordsIn(WORDS.introHead, language), { label: account.label }),
+            ...examplesOf(account.intro, language, account.account).map(
+              (example) => `- ${quote(example, language)}`,
+            ),
+          ].join("\n");
+      const messageId = `mail-intro:${uuidv7()}`;
+      const posted = {
+        outcome: enabled ? "enabled" : "unavailable",
+        messageId,
+        chatId,
+        content: text,
+        pending: true,
+      };
+      await this.#deps.settings.set(key, posted);
+      await this.#deps.service.sayAsRome(chatId, { type: "text", content: text }, messageId);
+      await this.#deps.settings.set(key, { ...posted, pending: false });
+      return "intro";
+    });
+  }
+
   /**
    * Whether the card may show: a follow once its source is ready and not
    * followed by this person yet; a scheduled task always.
@@ -346,7 +487,10 @@ export class ConnectionSuggestions {
       const following = this.#deps.following();
       const status = following ? await following.sourceStatus(source).catch(() => null) : null;
       if (status === "ready") {
-        return !(await following?.isFollowing(source, owner).catch(() => true));
+        return (
+          suggestion.follow.automatic === true ||
+          !(await following?.isFollowing(source, owner).catch(() => true))
+        );
       }
       // A source no provider lists cannot become followable by waiting.
       if (status === "none" || this.#now() >= deadline) return false;

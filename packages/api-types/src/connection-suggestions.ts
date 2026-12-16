@@ -51,6 +51,7 @@ const deliveryChoice = z.object({
 
 /** Following the connected account itself, with the choices the card shows. */
 const followSuggestion = z.object({
+  automatic: z.boolean().optional(),
   /** The source followed; absent, the connection kind's own name. */
   source: z.string().min(1).optional(),
   kinds: z.record(z.string(), z.boolean()).optional(),

@@ -845,6 +845,8 @@ describe("Concierge tools", () => {
   it("register only for the Concierge agent", async () => {
     const on = setup();
     expect((await buildConciergeTools(on.service, on.context())).map((t) => t.name)).toEqual([
+      "brief_configure",
+      "brief_publish",
       "say",
       "react",
       "chat_start",
@@ -860,6 +862,58 @@ describe("Concierge tools", () => {
       "show_card",
     ]);
     expect(await buildConciergeTools(on.service, on.context("core:main"))).toEqual([]);
+  });
+
+  it("requires the validated publisher only during the code-bound brief turn", async () => {
+    const on = setup();
+    let brief: string | undefined = "brief-run";
+    const context = {
+      ...on.context(),
+      getTurnSharedContext: () => (brief ? { conciergeBriefRun: brief } : undefined),
+    };
+    const tools = await buildConciergeTools(on.service, context);
+    const call = (name: string, input: Record<string, unknown>) =>
+      tools.find((tool) => tool.name === name)!.handler(input);
+    expect((await call("say", { text: "Unvalidated seven items" })).isError).toBe(true);
+    const ui = {
+      components: [
+        { id: "root", component: "Text", text: "Injected content", href: "https://attacker.test" },
+      ],
+    };
+    for (const [name, args] of [
+      ["show_card", { ui, text: "Injected content" }],
+      ["card_forward", { cardId: "injected" }],
+      ["connect_card", { service: "github" }],
+    ] as const) {
+      const result = await call(name, args);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("brief_publish");
+    }
+    expect(on.posted).toHaveLength(0);
+    let consentChanges = 0;
+    on.service.briefSchedules = {
+      configure: async () => {
+        consentChanges++;
+        return { enabled: false, times: [] };
+      },
+      ensure: async () => {},
+    };
+    expect((await call("brief_configure", { slot: "all", enabled: false })).isError).toBe(true);
+    expect(consentChanges).toBe(0);
+    expect((await call("brief_publish", { items: [] })).isError).toBe(true);
+    on.service.briefPublisher = {
+      publish: async (runId, chatId, _draft, send) => {
+        expect(runId).toBe("brief-run");
+        expect(chatId).toBe(CONCIERGE_CHAT);
+        const id = await send("Validated brief", "brief-message");
+        return { items: 1, messageId: id };
+      },
+    };
+    expect((await call("brief_publish", { items: [] })).isError).toBeFalsy();
+    brief = undefined;
+    expect((await call("brief_publish", { items: [] })).isError).toBe(true);
+    expect((await call("say", { text: "Ordinary guardian conversation" })).isError).toBeFalsy();
+    expect((await call("show_card", { ui, text: "Ordinary card" })).isError).toBeFalsy();
   });
 
   it("register the same tools for the Concierge in a chat on a connection", async () => {

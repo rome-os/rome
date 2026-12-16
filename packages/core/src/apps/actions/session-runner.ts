@@ -9,6 +9,7 @@ import type { NotifyLevel } from "../../instance/notify-client.js";
 import type { AgentEvent } from "../../types.js";
 
 export interface BackendTurnOptions {
+  sharedContext?: Record<string, unknown>;
   /** Checked immediately before the turn runs. False drops a stale wake-up. */
   shouldRun?: () => boolean;
   /** The turn is housekeeping for the agent: a chat that draws a typing

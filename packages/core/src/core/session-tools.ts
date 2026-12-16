@@ -15,6 +15,7 @@ export interface SessionToolContext {
   widgets: WidgetDrawing;
   /** The running turn's id, or undefined between turns. */
   getTurnId(): string | undefined;
+  getTurnSharedContext?(): Record<string, unknown> | undefined;
   /** The running turn's thread, else the session's. */
   getThreadContext(): ThreadContext | undefined;
   /** The level the running turn pushes its first said message at, or

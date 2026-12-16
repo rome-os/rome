@@ -441,6 +441,7 @@ function setup(
   const stop = startConciergeFollowing(service, deps);
   const action = (name: string) => actions.find((a) => a.config.name === name)!;
   return {
+    service,
     movedZones,
     routines,
     creators,
@@ -1479,6 +1480,31 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
+  it("keeps connection notifications on the legacy sender rather than comparing a platform id to a staged Rome id", async () => {
+    rs.useFakeTimers();
+    const s = setup();
+    s.connectionChats.set("discord-900", {
+      id: "discord-900",
+      channel: "discord_app",
+      threadId: "900",
+      name: "#team",
+    });
+    s.calling.chat = "discord-900";
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    let durableCalls = 0;
+    s.service.deliverImportant = async () => {
+      durableCalls++;
+      throw new Error("must not call durable local publisher");
+    };
+    await fire(s, "external", "acme/widgets");
+    await rs.advanceTimersByTimeAsync(5 * 60000);
+    expect(durableCalls).toBe(0);
+    expect(s.turnChats).toEqual(["discord-900"]);
+    await rs.advanceTimersByTimeAsync(5 * 60000);
+    expect(s.turnChats).toHaveLength(1);
+    s.stop();
+  });
+
   it("tells each chat its own follows' important items, one turn per chat, and an archived chat's to the main chat", async () => {
     rs.useFakeTimers();
     const s = setup();
@@ -2436,6 +2462,9 @@ describe("a retired source", () => {
     catalog.current = retired([{ source: "github", label: "GitHub" }]);
     await s.following().reconcile();
     expect(githubKeys(s)).toEqual([]);
+    expect(
+      (s.settings.get("conciergeRetiredDelivery") as { follows: unknown[] }).follows,
+    ).toHaveLength(3);
     const list = await s.following().list();
     expect(watchIn(list, "gmail")?.follows).toHaveLength(1);
     // One notice for the main chat's two follows, one for the topic chat's.
@@ -2527,4 +2556,73 @@ describe("whether a source can be followed now", () => {
     expect(await s.following().sourceStatus("gmail")).toBe("waiting");
     s.stop();
   });
+});
+
+it("cannot recreate a migrated owner's paused digest or bypass the new ledger through the legacy action", async () => {
+  const s = setup();
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: {
+      guardian: {
+        phase: "active",
+        plan: {
+          status: "ready",
+          morning: { time: "09:00", enabled: false },
+          evening: { time: "18:00", enabled: false },
+        },
+        old: [],
+      },
+    },
+  });
+  await s.following().follow({ source: "gmail" });
+  await s.following().reconcile();
+  expect([...s.routines.values()].some((row) => row.key?.startsWith("concierge-digest:"))).toBe(
+    false,
+  );
+  const before = s.turns.length;
+  await s.action("core:concierge_digest").execute({ owner: "guardian" }, {} as never);
+  expect(s.turns.length).toBe(before);
+  s.stop();
+});
+
+it("explicitly revokes a retired backlog permission without touching another owner's snapshot", async () => {
+  const s = setup();
+  s.settings.set("conciergeRetiredDelivery", {
+    follows: [
+      { source: "github", target: "acme/widgets", owner: "guardian" },
+      { source: "github", target: "acme/widgets", owner: "visitor:ann" },
+    ],
+  });
+  expect(await s.following().unfollow("github", "acme/widgets")).toMatchObject({ removed: true });
+  expect(
+    (s.settings.get("conciergeRetiredDelivery") as { follows: { owner: string }[] }).follows.map(
+      (f) => f.owner,
+    ),
+  ).toEqual(["visitor:ann"]);
+  s.stop();
+});
+
+it("does not let source synchronization reenable or change a frozen custom legacy schedule", async () => {
+  const s = setup();
+  await s.following().follow({ source: "gmail" });
+  const old = [...s.routines.values()].filter((row) => row.key?.startsWith("concierge-digest:"));
+  for (const row of old) row.enabled = false;
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: {
+      guardian: {
+        phase: "legacy",
+        plan: { status: "keep_legacy" },
+        old: old.map((row) => ({ id: row.id, key: row.key, enabled: false, trigger: row.trigger })),
+      },
+    },
+  });
+  await s.following().reconcile();
+  expect(old.every((row) => !s.routines.get(row.id)?.enabled)).toBe(true);
+  await expect(s.following().setRules({ digestTimes: ["07:00"] })).rejects.toThrow(
+    "actual routines",
+  );
+  s.stop();
 });

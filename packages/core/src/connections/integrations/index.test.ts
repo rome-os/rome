@@ -486,9 +486,6 @@ describe("chat rule resolution", () => {
  */
 const BASIS: Record<string, string> = {
   // Gmail's card
-  // Gmail's card, in its note
-  // Gmail's and Outlook's cards, in their notes: both mail sources take vipSenders.
-  "only my boss's emails": "core:concierge_following_configure vipSenders, and preference",
   "Any important email today?": "a task reads the inbox with core:gmail_read",
   // Gmail's intro
   "Find the contract Alex emailed me last month": "a task searches with core:gmail_read",
@@ -591,16 +588,15 @@ describe("what each registered kind declares once connected", () => {
     expect(Object.keys(BASIS).filter((example) => !examples.has(example))).toEqual([]);
   });
 
-  it("starts a mail card with telling at once picked and the digest not", () => {
+  it("declares mail auto-on with no delivery-choice card", () => {
     for (const kind of ["google", "microsoft"]) {
-      const choices = descriptors.find((d) => d.connectionKind === kind)?.suggestion?.follow
-        ?.choices;
-      const picked = (choices ?? []).filter((c) => c.preselected).map((c) => c.delivery);
-      expect({ kind, picked }).toEqual({ kind, picked: ["now"] });
+      const follow = descriptors.find((d) => d.connectionKind === kind)?.suggestion?.follow;
+      expect(follow).toMatchObject({ automatic: true, kinds: { new_mail: true } });
+      expect(follow?.choices).toBeUndefined();
     }
   });
 
-  it("suggests a card only for Gmail and Outlook this phase; the others send an intro", () => {
+  it("declares automatic mail reminders only for Gmail and Outlook", () => {
     const kinds = (has: (d: ConnectionDescriptor) => boolean) =>
       descriptors
         .filter(has)

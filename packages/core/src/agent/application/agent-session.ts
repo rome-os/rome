@@ -1713,6 +1713,7 @@ async function openSession(
     () => impl.currentTurnPushLevelRef,
     () => impl.currentTurnReportedTaskRef,
   );
+  liveTurn.turnSharedContext = () => impl.currentTurnOnlySharedContextRef;
 
   const makeExecuteSubagent =
     (refs: TurnExecRefs) =>
@@ -2743,6 +2744,10 @@ class AgentSessionImpl implements AgentSession {
 
   get currentTurnReportedTaskRef(): string | undefined {
     return this.currentSink?.reportedTask;
+  }
+
+  get currentTurnOnlySharedContextRef(): Record<string, unknown> | undefined {
+    return this.currentSink?.sharedContext;
   }
 
   get currentTurnSharedContextRef(): Record<string, unknown> | undefined {

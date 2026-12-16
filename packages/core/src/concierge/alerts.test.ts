@@ -40,6 +40,7 @@ const item = (over: Partial<ConciergeFollowItemRow> = {}): ConciergeFollowItemRo
   decision: "important",
   ownerKey: "guardian",
   reason: "asked of you",
+  triageStatus: "ok",
   line: "alice asked you to review #7",
   url: "https://github.com/acme/widgets/pull/7",
   createdAt: new Date(START),

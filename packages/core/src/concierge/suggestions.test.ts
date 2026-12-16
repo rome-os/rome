@@ -49,6 +49,7 @@ function setup(
   options: {
     status?: "ready" | "waiting" | "none";
     following?: boolean;
+    followFails?: boolean;
     language?: string;
     /** Real waits, in milliseconds, for a test of what happens while posting takes long. */
     waits?: { tell: number; ready: number; poll: number };
@@ -74,6 +75,7 @@ function setup(
     isFollowing: async () => options.following === true,
     rules: async () => ({ digestTimes: ["09:00", "18:00"], quietHours: null }),
     follow: async (change: Record<string, unknown>, owner: string) => {
+      if (options.followFails) throw new Error("subscription failed");
       follows.push([change, owner]);
       return {};
     },
@@ -121,6 +123,7 @@ function setup(
     (settings.get("connectionSuggestions") as { offers?: StoredOffer[] } | undefined)?.offers ?? [];
   return {
     suggestions,
+    settings,
     said,
     rewritten,
     turns,
@@ -353,5 +356,95 @@ describe("a press on the card", () => {
     expect(texts(s.rewritten.get(offer.messageId)![0]!)).not.toContain("Later you can say:");
     expect(s.turns).toEqual([]);
     expect(s.offers()[0]?.outcome).toBe("skipped");
+  });
+});
+
+describe("automatic mail reminders", () => {
+  const account = (connectionId = "mail-1", more: Partial<ConnectedAccount> = {}) =>
+    gmailAccount({
+      connectionId,
+      suggestion: {
+        ...gmail,
+        follow: { automatic: true, kinds: { new_mail: true } },
+        note: {
+          en: "Important mail at once, other worthwhile items in morning and evening briefs. Say stop mail alerts to turn off.",
+          "zh-CN": "重要邮件马上告诉你，其余值得一提的放进早晚简报。说别提醒我邮件了就能关闭。",
+        },
+      },
+      ...more,
+    });
+  it("enables before the success intro, with no card or boss example", async () => {
+    const s = setup({ language: "zh-CN" });
+    expect(await s.suggestions.connected(account())).toBe("intro");
+    expect(s.follows).toHaveLength(1);
+    expect(s.follows[0]?.[0]).toMatchObject({
+      kinds: { new_mail: true },
+      delivery: { now: true, digest: true },
+    });
+    expect(s.said[0]?.[1]).toMatchObject({ type: "text" });
+    expect(s.said[0]?.[1].content).toContain("别提醒我邮件了");
+    expect(s.said[0]?.[1].content).not.toContain("老板");
+  });
+  it("keeps an off decision within one connection but resets after explicit disconnect and new id", async () => {
+    const s = setup();
+    await s.suggestions.connected(account());
+    await s.suggestions.connected(account());
+    await s.suggestions.connected(account("mail-1", { reconnected: true }));
+    expect(s.follows).toHaveLength(1);
+    await s.suggestions.connected(account("mail-2"));
+    expect(s.follows).toHaveLength(2);
+    expect(s.said).toHaveLength(2);
+  });
+  it("does not promise notifications when readiness or follow fails", async () => {
+    for (const options of [{ status: "waiting" as const }, { followFails: true }]) {
+      const s = setup(options);
+      await s.suggestions.connected(account());
+      expect(s.said[0]?.[1].content).toContain("You can say");
+      expect(s.said[0]?.[1].content).not.toContain("Important mail at once");
+    }
+  });
+  it("does not turn an old declined offer into an automatic follow on upgrade", async () => {
+    const s = setup();
+    await s.suggestions.connected(gmailAccount({ connectionId: "mail-1" }));
+    await s.suggestions.connected(account());
+    expect(s.follows).toHaveLength(0);
+    expect(s.said).toHaveLength(1);
+    await s.suggestions.connected(account("mail-2"));
+    expect(s.follows).toHaveLength(1);
+  });
+  it("recovers a preparing crash without silently re-granting a same-connection off decision", async () => {
+    const s = setup({ language: "zh-CN" });
+    s.settings.set("mailAutoFollow:guardian:mail-1", { outcome: "preparing" });
+    await s.suggestions.connected(account());
+    expect(s.follows).toEqual([]);
+    expect(s.said[0]?.[1].content).toContain("目前没有开启");
+    await s.suggestions.connected(account());
+    expect(s.said).toHaveLength(1);
+  });
+  it("cancels a pending enabled intro if the owner turned reminders off before it was sent", async () => {
+    const s = setup();
+    s.settings.set("mailAutoFollow:guardian:mail-1", {
+      outcome: "enabled",
+      pending: true,
+      chatId: "main",
+      content: "Important mail at once",
+      messageId: "intro-before-crash",
+    });
+    await s.suggestions.connected(account());
+    expect(s.follows).toEqual([]);
+    expect(s.said).toEqual([]);
+    expect(s.settings.get("mailAutoFollow:guardian:mail-1")).toMatchObject({ pending: false });
+  });
+  it("leaves the Health schedule as a card with no task created before approval", async () => {
+    const s = setup();
+    await s.suggestions.connected({
+      kind: "apple_health",
+      label: "Health",
+      accountKey: "apple_health",
+      device: true,
+      suggestion: health,
+    });
+    expect(s.said[0]?.[1]).toMatchObject({ type: "widget" });
+    expect(s.scheduled).toEqual([]);
   });
 });

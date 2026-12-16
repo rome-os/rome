@@ -1,0 +1,1 @@
+ALTER TABLE `concierge_follow_items` ADD `triage_status` text DEFAULT 'unknown' NOT NULL;
