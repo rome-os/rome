@@ -17,8 +17,10 @@ import { ChatOutputChanges } from "../../chats/outputs/changes.js";
 import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
 import { chatOutputsRoutes } from "./chat-outputs.js";
 import {
+  type ConciergeConnectionChat,
   type ConciergeService,
   type RunningTurn,
+  connectionOf,
   isAppMainChat,
   isConciergeChat,
   privateOwnerOf,
@@ -164,11 +166,15 @@ import {
 import { appIdToPathSegment } from "../../apps/packaging/app-id.js";
 import { isTransientDelta } from "../../agent/index.js";
 import { MessageWriting, messageWritingModeOf } from "../../core/message-writing.js";
-import { webchatSessionKey } from "../../core/agent-session-key.js";
+import {
+  type ChatKeyFields,
+  chatSessionKey,
+  webchatSessionKey,
+} from "../../core/agent-session-key.js";
 import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
 import { appPagePath } from "../../concierge/app-context.js";
 import { visitorChatRoutes } from "./visitor-chat.js";
-import { APP_VISITOR_AGENT_ID, isVisitorChat } from "../../webchat/privacy.js";
+import { APP_VISITOR_AGENT_ID, CONCIERGE_AGENT_ID, isVisitorChat } from "../../webchat/privacy.js";
 import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
@@ -1275,13 +1281,14 @@ function withinBudget<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: WebchatRuntime } {
   // A chat as the APIs show it, with whether it follows the default provider.
   const sessionResponse = (
-    session: Parameters<typeof toWebchatSessionResponse>[0],
+    session: Parameters<typeof toWebchatSessionResponse>[0] & ChatKeyFields,
     messageCount: number,
   ) =>
     toWebchatSessionResponse(
       session,
       messageCount,
-      deps.chatProviders?.heldProvider(webchatSessionKey(session.id)),
+      // A chat on a connection is held under its address, where its session runs.
+      deps.chatProviders?.heldProvider(chatSessionKey(session)),
     );
   const activeStreams = new Map<string, ActiveWebchatStream[]>();
   /**
@@ -1622,6 +1629,55 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await findContinuableSession(sessionId);
     if (session) return { session };
     return { response: c.json({ error: "Session not found" }, 404) as Response };
+  };
+
+  /**
+   * A chat on a connection the Concierge answers, which the dashboard reads
+   * and never speaks in (docs/domains/chats.md#chat-on-a-connection), with
+   * its row; null for any other chat.
+   */
+  const findConnectionChat = async (sessionId: string) => {
+    const chat = await deps.concierge?.conciergeConnectionChat(sessionId);
+    if (!chat) return null;
+    const session = await deps.webchatRepo.getSession(sessionId);
+    return session ? { chat, session } : null;
+  };
+
+  /**
+   * The routes that read a chat, its messages and its read mark: a stored
+   * web chat, or a chat on a connection the Concierge answers.
+   */
+  const getReadableSession = async (
+    c: Context,
+    sessionId: string,
+  ): Promise<SessionLookupResult & { connection?: ConciergeConnectionChat }> => {
+    const lookup = await getStoredWebchatSession(c, sessionId);
+    if (!("response" in lookup)) return lookup;
+    const found = await findConnectionChat(sessionId);
+    return found ? { session: found.session, connection: found.chat } : lookup;
+  };
+
+  /**
+   * A chat on a connection whose own settings the caller changes, such as its
+   * pin and its model: only the owner who keeps them, since they are the
+   * whole chat's (docs/domains/chats.md#chat-on-a-connection). A 403 answers
+   * anyone else; null for a chat that is not one.
+   */
+  const ownConnectionChat = async (
+    c: Context,
+    sessionId: string,
+  ): Promise<{ session: StoredWebchatSession } | { response: Response } | null> => {
+    const found = await findConnectionChat(sessionId);
+    if (!found) return null;
+    if (found.chat.owner !== (await currentChatOwner())) {
+      return {
+        response: c.json(
+          { error: "Only the person who keeps this chat's settings changes them", code: "forbidden" },
+          403,
+        ) as Response,
+      };
+    }
+    return { session: found.session };
   };
 
   /** Append a stream to the per-session FIFO queue and the turnId index. */
@@ -3314,10 +3370,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.post("/chat/sessions/:id/read", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
+    const lookup = await getReadableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
-    // What a Concierge or task chat counts as unread is its owner's.
-    const owner = privateOwnerOf(lookup.session);
+    // What a Concierge or task chat counts as unread is its owner's, and so is
+    // what a chat on a connection counts: the owner who keeps it.
+    const owner = lookup.connection?.owner ?? privateOwnerOf(lookup.session);
     const marked = owner === null || owner === (await currentChatOwner());
     const session = marked ? await deps.webchatRepo.markSessionRead(sessionId) : lookup.session;
     if (!session) return c.json({ error: "Session not found" }, 404);
@@ -3334,16 +3391,19 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.get("/chat/sessions/:id", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getContinuableSession(c, sessionId);
-    if ("response" in lookup) return lookup.response;
-    const { session } = lookup;
+    const continuable = await getContinuableSession(c, sessionId);
+    // A chat on a connection reads as a chat too, with where it is, and its
+    // model is its Concierge session's (docs/domains/chats.md#chat-on-a-connection).
+    const onConnection = "response" in continuable ? await findConnectionChat(sessionId) : null;
+    if ("response" in continuable && !onConnection) return continuable.response;
+    const session = onConnection?.session ?? (continuable as { session: StoredWebchatSession }).session;
     const [messageCount, stored] = await Promise.all([
       deps.webchatRepo.getMessageCount(sessionId),
       deps.webchatRepo.listedStateOf(sessionId),
     ]);
     const runtimeSession = await deps.sessionRepository.current(
-      webchatSessionKey(sessionId),
-      session.agentName ?? MAIN_AGENT,
+      chatSessionKey(session),
+      onConnection ? CONCIERGE_AGENT_ID : (session.agentName ?? MAIN_AGENT),
     );
     // A task chat names the Concierge chat it reports to, so its header links back.
     const task =
@@ -3357,6 +3417,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
+      ...(onConnection
+        ? {
+            name: onConnection.chat.name,
+            connection: connectionOf(onConnection.chat),
+            // Whether the caller keeps its settings, its model and its pin.
+            canChangeSettings: onConnection.chat.owner === (await currentChatOwner()),
+          }
+        : {}),
       ...(task
         ? {
             taskOf: {
@@ -3491,7 +3559,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.patch("/chat/sessions/:id/pin", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getTopLevelWebchatSession(c, sessionId);
+    const lookup =
+      (await ownConnectionChat(c, sessionId)) ?? (await getTopLevelWebchatSession(c, sessionId));
     if ("response" in lookup) return lookup.response;
     const body = await c.req.json<unknown>().catch(() => undefined);
     if (typeof body !== "object" || body === null) {
@@ -3518,7 +3587,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // clears the pick.
   app.patch("/chat/sessions/:id/model", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getTopLevelWebchatSession(c, sessionId);
+    // A chat on a connection's model is its Concierge session's, the whole
+    // chat's: only the owner who keeps its settings picks it.
+    const onConnection = await ownConnectionChat(c, sessionId);
+    const lookup = onConnection ?? (await getTopLevelWebchatSession(c, sessionId));
     if ("response" in lookup) return lookup.response;
     // A fork chat promoted to a chat runs on its branch's thread; picking a
     // model for it waits on the fork-chat review (#1384).
@@ -3538,6 +3610,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
     if (
+      !onConnection &&
       !isConciergeChat(lookup.session) &&
       (await deps.settingsRepo.get<boolean>(ENABLE_MODEL_SELECTOR_SETTING_KEY)) !== true
     ) {
@@ -3565,8 +3638,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // from its next turn (ChatProviders.follow says on which model).
   app.post("/chat/sessions/:id/model/follow-default", async (c) => {
     const sessionId = c.req.param("id");
-    // A fork chat the guardian can keep talking to is held as any chat is.
-    const lookup = await getContinuableSession(c, sessionId);
+    // A fork chat the guardian can keep talking to is held as any chat is,
+    // and so is a chat on a connection, by the owner who keeps it.
+    const lookup =
+      (await ownConnectionChat(c, sessionId)) ?? (await getContinuableSession(c, sessionId));
     if ("response" in lookup) return lookup.response;
     if (!deps.chatProviders) return c.json({ error: "Not available" }, 404);
     await deps.chatProviders.follow(sessionId);
@@ -3732,7 +3807,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.get("/chat/sessions/:id/messages", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
+    const lookup = await getReadableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     // Only a top-level session has a layout; GET /layout 404s for the rest.
     return respondWithSessionMessages(c, sessionId, {
@@ -3745,7 +3820,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // chatGate applies.
   app.get("/chat/sessions/:id/messages/:messageId/thread", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
+    const lookup = await getReadableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const before = c.req.query("before");
     const after = c.req.query("after");
@@ -5676,6 +5751,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const error =
         err instanceof FilesInJsonError ? err.message : "Invalid model identity or request body";
       return c.json({ error }, 400);
+    }
+    // A chat on a connection is spoken in on its platform, never from the
+    // dashboard, which only reads it (docs/domains/chats.md#chat-on-a-connection).
+    if ((await deps.webchatRepo.getSession(c.req.param("id")))?.type === "channel") {
+      return c.json(
+        { error: "This chat is on a connection: write in it there", code: "on_connection" },
+        409,
+      );
     }
     const sent = await handleChatSend(c.req.param("id"), body, {
       fromWidgetEvent: cameThroughWidgetEvent(c.env),

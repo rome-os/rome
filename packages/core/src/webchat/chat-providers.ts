@@ -22,7 +22,7 @@ import {
   type ModelAccounts,
   type ModelSelectionId,
 } from "../agent/index.js";
-import { webchatSessionKey } from "../core/agent-session-key.js";
+import { type ChatKeyFields, webchatSessionKey } from "../core/agent-session-key.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import type { WebChatRepository } from "./repository.js";
@@ -116,16 +116,21 @@ export interface ChatProvidersDeps {
    */
   ranSince?: (since: Date) => Promise<string[]>;
   now?: () => Date;
-  /** Tells a chat's live session, if one is open, the model its next turn runs. */
+  /**
+   * Tells a chat's live session, if one is open, the model its next turn
+   * runs. `key` is the session's key, as `sessionOf` reads it.
+   */
   selectModel: (
     chatId: string,
     agentName: string | null,
     selection: ModelSelectionId | null,
+    key: string,
   ) => void;
   /** The model the chat's session last ran, when it ran one. */
   lastModel?: (
     chatId: string,
     agentName: string | null,
+    key: string,
   ) => Promise<{ providerId: string; model: string } | null>;
   /** The tier the chat's agent asks for, when it names one. */
   agentTier?: (agentName: string | null) => ModelTier | undefined;
@@ -133,7 +138,16 @@ export interface ChatProvidersDeps {
    * Forgets the session model pin of the chat's session, live or stored, so
    * its next turn resolves its model as a new chat's would.
    */
-  forgetModel?: (chatId: string, agentName: string | null) => Promise<void>;
+  forgetModel?: (chatId: string, agentName: string | null, key: string) => Promise<void>;
+  /**
+   * The key a chat's own session runs under and the agent it runs, as its
+   * row tells them. Absent, a chat's own: its webchat key and its stored
+   * agent.
+   */
+  sessionOf?: (chat: ChatKeyFields & { agentName?: string | null }) => {
+    key: string;
+    agentName: string | null;
+  };
   /**
    * The model Rome picks for a chat of its kind on the default now, such as a
    * Concierge chat's strong model. Null when the chat runs by its agent's tier.
@@ -213,13 +227,14 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     agentName: string | null,
     stored: string | null,
     provider: AccountedProviderId,
+    key = webchatSessionKey(chatId),
   ): Promise<ModelSelectionId | null> => {
     // A hold can preserve a session pin without inventing a menu selection.
     if (stored && !isModelSelectionId(stored)) return null;
     const codexAccount = deps.accounts.read().openai?.account;
     const last = isModelSelectionId(stored)
       ? null
-      : await deps.lastModel?.(chatId, agentName).catch(() => null);
+      : await deps.lastModel?.(chatId, agentName, key).catch(() => null);
     const ran = isModelSelectionId(stored)
       ? stored
       : last
@@ -302,9 +317,12 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
     const selection = await on(chatId, agentName, stored, provider);
     if (selection === null) return null;
     await deps.webchatRepo.updateSessionLargeModelSelection(chatId, selection, "kept");
-    deps.selectModel(chatId, agentName, selection);
+    deps.selectModel(chatId, agentName, selection, webchatSessionKey(chatId));
     return selection;
   };
+  /** The key and agent of a chat's own session. */
+  const sessionOf = (chat: ChatKeyFields & { agentName?: string | null }) =>
+    deps.sessionOf?.(chat) ?? { key: webchatSessionKey(chat.id), agentName: chat.agentName ?? null };
 
   return {
     ready: () => loaded,
@@ -399,7 +417,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return null;
-        const key = webchatSessionKey(chatId);
+        const { key, agentName } = sessionOf(chat);
         const heldOn = await changeHeld((map) => {
           const was = map.get(key);
           map.delete(key);
@@ -409,7 +427,6 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         if (!pin) return null;
         const stored = chat.largeModelSelection;
         const current = deps.currentDefault?.() ?? null;
-        const agentName = chat.agentName ?? null;
         const rome = deps.romeModel?.(chat) ?? null;
         let next: ModelSelectionId | null;
         if (rome) next = rome;
@@ -418,32 +435,36 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         // on the default, as a new chat's would.
         else if (pin.by === "owner") {
           await deps.webchatRepo.updateSessionLargeModelSelection(chatId, null, "auto");
-          await deps.forgetModel?.(chatId, agentName);
-          deps.selectModel(chatId, agentName, null);
+          await deps.forgetModel?.(chatId, agentName, key);
+          deps.selectModel(chatId, agentName, null, key);
           return null;
         }
         // Held with no model of its own, as a fork is: it follows the
         // default at the strength of the model it last ran, as Rome's choice.
         else if (!isModelSelectionId(stored)) {
-          next = current ? await on(chatId, agentName, null, providerOfDefault(current)) : null;
+          next = current
+            ? await on(chatId, agentName, null, providerOfDefault(current), key)
+            : null;
         }
         // Kept: its strength stays, on the default's model of that strength.
         else next = followingSelection(stored, current, deps.accounts.read().openai?.account);
         await deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-        deps.selectModel(chatId, agentName, next);
+        deps.selectModel(chatId, agentName, next, key);
         return next;
       }),
     release: (chatId) =>
       serial(async () => {
-        await changeHeld((map) => map.delete(webchatSessionKey(chatId)));
+        const chat = await deps.webchatRepo.getSession(chatId);
+        const key = chat ? sessionOf(chat).key : webchatSessionKey(chatId);
+        await changeHeld((map) => map.delete(key));
       }),
     pick: (chatId, selection) =>
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return;
+        const { key, agentName } = sessionOf(chat);
         await deps.webchatRepo.updateSessionLargeModelSelection(chatId, selection, "owner");
-        deps.selectModel(chatId, chat.agentName ?? null, selection);
-        const key = webchatSessionKey(chatId);
+        deps.selectModel(chatId, agentName, selection, key);
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;
         await changeHeld((map) => {
           if (provider === null) map.delete(key);

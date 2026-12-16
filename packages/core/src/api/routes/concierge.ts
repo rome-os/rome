@@ -5,7 +5,12 @@ import {
   type ConciergeConnectorsResponse,
   type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
-import { CONCIERGE_UNREAD_CAP, ChatSettingsError, unreadOfChats } from "../../concierge/service.js";
+import {
+  CONCIERGE_UNREAD_CAP,
+  ChatSettingsError,
+  fixedName,
+  unreadOfChats,
+} from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -75,7 +80,9 @@ export function conciergeRoutes(
   // The caller's Concierge chats: the main chat, created on first use, then
   // the topic chats in list order, each with its unread count and whether it
   // is in Older. `status=archived` lists only archived topic chats and `all`
-  // lists them after the rest. 404 without the Concierge service.
+  // lists them after the rest. `includeChannelChats=1` lists the chats on
+  // connections among the topic chats; a client that cannot open one asks
+  // without it. 404 without the Concierge service.
   app.get("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -91,7 +98,8 @@ export function conciergeRoutes(
       return c.json({ error: "scope is mine or all" }, 400);
     }
     const allTopics = scope === "all";
-    const rows = await concierge.listChatRows(owner, allTopics);
+    const connections = c.req.query("includeChannelChats") === "1";
+    const rows = await concierge.listChatRows(owner, allTopics, connections);
     // Counted once: the rows' counts and the total the app icons show.
     const ownRows = rows.filter((row) => !row.ownerKey || row.ownerKey === owner);
     const { unread, total: unreadTotal } = await unreadOfChats(ownRows, deps.webchatRepo);
@@ -158,6 +166,7 @@ export function conciergeRoutes(
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
           ...("archived" in chat ? { archived: true as const } : {}),
           ...(chat.older ? { older: true as const } : {}),
+          ...(chat.connection ? { connection: chat.connection } : {}),
         };
       }),
     );
@@ -236,8 +245,8 @@ export function conciergeRoutes(
     }
   });
 
-  // A Concierge chat's settings, the main chat's or a topic chat's: its name,
-  // working folders and instructions (notes and decisions;
+  // A Concierge chat's settings, the main chat's, a topic chat's or a chat on
+  // a connection's: its name, working folders and instructions (notes and decisions;
   // docs/domains/chats.md#chat-instructions). Every member reads and changes
   // them, as for the chat's follows and tasks, and `canChangeInstructions`
   // says whether the caller is the chat's own person, the only one who
@@ -255,6 +264,7 @@ export function conciergeRoutes(
       notes: settings.notes ?? "",
       decisions: settings.decisions ?? [],
       canChangeInstructions: enteredOwnerKey(c) === owner,
+      ...(fixedName(settings) ? { fixedName: true as const } : {}),
     } satisfies ConciergeChatSettings);
   });
 

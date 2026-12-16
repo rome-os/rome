@@ -39,6 +39,7 @@ import {
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
+import { openedPrompt, type TurnOpening } from "./turn-opening.js";
 import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
 import {
   findSessionChat,
@@ -131,6 +132,8 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
      *  words reach a chat only through `say`, so a turn's result
      *  reaches the worker that asked for it without them. Absent, none is. */
     private isTextPrivate?: (agentName: string) => boolean,
+    /** What each turn's input opens with. Absent, only what the worker wrote. */
+    private turnOpening?: TurnOpening,
   ) {}
 
   attach(rpc: IpcRpc, child: ChildProcess): void {
@@ -260,7 +263,18 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The person the calling action acts for, as the IPC boundary captured
         // it: the turn's tool calls act for them too.
         const actor = ctx.callerActionContext?.actor;
-        const handle = await session.submit(req.input, {
+        const opening = await this.turnOpening
+          ?.({
+            agentName: req.key.agentName,
+            romeSessionId,
+            channel: req.init?.threadContext?.channel,
+          })
+          .catch((err: unknown) => {
+            session.release();
+            throw err;
+          });
+        const input = opening ? { ...req.input, prompt: openedPrompt(req.input.prompt, opening) } : req.input;
+        const handle = await session.submit(input, {
           priority: "after",
           initiatedBy: "system",
           ...(actor ? { actor } : {}),
