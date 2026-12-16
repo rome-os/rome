@@ -63,7 +63,7 @@ A daily legacy cadence maps to one routine containing its explicitly enabled occ
 
 The migration creates replacements paused, disables old routines, then activates only the choices in its saved plan. It removes an old routine only when it has no active runs. The snapshot remains available for diagnosis and rollback. Restart reconciliation never re-enables an owner-paused brief. The transition explanation reports the actual schedule, not a generic promise of two briefs.
 
-Earlier builds made a paused routine at boot for every owner with a chat, and one for each owner who followed a mailbox. The first boot after that removes each such routine of someone other than the guardian when it is paused, has no legacy digest behind it and keeps the default times, so turning briefs on later makes the same routine again.
+Earlier builds made a paused routine at boot for every owner with a chat, and one for each owner who followed a mailbox. The first boot after that removes each such routine of someone other than the guardian when it is paused, has never run, has no legacy digest behind it and keeps the default times, so turning briefs on later makes the same routine again.
 
 A durable run key identifies one owner, local date and slot. A lease fences obsolete workers. The publisher stages a draft and message id, sends under that id, then records its selected facts in `concierge_told`. Recovery checks whether that message already exists. A sent message gets its ledger entry without another model turn; an unsent draft rechecks consent and current facts. Both outputs share the owner publication queue. Source-queue cleanup cannot turn an already published message into a failed resend.
 

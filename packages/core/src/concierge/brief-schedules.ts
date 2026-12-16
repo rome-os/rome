@@ -3,6 +3,7 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import type { ScheduleTrigger } from "../routines/types.js";
 import type { RoutineEngine } from "../routines/engine.js";
+import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { mainChatIdOf } from "./main-chat.js";
@@ -43,6 +44,7 @@ export interface BriefScheduleDeps {
     "findAll" | "findByKey" | "findById" | "create" | "update" | "deleteIfNoActiveRuns"
   >;
   engine: Pick<RoutineEngine, "activate" | "deactivate">;
+  routineRuns: Pick<RoutineRunsRepository, "findByRoutineId">;
   ownerOfChat(chatId: string): Promise<string | null>;
   timezone(owner: string): Promise<string>;
   now?: () => number;
@@ -164,10 +166,8 @@ export class ConciergeBriefSchedules {
         const owner = await this.ownerOf(row);
         if (owner) grouped.set(owner, [...(grouped.get(owner) ?? []), row]);
       }
-      if (!state.unusedBriefsRemoved) {
-        await this.removeUnusedBriefs(state, rows);
-        state.unusedBriefsRemoved = true;
-      }
+      if (!state.unusedBriefsRemoved)
+        state.unusedBriefsRemoved = await this.removeUnusedBriefs(state, rows);
       const known = new Map(owners.map((item) => [item.owner, item.existing]));
       for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
       for (const [owner, existing] of known) {
@@ -181,9 +181,14 @@ export class ConciergeBriefSchedules {
   /**
    * Boot once made a paused routine for every owner with a chat, and a follow
    * made one for its owner. Removes those that turning briefs on would make
-   * again as they are: paused, no legacy digest behind them, the default times.
+   * again as they are: paused, never run, no legacy digest behind them, the
+   * default times. Answers whether every one of them is gone.
    */
-  private async removeUnusedBriefs(state: BriefScheduleState, rows: RoutineRow[]): Promise<void> {
+  private async removeUnusedBriefs(
+    state: BriefScheduleState,
+    rows: RoutineRow[],
+  ): Promise<boolean> {
+    let removedAll = true;
     for (const [owner, migration] of Object.entries(state.owners)) {
       if (owner === "guardian" || migration.phase !== "active" || migration.old.length) continue;
       const row = rows.find((item) => item.key === briefRoutineKey(owner));
@@ -199,10 +204,14 @@ export class ConciergeBriefSchedules {
         times = null;
       }
       if (times?.join() !== DEFAULT_TIMES.join()) continue;
+      // Deleting a routine deletes its run history, which turning on would not bring back.
+      if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) continue;
       await this.deps.engine.deactivate(row.id);
       if ((await this.deps.routines.deleteIfNoActiveRuns(row.id)).status === "deleted")
         delete state.owners[owner];
+      else removedAll = false;
     }
+    return removedAll;
   }
   private async ensure(owner: string): Promise<void> {
     await this.prepare([{ owner, existing: true }]);

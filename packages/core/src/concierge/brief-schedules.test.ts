@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
+import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import {
   ConciergeBriefSchedules,
   BRIEF_SETTINGS_KEY,
@@ -16,6 +17,7 @@ function setup() {
   const test = createTestDb();
   closes.push(test.close);
   const routines = new RoutinesRepository(test.db);
+  const routineRuns = new RoutineRunsRepository(test.db);
   const values = new Map<string, unknown>();
   const active = new Set<string>();
   const schedules = new ConciergeBriefSchedules({
@@ -26,6 +28,7 @@ function setup() {
       },
     },
     routines,
+    routineRuns,
     engine: {
       activate: async (routine) => {
         active.add(routine.id);
@@ -56,7 +59,7 @@ function setup() {
         ...extra,
       },
     });
-  return { schedules, routines, values, active, legacy };
+  return { schedules, routines, routineRuns, values, active, legacy };
 }
 
 describe("brief schedule migration", () => {
@@ -247,10 +250,16 @@ it("removes, once, paused default routines of people who never turned briefs on"
     { owner: "visitor:unused", existing: true },
     { owner: "visitor:chose", existing: true },
     { owner: "visitor:on", existing: true },
+    { owner: "visitor:ran", existing: true },
   ]);
   await s.schedules.apply();
   await s.schedules.configure("visitor:chose", false, ["07:00", "19:00"]);
   await s.schedules.configure("visitor:on", true);
+  // On once at the default times, ran, then paused: its run history stays.
+  await s.schedules.configure("visitor:ran", true);
+  const ran = await s.routines.findByKey(briefRoutineKey("visitor:ran"));
+  await s.routineRuns.create({ routineId: ran!.id, executionId: "x", status: "success" });
+  await s.schedules.configure("visitor:ran", false);
   await s.routines.create({
     name: "Digest",
     key: "concierge-digest:visitor:09:00",
@@ -278,7 +287,7 @@ it("removes, once, paused default routines of people who never turned briefs on"
   expect(await s.routines.findByKey(briefRoutineKey("visitor:unused"))).toBeNull();
   const owners = (await s.schedules.state())!.owners;
   expect(owners["visitor:unused"]).toBeUndefined();
-  for (const owner of ["guardian", "visitor:chose", "visitor:on", "visitor:old"]) {
+  for (const owner of ["guardian", "visitor:chose", "visitor:on", "visitor:ran", "visitor:old"]) {
     expect(owners[owner]).toBeDefined();
     expect(await s.routines.findByKey(briefRoutineKey(owner))).not.toBeNull();
   }

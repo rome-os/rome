@@ -44,6 +44,7 @@ export async function prepareConciergeBriefs(
     settings: deps.settings,
     routines: deps.routines,
     engine: deps.engine,
+    routineRuns: deps.routineRuns,
     ownerOfChat: (id) => service.ownerOfChat(id),
     timezone: deps.timezone,
   });
