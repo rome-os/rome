@@ -52,7 +52,7 @@ let consoleDecoder: Promise<TextDecoder | null> | undefined;
  * Chinese Windows, not UTF-8. The first call runs `chcp` in a console like the one exec gives a
  * program. Later calls reuse its answer.
  */
-export function consoleOutputDecoder(): Promise<TextDecoder | null> {
+function consoleOutputDecoder(): Promise<TextDecoder | null> {
   if (process.platform !== "win32") return Promise.resolve(null);
   consoleDecoder ??= new Promise((resolve) => {
     execFile(
