@@ -11,6 +11,7 @@
     "./release-notes": "./src/release-notes.ts",
     "./task-list": "./src/task-list.ts",
     "./task-link": "./src/task-link.ts",
+    "./link-preview": "./src/link-preview.ts",
     "./chat-outputs": "./src/chat-outputs.ts",
     "./image-thumbnails": "./src/image-thumbnails.ts",
     "./uploads": "./src/uploads.ts",

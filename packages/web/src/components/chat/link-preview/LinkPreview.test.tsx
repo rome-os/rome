@@ -1,0 +1,99 @@
+// @rstest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { LinkPreview } from "@rome/api-types/link-preview";
+import i18n from "@/i18n";
+import { ChatLink } from "../ChatLink";
+
+const PULL = "https://github.com/rome-os/rome/pull/3444";
+let previews: Record<string, LinkPreview>;
+let asked: string[];
+
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
+
+beforeEach(() => {
+  previews = {};
+  asked = [];
+  rs.stubGlobal(
+    "fetch",
+    rs.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://rome.test").searchParams.get("url") ?? "";
+      asked.push(url);
+      return Response.json({ preview: previews[url] ?? null });
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  rs.unstubAllGlobals();
+});
+
+function renderLink(href: string, text: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <p>
+          <ChatLink href={href}>{text}</ChatLink>
+        </p>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return screen.getByRole("link", { name: text });
+}
+
+describe("LinkWithPreview", () => {
+  it("shows a pull request's card once the link is focused, and asks nothing before", async () => {
+    previews[PULL] = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "feat: let people join Rome with their invited email",
+      status: "merged",
+      author: { name: "yunfanye", avatarUrl: null },
+      createdAt: "2026-12-16T02:30:25Z",
+    };
+    const link = renderLink(PULL, "rome#3444");
+    expect(link.getAttribute("href")).toBe(PULL);
+    expect(asked).toEqual([]);
+
+    fireEvent.focus(link);
+
+    expect(
+      await screen.findByText("feat: let people join Rome with their invited email"),
+    ).toBeTruthy();
+    expect(screen.getByText("rome-os/rome #3444")).toBeTruthy();
+    expect(screen.getByText("yunfanye")).toBeTruthy();
+    expect(screen.getByText("Merged").closest("[data-status]")?.getAttribute("data-status")).toBe(
+      "merged",
+    );
+    expect(asked).toEqual([PULL]);
+  });
+
+  it("shows nothing for a link core has no card for", async () => {
+    const link = renderLink("https://example.com/page", "a page");
+    fireEvent.focus(link);
+    await waitFor(() => expect(asked).toEqual(["https://example.com/page"]));
+    expect(document.querySelector("[data-link-preview]")).toBeNull();
+  });
+
+  it("opens nothing for a tap, though the tap focuses the link", async () => {
+    const link = renderLink(PULL, "rome#3444");
+    fireEvent.pointerDown(link, { pointerType: "touch" });
+    fireEvent.focus(link);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(asked).toEqual([]);
+    expect(document.querySelector("[data-link-preview]")).toBeNull();
+  });
+
+  it("never asks about a link inside this Rome", () => {
+    const link = renderLink("/projects/default/notes.md", "notes");
+    fireEvent.focus(link);
+    expect(asked).toEqual([]);
+  });
+});
