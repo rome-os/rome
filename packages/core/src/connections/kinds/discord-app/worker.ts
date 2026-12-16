@@ -59,7 +59,13 @@ interface DiscordAppConnected {
 }
 
 interface DiscordAppBindings {
-  servers: Array<{ serverId: string; serverName: string; createdAt: number }>;
+  /** `installationId` is the binding's own id, absent where the Worker gives none. */
+  servers: Array<{
+    serverId: string;
+    serverName: string;
+    createdAt: number;
+    installationId?: string;
+  }>;
   users: Array<{ userId: string; createdAt: number }>;
 }
 
@@ -240,6 +246,7 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
                   serverId: row.serverId,
                   serverName: typeof row.serverName === "string" ? row.serverName : "",
                   createdAt: Number(row.createdAt) || 0,
+                  ...(isString(row.installationId) ? { installationId: row.installationId } : {}),
                 },
               ]
             : [],

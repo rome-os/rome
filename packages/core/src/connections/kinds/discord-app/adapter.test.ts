@@ -103,6 +103,25 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     expect(thread.where.thread).toEqual({ parentChatId: "777777777777777777" });
   });
 
+  it("reports the server's installation for a person writing in a server chat, and none otherwise", () => {
+    const INSTALLATION = "0b9f4c1e-7d2a-4a55-9c3e-2f1b8d6a7e10";
+    const inServer = { serverId: "555555555555555555", installationId: INSTALLATION };
+    expect(messageOf(deposit(inServer), BOT, "Rome").sender.installation).toBe(INSTALLATION);
+    // A direct message belongs to no server, whatever the body says.
+    expect(
+      messageOf(deposit({ installationId: INSTALLATION }), BOT, "Rome").sender,
+    ).not.toHaveProperty("installation");
+    // A bot belongs to none.
+    expect(
+      messageOf(deposit({ ...inServer, sender: { id: BOT, username: "rome" } }), BOT, "Rome")
+        .sender,
+    ).not.toHaveProperty("installation");
+    // A Worker that names no binding reports none.
+    expect(
+      messageOf(deposit({ serverId: "555555555555555555" }), BOT, "Rome").sender,
+    ).not.toHaveProperty("installation");
+  });
+
   it("hands the original sender to Rome and acknowledges it", async () => {
     const bot = adapter();
     const { bytes, signature } = frame(deposit());
@@ -117,6 +136,19 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     const legacy = frame({ ...rest, author: sender });
     const delivered = messagesOf(await bot.read(legacy.bytes, legacy.signature));
     expect(delivered[0]?.sender.accountId).toBe(GUARDIAN);
+  });
+
+  it("carries the deposit's installation through read, in the current and the legacy shape", async () => {
+    const INSTALLATION = "0b9f4c1e-7d2a-4a55-9c3e-2f1b8d6a7e10";
+    const body = deposit({ serverId: "555555555555555555", installationId: INSTALLATION });
+    const current = frame(body);
+    const now = messagesOf(await adapter().read(current.bytes, current.signature));
+    expect(now[0]?.sender.installation).toBe(INSTALLATION);
+
+    const { sender, ...rest } = body;
+    const legacy = frame({ ...rest, author: sender });
+    const old = messagesOf(await adapter().read(legacy.bytes, legacy.signature));
+    expect(old[0]?.sender.installation).toBe(INSTALLATION);
   });
 
   it("leaves a frame it did not sign to another connection, and rejects one that is no message", async () => {
