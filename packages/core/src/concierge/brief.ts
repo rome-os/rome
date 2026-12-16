@@ -38,6 +38,7 @@ export interface BriefCandidate {
 
 export interface BriefContext {
   timeZone?: string;
+  sourceReadFailed?: boolean;
   mailEventIds?: string[];
   owner: string;
   slot: BriefSlot | "now";

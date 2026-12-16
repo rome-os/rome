@@ -8,7 +8,7 @@ export function dailyClockTimes(rrule: string, localTime: string): string[] | nu
       .map((field) => field.split("=")),
   );
   if (rule.FREQ !== "DAILY") return null;
-  const clock = /^(\d{2}):(\d{2})$/.exec(localTime);
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(localTime);
   if (!clock) throw new Error("Daily time must be HH:mm");
   const numbers = (field: string | undefined, fallback: number, max: number): number[] => {
     const values =

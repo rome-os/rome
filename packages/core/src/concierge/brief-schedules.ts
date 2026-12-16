@@ -21,6 +21,7 @@ interface OwnerMigration {
   times: string[];
   enabled: boolean;
   ownerZone: string;
+  pinned?: boolean;
   trigger?: ScheduleTrigger;
   old: OldRoutine[];
 }
@@ -107,6 +108,8 @@ export class ConciergeBriefSchedules {
       times: [...new Set(selected.map((row) => (row.trigger as ScheduleTrigger).localTime))].sort(),
       enabled: enabled.length > 0,
       trigger: triggers[0],
+      pinned:
+        triggers[0]!.tzMode === "fixed" && (owner === "guardian" || triggers[0]!.tzid !== zone),
     };
   }
   async prepare(
@@ -232,8 +235,14 @@ export class ConciergeBriefSchedules {
   ): Promise<{ enabled: boolean; times: string[] }> {
     if (times) {
       dailyRuleForTimes(times);
-      if (times.length > 2 || new Set(times.map((time) => time < "12:00")).size !== times.length)
-        throw new Error("Choose at most one morning and one evening time");
+      if (
+        !times.some((time) => time < "12:00") ||
+        times.length > 2 ||
+        new Set(times.map((time) => time < "12:00")).size !== times.length
+      )
+        throw new Error(
+          "A morning occurrence is required; choose at most one morning and one evening time",
+        );
     }
     await this.ensure(owner);
     return this.serial(async () => {
@@ -254,6 +263,9 @@ export class ConciergeBriefSchedules {
       if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
       const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
+      const nextTimes = times ?? dailyClockTimes(trigger.rrule!, trigger.localTime)!;
+      if (nextEnabled && !nextTimes.some((time) => time < "12:00"))
+        throw new Error("An enabled brief schedule requires a morning occurrence");
       await this.deps.engine.deactivate(row.id);
       await this.deps.routines.update(row.id, {
         enabled: nextEnabled,
@@ -275,6 +287,9 @@ export class ConciergeBriefSchedules {
       const state = await this.state();
       const migration = state?.owners[owner];
       if (!state || !migration) return;
+      migration.pinned ??=
+        migration.trigger?.tzMode === "fixed" &&
+        (owner === "guardian" || migration.trigger.tzid !== migration.ownerZone);
       for (const row of await this.deps.routines.findAll()) {
         if (
           row.key !== briefRoutineKey(owner) &&
@@ -287,7 +302,7 @@ export class ConciergeBriefSchedules {
         const trigger = row.trigger as ScheduleTrigger;
         if (trigger.tzMode !== "fixed" || trigger.tzid !== migration.ownerZone) continue;
         // Legacy explicitly pinned schedules never follow the owner's travelling timezone.
-        if (row.key === briefRoutineKey(owner) && migration.trigger?.tzMode === "fixed") continue;
+        if (row.key === briefRoutineKey(owner) && migration.pinned) continue;
         const resumeAt = (row.args as { resumeAt?: number }).resumeAt;
         const clock = resumeAt ? wallClock(resumeAt, zone) : null;
         const next = {

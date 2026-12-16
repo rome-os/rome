@@ -254,3 +254,53 @@ it("rezones owner-bound fixed schedules without enabling them or moving explicit
   await s.schedules.rezone("visitor:new", "Europe/Paris");
   expect((await s.routines.findById(row!.id))?.trigger).toMatchObject({ tzid: "Asia/Tokyo" });
 });
+
+it("rejects evening-only configuration instead of silently losing overnight candidates", async () => {
+  const s = setup();
+  await s.schedules.prepare([{ owner: "guardian", existing: false }]);
+  await s.schedules.apply();
+  await expect(s.schedules.configure("guardian", true, ["18:00"])).rejects.toThrow();
+  expect(await s.schedules.configure("guardian", undefined)).toEqual({
+    enabled: true,
+    times: ["09:00", "18:00"],
+  });
+});
+it("rezones system-fixed legacy visitor digests while preserving a different explicitly pinned zone", async () => {
+  const s = setup();
+  await s.routines.create({
+    name: "Visitor digest",
+    key: "concierge-digest:visitor:09:00",
+    actionName: "core:concierge_digest",
+    args: {},
+    enabled: true,
+    chatId: null,
+    createdBy: { kind: "visitor", accountId: "ann", email: "ann" },
+    trigger: {
+      type: "schedule",
+      tzMode: "fixed",
+      tzid: "America/Los_Angeles",
+      localTime: "09:00",
+      rrule: "FREQ=DAILY",
+    },
+  });
+
+  await s.schedules.prepare([{ owner: "visitor:ann", existing: true }]);
+  await s.schedules.apply();
+  await s.schedules.rezone("visitor:ann", "Europe/London");
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:ann")))?.trigger).toMatchObject({
+    tzid: "Europe/London",
+  });
+  await s.schedules.rezone("visitor:ann", "Europe/Paris");
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:ann")))?.trigger).toMatchObject({
+    tzid: "Europe/Paris",
+  });
+});
+
+it("does not resume an ambiguous paused single-evening migration without a morning choice", async () => {
+  const s = setup();
+  await s.legacy("18:00", false);
+  await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+  await s.schedules.apply();
+  await expect(s.schedules.configure("guardian", true)).rejects.toThrow("morning occurrence");
+  expect((await s.routines.findByKey(briefRoutineKey("guardian")))?.enabled).toBe(false);
+});

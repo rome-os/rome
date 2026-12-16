@@ -36,6 +36,7 @@ function setup() {
   let beforePublish: () => void = () => {};
   let output: unknown = { items: [selected()] };
   let failAfterSend = false;
+  let retryWithinTurn = false;
   let runtime: ConciergeBriefRuntime;
   const deliver = async (_chat: string, text: string, id: string) => {
     messages.set(id, text);
@@ -46,20 +47,29 @@ function setup() {
     now: () => 200,
     mainChat: async () => "main",
     collect: async () => pool.current,
-    deliver,
     messageExists: async (_chat, id) => messages.has(id),
     turn: async (_chat, prompt, id) => {
       turns.push(prompt);
       beforePublish();
-      await runtime.publish(id, "main", output, async (text, messageId) => {
-        await deliver("main", text, messageId);
-        if (failAfterSend) throw new Error("crashed before ledger commit");
-        return messageId;
-      });
+      try {
+        await runtime.publish(id, "main", output, async (text, messageId) => {
+          await deliver("main", text, messageId);
+          if (failAfterSend) throw new Error("crashed before ledger commit");
+          return messageId;
+        });
+      } catch (error) {
+        if (!retryWithinTurn) throw error;
+        await runtime.publish(id, "main", output, (text, messageId) =>
+          deliver("main", text, messageId),
+        );
+      }
       return true;
     },
   });
   return {
+    retryWithinTurn: () => {
+      retryWithinTurn = true;
+    },
     runtime,
     repository,
     pool,
@@ -330,4 +340,50 @@ it("fences an unsent old draft before another exit and leaves its facts eligible
   expect(s.messages.size).toBe(1);
   expect(s.messages.has("unsent")).toBe(false);
   expect(await s.repository.stage(old!, [selected()], "main", "stale", new Date(200))).toBe(false);
+});
+
+it("fences same-turn retry when publication succeeded but the ledger write failed", async () => {
+  const s = setup();
+  s.retryWithinTurn();
+  const publish = s.repository.published.bind(s.repository);
+  let fail = true;
+  s.repository.published = async (...args) => {
+    if (fail) {
+      fail = false;
+      throw new Error("ledger unavailable");
+    }
+    return publish(...args);
+  };
+  await expect(s.runtime.run(context)).rejects.toThrow("run-level recovery");
+  expect(s.messages.size).toBe(1);
+  await s.runtime.reconcile(context);
+  expect(await s.repository.toldFor("guardian", ["mail"])).toHaveProperty("size", 1);
+  expect(s.messages.size).toBe(1);
+});
+it("publishes valid scheduled selections despite an unrelated unselected edit", async () => {
+  const s = setup();
+  s.pool.current.push(candidate("other"));
+  s.beforePublish(() => {
+    s.pool.current[1] = { ...candidate("other"), fingerprint: "changed" };
+  });
+  expect(await s.runtime.run(context)).toMatchObject({ items: 1 });
+  expect(s.messages.size).toBe(1);
+});
+it("immediate mail does not prune old told entries for still-active non-mail facts", async () => {
+  const s = setup();
+  const at = new Date(-31 * 86400000);
+  const lease = await s.repository.reserve(
+    { runKey: "prior", owner: "guardian", slot: "morning", localDate: "1969-11-30" },
+    at,
+  );
+  await s.repository.stage(
+    lease!,
+    [{ id: "task:active", fingerprint: "v1", text: "Waiting" }],
+    "main",
+    "prior",
+    at,
+  );
+  await s.repository.published(lease!, "brief", at);
+  await s.runtime.run({ ...context, slot: "now" });
+  expect(await s.repository.toldFor("guardian", ["task:active"])).toHaveProperty("size", 1);
 });

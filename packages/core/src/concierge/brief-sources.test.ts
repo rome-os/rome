@@ -454,3 +454,23 @@ it("persists calendar first-seen per active version without scanning prior run s
   ];
   expect((await s.collect({ ...context, now: NOW + 3600000 }))[0]?.firstObservedAt).toBe(NOW);
 });
+
+it("versions a newly postponed question separately from the same question already told", async () => {
+  const s = setup();
+  const wait = NOW - 10000;
+  const task = s.task("held");
+  s.fixture.tasks = [task];
+  s.fixture.statuses.set("held", { status: "needs_you", waitingSince: wait, openWait: "Approve?" });
+  const before = (await s.collect())[0]!;
+  (task.row as Record<string, unknown>).putOffAt = new Date(NOW - 1000);
+  (task.row as Record<string, unknown>).putOffWaitSince = wait;
+  (task.row as Record<string, unknown>).putOffUntil = new Date(NOW);
+  const after = (await s.collect())[0]!;
+  expect(after.fingerprint).not.toBe(before.fingerprint);
+  const { briefCandidates, briefFactKey } = await import("./brief.js");
+  expect(briefCandidates([after], context, new Set([briefFactKey(before)]))).toHaveLength(1);
+  (task.row as Record<string, unknown>).putOffUntil = new Date(NOW + 100000);
+  expect(
+    briefCandidates(await s.collect(), context, new Set([briefFactKey(before)]), true),
+  ).toHaveLength(1);
+});

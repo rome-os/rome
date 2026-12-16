@@ -32,3 +32,7 @@ describe("exact occurrences in one brief routine", () => {
       expect(() => dailyRuleForTimes(times)).toThrow();
   });
 });
+
+it("normalizes the H:mm clocks accepted by routine creation", () => {
+  expect(dailyClockTimes("FREQ=DAILY", "9:30")).toEqual(["09:30"]);
+});

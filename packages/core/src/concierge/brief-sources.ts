@@ -40,6 +40,7 @@ export async function collectBriefSources(
   deps: BriefSourceDeps,
   context: BriefContext,
 ): Promise<BriefCandidate[]> {
+  context.sourceReadFailed = false;
   const candidates: BriefCandidate[] = [];
   const add = (
     item: Omit<BriefCandidate, "owner" | "fingerprint" | "firstObservedAt"> & {
@@ -61,6 +62,7 @@ export async function collectBriefSources(
     try {
       await work();
     } catch {
+      context.sourceReadFailed = true;
       log.warn("brief source unavailable", { source });
     }
   };
@@ -110,7 +112,7 @@ export async function collectBriefSources(
             ? "important_mail"
             : "mail",
         at: row.createdAt.getTime(),
-        title: row.kind,
+        title: "Open",
         facts: row.line.slice(0, 700),
         url: row.url ?? undefined,
         allowed: policy.allowed,
@@ -149,7 +151,18 @@ export async function collectBriefSources(
           url,
           allowed: true,
           at: held ? row.putOffAt!.getTime() : (status.waitingSince ?? row.createdAt.getTime()),
-          ...(held ? { putOffAt: row.putOffAt!.getTime() } : {}),
+          ...(held
+            ? {
+                putOffAt: row.putOffAt!.getTime(),
+                version: {
+                  title: row.title,
+                  facts,
+                  url,
+                  putOffAt: row.putOffAt!.getTime(),
+                  dueAt: row.putOffUntil?.getTime() ?? null,
+                },
+              }
+            : {}),
           ...(held && row.putOffUntil
             ? {
                 putOffDueAt: row.putOffUntil.getTime(),

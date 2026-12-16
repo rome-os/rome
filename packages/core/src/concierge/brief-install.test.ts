@@ -213,7 +213,7 @@ describe("proactive brief installation and exits", () => {
       {
         id: "mail:google:me:1",
         fingerprint: briefFingerprint({
-          title: "new_mail",
+          title: "Open",
           facts: "Alex asks for an answer",
           url: undefined,
         }),
@@ -262,7 +262,7 @@ it("delivers a retired source's queued items only with its saved delivery permis
     {
       id: "mail:retired-review",
       fingerprint: briefFingerprint({
-        title: "review_requested",
+        title: "Open",
         facts: "A pending review",
         url: undefined,
       }),
@@ -314,7 +314,7 @@ it("keeps actual now-published follow_items as later putOff evidence without res
   s.pool.choice = [
     {
       id: "mail:deadline",
-      fingerprint: briefFingerprint({ title: "new_mail", facts: line, url: undefined }),
+      fingerprint: briefFingerprint({ title: "Open", facts: line, url: undefined }),
       text: line,
     },
   ];
@@ -400,4 +400,19 @@ it("keeps a late occurrence's intended slot/date but collects facts available at
   expect(s.messages.size).toBe(1);
   expect(s.turns[0]?.inputLabel).toBe("Morning brief");
   expect(JSON.parse(s.prompts[0]!.split("\n\n").at(-1)!).localDate).toBe("2026-12-15");
+});
+
+it("sweeps spent quiet-hours one-offs on the next run without deleting pending holds", async () => {
+  const s = await setup();
+  s.pool.quietUntil = Date.now() + 3600000;
+  await s.fire();
+  const held = (await s.routines.findAll()).find((row) =>
+    row.key?.startsWith("concierge-brief-held:"),
+  )!;
+  await s.fire();
+  expect(await s.routines.findById(held.id)).not.toBeNull();
+  await s.routines.update(held.id, { enabled: false });
+  s.pool.quietUntil = null;
+  await s.fire();
+  expect(await s.routines.findById(held.id)).toBeNull();
 });

@@ -48,7 +48,6 @@ export class ConciergeBriefsRepository {
         phase: "collecting",
         leaseToken,
         leaseUntil,
-        seen: [],
         createdAt: at,
         updatedAt: at,
       })
@@ -119,15 +118,6 @@ export class ConciergeBriefsRepository {
       eq(conciergeBriefRuns.ownerKey, lease.ownerKey),
       eq(conciergeBriefRuns.leaseToken, lease.leaseToken),
     );
-  }
-
-  async seen(lease: BriefLease, seen: BriefRun["seen"], at: Date): Promise<boolean> {
-    const rows = await this.db
-      .update(conciergeBriefRuns)
-      .set({ seen, updatedAt: at })
-      .where(and(this.owns(lease), eq(conciergeBriefRuns.phase, "collecting")))
-      .returning({ id: conciergeBriefRuns.id });
-    return rows.length === 1;
   }
 
   async stage(

@@ -52,6 +52,24 @@ describe("ScheduleTriggerProvider", () => {
     testDb.close();
   });
 
+  it("activates existing daily H:mm clocks", async () => {
+    const routine = buildRoutine({
+      trigger: {
+        type: "schedule",
+        localTime: "9:30",
+        rrule: "FREQ=DAILY",
+        tzid: "UTC",
+        tzMode: "fixed",
+      },
+    });
+    let fired = 0;
+    await provider.activate(routine, async () => {
+      fired++;
+    });
+    await jobFor(provider, routine.id).trigger();
+    expect(fired).toBe(1);
+  });
+
   it("runs one daily task at both 09 and 18 through DST, and stops both when deactivated", async () => {
     rs.useFakeTimers();
     try {

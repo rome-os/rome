@@ -142,23 +142,6 @@ export async function prepareConciergeBriefs(
               ? "Morning brief"
               : "Evening brief",
       }),
-    deliver: async (chatId, text, messageId, context) => {
-      const previous = await service.deps.webchatRepo.getReplyTarget(chatId, messageId);
-      const sent = await service.deps.webchatRepo.addBackendMessage(
-        chatId,
-        `brief-recovery:${messageId}`,
-        [{ type: "text", content: text }],
-        { id: messageId },
-      );
-      if (!previous)
-        service.said({
-          chatId,
-          turnId: `brief-recovery:${messageId}`,
-          ownWords: text,
-          level: context?.slot === "now" ? "active" : "passive",
-        });
-      return sent.id;
-    },
     messageExists: async (chatId, id) =>
       (await service.deps.webchatRepo.getReplyTarget(chatId, id))?.role === "assistant",
     onPublished: async (_context, items) => {
@@ -192,6 +175,17 @@ export async function prepareConciergeBriefs(
     return true;
   };
 
+  const sweepHeld = async (owner: string) => {
+    for (const held of await deps.routines.findAll()) {
+      if (
+        !held.enabled &&
+        held.key?.startsWith("concierge-brief-held:") &&
+        (held.args as { owner?: string })?.owner === owner
+      )
+        await deps.routines.deleteIfNoActiveRuns(held.id);
+    }
+  };
+
   deps.actions.register({
     config: {
       name: BRIEF_ACTION,
@@ -210,6 +204,7 @@ export async function prepareConciergeBriefs(
         const actorOwner = sessionOwnerKey(actor);
         if (actor?.kind === "anonymous" || (actorOwner && actorOwner !== owner))
           throw new Error("The brief belongs to another owner");
+        await sweepHeld(owner);
         const row = await deps.routines.findByKey(briefRoutineKey(owner));
         if (!row?.enabled || row.actionName !== BRIEF_ACTION)
           return { status: "ok", data: { skipped: "paused" } };
@@ -291,6 +286,7 @@ export async function prepareConciergeBriefs(
       const state = await schedules.state();
       if (!state) return;
       for (const owner of Object.keys(state.owners)) {
+        await sweepHeld(owner);
         await runtime.reconcile(
           localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
         );

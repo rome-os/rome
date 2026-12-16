@@ -1830,9 +1830,6 @@ export const conciergeBriefRuns = sqliteTable(
     }).notNull(),
     leaseToken: text("lease_token").notNull(),
     leaseUntil: integer("lease_until", { mode: "timestamp_ms" }).notNull(),
-    seen: text("seen", { mode: "json" })
-      .$type<{ id: string; fingerprint: string; firstObservedAt: number }[]>()
-      .notNull(),
     draft: text("draft", { mode: "json" }).$type<
       | {
           id: string;

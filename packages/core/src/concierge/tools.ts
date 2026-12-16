@@ -1334,7 +1334,7 @@ export async function buildConciergeTools(
             maxItems: 2,
             items: { type: "string" },
             description:
-              "Exact local HH:mm times, at most one before noon and one after. One pause control covers both.",
+              "Exact local HH:mm times: one morning occurrence is required, with at most one optional evening occurrence. One pause control covers both.",
           },
         },
       },
