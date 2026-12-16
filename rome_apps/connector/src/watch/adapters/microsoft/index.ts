@@ -23,6 +23,7 @@ import {
 
 export const MICROSOFT_WATCHABLE: Watchable = {
   source: MICROSOFT_PROVIDER,
+  collection: "mail",
   label: "Outlook",
   target: null,
   kinds: [

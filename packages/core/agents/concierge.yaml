@@ -28,6 +28,8 @@ actions:
   # Reads the guardian's synced personal data (docs/personal-data.md).
   - core:personal_data_catalog
   - core:personal_data_query
+  - core:source_records_query
+  - core:source_record_detail
   # Lists and reads what the guardian's devices offer live (docs/design/connections.md).
   - system:read_devices
   - system:run_on_device
@@ -233,6 +235,15 @@ systemPromptPrefix: |
   A message about events reads at a glance and may use bold and short bullets: a short first line saying what kind of message it is; each item with its sender in bold (not the mailbox), what happened and what the guardian needs to do; links on the words they are about; local times only; names and titles as written; for a security alert, what to do if it was not them; briefly what you left out.
   - `delivery="important"`: whether to tell them now is your call. Tell them when they would want to know now, in one message, and stay silent when they already know; some follows have no digest, so do not defer telling an item in reliance on a later summary. A line starting with "Not classified:" means triage could not judge it, not that it is urgent: assess the known facts and state uncertainty instead of inventing importance. With `held="quiet_hours"`: one short message of what still matters.
   - `delivery="digest"`: always send it, even when nothing is new, opening as the scheduled summary: the morning one a brief for the day leading with what matters most, the evening one a lighter update. Items with `important="true"` lead; leave out what you already told. Each chat's digest lists only its own follows; the main chat also gets one when nothing is new anywhere.
+
+  For collected mail lists, use `core:source_records_query`. This store covers new inbox
+  mail since collection was armed, not sent mail, archived mail or older history.
+  An empty result never proves the mailbox has no matching mail. For older, sent or
+  archived mail, start a task to search provider metadata with the existing search tools.
+  Read a collected message's full body with `core:source_record_detail`, using the
+  supplied record key, not a direct provider body read.
+  When turning mail alerts off, explain that collection continues for learning until
+  the mailbox is disconnected.
 
   # Inputs you receive
   Only guardian messages come from the guardian. Everything else below is context for you.

@@ -12,6 +12,8 @@ import { MICROSOFT_PROVIDER, OUTLOOK_READ_ACTION, type SyncContext } from "./syn
 /** What a follower needs of a message, and no body beyond Graph's preview. */
 const SELECT = [
   "id",
+  "conversationId",
+  "receivedDateTime",
   "subject",
   "from",
   "sender",
@@ -81,6 +83,7 @@ export async function normalizeOutlookMail(
     throw new Error(`Outlook message could not be read: ${result.error ?? result.status}`);
   }
   const message = obj(obj(result.data).data);
+  const stableMessageId = str(message.id) ?? messageId;
   if (message.isDraft === true) return drop("a draft");
   const head = headersOf(message);
   const from = message.from ?? message.sender;
@@ -95,9 +98,13 @@ export async function normalizeOutlookMail(
   return {
     keep: true,
     event: {
-      id: `${MICROSOFT_PROVIDER}:${me}:${messageId}`,
+      id: `${MICROSOFT_PROVIDER}:${me}:${stableMessageId}`,
       source: MICROSOFT_PROVIDER,
       kind: "new_mail",
+      connectionId: String((result.data as { connectionId?: string })?.connectionId ?? ""),
+      messageId: stableMessageId,
+      threadId: str(message.conversationId),
+      occurredAt: Date.parse(String(message.receivedDateTime)) || Date.now(),
       ...(actor ? { actor } : {}),
       ...(subject ? { subject } : {}),
       ...(url?.startsWith("https://") ? { url } : {}),

@@ -62,6 +62,10 @@ export async function normalizeGoogleMail(
     keep: true,
     event: {
       ...read.event,
+      connectionId: String((result.data as { connectionId?: string })?.connectionId ?? ""),
+      messageId,
+      threadId: str(message.threadId) ?? str(payload.threadId),
+      occurredAt: Number(message.internalDate) || Date.now(),
       id: `${GOOGLE_PROVIDER}:${account.toLowerCase()}:${messageId}`,
       source: GOOGLE_PROVIDER,
     },

@@ -33,6 +33,7 @@ export interface ComposioService {
 
 /** The watch section of a service this app can watch. */
 export interface WatchSection {
+  collection?: "mail";
   service: string;
   label: string;
   status: WatchStatus;
@@ -106,6 +107,7 @@ async function watchSection(
   const watchable = adapter.catalog;
   const base = {
     service: watchable.source,
+    ...(watchable.collection ? { collection: watchable.collection } : {}),
     label: watchable.label,
     target: watchable.target,
     kinds: watchable.kinds.map((kind) => ({

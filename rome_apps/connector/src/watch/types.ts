@@ -42,6 +42,7 @@ export interface WatchOption {
  * behind each kind. Core reads it through the `connector:connector_watch_sources` action.
  */
 export interface Watchable {
+  collection?: "mail";
   source: string;
   label: string;
   /** What a follow names at the source, or null: the connected account itself. */
@@ -67,6 +68,10 @@ export interface WatchEvent {
   /** Stable identity, so a repeat delivery is dropped. */
   id: string;
   source: string;
+  connectionId?: string;
+  messageId?: string;
+  threadId?: string;
+  occurredAt?: number;
   kind: string;
   actor?: string;
   subject?: string;

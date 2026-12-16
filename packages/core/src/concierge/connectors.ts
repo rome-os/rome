@@ -30,6 +30,7 @@ export interface ProviderService {
 
 /** The watch section a provider gives for one service, before follows are added. */
 export interface ProviderWatchSection {
+  collection?: "mail";
   service: string;
   label: string;
   status: "ready" | "not_connected" | "no_relay" | "error";

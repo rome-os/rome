@@ -151,6 +151,10 @@ export function createOutlookActor(credential: Credential): Actor {
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
+        // Persisted message references must survive moves within the mailbox.
+        ...(method === "GET" && path.includes("/messages")
+          ? { Prefer: 'IdType="ImmutableId"' }
+          : {}),
         // Graph requires this for $search and for $count on messages.
         ...(query?.$search !== undefined || query?.$count !== undefined
           ? { ConsistencyLevel: "eventual" }

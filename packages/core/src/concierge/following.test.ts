@@ -202,6 +202,8 @@ function setup(
     routineCreateFails?: { on: boolean };
     /** The guardian's language setting. */
     language?: string;
+    collectMail?: ConciergeFollowingDeps["collectMail"];
+    firstParty?: boolean;
   } = {},
 ) {
   /** The Concierge chats that exist and are not archived; "calendar" is a topic chat. */
@@ -303,11 +305,12 @@ function setup(
       activate: async (routine) => void active.add(routine.id),
       deactivate: async (id) => void active.delete(id),
     },
+    collectMail: options.collectMail,
     actions: { register: (action) => void actions.push(action) },
     providers: () => [
       {
         appId: "connector",
-        firstParty: true,
+        firstParty: options.firstParty ?? true,
         actions: {
           sources: "connector:connector_watch_sources",
           ensure: "connector:connector_watch_ensure",
@@ -2625,4 +2628,151 @@ it("does not let source synchronization reenable or change a frozen custom legac
     "actual routines",
   );
   s.stop();
+});
+
+describe("always-on mail collector", () => {
+  const mailCatalog = () => {
+    const catalog = sources();
+    const mail = catalog.watch.find((w) => w.service === "gmail")!;
+    mail.service = "google";
+    mail.collection = "mail";
+    return { ...catalog, watch: [mail] };
+  };
+
+  it("arms a watch without follows and stores unfollowed events", async () => {
+    const collected: string[] = [];
+    const s = setup({
+      catalog: mailCatalog(),
+      collectMail: (_source, _account, event) => {
+        collected.push(String(event.id));
+        return "record";
+      },
+    });
+    await s.following().reconcile();
+    expect(keys(s)).toContain("source-collector:google");
+    expect(
+      s.calls.some(
+        ([name, args]) =>
+          name === "connector_watch_ensure" && args.source === "google" && !args.dryRun,
+      ),
+    ).toBe(true);
+    await s.action("core:concierge_follow_event").execute({
+      source: "google",
+      target: "me@example.com",
+      eventName: "provider:event:google.gmail_new_message",
+      __triggerPayload: { keep: true, id: "email", kind: "new_mail" },
+    });
+    expect(collected).toEqual(["email"]);
+    expect(s.triaged).toEqual([]);
+    s.stop();
+  });
+
+  it("normalizes mail once before dispatch and keeps collecting after unfollow", async () => {
+    const collected: string[] = [];
+    const catalog = mailCatalog();
+    const account = catalog.watch[0]!.account!;
+    const s = setup({
+      catalog,
+      collectMail: (_source, _account, event) => {
+        collected.push(String(event.id));
+        return "record";
+      },
+    });
+    await s.following().follow({ source: "google", target: account });
+    await s.following().follow({ source: "google", target: account }, "visitor:other");
+    const collector = [...s.routines.values()].find((r) => r.key === "source-collector:google")!;
+    s.routines.set("legacy-mail", {
+      ...collector,
+      id: "legacy-mail",
+      key: "concierge-follow:google:" + account + ":legacy",
+    });
+    await s.following().reconcile();
+    expect(s.routines.has("legacy-mail")).toBe(false);
+    const before = s.calls.filter(([n]) => n === "connector_watch_normalize").length;
+    await s.action("core:concierge_follow_event").execute({
+      source: "google",
+      target: account,
+      eventName: "provider:event:google.gmail_new_message",
+      __triggerPayload: { keep: true, id: "email", kind: "new_mail" },
+    });
+    expect(s.calls.filter(([n]) => n === "connector_watch_normalize")).toHaveLength(before + 1);
+    await s.following().unfollow("google", account);
+    expect(keys(s)).toContain("source-collector:google");
+    await s.action("core:concierge_follow_event").execute({
+      source: "google",
+      target: account,
+      eventName: "provider:event:google.gmail_new_message",
+      __triggerPayload: { keep: true, id: "unfollowed", kind: "new_mail" },
+    });
+    expect(collected).toEqual(["email", "unfollowed"]);
+    s.stop();
+  });
+  it("keeps an existing collector when profile discovery temporarily fails", async () => {
+    const collected: string[] = [];
+    const catalogRef = { current: mailCatalog() };
+    const account = catalogRef.current.watch[0]!.account!;
+    const s = setup({
+      catalogRef,
+      collectMail: (_s, _a, event) => {
+        collected.push(String(event.id));
+        return "record";
+      },
+    });
+    await s.following().reconcile();
+    const collector = [...s.routines.values()].find((r) => r.key === "source-collector:google")!;
+    catalogRef.current = {
+      ...catalogRef.current,
+      watch: catalogRef.current.watch.map((w) => ({
+        ...w,
+        status: "not_connected" as const,
+        account: undefined,
+      })),
+    };
+    await s.following().reconcile();
+    expect(s.active.has(collector.id)).toBe(true);
+    await s.action("core:concierge_follow_event").execute({
+      source: "google",
+      target: account,
+      eventName: "provider:event:google.gmail_new_message",
+      __triggerPayload: { keep: true, id: "after-profile-error", kind: "new_mail" },
+    });
+    expect(collected).toEqual(["after-profile-error"]);
+    s.stop();
+  });
+
+  it("dispatches alerts before retrying a failed metadata write", async () => {
+    rs.useFakeTimers();
+    const catalog = mailCatalog();
+    const account = catalog.watch[0]!.account!;
+    const s = setup({
+      catalog,
+      collectMail: () => {
+        throw new Error("disk busy");
+      },
+    });
+    await s.following().follow({ source: "google", target: account });
+    await expect(
+      s.action("core:concierge_follow_event").execute({
+        source: "google",
+        target: account,
+        eventName: "provider:event:google.gmail_new_message",
+        __triggerPayload: { keep: true, id: "alert-despite-write-error", kind: "new_mail" },
+      }),
+    ).rejects.toThrow("disk busy");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged.flat()).toContain("alert-despite-write-error");
+    s.stop();
+    rs.useRealTimers();
+  });
+  it("does not let third-party collection claims arm unsolicited watches", async () => {
+    const catalog = mailCatalog();
+    const account = catalog.watch[0]!.account!;
+    const s = setup({ catalog, firstParty: false, collectMail: () => "record" });
+    await s.following().reconcile();
+    expect(keys(s)).not.toContain("source-collector:google");
+    expect(s.calls.some(([name]) => name === "connector_watch_ensure")).toBe(false);
+    await s.following().follow({ source: "google", target: account });
+    expect(keys(s).some((key) => key?.startsWith("concierge-follow:google:"))).toBe(true);
+    s.stop();
+  });
 });
