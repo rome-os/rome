@@ -222,6 +222,19 @@ export const members = sqliteTable(
 );
 
 /**
+ * The installations someone trusted, by id, and when. Trust is a decision a
+ * person makes, and nothing else holds it (docs/design/access.md, behavior
+ * 11). Callers pass only the id Rome Cloud gives each binding, never the
+ * platform's id for the place, so a row whose installation Rome has left
+ * trusts nothing (docs/design/connections.md, Installation). Nothing points
+ * at a row.
+ */
+export const trustedInstallations = sqliteTable("trusted_installations", {
+  installationId: text("installation_id").primaryKey(),
+  trustedAt: integer("trusted_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
  * What a platform says about an account: its display name, handle and avatar
  * (docs/domains/chats.md#account-profile). A cache Chats keeps, keyed by the
  * account itself, the platform and the platform's own id. It has no id of its
