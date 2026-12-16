@@ -4,7 +4,8 @@ import { RoutinesRepository } from "../db/repositories/routines.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
-import { runWithSessionActor } from "../access/session-actor.js";
+import { runWithSessionActor, withoutSessionActor } from "../access/session-actor.js";
+import { actionExecutionContext } from "../apps/actions/context.js";
 import { prepareConciergeBriefs } from "./brief-install.js";
 import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import type { ConciergeService, SystemTurnOptions } from "./service.js";
@@ -417,6 +418,26 @@ it("runs the brief for its owner only, and for no community account, which owns 
   });
   const member = { kind: "visitor" as const, accountId: "ada", email: "ada@example.com" };
   expect(await runWithSessionActor(member, () => s.fire())).toMatchObject({ status: "error" });
+  expect(s.messages.size).toBe(0);
+});
+
+it("refuses an agent's action call a community account's turn made, with no request actor", async () => {
+  const s = await setup();
+  const actor = {
+    kind: "community" as const,
+    account: { platform: "discord", id: "tao" },
+    installationId: "inst-1",
+    role: "member" as const,
+  };
+  // As an agent's call runs: the turn clears the request's actor, and the
+  // action engine names the turn's actor in the execution context.
+  const result = await withoutSessionActor(() =>
+    actionExecutionContext.run(
+      { executionId: "e", rootExecutionId: "r", initiator: "agent:concierge", actor },
+      () => s.fire(),
+    ),
+  );
+  expect(result).toEqual({ status: "error", error: "Only the owner of the brief runs it" });
   expect(s.messages.size).toBe(0);
 });
 

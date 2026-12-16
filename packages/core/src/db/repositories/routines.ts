@@ -63,13 +63,17 @@ export interface RoutineOwner {
  * can be the guardian's, and a community account's work never is
  * (docs/product/access/between-concepts.md, requirement 6).
  */
+/** Why a community account's routine is refused. */
+export const COMMUNITY_ROUTINE_REFUSAL =
+  "A community account cannot create a routine: a routine acts for a person.";
+
 export async function routineCreator(
   db: DrizzleDb,
   given: { createdBy?: SessionActor | RoutineOwner; managedBy?: string },
 ): Promise<SessionActor | null> {
   const creator = await creatorOf(db, given);
   if (creator?.kind === "community") {
-    throw new Error("A community account cannot create a routine: a routine acts for a person.");
+    throw new Error(COMMUNITY_ROUTINE_REFUSAL);
   }
   return creator;
 }

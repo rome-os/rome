@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { createTestDb, type TestDb } from "../test/db.js";
-import { RoutinesRepository } from "../db/repositories/routines.js";
+import { COMMUNITY_ROUTINE_REFUSAL, RoutinesRepository } from "../db/repositories/routines.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 // Importing the store also registers the current-action-context resolver
 // (module side effect), so `getCurrentActionContext()` inside create_routine
@@ -1758,25 +1758,57 @@ describe("create_routine — for an action in an app's worker", () => {
     expect(await repo.creatorOf(id)).toEqual({ kind: "anonymous" });
   });
 
-  it("is refused for a community account, which is no person", async () => {
+  it.each([
+    ["an agent's", undefined],
+    ["an app's", "app-x"],
+  ])("is refused for %s call a community account made, which is no person", async (_, app) => {
     const community = {
       kind: "community" as const,
       account: { platform: "discord", id: "tao" },
       installationId: "inst-1",
       role: "member" as const,
     };
-    await expect(
-      createRoutine(
-        { name: "nudge", trigger: { type: "manual" }, actionName: "do_thing", args: {} },
-        {
-          routinesRepo: repo,
-          actionRegistry: allActions,
-          routineEngine: makeFakeEngine(),
-          resolveOneOffDate,
-        },
-        { kind: "action", origin: { actor: community, chatId: "chat-1" } },
-      ),
-    ).rejects.toThrow("A community account cannot create a routine");
+    const result = await createRoutine(
+      { name: "nudge", trigger: { type: "manual" }, actionName: "do_thing", args: {} },
+      {
+        routinesRepo: repo,
+        actionRegistry: allActions,
+        routineEngine: makeFakeEngine(),
+        resolveOneOffDate,
+      },
+      { kind: "action", callerAppId: app, origin: { actor: community, chatId: "chat-1" } },
+    );
+    expect(result).toEqual({ status: "error", error: COMMUNITY_ROUTINE_REFUSAL });
+    expect(await repo.findAll()).toEqual([]);
+  });
+
+  it("is refused for an app's action in main that a community account's call runs", async () => {
+    const actor = {
+      kind: "community" as const,
+      account: { platform: "discord", id: "tao" },
+      installationId: "inst-1",
+      role: "member" as const,
+    };
+    const result = await actionExecutionContext.run(
+      {
+        executionId: "e",
+        rootExecutionId: "r",
+        initiator: "app:app-x",
+        callerAppId: "app-x",
+        actor,
+      },
+      () =>
+        createRoutine(
+          { name: "nudge", trigger: { type: "manual" }, actionName: "do_thing", args: {} },
+          {
+            routinesRepo: repo,
+            actionRegistry: allActions,
+            routineEngine: makeFakeEngine(),
+            resolveOneOffDate,
+          },
+        ),
+    );
+    expect(result).toEqual({ status: "error", error: COMMUNITY_ROUTINE_REFUSAL });
     expect(await repo.findAll()).toEqual([]);
   });
 

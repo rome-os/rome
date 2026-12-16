@@ -1330,8 +1330,10 @@ const COMMUNITY_SENDER = "community:";
 /**
  * The dashboard account a community account's line is said as. A line keeps
  * only its account's id, and its platform reads back as the chat's, so the id
- * carries the account's own platform, id and installation. Built as
- * {@link sessionLines} builds it in SQL, by `json_object` in this key order.
+ * carries the account's own platform, id and installation as a JSON object.
+ * {@link sessionLines} builds the same object in SQL for a session in no
+ * chat, and the two need not match byte for byte (key order, escaping): read
+ * one only by {@link communityOfSenderId}, never by comparing it as a string.
  */
 function communitySenderId(actor: CommunityActor): string {
   return `${COMMUNITY_SENDER}${JSON.stringify({
@@ -1341,7 +1343,8 @@ function communitySenderId(actor: CommunityActor): string {
   })}`;
 }
 
-/** The community account {@link communitySenderId} made `senderId` for. */
+/** The community account a `community:` sender id names, whichever of its
+ *  two builders made it and in whatever key order. */
 function communityOfSenderId(senderId: string): CommunityActor | null {
   try {
     const said: unknown = JSON.parse(senderId.slice(COMMUNITY_SENDER.length));
@@ -1479,6 +1482,8 @@ export function sessionLines(sessionIds: readonly string[]) {
       r.created_at,
       CASE json_extract(r.actor, '$.kind') WHEN 'guardian' THEN 'guardian'
         WHEN 'visitor' THEN 'visitor:' || json_extract(r.actor, '$.accountId')
+        -- Read only through communityOfSenderId, which parses it: never
+        -- stored, and not byte-equal to communitySenderId's.
         WHEN 'community' THEN 'community:' || json_object(
           'platform', json_extract(r.actor, '$.account.platform'),
           'id', json_extract(r.actor, '$.account.id'),

@@ -7,7 +7,7 @@
 import type { SessionActor } from "../access/session-actor.js";
 import { z } from "zod";
 import { actionExecutionContext } from "../apps/actions/context.js";
-import type { RoutinesRepository } from "../db/repositories/routines.js";
+import { COMMUNITY_ROUTINE_REFUSAL, type RoutinesRepository } from "../db/repositories/routines.js";
 import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
@@ -401,6 +401,12 @@ export async function createRoutine(
   deps: CreateRoutineDeps,
   creator: RoutineCreator = creatorOfRunningAction(),
 ): Promise<CreateRoutineResult> {
+  // Refused here, before an app's call makes the routine the guardian's and
+  // drops who made the call: a community account's work never is the
+  // guardian's (docs/product/access/between-concepts.md, requirement 6).
+  if (actionActor(creator)?.kind === "community") {
+    return { status: "error", error: COMMUNITY_ROUTINE_REFUSAL };
+  }
   // Checked ahead of the shape so the error names the remedy.
   const raw = (rawInput ?? {}) as { args?: unknown; trigger?: { type?: unknown } };
   if (Array.isArray(raw.args)) {
@@ -589,6 +595,13 @@ export async function checkRoutineTrigger(
 function creatorOfRunningAction(): RoutineCreator {
   const context = actionExecutionContext.getStore();
   return { kind: "action", callerAppId: context?.callerAppId, agentName: context?.agentName };
+}
+
+/** Whom the action creating a routine acts for: its worker's origin, else
+ *  the running action's. Undefined for a person's own request. */
+function actionActor(creator: RoutineCreator): SessionActor | null | undefined {
+  if (creator.kind !== "action") return undefined;
+  return creator.origin ? creator.origin.actor : actionExecutionContext.getStore()?.actor;
 }
 
 /** The first problem with the input, named by its path. */

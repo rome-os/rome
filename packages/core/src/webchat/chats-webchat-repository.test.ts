@@ -178,7 +178,9 @@ describe("ChatsWebChatRepository", () => {
   it("records a community account's dashboard line as its own, never the guardian's, and reads it back", async () => {
     const community = {
       kind: "community" as const,
-      account: { platform: "discord", id: "tao:1" },
+      // A quote and a non-ASCII letter, which JSON.stringify and SQLite's
+      // json_object may escape differently: readers parse, never compare.
+      account: { platform: "discord", id: 'tao:"1é' },
       installationId: "inst:1",
       role: "member" as const,
     };

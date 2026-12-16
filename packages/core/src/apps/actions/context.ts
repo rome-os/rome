@@ -7,7 +7,7 @@ import {
 import type { ActionEngine } from "./engine.js";
 import type { ActionRunObserver } from "./runtime-events.js";
 import type { ThreadContext } from "../../core/types.js";
-import type { SessionActor } from "../../access/session-actor.js";
+import { currentSessionActor, type SessionActor } from "../../access/session-actor.js";
 
 export interface ActionExecutionStore {
   actionName?: string;
@@ -33,6 +33,13 @@ export interface ActionExecutionStore {
 }
 
 export const actionExecutionContext = new AsyncLocalStorage<ActionExecutionStore>();
+
+/** Who the running code acts for: the running action's actor, as the
+ *  {@link ActionEngine} resolves it, else the request's. An agent's action
+ *  call has no request actor, only the action's. */
+export async function actingActor(): Promise<SessionActor | undefined> {
+  return actionExecutionContext.getStore()?.actor ?? (await currentSessionActor());
+}
 
 setCurrentActionContextResolver(() => {
   const store = actionExecutionContext.getStore();
