@@ -190,6 +190,9 @@ function setup(
     /** Triage's decision per event id; important when not named. */
     triage?: Record<string, "important" | "digest" | "ignore">;
     triageLine?: string;
+    triageUncertain?: string[];
+    triageMissing?: string[];
+    triageFails?: boolean;
     catalog?: ProviderSources;
     /** What the connector answers now, read at each call: a test may change it. */
     catalogRef?: { current: ProviderSources };
@@ -247,15 +250,19 @@ function setup(
         const ids = [...params.prompt.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1] as string);
         triaged.push(ids);
         prompts.push(params.prompt);
+        if (options.triageFails) throw new Error("triage offline");
         yield {
           type: "result",
           content: JSON.stringify({
-            items: ids.map((id) => ({
-              id,
-              decision: options.triage?.[id] ?? "important",
-              reason: "because",
-              line: options.triageLine ?? `line for ${id}`,
-            })),
+            items: ids
+              .filter((id) => !options.triageMissing?.includes(id))
+              .map((id) => ({
+                id,
+                decision: options.triage?.[id] ?? "important",
+                reason: "because",
+                uncertain: options.triageUncertain?.includes(id) ?? false,
+                line: options.triageLine ?? `line for ${id}`,
+              })),
           }),
         } as never;
       })(),
@@ -2306,6 +2313,69 @@ describe("delivery", () => {
     expect(s.turns[0]).toContain("line for e1");
     // Neither item is owed to the digest: e1 was told, e2 had nowhere to go.
     expect(await s.items.owedToDigest()).toEqual([]);
+    s.stop();
+  });
+
+  it.each([
+    "failed",
+    "missing",
+    "unsure",
+  ])("keeps %s triage reachable for a now-only follow", async (mode) => {
+    rs.useFakeTimers();
+    const s = setup({
+      triage: { e1: "digest" },
+      triageFails: mode === "failed",
+      triageMissing: mode === "missing" ? ["e1"] : [],
+      triageUncertain: mode === "unsure" ? ["e1"] : [],
+    });
+    await s
+      .following()
+      .follow({ source: "github", target: "acme/widgets", delivery: { now: true, digest: false } });
+    await fire(s, "e1");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.turns).toHaveLength(1);
+    expect(s.turns[0]).toContain("Not classified:");
+    expect(await s.items.owedToConcierge()).toEqual([]);
+    expect([...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"))).toEqual(
+      [],
+    );
+    s.stop();
+  });
+
+  it("keeps a held now-only item when its follow becomes digest-only", async () => {
+    rs.useFakeTimers();
+    rs.setSystemTime(new Date("2026-12-15T23:00:00Z"));
+    const s = setup();
+    await s.following().setRules({ quietHours: { start: "00:00", end: "23:59" } });
+    await s
+      .following()
+      .follow({ source: "github", target: "acme/widgets", delivery: { now: true, digest: false } });
+    await fire(s, "e1");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.turns).toEqual([]);
+    expect((await s.items.owedToConcierge()).map((i) => i.eventId)).toEqual(["e1"]);
+    await s.following().configure({
+      source: "github",
+      target: "acme/widgets",
+      delivery: { now: false, digest: true },
+    });
+    await s.action("core:concierge_digest").execute({}, {} as never);
+    expect(s.turns.at(-1)).toContain("line for e1");
+    s.stop();
+  });
+
+  it("removes digest schedules when only disabled owed items remain", async () => {
+    rs.useFakeTimers();
+    const s = setup({ triage: { e1: "digest" } });
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await fire(s, "e1");
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    await s
+      .following()
+      .configure({ source: "github", target: "acme/widgets", delivery: { digest: false } });
+    expect([...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"))).toEqual(
+      [],
+    );
     s.stop();
   });
 

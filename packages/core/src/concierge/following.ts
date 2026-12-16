@@ -917,6 +917,15 @@ export function startConciergeFollowing(
         items.map((item) => item.id),
         new Date(now()),
       );
+      const { follows } = await readStored();
+      const nowOnly = items.filter((item) => {
+        const follow = followOfItem(follows, item);
+        return follow !== undefined && !deliveryOf(follow).digest;
+      });
+      await deps.items.markDigested(
+        nowOnly.map((item) => item.id),
+        new Date(now()),
+      );
       log.info("following important", { items: items.length, held, delivered: true });
     },
   });
@@ -1010,7 +1019,12 @@ export function startConciergeFollowing(
       }
       // A follow with no digest has nowhere to put what is not important.
       const follow = followOfItem(follows, { ...event, ownerKey: owner });
-      if (decision.decision === "digest" && follow && !deliveryOf(follow).digest) {
+      if (
+        decision.decision === "digest" &&
+        !decision.uncertain &&
+        follow &&
+        !deliveryOf(follow).digest
+      ) {
         log.info("follow event ignored", {
           source: event.source,
           kind: event.kind,
@@ -1023,9 +1037,12 @@ export function startConciergeFollowing(
         source: event.source,
         kind: event.kind,
         target: event.target,
-        decision: decision.decision,
+        decision:
+          decision.uncertain && follow && !deliveryOf(follow).digest
+            ? "important"
+            : decision.decision,
         reason: decision.reason,
-        line: decision.line,
+        line: decision.uncertain ? `Not classified: ${decision.line}` : decision.line,
         url: event.url ?? null,
         // An event queued before its follow went reports to its owner's main
         // chat, never to another owner's.
@@ -1047,8 +1064,7 @@ export function startConciergeFollowing(
         .map((item) => item.id);
     const digestOnly = settle((d) => !d.now);
     if (digestOnly.length > 0) await deps.items.markOffered(digestOnly, new Date(now()));
-    const nowOnly = settle((d) => !d.digest);
-    if (nowOnly.length > 0) await deps.items.markDigested(nowOnly, new Date(now()));
+
     log.info("follow batch triaged", {
       events: fresh.length,
       important: added.filter((i) => i.decision === "important").length,
@@ -1078,7 +1094,9 @@ export function startConciergeFollowing(
     });
     if (noDigest.length > 0) {
       await deps.items.markDigested(
-        noDigest.map((item) => item.id),
+        noDigest
+          .filter((item) => item.decision !== "important" || item.offeredAt !== null)
+          .map((item) => item.id),
         new Date(now()),
       );
     }
@@ -1180,7 +1198,18 @@ export function startConciergeFollowing(
    */
   const syncDigestRoutines = async () => {
     const stored = await readStored();
-    const owed = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
+    const owedOwners = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
+    const owed: string[] = [];
+    for (const owner of owedOwners) {
+      const items = await deps.items.owedToDigest(owner);
+      if (
+        items.some((item) => {
+          const follow = followOfItem(stored.follows, item);
+          return follow === undefined || deliveryOf(follow).digest;
+        })
+      )
+        owed.push(owner);
+    }
     // A follow with its digest off asks for none.
     const owners = [
       ...new Set([

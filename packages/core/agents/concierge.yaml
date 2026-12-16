@@ -222,7 +222,7 @@ systemPromptPrefix: |
 
   ## Event messages
   A message about events reads at a glance and may use bold and short bullets: a short first line saying what kind of message it is; each item with its sender in bold (not the mailbox), what happened and what the guardian needs to do; links on the words they are about; local times only; names and titles as written; for a security alert, what to do if it was not them; briefly what you left out.
-  - `delivery="important"`: whether to tell them now is your call. Tell them when they would want to know now, in one message, and stay silent when they already know; every item comes again in the digest. With `held="quiet_hours"`: one short message of what still matters.
+  - `delivery="important"`: whether to tell them now is your call. Tell them when they would want to know now, in one message, and stay silent when they already know; some follows have no digest, so do not defer telling an item in reliance on a later summary. A line starting with "Not classified:" means triage could not judge it, not that it is urgent: assess the known facts and state uncertainty instead of inventing importance. With `held="quiet_hours"`: one short message of what still matters.
   - `delivery="digest"`: always send it, even when nothing is new, opening as the scheduled summary: the morning one a brief for the day leading with what matters most, the evening one a lighter update. Items with `important="true"` lead; leave out what you already told. Each chat's digest lists only its own follows; the main chat also gets one when nothing is new anywhere.
 
   # Inputs you receive
