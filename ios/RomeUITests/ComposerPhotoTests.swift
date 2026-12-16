@@ -23,6 +23,7 @@ final class ComposerPhotoTests: XCTestCase {
         waitForKeyboard(app)
         chooseFromLibrary(app)
         XCTAssertTrue(app.buttons["Remove photo"].firstMatch.waitForExistence(timeout: 15), "the photo is not in the field:\n\(app.debugDescription)")
+        removePhotos(app)
     }
 
     @MainActor
@@ -30,11 +31,16 @@ final class ComposerPhotoTests: XCTestCase {
         let app = launchForPhotos(standIn: true)
         let field = app.textViews.matching(identifier: "message-field").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20))
+        // Chat keeps its draft across launches, photos included. One left by
+        // an earlier run would take a slot, and one left by this run would
+        // sit in the field of every UI test after it.
+        removePhotos(app)
         let shown = app.textViews.matching(identifier: "message-field").allElementsBoundByIndex.first { $0.isHittable } ?? field
         shown.tap()
         waitForKeyboard(app)
         chooseFromLibrary(app)
         XCTAssertTrue(app.buttons["Remove photo"].firstMatch.waitForExistence(timeout: 15), "the photo is not in the field:\n\(app.debugDescription)")
+        removePhotos(app)
     }
 }
 
@@ -65,6 +71,7 @@ final class ComposerLibraryPickerTests: XCTestCase {
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 5), "picking the photo did not select it:\n\(app.debugDescription)")
         tapInPlace(done)
         XCTAssertTrue(app.buttons["Remove photo"].firstMatch.waitForExistence(timeout: 15), "the picked photo is not in the field:\n\(app.debugDescription)")
+        removePhotos(app)
     }
 
     /// + → Choose from library, and the system picker is up. Returns whether
@@ -131,6 +138,25 @@ private func chooseFromLibrary(_ app: XCUIApplication) {
     let choose = app.buttons["Choose from library"].firstMatch
     XCTAssertTrue(choose.waitForExistence(timeout: 5), "the + menu did not open:\n\(app.debugDescription)")
     choose.tap()
+}
+
+/// Takes every photo out of the field on screen, and waits until none is
+/// left. The hidden main Chat under a topic chat keeps its own field.
+@MainActor
+private func removePhotos(_ app: XCUIApplication) {
+    let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove photo"))
+    func shown() -> [XCUIElement] { remove.allElementsBoundByIndex.filter(\.isHittable) }
+    let deadline = Date().addingTimeInterval(15)
+    var left = shown()
+    while let photo = left.first, Date() < deadline {
+        photo.tap()
+        let before = left.count
+        repeat {
+            usleep(100_000)
+            left = shown()
+        } while left.count >= before && Date() < deadline
+    }
+    XCTAssertTrue(left.isEmpty, "photos are left in the field:\n\(app.debugDescription)")
 }
 
 @MainActor
