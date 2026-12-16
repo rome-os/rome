@@ -436,7 +436,7 @@ describe("connect authorization modes", () => {
       expect(await rpc(f.socket()!, "system.info")).toMatchObject({
         result: { actions: [], computerUse: false },
       });
-      for (const action of ["exec", "computer.windows"]) {
+      for (const action of ["exec", "computer.getApps"]) {
         expect(await rpc(f.socket()!, action)).toMatchObject({
           ok: false,
           error: { code: "computer_use_off" },

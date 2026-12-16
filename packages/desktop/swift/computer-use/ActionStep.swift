@@ -101,7 +101,7 @@ func waitForWindow<Value: Equatable>(beforeObservationBy actionDeadline: TimeInt
                                      now: () -> TimeInterval, sleep: (TimeInterval) -> Void,
                                      sample: (TimeInterval) throws -> Value?) rethrows -> Bool {
     // A screenshot can spend three seconds finding the window and three seconds capturing it, after the AX read.
-    let observationReserve: TimeInterval = screenshot ? 7 : 1
+    let observationReserve: TimeInterval = (screenshot ? 7 : 1) + Windows.appLookupSeconds
     let deadline = min(now() + 5, actionDeadline - observationReserve)
     var changed = now()
     var previous: Value?

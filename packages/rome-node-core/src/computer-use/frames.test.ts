@@ -113,7 +113,7 @@ describe("Computer Use frame codec", () => {
   });
 
   it.each([
-    { v: 1, id: "1", method: "observe", params: { screenshot: true } },
+    { v: 1, id: "1", method: "get", params: { screenshot: true } },
     { v: 1, id: "1", ok: false, error: { code: "capture_failed" } },
     { v: 1, id: "1", ok: true, result: { stop: "running" } },
   ])("rejects a binary payload as soon as non-image metadata arrives", (message) => {

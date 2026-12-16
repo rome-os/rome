@@ -54,20 +54,50 @@ async function request(audit: AuditStore, n: number) {
 }
 
 describe("opening the audit log", () => {
+  it.each([
+    "computer.getApps",
+    "computer.get",
+    "computer.refresh",
+    "computer.observe",
+  ])("recognizes a successful %s in the grant history", async (action) => {
+    const audit = await store();
+    const seq = await audit.start(action, { requestId: "read" });
+    if (seq === null) throw new Error("start failed");
+    audit.end(seq, action, "ok", {});
+    expect(audit.hasComputerUseGrant()).toBe(true);
+  });
+
   it("uses a covering partial index to check for Computer Use grants in an existing log", async () => {
     const first = await store();
+    const seq = await first.start("computer.windows", { requestId: "discovery" });
+    if (seq === null) throw new Error("start failed");
+    first.end(seq, "computer.windows", "ok", {});
     first.close();
     const db = raw(first.path);
-    db.exec("DROP INDEX IF EXISTS idx_events_cu_grant");
-    await store({ path: first.path, readOnly: true });
-    expect(
-      db.prepare("SELECT name FROM sqlite_schema WHERE name = 'idx_events_cu_grant'").get(),
-    ).toBeUndefined();
+    db.exec(`DROP INDEX idx_events_cu_grant_v8;
+      CREATE INDEX idx_events_cu_grant ON events(action) WHERE action = 'computer.windows';
+      CREATE INDEX idx_events_cu_grant_v6 ON events(action) WHERE action = 'computer.get';
+      CREATE INDEX idx_events_cu_grant_v7 ON events(action) WHERE action = 'computer.getApps';`);
+    const grantIndexes = () =>
+      db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE name GLOB 'idx_events_cu_grant*' ORDER BY name",
+        )
+        .all()
+        .map((row) => row.name);
+    const reader = await store({ path: first.path, readOnly: true });
+    expect(reader.hasComputerUseGrant()).toBe(true);
+    expect(grantIndexes()).toEqual([
+      "idx_events_cu_grant",
+      "idx_events_cu_grant_v6",
+      "idx_events_cu_grant_v7",
+    ]);
     const audit = await store({ path: first.path });
+    expect(grantIndexes()).toEqual(["idx_events_cu_grant_v8"]);
     const prepare = rs.spyOn(DatabaseSync.prototype, "prepare");
     let sql: string;
     try {
-      expect(audit.hasComputerUseGrant()).toBe(false);
+      expect(audit.hasComputerUseGrant()).toBe(true);
       expect(prepare).toHaveBeenCalledTimes(1);
       sql = prepare.mock.calls[0][0];
     } finally {
@@ -77,7 +107,7 @@ describe("opening the audit log", () => {
       .prepare(`EXPLAIN QUERY PLAN ${sql}`)
       .all()
       .map((row) => row.detail);
-    expect(plan).toEqual([expect.stringContaining("USING COVERING INDEX idx_events_cu_grant")]);
+    expect(plan).toEqual([expect.stringContaining("USING COVERING INDEX idx_events_cu_grant_v8")]);
   });
 
   it("creates a private folder and file, and refuses a newer schema without changing it", async () => {

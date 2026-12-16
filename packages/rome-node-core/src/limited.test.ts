@@ -57,7 +57,7 @@ describe("limited responder", () => {
   it.each([
     "exec",
     "fs.list",
-    "computer.windows",
+    "computer.getApps",
     "computer.cancel",
     "transfer.open",
     "anything.else",

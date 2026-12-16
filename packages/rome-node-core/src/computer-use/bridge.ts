@@ -4,7 +4,8 @@ import { encodeFrame, FrameDecoder } from "./frames.js";
 import { type LaunchOptions, launchHelper } from "./launch.js";
 import {
   type ActParams,
-  type Observation,
+  type GetParams,
+  SESSION_API,
   ComputerUseError,
   type JsonObject,
   type HelperAccess,
@@ -29,11 +30,20 @@ export interface RequestOptions {
   budgetMs?: number;
 }
 
-type ObserveOptions = RequestOptions & Observation;
-
-type ObserveResult = Omit<Results["observe"], "screenshot"> & {
+type StateResult<M extends "get" | "act"> = Omit<Results[M], "screenshot"> & {
   screenshot?: ScreenshotDescriptor & { png: Buffer };
 };
+
+function verifyTarget(params: GetParams, result: Results["get"]): void {
+  if (
+    result.binding !== params.binding ||
+    result.window.window !== params.window ||
+    (params.element !== undefined && !result.tree.startsWith(`${params.element} `)) ||
+    Boolean(result.screenshot) !== (params.screenshot === true)
+  ) {
+    throw new ComputerUseError("invalid_frame");
+  }
+}
 
 interface BridgeOptions extends LaunchOptions {
   /** Opens the connection to a helper. Defaults to starting the helper program. */
@@ -143,7 +153,7 @@ export class ComputerUseBridge {
           locale: options.locale,
           includeAccess: options.includeAccess,
           promptCode: true,
-          sessionApi: 5,
+          sessionApi: SESSION_API,
         },
         {
           timeoutMs: Math.max(
@@ -152,7 +162,7 @@ export class ComputerUseBridge {
           ),
         },
       );
-      if (result.sessionApi !== 5) throw new ComputerUseError("unsupported_version");
+      if (result.sessionApi !== SESSION_API) throw new ComputerUseError("unsupported_version");
       bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
@@ -211,9 +221,22 @@ export class ComputerUseBridge {
     return result;
   }
 
-  async bind(window: number, options?: RequestOptions): Promise<Results["bind"]> {
-    const { result } = await this.#request("bind", { window }, options, (bound) => {
-      if (bound.window.window !== window) throw new ComputerUseError("invalid_frame");
+  async bind(params: RequestParams["bind"], options?: RequestOptions): Promise<Results["bind"]> {
+    const { result } = await this.#request("bind", params, options, (bound) => {
+      const wanted = params.windows && new Set(params.windows);
+      const ids = new Set(bound.windows.map((w) => w.window));
+      if (
+        bound.bundleId !== params.bundleId ||
+        (params.instanceId !== undefined && bound.instanceId !== params.instanceId) ||
+        !ids.size ||
+        ids.size !== bound.windows.length ||
+        params.windows?.some((id) => !ids.has(id)) ||
+        bound.windows.some(
+          (w) =>
+            (w.tree !== undefined || w.readError !== undefined) !== (wanted?.has(w.window) ?? true),
+        )
+      )
+        throw new ComputerUseError("invalid_frame");
     });
     return result;
   }
@@ -225,48 +248,23 @@ export class ComputerUseBridge {
     return result;
   }
 
-  async observe(binding: string, options?: ObserveOptions): Promise<ObserveResult> {
-    const { element, screenshot } = options ?? {};
-    const { result, binary } = await this.#request(
-      "observe",
-      { binding, element, screenshot },
-      options,
-      (observed) => {
-        if (
-          observed.binding !== binding ||
-          (element !== undefined && !observed.tree.startsWith(`${element} `)) ||
-          Boolean(observed.screenshot) !== (screenshot === true)
-        ) {
-          throw new ComputerUseError("invalid_frame");
-        }
-      },
+  async get(
+    binding: string,
+    options: RequestOptions & Omit<GetParams, "binding">,
+  ): Promise<StateResult<"get">> {
+    const { window, element, screenshot } = options;
+    const params = { binding, window, element, screenshot };
+    const { result, binary } = await this.#request("get", params, options, (state) =>
+      verifyTarget(params, state),
     );
-    const { screenshot: descriptor, ...observation } = result;
-    return descriptor
-      ? { ...observation, screenshot: { ...descriptor, png: binary } }
-      : observation;
+    const { screenshot: descriptor, ...state } = result;
+    return descriptor ? { ...state, screenshot: { ...descriptor, png: binary } } : state;
   }
 
-  async act(
-    params: ActParams,
-    options?: RequestOptions,
-  ): Promise<
-    Omit<Results["act"], "screenshot"> & { screenshot?: ScreenshotDescriptor & { png: Buffer } }
-  > {
+  async act(params: ActParams, options?: RequestOptions): Promise<StateResult<"act">> {
     const { result, binary } = await this.#request("act", params, options, (acted) => {
-      const observe = params.observe;
-      if (
-        acted.binding !== params.binding ||
-        acted.completedSteps !== params.steps.length ||
-        Boolean(acted.tree) !== Boolean(observe) ||
-        Boolean(acted.screenshot) !==
-          (typeof observe === "object" && observe.screenshot === true) ||
-        (typeof observe === "object" &&
-          observe.element !== undefined &&
-          !acted.tree?.startsWith(`${observe.element} `))
-      ) {
-        throw new ComputerUseError("invalid_frame");
-      }
+      verifyTarget(params, acted);
+      if (acted.completedSteps !== params.steps.length) throw new ComputerUseError("invalid_frame");
     });
     const { screenshot, ...action } = result;
     return screenshot ? { ...action, screenshot: { ...screenshot, png: binary } } : action;
@@ -326,7 +324,7 @@ export class ComputerUseBridge {
 
     const id = String(++this.#lastId);
     const request = makeRequest(id, method, params);
-    const queued = ["windows", "bind", "unbind", "observe", "act"].includes(method);
+    const queued = ["windows", "bind", "unbind", "get", "act"].includes(method);
     const windowBudgetMs = Math.min(timeoutMs, MAX_WINDOW_BUDGET_MS);
     const frame = encodeFrame({
       ...request,

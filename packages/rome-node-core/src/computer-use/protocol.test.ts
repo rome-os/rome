@@ -10,13 +10,14 @@ import {
   parseResponse,
   type RequestParams,
   requestParams,
+  sessionParams,
   type Results,
 } from "./protocol.js";
 
 const binding = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const instance = "7C9E6679-7425-40DE-944B-E07FC1F90AE7";
 const mac = Buffer.alloc(32, 0xff).toString("base64");
-const window: Results["bind"]["window"] = {
+const window: Results["get"]["window"] = {
   window: 7,
   appName: "Notes",
   bundleName: "Notes",
@@ -38,19 +39,26 @@ const params: RequestParams = {
     locale: "ja-JP",
     includeAccess: true,
     promptCode: true,
-    sessionApi: 5,
+    sessionApi: 8,
   },
   access_status: { afterRevision: 1 },
   recheck_access: undefined,
   windows: { application: "Notes" },
-  bind: { window: 7 },
+  bind: { bundleId: window.bundleId, windows: [7] },
   unbind: { binding },
-  observe: { binding, element: 1, screenshot: false },
-  act: { binding, steps: [{ type: "click", element: 1 }] },
+  get: { binding, window: 7, element: 1, screenshot: false },
+  act: { binding, window: 7, steps: [{ type: "click", element: 1 }] },
 };
 
+const state = {
+  binding,
+  window,
+  windows: [{ window: 7, title: "" }],
+  tree: "1 AXWindow {}",
+  truncated: false,
+};
 const results = {
-  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 5 },
+  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 8 },
   access_status: { revision: 2, status: "authorized" },
   recheck_access: {
     revision: 1,
@@ -58,14 +66,18 @@ const results = {
     missing: ["screen_recording"],
   },
   windows: { windows: [window] },
-  bind: { binding, window },
-  unbind: { binding, released: true },
-  observe: {
+  bind: {
     binding,
+    bundleId: window.bundleId,
+    windows: [{ window: 7, title: "", tree: state.tree, truncated: false }],
+  },
+  unbind: { binding, released: true },
+  get: {
+    ...state,
     tree: '1 AXButton {"value":"long text","valueTruncated":true}',
     truncated: true,
   },
-  act: { binding, dispatched: true, completedSteps: 1 },
+  act: { ...state, settled: true, dispatched: true, completedSteps: 1 },
 };
 
 const invalidParams = {
@@ -83,9 +95,19 @@ const invalidParams = {
   access_status: [{}, { afterRevision: 0 }],
   recheck_access: [{}, null],
   windows: [{ application: 1 }, { other: "Notes" }],
-  bind: [{ window: 0 }, { window: 2 ** 32 }, { window: 1.5 }],
+  bind: [
+    { window: 7 },
+    { bundleId: "" },
+    { bundleId: "a b" },
+    ...[[0], [2 ** 32], [1.5], [7, 7]].map((windows) => ({ bundleId: window.bundleId, windows })),
+  ],
   unbind: [{ binding: "wrong" }],
-  observe: [{ binding: "root" }, { binding, screenshot: 1 }, { binding, element: "" }],
+  get: [
+    { binding },
+    { window: 7, binding: "root" },
+    { window: 7, binding, screenshot: 1 },
+    { window: 7, binding, element: "" },
+  ],
   act: [
     { ...params.act, element: "" },
     { ...params.act, action: "press" },
@@ -125,25 +147,34 @@ const invalidResults = {
     { windows: [{ ...window, bundleId: 5 }] },
   ],
   bind: [
+    { binding, window },
     { ...results.bind, binding: "not-uuid" },
-    { ...results.bind, window: 7 },
+    { ...results.bind, windows: [{ window: 7, title: "", tree: 1 }] },
+    { ...results.bind, windows: [{ window: 7, title: "", readError: "other" }] },
+    {
+      ...results.bind,
+      windows: [{ window: 7, title: "", tree, truncated: false, readError: "capture_failed" }],
+    },
   ],
   unbind: [{ binding, released: false }],
-  observe: [
-    { ...results.observe, truncated: 0 },
-    { ...results.observe, tree: { ...tree, children: [{ ...tree, actions: ["press"] }] } },
-    { ...results.observe, tree: { ...tree, actions: ["increment"] } },
-    { ...results.observe, tree: { ...tree, value: {} } },
-    { ...results.observe, tree: { ...tree, valueTruncated: true } },
-    { ...results.observe, tree: { ...tree, value: "abc", valueTruncated: false } },
-    { ...results.observe, screenshot: { mimeType: "image/jpeg", width: 1, height: 1, bytes: 33 } },
+  get: [
+    { binding, tree: state.tree, truncated: false },
+    { ...results.get, truncated: 0 },
+    { ...results.get, tree: { ...tree, children: [{ ...tree, actions: ["press"] }] } },
+    { ...results.get, tree: { ...tree, actions: ["increment"] } },
+    { ...results.get, tree: { ...tree, value: {} } },
+    { ...results.get, tree: { ...tree, valueTruncated: true } },
+    { ...results.get, tree: { ...tree, value: "abc", valueTruncated: false } },
+    { ...results.get, screenshot: { mimeType: "image/jpeg", width: 1, height: 1, bytes: 33 } },
     // The longest edge stays within a model's inline image limit.
     {
-      ...results.observe,
+      ...results.get,
       screenshot: { mimeType: "image/png", width: 1569, height: 1, bytes: 33 },
     },
   ],
   act: [
+    { binding, dispatched: true, completedSteps: 1 },
+    { ...results.act, settled: undefined },
     { ...results.act, dispatched: false },
     { ...results.act, binding: "" },
   ],
@@ -212,17 +243,20 @@ describe("Computer Use v1 protocol", () => {
     expect(() => makeRequest(`${id}a`, "windows", undefined)).toThrow("invalid_request");
     expect(() => makeRequest("", "windows", undefined)).toThrow("invalid_request");
     expect(() => makeRequest("\ud800", "windows", undefined)).toThrow("invalid_request");
-    expect(makeRequest("1", "observe", { binding }).params).toEqual({ binding });
+    expect(makeRequest("1", "get", { binding, window: 7 }).params).toEqual({ binding, window: 7 });
     for (const action of ["click"] as const) {
       expect(
-        makeRequest("1", "act", { binding, steps: [{ element: 1, type: action }] }).params?.steps[0]
-          .type,
+        makeRequest("1", "act", { binding, window: 7, steps: [{ element: 1, type: action }] })
+          .params?.steps[0].type,
       ).toBe(action);
     }
     for (const value of ["", "🌱".repeat(4096), false, -1.25]) {
       expect(
-        makeRequest("1", "act", { binding, steps: [{ element: 1, type: "set_value", value }] })
-          .params,
+        makeRequest("1", "act", {
+          binding,
+          window: 7,
+          steps: [{ element: 1, type: "set_value", value }],
+        }).params,
       ).toMatchObject({ steps: [{ value }] });
     }
   });
@@ -319,8 +353,12 @@ it("serializes every input action and rejects invalid fields before dispatch", (
     { type: "key_press", key: "shift+cmd++" },
   ];
   for (const input of inputs) {
-    const frame = encodeFrame(makeRequest("1", "act", { binding, steps: [input] }));
-    expect(JSON.parse(frame.subarray(8).toString()).params).toEqual({ binding, steps: [input] });
+    const frame = encodeFrame(makeRequest("1", "act", { binding, window: 7, steps: [input] }));
+    expect(JSON.parse(frame.subarray(8).toString()).params).toEqual({
+      binding,
+      window: 7,
+      steps: [input],
+    });
   }
   for (const invalid of [
     { ...inputs[0], clickCount: 4 },
@@ -337,9 +375,9 @@ it("serializes every input action and rejects invalid fields before dispatch", (
     { ...inputs[6], text: "" },
     { ...inputs[6], text: "🌱".repeat(4097) },
   ]) {
-    expect(() => makeRequest("1", "act", { binding, steps: [invalid] } as ActParams)).toThrow(
-      "invalid_request",
-    );
+    expect(() =>
+      makeRequest("1", "act", { binding, window: 7, steps: [invalid] } as ActParams),
+    ).toThrow("invalid_request");
   }
 });
 
@@ -354,14 +392,14 @@ it("refuses actionId and the removed actions, and accepts click on an element", 
     { binding, action: "click", element: "r", button: "right" },
   ])
     expect(() => requestParams("act", params)).toThrow("invalid_request");
-  const batch = { binding, steps: [{ type: "click", element: 1 }] };
+  const batch = { binding, window: 7, steps: [{ type: "click", element: 1 }] };
   expect(requestParams("act", batch)).toEqual(batch);
   for (const steps of [
     [],
     Array(33).fill(batch.steps[0]),
     [...batch.steps, { type: "key_press", key: "cmd+" }],
   ])
-    expect(() => requestParams("act", { binding, steps })).toThrow("invalid_request");
+    expect(() => requestParams("act", { binding, window: 7, steps })).toThrow("invalid_request");
 });
 
 it("validates every step before accepting a batch and pairs observation fields", () => {
@@ -379,7 +417,9 @@ it("validates every step before accepting a batch and pairs observation fields",
     { type: "key_press", key: "cmd+++" },
     { type: "key_press", key: "++" },
   ])
-    expect(() => requestParams("act", { binding, steps: [good, bad] })).toThrow("invalid_request");
+    expect(() => requestParams("act", { binding, window: 7, steps: [good, bad] })).toThrow(
+      "invalid_request",
+    );
   for (const tree of [
     "0 AXWindow",
     "1 AXWindow\n  1 AXButton",
@@ -387,22 +427,19 @@ it("validates every step before accepting a batch and pairs observation fields",
     "1 AXWindow\ninjected",
   ]) {
     expect(() =>
-      parseResponse(
-        { v: 1, id: "1", ok: true, result: { binding, tree, truncated: false } },
-        "observe",
-      ),
+      parseResponse({ v: 1, id: "1", ok: true, result: { ...state, tree } }, "get"),
     ).toThrow("invalid_frame");
   }
   for (const observe of [false, { element: "1" }, { screenshot: 1 }, { bad: true }])
-    expect(() => requestParams("act", { binding, steps: [good], observe })).toThrow(
+    expect(() => requestParams("act", { binding, window: 7, steps: [good], observe })).toThrow(
       "invalid_request",
     );
 });
 
 it("reads focused window metadata and a shared integer index space across the window, menu and popups", () => {
   const tree = "window\n1 AXWindow {}\nmenuBar\n2 AXMenuBar {}\npopups\n3 AXSheet {}";
-  const message = { v: 1, id: "1", ok: true, result: { binding, tree, truncated: false } };
-  expect(parseResponse(message, "observe")).toEqual(message);
+  const message = { v: 1, id: "1", ok: true, result: { ...state, tree } };
+  expect(parseResponse(message, "get")).toEqual(message);
   const list = { v: 1, id: "1", ok: true, result: { windows: [{ ...window, focused: true }] } };
   expect(parseResponse(list, "windows")).toEqual(list);
   expect(() =>
@@ -411,7 +448,35 @@ it("reads focused window metadata and a shared integer index space across the wi
   expect(() =>
     parseResponse(
       { ...message, result: { ...message.result, tree: tree.replace("3 AXSheet", "2 AXSheet") } },
-      "observe",
+      "get",
     ),
   ).toThrow("invalid_frame");
+});
+
+it("keeps the action target separate from the subtree to read after a batch", () => {
+  const target = { session: "s1", windowId: 7 };
+  const steps = [{ type: "click", element: 3 }];
+  const single = sessionParams("act", { ...target, action: "click", element: 3 });
+  expect(single).toEqual({ session: "s1", window: 7, steps });
+  expect(sessionParams("act", { ...target, steps, element: 5 })).toEqual({ ...single, element: 5 });
+});
+
+it("maps a single action to one native step and rejects mixed addressing", () => {
+  const target = { session: "s1", windowId: 7, action: "perform", name: "AXShowMenu", element: 2 };
+  expect(sessionParams("act", target)).toEqual({
+    session: "s1",
+    window: 7,
+    steps: [{ type: "perform", action: "AXShowMenu", element: 2 }],
+  });
+  for (const args of [
+    { ...target, steps: [] },
+    { ...target, type: "click" },
+    { ...target, window: 7 },
+    { ...target, binding },
+    { windowId: 7, action: "click", element: 1 },
+    { session: "s1", windowId: 7, action: "click", element: 1, steps: [] },
+    { session: "s1", window: 7, steps: [{ type: "click", element: 1 }] },
+  ]) {
+    expect(() => sessionParams("act", args)).toThrow("invalid_request");
+  }
 });

@@ -170,7 +170,7 @@ final class HelperHub: @unchecked Sendable {
         defer { ended(link) }
 
         var result: [String: Any] = ["instance": instance, "helperPid": getpid(), "locale": hello.locale.rawValue,
-                                     "sessionApi": 5]
+                                     "sessionApi": 8]
         do {
             let permissions = hello.includeAccess ? sharedPermissions() : nil
             if let permissions { result["access"] = try permissions.start() }
@@ -222,7 +222,7 @@ final class HelperHub: @unchecked Sendable {
                     var status = admission.status()
                     status["instance"] = instance
                     try connection.send(Wire.reply(request.id, result: status))
-                case "windows", "bind", "unbind", "observe", "act":
+                case "windows", "bind", "unbind", "get", "act":
                     let runDeadline = request.windowBudgetMs.map { receivedAt + .milliseconds($0) }
                     let waitDeadline = request.queueWaitMs.map { receivedAt + .milliseconds($0) }
                     let deadline = min(waitDeadline ?? .distantFuture, runDeadline ?? .distantFuture)

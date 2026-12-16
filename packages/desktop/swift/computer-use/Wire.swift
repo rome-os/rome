@@ -56,17 +56,26 @@ struct Request: Decodable {
     }
 
     func validateWindowFields() throws {
-        let fields: Set<String>
+        var fields: Set<String>
         switch method {
         case "windows": fields = ["application"]
-        case "bind": fields = ["window"]
+        case "bind":
+            fields = ["bundleId", "instanceId", "windows"]
+            guard let bundle = params?.bundleId, !bundle.isEmpty, bundle.utf8.count <= 256,
+                  !bundle.utf8.contains(0), bundle.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { throw Failure("invalid_request") }
+            if let instance = params?.instanceId, instance.isEmpty || instance.utf8.count > 64 { throw Failure("invalid_request") }
+            if let windows = params?.windows, windows.count > 64 || windows.contains(0) || Set(windows).count != windows.count {
+                throw Failure("invalid_request")
+            }
         case "unbind": fields = ["binding"]
-        case "observe":
-            fields = ["binding", "element", "screenshot"]
+        case "get", "act":
+            fields = ["binding", "window", "element", "screenshot"]
+            guard let window = params?.window, window != 0 else { throw Failure("invalid_request") }
             if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
-        case "act":
-            fields = ["binding", "steps", "observe"]
-            guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
+            if method == "act" {
+                fields.insert("steps")
+                guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
+            }
         default: return
         }
         if budgetMs != nil, windowBudgetMs == nil { throw Failure("invalid_request") }
@@ -95,32 +104,14 @@ struct Request: Decodable {
     struct Parameters: Decodable {
         let afterRevision: Int?
         let application: String?
+        let bundleId: String?
+        let instanceId: String?
+        let windows: [CGWindowID]?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?
         let element: Int?
         let steps: [ActionStep]?
-        let observe: ObserveOptions?
-    }
-
-    struct ObserveOptions: Decodable {
-        let element: Int?
-        let screenshot: Bool
-
-        init(from decoder: Decoder) throws {
-            if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
-                guard flag else { throw Failure("invalid_request") }
-                element = nil
-                screenshot = false
-                return
-            }
-            let fields = try decoder.container(keyedBy: Field.self)
-            guard fields.allKeys.allSatisfy({ ["element", "screenshot"].contains($0.stringValue) }) else { throw Failure("invalid_request") }
-            guard try !fields.allKeys.contains(where: { try fields.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
-            element = try fields.decodeIfPresent(Int.self, forKey: Field(stringValue: "element")!)
-            screenshot = try fields.decodeIfPresent(Bool.self, forKey: Field(stringValue: "screenshot")!) ?? false
-            if let element, element < 1 { throw Failure("invalid_request") }
-        }
     }
 
     enum Value: Decodable {
@@ -161,7 +152,7 @@ struct Hello {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 8 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
         promptCode = options.promptCode ?? false
