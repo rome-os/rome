@@ -415,6 +415,8 @@ describe("Microsoft deposits", () => {
 describe("normalizeOutlookMail", () => {
   const graphMessage = {
     id: "m1",
+    conversationId: "thread1",
+    receivedDateTime: "2026-12-15T16:00:00Z",
     subject: "Order shipped",
     from: { emailAddress: { name: "Shop", address: "orders@shop.example" } },
     toRecipients: [{ emailAddress: { name: "Mei", address: "Mei@Contoso.com" } }],
@@ -437,6 +439,10 @@ describe("normalizeOutlookMail", () => {
       event: {
         id: `microsoft:${ME}:m1`,
         source: "microsoft",
+        connectionId: "microsoft-1",
+        messageId: "m1",
+        threadId: "thread1",
+        occurredAt: Date.parse(graphMessage.receivedDateTime),
         kind: "new_mail",
         actor: "Shop <orders@shop.example>",
         subject: "Order shipped",

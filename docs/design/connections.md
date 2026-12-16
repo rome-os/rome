@@ -111,3 +111,6 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **Only one GitHub connection at a time.** GitHub for the whole account and GitHub by repository give `gh` and `git` the same token, so a grant to one is refused while the other is connected, and a sign-in through one then grants nothing.
 - **Rome's own Notion connection reaches one workspace at a time.** With two workspaces connected, a Notion call is refused until the guardian keeps one.
 - **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.
+
+
+**Connected Gmail and Outlook mailboxes collect metadata independently of Following.** Turning alerts off keeps collection for learning. Disconnecting deletes that connection's collected mail metadata. The [source-record contract](../architecture/source-records.md) defines retention and reading.

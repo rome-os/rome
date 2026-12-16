@@ -67,6 +67,10 @@ export interface WatchEvent {
   /** Stable identity, so a repeat delivery is dropped. */
   id: string;
   source: string;
+  connectionId?: string;
+  messageId?: string;
+  threadId?: string;
+  occurredAt?: number;
   kind: string;
   actor?: string;
   subject?: string;

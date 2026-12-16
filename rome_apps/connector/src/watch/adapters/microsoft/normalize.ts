@@ -12,6 +12,8 @@ import { MICROSOFT_PROVIDER, OUTLOOK_READ_ACTION, type SyncContext } from "./syn
 /** What a follower needs of a message, and no body beyond Graph's preview. */
 const SELECT = [
   "id",
+  "conversationId",
+  "receivedDateTime",
   "subject",
   "from",
   "sender",
@@ -98,6 +100,10 @@ export async function normalizeOutlookMail(
       id: `${MICROSOFT_PROVIDER}:${me}:${messageId}`,
       source: MICROSOFT_PROVIDER,
       kind: "new_mail",
+      connectionId: String((result.data as { connectionId?: string })?.connectionId ?? ""),
+      messageId,
+      threadId: str(message.conversationId),
+      occurredAt: Date.parse(String(message.receivedDateTime)) || Date.now(),
       ...(actor ? { actor } : {}),
       ...(subject ? { subject } : {}),
       ...(url?.startsWith("https://") ? { url } : {}),

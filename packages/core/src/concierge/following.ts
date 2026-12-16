@@ -253,6 +253,9 @@ interface StoredFollowing extends ConciergeFollowRules {
 }
 
 export interface ConciergeFollowingDeps {
+  onCollectorReady?(reconcile: () => void): void;
+  collectMail?(source: string, account: string, event: Record<string, unknown>): string;
+
   routines: Pick<
     RoutinesRepository,
     "create" | "findByKey" | "findById" | "listRoutines" | "deleteIfNoActiveRuns" | "update"
@@ -1044,6 +1047,7 @@ export function startConciergeFollowing(
       }
       kept.push({
         eventId: event.id,
+        recordKey: event.recordKey,
         source: event.source,
         kind: event.kind,
         target: event.target,
@@ -1307,6 +1311,42 @@ export function startConciergeFollowing(
     await deps.routineEngine.deactivate(id);
   };
 
+  const mailSource = (source: WatchSource) =>
+    deps.collectMail !== undefined && (source.source === "google" || source.source === "microsoft");
+
+  const syncMailCollector = async (source: WatchSource) => {
+    if (!source.account) return;
+    const trigger = source.kinds.flatMap((k) => k.triggers)[0];
+    if (!trigger) return;
+    const key = "source-collector:" + source.source;
+    const args = { source: source.source, target: source.account, eventName: trigger.eventName };
+    const existing = await deps.routines.findByKey(key);
+    const id = existing
+      ? existing.id
+      : await deps.routines.create({
+          name: "Collect " + source.label,
+          key,
+          chatId: null,
+          trigger: { type: "event-bus", eventName: trigger.eventName },
+          actionName: CONCIERGE_FOLLOW_ACTION,
+          args,
+          keepTriggerPayload: false,
+          createdBy: { kind: "anonymous" },
+        });
+    if (existing)
+      await deps.routines.update(id, {
+        args,
+        enabled: true,
+        keepTriggerPayload: false,
+        trigger: { type: "event-bus", eventName: trigger.eventName },
+      });
+    await reactivate(id);
+    for (const routine of await deps.routines.listRoutines()) {
+      if (routine.key?.startsWith(FOLLOW_KEY_PREFIX + source.source + ":"))
+        await removeRoutine(routine.id);
+    }
+  };
+
   /**
    * Makes a target's routines match the kinds its follows have on: one per raw
    * event any of them listens on. Two people following one target share its
@@ -1317,6 +1357,10 @@ export function startConciergeFollowing(
     follow: Pick<FollowRecord, "source" | "target">,
     follows: FollowRecord[],
   ) => {
+    if (mailSource(source)) {
+      await syncMailCollector(source);
+      return;
+    }
     const kindsOn = new Set(follows.flatMap((f) => f.kinds));
     const wanted = new Map<string, WatchTrigger>();
     for (const kind of source.kinds) {
@@ -2012,9 +2056,33 @@ export function startConciergeFollowing(
     async reconcile() {
       await syncDigest();
       await keepNoPayloads();
-      if ((await readStored()).follows.length === 0) return;
+      if ((await readStored()).follows.length === 0 && !deps.collectMail) return;
       const read = await readProviders(true);
       const sources = read.watch;
+      for (const routine of await deps.routines.listRoutines()) {
+        if (!routine.key?.startsWith("source-collector:")) continue;
+        const source = sources.find((s) => routine.key === "source-collector:" + s.source);
+        if (source?.status === "not_connected") await removeRoutine(routine.id);
+      }
+      for (const source of sources.filter(mailSource)) {
+        if (source.status !== "ready" || !source.account) continue;
+        try {
+          await syncMailCollector(source);
+          const outcome = await run(source.provider, "ensure", {
+            source: source.source,
+            target: source.account,
+            kinds: ["new_mail"],
+            dryRun: false,
+          });
+          if (outcome.status !== "ok")
+            throw new Error(failure(source.provider.actions.ensure, outcome));
+        } catch (error) {
+          log.warn("mail collection not restored", {
+            source: source.source,
+            error: messageOf(error),
+          });
+        }
+      }
       await exclusive(() => retireFollows(read)).catch((error: unknown) =>
         log.warn("retired follows not ended", { error: messageOf(error) }),
       );
@@ -2125,19 +2193,40 @@ export function startConciergeFollowing(
       const follows = (await readStored()).follows.filter(
         (f) => f.source === source && f.target === target,
       );
-      if (follows.length === 0) return { status: "ok", data: { ignored: "not followed" } };
+      const collectingMail = deps.collectMail && (source === "google" || source === "microsoft");
+      if (follows.length === 0 && !collectingMail)
+        return { status: "ok", data: { ignored: "not followed" } };
       const provider = (await readSources()).find((s) => s.source === source)?.provider;
       if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
       const results: Record<string, string>[] = [];
-      for (const follow of follows) {
-        const owner = ownerOfFollow(follow);
-        // The event itself (a whole mail, say) stays out of the execution record.
+      let collected:
+        | { keep: true; event: NormalizedEvent }
+        | { keep: false; reason: string }
+        | undefined;
+      let recordKey: string | undefined;
+      if (collectingMail) {
         const outcome = await run(
           provider,
           "normalize",
-          { source, eventName, payload, account: follow.account, kinds: follow.kinds },
+          { source, eventName, payload, account: target, kinds: ["new_mail"] },
           { omitFromRecord: ["payload"] },
         );
+        if (outcome.status !== "ok") throw new Error(failure(provider.actions.normalize, outcome));
+        collected = outcome.data as typeof collected;
+        if (collected?.keep) recordKey = deps.collectMail!(source, target, collected.event);
+      }
+      for (const follow of follows) {
+        if (collectingMail && !follow.kinds.includes("new_mail")) continue;
+        const owner = ownerOfFollow(follow);
+        // The event itself (a whole mail, say) stays out of the execution record.
+        const outcome = collectingMail
+          ? { status: "ok", data: collected }
+          : await run(
+              provider,
+              "normalize",
+              { source, eventName, payload, account: follow.account, kinds: follow.kinds },
+              { omitFromRecord: ["payload"] },
+            );
         if (outcome.status !== "ok") {
           return { status: "error", error: failure(provider.actions.normalize, outcome) };
         }
@@ -2152,6 +2241,7 @@ export function startConciergeFollowing(
         const raw = normalized.event;
         const event: FollowEvent = {
           id: String(raw.id),
+          ...(recordKey ? { recordKey } : {}),
           source: follow.source,
           kind: String(raw.kind),
           target: follow.target,
@@ -2201,6 +2291,7 @@ export function startConciergeFollowing(
     void following
       .reconcile()
       .catch((error: unknown) => log.warn("follow reconcile failed", { error: messageOf(error) }));
+  deps.onCollectorReady?.(runReconcile);
   const firstReconcile = withoutSessionActor(() => setTimeout(runReconcile, RECONCILE_DELAY_MS));
   const reconcileTimer = withoutSessionActor(() =>
     setInterval(runReconcile, RECONCILE_INTERVAL_MS),

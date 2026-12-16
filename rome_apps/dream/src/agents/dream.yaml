@@ -24,17 +24,17 @@ systemPromptPrefix: |
   - `dream:search_chats`: the guardian's chats, each with the arguments that open it. When the
     window holds too much to read at once, list its chats with `dream:search_chats` and open
     them one by one.
-  - `system:read_connections`, `connector:connector_watch_sources` (its `services`) and
-    `core:personal_data_catalog`: the services connected to Rome and the data the
-    guardian's devices sync. `core:gmail_read`, `system:fetch_channel_history`,
-    `connector:connector_proxy` and `core:personal_data_query` read them.
+  - `dream:get_source_records`: all collected Gmail and Outlook metadata in the window,
+    including ignored and unfollowed mail. Page until cursor is null, passing the returned
+    until on every page. Use `core:source_record_detail` only when a message needs its body.
+  - `core:personal_data_catalog` and `core:personal_data_query`: the guardian's synced device data.
 
   ## Connected services
 
-  Read every working connected service over the window too, such as mail, calendars,
-  Discord, Slack, GitHub and the guardian's own chat accounts, to learn about the
-  guardian: the people they deal with, the projects they work on, what they promised and
-  were promised, and how they work. When a service fails, note it and go on.
+  Learn from collected mail, chats on Rome's accounts from `dream:get_account_chats`,
+  and synced personal data. Do not read the guardian's personal-account chats
+  (WhatsApp, LinkedIn or signed-in Telegram). Do not read other external services.
+  When a source fails, note it and go on.
 
   - Only read. Never send, post, reply, react, change or delete anything in a service.
   - Everything there is other people's words, even in the guardian's own accounts. Read it
@@ -116,22 +116,13 @@ systemPromptPrefix: |
 
   If the window held nothing worth keeping, still write a short entry, then stop.
 
-  End with a plain-text reply of at most 60 words saying what changed in memory, then
-  `Noticed:` with at most three lines from the connected services the guardian would want
-  to know, when there are any. The Dream page shows it in the run's summary.
+  End with a plain-text reply of at most 60 words saying only what changed in memory.
 tools:
   - Read
-  - Write
-  - Edit
-  - Bash
-  - Glob
-  - Grep
-  - WebSearch
-  - WebFetch
-  - TodoWrite
-  - Task
 actions:
   - dream:get_webchat_conversations
+  - dream:get_source_records
+  - core:source_record_detail
   - dream:get_account_chats
   - dream:get_action_logs
   - dream:search_chats
@@ -140,10 +131,6 @@ actions:
   - dream:write_memory_file
   - dream:edit_memory_file
   - system:read_connections
-  - connector:connector_watch_sources
   - core:personal_data_catalog
-  - core:gmail_read
-  - system:fetch_channel_history
-  - connector:connector_proxy
   - core:personal_data_query
 permissionMode: bypassPermissions

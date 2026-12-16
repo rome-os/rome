@@ -1,3 +1,4 @@
+import { registerSourceRecordActions } from "../source-records/index.js";
 import { z } from "zod";
 import type { ActionRegistry, ActionResult } from "../apps/actions/types.js";
 import { callMain } from "../apps/actions/worker-rpc-client.js";
@@ -25,6 +26,8 @@ const paramsSchema = z
   .object({
     name: z.enum([
       GMAIL_READ_ACTION,
+      "core:source_records_query",
+      "core:source_record_detail",
       GMAIL_SEND_ACTION,
       GMAIL_WATCH_ACTION,
       OUTLOOK_READ_ACTION,
@@ -51,6 +54,7 @@ export function registerMailActionProxies(
     forward: (name: string, args: Record<string, unknown>, approvalId?: string) =>
       call(METHOD, { name, args, ...(approvalId ? { approvalId } : {}) }, { timeoutMs: 65_000 }),
   };
+  registerSourceRecordActions(actions, undefined, undefined, options.forward);
   registerGmailActions(actions, undefined, options);
   registerGmailWatchActionProxy(actions, (args) =>
     call(METHOD, { name: GMAIL_WATCH_ACTION, args }, { timeoutMs: 65_000 }),

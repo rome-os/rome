@@ -33,6 +33,7 @@ const event = (id: string, at = Date.now()): FollowEvent => ({
 let nextItem = 0;
 const item = (over: Partial<ConciergeFollowItemRow> = {}): ConciergeFollowItemRow => ({
   id: `i${nextItem++}`,
+  recordKey: null,
   eventId: `e${nextItem}`,
   source: "github",
   kind: "review_requested",

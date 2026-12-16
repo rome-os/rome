@@ -193,8 +193,18 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
       // without a reserved run (the routine) need a conversation to review.
       // Checking before the reservation keeps an idle stretch out of the run
       // list.
-      if (typeof args.runId !== "string" && !(await chatInWindow(windowHours))) {
-        log.info("dream skipped, no chat in window", { windowHours });
+      const hasRecentActivity = async () => {
+        if (await chatInWindow(windowHours)) return true;
+        const result = await appContext.runAction("core:source_records_query", {
+          since: new Date(Date.now() - windowHours * 3_600_000).toISOString(),
+          limit: 1,
+        });
+        if (result.status !== "ok")
+          throw new Error(result.status === "error" ? result.error : "Mail activity read failed");
+        return ((result.data as { records?: unknown[] } | undefined)?.records?.length ?? 0) > 0;
+      };
+      if (typeof args.runId !== "string" && !(await hasRecentActivity())) {
+        log.info("dream skipped, no chat or mail in window", { windowHours });
         return {
           status: "ok",
           data: { windowHours, skipped: true, reason: "no_recent_chat", summary: "" },

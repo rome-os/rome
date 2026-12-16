@@ -25,6 +25,7 @@ const LINE_CHARS = 200;
 
 /** An event as its connection describes it, with the follow it came through. */
 export interface FollowEvent {
+  recordKey?: string;
   id: string;
   source: string;
   kind: string;
