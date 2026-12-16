@@ -2074,7 +2074,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const sender = senders.get(message.id);
       if (!sender) return message;
       // A person's words, drawn as theirs, never as the agent's.
-      return heard.has(message.id) ? { ...message, role: "user" as const, sender } : { ...message, sender };
+      return heard.has(message.id)
+        ? { ...message, role: "user" as const, sender }
+        : { ...message, sender };
     });
   };
 
