@@ -569,7 +569,7 @@ describe("the Concierge agent", () => {
     const rule = line("  - Defaults:");
     for (const text of [
       "for a new follow, the catalog defaults",
-      "its saved `kinds[].on`, `options` and `preference`",
+      "its saved `kinds[].on`, `options`, `preference` and `delivery`",
       "keep saved false values, empty lists and a cleared preference",
       "a catalog default only for what it lacks",
       "with the guardian's asked-for changes on top",
@@ -586,7 +586,7 @@ describe("the Concierge agent", () => {
       '`<service_connected service="…"/>` arrives',
       "ask with ONE `ask_question` card built from the service's watch catalog",
       "Never save a follow before their answer",
-      "Ask for the target first when it names something the guardian has not, such as which repositories",
+      "Ask for the target first when the catalog needs one the guardian has not named",
       "call `core:concierge_follow` (new) or `core:concierge_following_configure` (change)",
     ])
       expect(following).toContain(text);

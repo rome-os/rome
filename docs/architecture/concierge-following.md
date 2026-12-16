@@ -7,10 +7,10 @@ How an event from a service the guardian follows reaches the Concierge, and the 
 ```mermaid
 flowchart TD
     subgraph External["External services"]
-        GH["GitHub<br/><i>webhook per repository</i>"]
+        GH["GitHub<br/><i>webhook per repository,<br/>for defer and Code Review only</i>"]
         GM["Gmail<br/><i>Pub/Sub announcement per mailbox,<br/>Rome's Google connection</i>"]
         OL["Outlook<br/><i>Graph notification per mailbox,<br/>Rome's Outlook connection</i>"]
-        CP["Composio<br/><i>Calendar, Linear,<br/>Notion and Stripe triggers</i>"]
+        CP["Composio<br/><i>Calendar, Linear, Notion and<br/>Stripe triggers, for defer only</i>"]
     end
     GG["Google gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
     MG["Microsoft gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
@@ -67,12 +67,15 @@ flowchart TD
 
 Solid lines carry an event. Dashed lines are calls to the connection: to normalize, to list what can be followed, and to subscribe.
 
+Gmail and Outlook are the sources that can be followed today. The connection still delivers GitHub's and Composio's events to the bus, for `defer` and Code Review, but lists them as retired, so no follow listens to them.
+
 ## Invariants
 
 ### The connection owns every service difference
 
 - **Core never names a service.** A service's events, how to subscribe, what a raw event means and how to reach the account come from the connection's watch provider. Following, triage and delivery never branch on a service, and a new service is one more adapter in the connection's registry. [ADR](../adrs/watch-specifics-in-the-connection.md)
 - **A source can take over another one's follows.** Only an app shipped with Rome may claim one. A watch section that lists a gone source in `replaces` gets that source's follows at the next follow check, after boot and then periodically: each keeps its chat, owner and preference, and the kinds and options the new source has. A source with no target follows the account it reads, so its follows wait until it reads one, take that account, and an owner keeps one. The old routines go and the new source's are made. Rome's Gmail source (`google`) replaces Composio's Gmail (`gmail`). Raw event routines and `defer` waits on the old source's events are not rewritten.
+- **A provider ends follows only by saying so.** It lists a source no one may follow any more under `retires`, and keeps delivering its events for other consumers. At the next follow check, each follow of a retired source ends with its routines, and its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language: which follows ended, and that owed items still come in the next digest, which runs until nothing is owed. A source missing from a provider's list is never retired, since a provider that fails to answer lists none. Only an app shipped with Rome may retire a source. Taking a source off the list lets it be followed again; its old follows do not come back.
 - **Core finds watch providers from what apps declare, never by app name.** An app that declares none is not followed, and no app can declare another app's actions as its provider.
 - **The event bus carries the raw event.** The connection normalizes it when a follow routine asks, with that follow's account and kinds. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
 - **An event that names only ids is read in full by the connection,** such as a Notion comment or a message in the Google mailbox, through the connected account. A failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered.
@@ -85,8 +88,9 @@ Solid lines carry an event. Dashed lines are calls to the connection: to normali
 
 - **Triage reads the normalized event with catalog kind labels, the follow's options as words, its preference and what was told recently.** It has no tools and answers important, digest or ignore per event. Its prompt states goals and names no service, labels are descriptions it weighs, not rules, and when unsure it answers digest.
 - **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now. The digest of a follow goes to the same chat.
-- **Every message to the guardian is a Concierge turn.** Following never posts into a chat itself.
-- **A digest runs at every digest time, and each chat with items gets its own.** Every important and digest item goes into the next digest of its chat, told or not, important items first. A chat that is archived or gone hands its items to the main chat. A chat whose tasks have something to bring up again, such as one that ended for no response, gets a digest with them even when it has no items. A chat with nothing new and no such task gets no digest, and the main chat gets an empty one when nothing is new anywhere. The Concierge tells what is new: an item it already told is not news.
+- **Every message to the guardian is a Concierge turn.** Following posts into a chat itself only the one notice when a retired source's follows end.
+- **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the digest. With `digest` on, every kept item goes into the digest; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
+- **A digest runs at every digest time, and each chat with items gets its own.** Every important and digest item of a follow with `digest` on goes into the next digest of its chat, told or not, important items first. A chat that is archived or gone hands its items to the main chat. A chat whose tasks have something to bring up again, such as one that ended for no response, gets a digest with them even when it has no items. A chat with nothing new and no such task gets no digest, and the main chat gets an empty one when nothing is new anywhere. The Concierge tells what is new: an item it already told is not news.
 - **A failure loses no event silently.** A failed triage run's events go to the digest. A failed batch is tried again with later batches and dropped with a warning only after three tries. A failed important turn leaves its items owed and is tried again. A failed digest turn leaves only its chat's items, and what it had to say about its tasks, owed for the next digest.
 
 ### Limits apply to Concierge turns, not to events

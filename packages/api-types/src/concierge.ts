@@ -452,8 +452,19 @@ export interface ConciergeFollowDto {
   options: Record<string, string | boolean | string[]>;
   /** The guardian's own words on what matters, read when an event is judged. */
   preference: string | null;
+  /**
+   * Where its items go: `now`, an important one is told at once; `digest`,
+   * every one kept goes into the digest. One is always on.
+   */
+  delivery: ConciergeFollowDelivery;
   /** The Concierge chat its alerts go to. */
   chat: ConciergeChatRef;
+}
+
+/** Where a follow's items go. A follow stored without it has both on. */
+export interface ConciergeFollowDelivery {
+  now: boolean;
+  digest: boolean;
 }
 
 /**
@@ -528,6 +539,8 @@ export interface ConciergeFollowChange {
   options?: Record<string, unknown>;
   /** Null clears it. */
   preference?: string | null;
+  /** The switches to change; one left out keeps its value. Both off is refused. */
+  delivery?: Partial<ConciergeFollowDelivery>;
   /**
    * The Concierge chat its alerts go to. Left out, a new follow reports to the
    * chat that asked, and one that exists keeps its chat.

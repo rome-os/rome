@@ -145,6 +145,20 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
     label: "Discord",
+    // What the guardian can say once connected. Every example rests on
+    // something Rome does today (integrations/index.test.ts names it).
+    intro: {
+      examples: [
+        {
+          en: "@Rome or DM it in Discord: that's talking to Rome",
+          "zh-CN": "在 Discord 里 @Rome 或私聊它，就是在和 Rome 说话",
+        },
+        {
+          en: "Sum up what #general talked about today",
+          "zh-CN": "总结一下 #general 今天聊了什么",
+        },
+      ],
+    },
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,

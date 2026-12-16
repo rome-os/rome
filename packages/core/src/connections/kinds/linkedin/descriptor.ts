@@ -276,6 +276,17 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   return {
     connectionKind: "linkedin",
     label: "LinkedIn",
+    // What the guardian can say once connected. Every example rests on
+    // something Rome does today (integrations/index.test.ts names it).
+    intro: {
+      examples: [
+        { en: "Who messaged me on LinkedIn lately?", "zh-CN": "LinkedIn 上最近谁给我发了消息？" },
+        {
+          en: "Sum up my LinkedIn conversation with Alex",
+          "zh-CN": "总结一下我和 Alex 的 LinkedIn 对话",
+        },
+      ],
+    },
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
     grant: "session",

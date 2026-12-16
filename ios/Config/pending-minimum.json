@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "A connect card's own OAuth start names its chat (POST /api/oauth/:provider/start?chatId=) and leaves telling the Concierge to the instance, which instances do only from #3436; the capability report carries suggestion and intro",
+      "pr": 3436,
+      "server": "#3436"
+    }
+  ]
 }

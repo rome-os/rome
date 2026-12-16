@@ -12,8 +12,10 @@ import { notionAdapter } from "./adapters/notion/index.js";
 import { stripeAdapter } from "./adapters/stripe/index.js";
 import type { WatchAdapter } from "./types.js";
 
+const githubAdapter = createGithubAdapter();
+
 export const ADAPTERS: readonly WatchAdapter[] = [
-  createGithubAdapter(),
+  githubAdapter,
   calendarAdapter,
   linearAdapter,
   notionAdapter,
@@ -22,7 +24,41 @@ export const ADAPTERS: readonly WatchAdapter[] = [
   createMicrosoftAdapter(),
 ];
 
+/**
+ * Sources no one may follow any more, though their adapters stay: a `defer`
+ * still waits on their events (`adapterForEvent`). Following lists the
+ * others, and ends the follows these had once, with a notice. Taking one off
+ * this list lets it be followed again; its old follows do not come back.
+ */
+const RETIRED: ReadonlySet<WatchAdapter> = new Set([
+  githubAdapter,
+  calendarAdapter,
+  linearAdapter,
+  notionAdapter,
+  stripeAdapter,
+]);
+
 export const adapterOf = (source: string) => ADAPTERS.find((a) => a.source === source);
+
+/** Whether no one may follow `source` any more. */
+export const isRetired = (source: string) => {
+  const adapter = adapterOf(source);
+  return adapter !== undefined && RETIRED.has(adapter);
+};
+
+/** The adapters whose sources may be followed. */
+export const followedAdapters = () => ADAPTERS.filter((a) => !RETIRED.has(a));
+
+/** The adapter of a source that may be followed, or undefined. */
+export const followedAdapterOf = (source: string) =>
+  isRetired(source) ? undefined : adapterOf(source);
+
+/** The retired sources, each with its name as people read it. */
+export const retiredSources = () =>
+  ADAPTERS.filter((a) => RETIRED.has(a)).map((a) => ({
+    source: a.source,
+    label: a.catalog.label,
+  }));
 
 /** Whether a bus event matches a pattern: an exact name, or a prefix ending in `*`. */
 const matches = (pattern: string, eventName: string) =>
