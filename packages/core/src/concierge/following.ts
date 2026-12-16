@@ -949,8 +949,13 @@ export function startConciergeFollowing(
     await delivery.deliver();
   };
 
+  const expireBriefBacklog = async (owner: ConciergeOwner) => {
+    if (!managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY)).legacyOwners.has(owner))
+      await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
+  };
+
   const triageFor = async (owner: ConciergeOwner, events: FollowEvent[]) => {
-    await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
+    await expireBriefBacklog(owner);
     const known = await deps.items.known(
       events.map((e) => e.id),
       owner,
@@ -1217,7 +1222,7 @@ export function startConciergeFollowing(
     const owedOwners = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
     const owed: string[] = [];
     for (const owner of owedOwners) {
-      await deps.items.expireBriefItems(owner, new Date(now() - 14 * 86400000));
+      await expireBriefBacklog(owner);
       if (managed.installed) continue;
       const items = await deps.items.owedToDigest(owner);
       if (

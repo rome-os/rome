@@ -1,3 +1,4 @@
+import { managedBriefOwners, BRIEF_SETTINGS_KEY } from "./brief-schedules.js";
 import type { SaidMessage } from "../chats/message.js";
 import type { ConciergeService } from "./service.js";
 import { taskChatPlace } from "./task-chat.js";
@@ -67,7 +68,12 @@ export async function collectBriefSources(
     }
   };
   await read("mail", async () => {
-    await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
+    if (
+      !managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY)).legacyOwners.has(
+        context.owner,
+      )
+    )
+      await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
     const pending = await deps.mail.briefItems(context.owner, context.mailEventIds);
     const evidence =
       context.slot === "now"

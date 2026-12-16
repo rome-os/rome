@@ -474,3 +474,29 @@ it("versions a newly postponed question separately from the same question alread
     briefCandidates(await s.collect(), context, new Set([briefFactKey(before)]), true),
   ).toHaveLength(1);
 });
+
+it("does not apply brief retention to an owner whose custom digest remains legacy", async () => {
+  const s = setup();
+  await s.deps.settings.set("conciergeBriefs", {
+    version: 2,
+    owners: { guardian: { phase: "legacy", old: [] } },
+  });
+  await s.mail.add(
+    [
+      {
+        eventId: "old-monthly",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "digest",
+        line: "Monthly backlog",
+        reason: "digest",
+      },
+    ],
+    new Date(NOW - 20 * 86400000),
+  );
+  await s.collect({ ...context, slot: "now" });
+  expect((await s.mail.owedToDigest("guardian")).map((row) => row.eventId)).toEqual([
+    "old-monthly",
+  ]);
+});

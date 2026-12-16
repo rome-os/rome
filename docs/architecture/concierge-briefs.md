@@ -86,3 +86,6 @@ Brief configuration requires a morning occurrence; an evening-only request is re
 
 
 Brief keys use the shared synced-routine guard. Generic toggles validate the morning occurrence; schedule/action edits go through brief_configure. An explicitly requested configuration can recreate a deleted routine, paused before applying the requested choice. Evening eligibility starts at the actual morning clock time. Source-independent maintenance expires settled traces and mail ledger entries with no retained source, even when briefs are paused. Only complete scheduled reads can expire inactive non-mail ledger keys.
+
+
+The 14-day expiry applies only to owners on the brief path. Owners whose custom schedule stays on the legacy digest path keep its pending backlog and delivered-item retention rules.

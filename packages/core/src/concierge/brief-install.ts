@@ -292,7 +292,8 @@ export async function prepareConciergeBriefs(
       if (!state) return;
       for (const owner of Object.keys(state.owners)) {
         await sweepHeld(owner);
-        await deps.mail.expireBriefItems(owner, new Date(Date.now() - 14 * 86400000));
+        if (state.owners[owner]?.phase !== "legacy")
+          await deps.mail.expireBriefItems(owner, new Date(Date.now() - 14 * 86400000));
         await runtime.reconcile(
           localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
         );
