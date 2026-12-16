@@ -9,6 +9,8 @@ export default defineConfig({
   dialect: "sqlite",
   migrations: { table: "__drizzle_migrations_system" },
   tablesFilter: [
+    "concierge_told",
+    "concierge_brief_runs",
     "sessions",
     "session_turn_checkpoints",
     "persons",

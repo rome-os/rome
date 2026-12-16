@@ -10,25 +10,11 @@ export const OUTLOOK_SUGGESTION: ConnectionSuggestion = {
   id: "outlook.inbox",
   title: { en: "Watch my inbox", "zh-CN": "帮我看收件箱" },
   note: {
-    en: "I'll watch your Outlook inbox and tell you about important new mail at once. If you like, I can also sum up the rest at {digestTimes} each day. Later you can also say \"only my boss's emails\".",
+    en: "I'll watch your inbox: important new mail at once, other worthwhile items in the morning and evening briefs. Say 'stop mail alerts' to turn this off.",
     "zh-CN":
-      "开启后我会帮你看 Outlook 收件箱，重要的新邮件马上告诉你；需要的话，也可以勾上每天 {digestTimes} 把其余的汇总一次。之后也可以跟我说「只要老板的邮件」。",
+      "我会帮你看收件箱：重要的新邮件马上告诉你，其余值得一提的放进早晚简报。不想收提醒，跟我说「别提醒我邮件了」。",
   },
-  follow: {
-    choices: [
-      {
-        delivery: "now",
-        label: { en: "Tell me about important mail at once", "zh-CN": "重要邮件马上告诉我" },
-        preselected: true,
-      },
-      {
-        delivery: "digest",
-        label: { en: "Sum up the rest morning and evening", "zh-CN": "每天早晚汇总一次" },
-        // Off until picked: the note offers it, it does not promise it.
-        preselected: false,
-      },
-    ],
-  },
+  follow: { automatic: true, kinds: { new_mail: true } },
 };
 
 /** Outlook's intro, when its card cannot show. */

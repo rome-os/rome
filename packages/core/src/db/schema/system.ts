@@ -1791,3 +1791,48 @@ export const deviceConnections = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.deviceId, table.capability] })],
 );
+
+export const conciergeTold = sqliteTable(
+  "concierge_told",
+  {
+    id: text("id").primaryKey(),
+    ownerKey: text("owner_key").notNull(),
+    topicKey: text("topic_key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    via: text("via", { enum: ["now", "brief", "follow_up", "task_result", "reminder"] }).notNull(),
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id").notNull(),
+    toldAt: integer("told_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_concierge_told_fact").on(table.ownerKey, table.topicKey, table.fingerprint),
+    index("idx_concierge_told_recent").on(table.ownerKey, table.toldAt),
+  ],
+);
+
+export const conciergeBriefRuns = sqliteTable(
+  "concierge_brief_runs",
+  {
+    id: text("id").primaryKey(),
+    runKey: text("run_key").notNull().unique(),
+    ownerKey: text("owner_key").notNull(),
+    slot: text("slot", { enum: ["morning", "evening", "now"] }).notNull(),
+    localDate: text("local_date").notNull(),
+    phase: text("phase", {
+      enum: ["collecting", "draft", "published", "empty", "failed"],
+    }).notNull(),
+    leaseToken: text("lease_token").notNull(),
+    leaseUntil: integer("lease_until", { mode: "timestamp_ms" }).notNull(),
+    seen: text("seen", { mode: "json" })
+      .$type<{ id: string; fingerprint: string; firstObservedAt: number }[]>()
+      .notNull(),
+    draft: text("draft", { mode: "json" }).$type<
+      { id: string; fingerprint: string; text: string }[] | null
+    >(),
+    chatId: text("chat_id"),
+    messageId: text("message_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt)],
+);
