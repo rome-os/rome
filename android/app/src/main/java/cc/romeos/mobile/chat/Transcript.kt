@@ -60,8 +60,18 @@ sealed interface Row {
     ) : Row
     data class Error(override val key: String, val text: String) : Row
     data class WebOnly(override val key: String) : Row
-    /** A task's card. `card` is its question or approval while one shows; only the newest card of a task (`latest`) takes an answer. */
+    /**
+     * A task's card: its name, live state and a tap into its task chat. `card` is the question
+     * or approval a card from before `show` shows under it; only the newest card of a task
+     * (`latest`) takes an answer.
+     */
     data class TaskCard(override val key: String, val chatId: String, val title: String, val card: JsonObject?, val latest: Boolean) : Row
+    /**
+     * A task's question or approval shown on its own (`show: "ask"`), as the Concierge
+     * forwards it: drawn from `card` alone, answered here while it waits and is the newest
+     * card of its task (`latest`), else folded to what it asked and how it ended.
+     */
+    data class TaskAsk(override val key: String, val chatId: String, val title: String, val card: JsonObject?, val latest: Boolean) : Row
     data class Approval(override val key: String, val part: ApprovalPart) : Row
     /** A card described as data; one the agent waits on folds to a [Settled] line once answered. */
     data class Widget(override val key: String, val messageId: String, val part: WidgetPart) : Row
@@ -97,11 +107,11 @@ object Transcript {
             .toSet()
         val guardianTurns = messages.filter { it.isUser && !it.isAutomated }.mapNotNull { it.turnId }.toSet()
         val answers = answers(messages, parsed)
-        // Only the newest card of each task takes an answer.
+        // Only the newest card of each task, a task card or a question or approval, takes an answer.
         val latestTaskCard = mutableMapOf<String, String>()
         for ((index, message) in messages.withIndex()) {
             parsed[index].forEachIndexed { i, part ->
-                if (part is Part.TaskChat && part.card != null) latestTaskCard[part.chatId] = "${message.id}:$i"
+                if (part is Part.TaskChat) latestTaskCard[part.chatId] = "${message.id}:$i"
             }
         }
 
@@ -138,7 +148,15 @@ object Transcript {
                         }
                     }
                     is Part.Error -> rows += Row.Error(key, part.text)
-                    is Part.TaskChat -> rows += Row.TaskCard(key, part.chatId, part.title, part.card, latestTaskCard[part.chatId] == key)
+                    is Part.TaskChat -> {
+                        val latest = latestTaskCard[part.chatId] == key
+                        rows += when (part.show) {
+                            "ask" -> Row.TaskAsk(key, part.chatId, part.title, part.card, latest)
+                            // A task card shows a waiting question or approval only when it is from before `show`.
+                            "task" -> Row.TaskCard(key, part.chatId, part.title, null, latest)
+                            else -> Row.TaskCard(key, part.chatId, part.title, part.card, latest)
+                        }
+                    }
                     is Part.Approval -> rows += Row.Approval(key, part.part)
                     is Part.Widget -> {
                         val answer = answers[message.id] ?: answers[part.part.toolUseId]
