@@ -131,11 +131,15 @@ fun PictureViewerHost(content: @Composable () -> Unit) {
     open?.let { PictureViewer(it.pictures, it.start, onClose = { open = null }) }
 }
 
-/** A reply's pictures, drawn by Coil as before; a tap opens the viewer at that picture. */
-class ViewerImages(private val onOpen: (String) -> Unit) : ImageTransformer {
+/**
+ * A reply's pictures: what opens the viewer at a picture, for [ReplyPicture] and
+ * [ReplyPictureSet]. A picture in a line of text is drawn by Coil, at the width the chat loads.
+ */
+class ViewerImages(val onOpen: (String) -> Unit) : ImageTransformer {
     @Composable
     override fun transform(link: String): ImageData =
-        Coil3ImageTransformerImpl.transform(link).copy(modifier = Modifier.clickable { onOpen(link) })
+        Coil3ImageTransformerImpl.transform(Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH))
+            .copy(modifier = Modifier.clickable { onOpen(link) })
 
     @Composable
     override fun intrinsicSize(painter: Painter): Size = Coil3ImageTransformerImpl.intrinsicSize(painter)
