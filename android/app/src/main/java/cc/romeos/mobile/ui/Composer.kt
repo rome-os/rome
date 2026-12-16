@@ -9,7 +9,10 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,32 +20,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,7 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
@@ -88,8 +91,9 @@ private const val IMAGE_BYTES = 20 * 1024 * 1024
 private const val FILE_BYTES = 80 * 1024 * 1024
 
 /**
- * The message field: the reply it answers, the files picked for it, dictation, and Send,
- * which turns into Stop while a turn runs and nothing is typed.
+ * The message field, drawn as on iOS: the reply it answers in a capsule above, then one
+ * rounded glass field with the picked files, the text, + and Send. Send shows once there is
+ * something to send and turns into Stop while a turn runs and nothing is typed.
  */
 @Composable
 fun Composer(
@@ -156,104 +160,225 @@ fun Composer(
     // Leaving the chat ends listening; the words heard stay in the field.
     DisposableEffect(store.sessionId) { onDispose { dictation?.cancel() } }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).navigationBarsPadding()) {
-        notice?.let {
-            Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
-        }
-        if (replyTo != null) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(RomeIcons.Reply, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.reply_to, replyTo.line), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onCancelReply) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cancel_reply), modifier = Modifier.size(18.dp)) }
+    var focused by remember { mutableStateOf(false) }
+    var multiline by remember(store.sessionId) { mutableStateOf(false) }
+    val hasDraft = text.isNotBlank() || picked.isNotEmpty()
+    // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
+    // more lines, photos or dictation, the text takes the full width and the controls a row below.
+    val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || dictation != null
+    val send = {
+        dictation?.cancel()
+        store.send(text, picked, replyTo)
+        text = ""
+        picked = emptyList()
+        notice = null
+        onSent()
+    }
+
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp).navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (replyTo != null) QuoteBar(replyTo, onCancelReply)
+        Surface(
+            shape = RoundedCornerShape(25.dp),
+            color = composerFill(),
+            shadowElevation = 2.dp,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.animateContentSize()) {
+                notice?.let {
+                    Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
                 }
-            }
-        }
-        if (picked.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (file in picked) PickedChip(file) { picked = picked - file }
-            }
-        }
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.attachment))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.add_photos)) },
-                        leadingIcon = { Icon(RomeIcons.Photo, contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                if (picked.isNotEmpty()) Thumbnails(picked) { file -> picked = picked - file }
+                // One field and one set of controls in every shape, so the field keeps its focus.
+                Box {
+                    val trailing = if (rows) 18.dp else 51.dp + if (workspace.voiceInput) 44.dp else 0.dp
+                    BasicTextField(
+                        value = field.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length)),
+                        onValueChange = {
+                            field = it
+                            text = it.text
                         },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.files)) },
-                        leadingIcon = { Icon(RomeIcons.AttachFile, contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            filePicker.launch(arrayOf("*/*"))
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 6,
+                        onTextLayout = { multiline = it.lineCount > 1 },
+                        decorationBox = { inner ->
+                            Box {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        stringResource(if (dictation != null) R.string.listening else R.string.message),
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                                        color = MaterialTheme.colorScheme.outline,
+                                        maxLines = 1,
+                                    )
+                                }
+                                inner()
+                            }
                         },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
+                            .onFocusChanged { focused = it.isFocused },
                     )
+                    Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
+                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment)) {
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.add_photos)) },
+                                leadingIcon = { Icon(RomeIcons.Photo, contentDescription = null) },
+                                onClick = {
+                                    menu = false
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.files)) },
+                                leadingIcon = { Icon(RomeIcons.AttachFile, contentDescription = null) },
+                                onClick = {
+                                    menu = false
+                                    filePicker.launch(arrayOf("*/*"))
+                                },
+                            )
+                        }
+                    }
+                    Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (workspace.voiceInput) {
+                            val listening = dictation != null
+                            val press = {
+                                val active = dictation
+                                when {
+                                    active != null -> active.stop()
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> startDictation()
+                                    else -> microphone.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                            ComposerButton(
+                                onClick = press,
+                                label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input),
+                                fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            ) {
+                                if (listening) {
+                                    Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
+                                } else {
+                                    Icon(RomeIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                        }
+                        // Send's place: Send once there is something to send, Stop while a turn
+                        // runs, else empty, kept so the text does not reflow as Send comes and goes.
+                        when {
+                            hasDraft -> ComposerButton(onClick = send, label = stringResource(R.string.send), fill = MaterialTheme.colorScheme.primary) {
+                                Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            running -> ComposerButton(onClick = store::stopTurn, label = stringResource(R.string.stop), fill = MaterialTheme.colorScheme.onSurface) {
+                                Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
+                            }
+                            else -> Spacer(Modifier.size(36.dp))
+                        }
+                    }
                 }
             }
-            TextField(
-                value = field.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length)),
-                onValueChange = {
-                    field = it
-                    text = it.text
-                },
-                placeholder = { Text(stringResource(if (dictation != null) R.string.listening else R.string.message)) },
-                maxLines = 6,
-                shape = RoundedCornerShape(24.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                ),
+        }
+    }
+}
+
+/**
+ * The field's and the reply capsule's fill: iOS's frosted glass as it reads over the page, a
+ * warm off-white. Opaque, since Android blurs nothing behind it, and a see-through surface shows
+ * its own shadow through.
+ */
+@Composable
+private fun composerFill() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.6f).compositeOver(MaterialTheme.colorScheme.background)
+
+/** A 36 dp round control of the composer, on `fill`. */
+@Composable
+private fun ComposerButton(onClick: () -> Unit, label: String, fill: Color = Color.Transparent, content: @Composable () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+    ) { content() }
+}
+
+/** The message a reply goes to, as one muted line in a glass capsule above the composer. */
+@Composable
+private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
+    val label = stringResource(R.string.reply_to, quote.line)
+    val cancel = stringResource(R.string.cancel_reply)
+    Surface(
+        shape = CircleShape,
+        color = composerFill(),
+        shadowElevation = 1.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).semantics { contentDescription = label },
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(RomeIcons.Reply, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(
+                quote.line,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (workspace.voiceInput) {
-                val listening = dictation != null
-                val label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input)
-                val press = {
-                    val active = dictation
-                    when {
-                        active != null -> active.stop()
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> startDictation()
-                        else -> microphone.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                }
-                if (listening) {
-                    FilledTonalIconButton(onClick = press, modifier = Modifier.size(56.dp).semantics { contentDescription = label }) {
-                        Box(Modifier.size(14.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
-                    }
-                } else {
-                    IconButton(onClick = press, modifier = Modifier.size(56.dp)) { Icon(RomeIcons.Mic, contentDescription = label) }
-                }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = cancel, onClick = onCancel).semantics { contentDescription = cancel },
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
-            if (running && text.isBlank() && picked.isEmpty()) {
-                val stop = stringResource(R.string.stop)
-                FilledIconButton(onClick = store::stopTurn, modifier = Modifier.size(56.dp).semantics { contentDescription = stop }) {
-                    Box(Modifier.size(14.dp).background(MaterialTheme.colorScheme.onPrimary, RoundedCornerShape(3.dp)))
+        }
+    }
+}
+
+/** The picked files at the top of the field: a 64 dp tile each, with an × in its corner. */
+@Composable
+private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) {
+    val remove = stringResource(R.string.remove)
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (file in files) {
+            Box {
+                val tile = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
+                if (Upload(file.file.name, file.localUri).isImage) {
+                    AsyncImage(model = file.localUri, contentDescription = file.file.name, contentScale = ContentScale.Crop, modifier = tile.background(MaterialTheme.colorScheme.surfaceContainer))
+                } else {
+                    Column(
+                        tile.background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(RomeIcons.File, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        Text(file.file.name, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-            } else {
-                FilledIconButton(
-                    onClick = {
-                        dictation?.cancel()
-                        store.send(text, picked, replyTo)
-                        text = ""
-                        picked = emptyList()
-                        notice = null
-                        onSent()
-                    },
-                    enabled = text.isNotBlank() || picked.isNotEmpty(),
-                    modifier = Modifier.size(56.dp),
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 14.dp, y = (-14).dp)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable { onRemove(file) }
+                        .semantics { contentDescription = remove },
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send))
+                    Box(Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    }
                 }
             }
         }
@@ -293,22 +418,6 @@ private fun ComposerDraft(
     }
     // Leaving the chat writes its draft at once.
     DisposableEffect(chat) { onDispose { drafts.writeNow() } }
-}
-
-@Composable
-private fun PickedChip(file: PickedFile, onRemove: () -> Unit) {
-    val image = Upload(file.file.name, file.localUri).isImage
-    InputChip(
-        selected = false,
-        onClick = onRemove,
-        label = { Text(file.file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp)) },
-        avatar = if (image) {
-            { AsyncImage(model = file.localUri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(24.dp).clip(RoundedCornerShape(4.dp))) }
-        } else {
-            { Icon(RomeIcons.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp)) }
-        },
-        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.remove), modifier = Modifier.size(16.dp)) },
-    )
 }
 
 /** A picked file, or why it cannot go. */
