@@ -2,9 +2,9 @@
 
 ## Use it when
 
-The reader is not signed in and wants in, or is signed in and is asked to let a computer or a Rome act for their account. They arrive by a link or a redirect and have no sidebar to find their way. In Rome that covers signing in, joining by an invite, connecting this Rome to Rome Cloud, setting up the first account, and learning why one of these failed. In Rome Cloud it covers signing in, choosing among signed-in accounts, and approving a Rome or a computer for your account.
+The reader is not signed in and wants in, or is signed in and is asked to let a computer or a Rome act for their account. They arrive by a link or a redirect and have no sidebar to find their way. In Rome that covers signing in, joining by an invite, connecting this Rome to Rome Cloud, setting up the first account, and learning why one of these failed. In Rome Cloud it covers signing in, choosing among signed-in accounts, and approving a computer by its code.
 
-Not for a step inside the dashboard, where the sidebar is present. A short decision there opens a dialog, and a longer one is a page in the shell ([layouts](../layouts.md)).
+Not for a consent screen that grants a Rome or an app access to the account and holds several parts, such as Rome Cloud's `/oauth2/authorize` with the account, a warning and a name field: it keeps its card, which groups those parts. Not for a step inside the dashboard, where the sidebar is present. A short decision there opens a dialog, and a longer one is a page in the shell ([layouts](../layouts.md)).
 
 ## Reference page
 
@@ -47,7 +47,7 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 - [`OnboardPage`](../../../packages/web/src/pages/OnboardPage.tsx) (`/onboard`): a card with a shadow on the `surface-muted` canvas, a "Rome" title beside the logo, no language picker.
 - [`CallbackPage`](../../../packages/web/src/pages/CallbackPage.tsx) (`/callback`): a card with a shadow, the Title role, left-aligned, and a raw error code such as `access_denied`.
-- Rome Cloud `/login`, `/oauth2/authorize` and `/device`: a card with a shadow under the site navigation, the error as an alert above the content, and on `/login` and `/device` the Title role for the title.
+- Rome Cloud `/login` and `/device`: a card with a shadow under the site navigation, the error as an alert above the content, and the Title role for the title. [amantru/rome-cloud#450](https://github.com/amantru/rome-cloud/pull/450) moves them onto this pattern.
 
 ## Check
 
