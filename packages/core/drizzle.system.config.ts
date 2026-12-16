@@ -17,7 +17,6 @@ export default defineConfig({
     "identities",
     "identity_accounts",
     "members",
-    "trusted_installations",
     "account_codes",
     "channel_mappings",
     "sentinel_log",

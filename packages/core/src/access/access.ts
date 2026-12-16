@@ -5,7 +5,7 @@
 
 import { eq, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { members, trustedInstallations } from "../db/schema.js";
+import { members, settings } from "../db/schema.js";
 
 /** What a person is in this Rome: its guardian, or a member. */
 export type Role = "guardian" | "member";
@@ -81,7 +81,7 @@ export class Access {
   }
 
   /** Records that the installation is trusted. Trusting a trusted installation
-   *  changes nothing, and keeps when it was first trusted. */
+   *  changes nothing. */
   async trust(installationId: string): Promise<void> {
     this.sync.trust(installationId);
   }
@@ -106,6 +106,15 @@ export class Access {
     return this.sync.trusted();
   }
 }
+
+/**
+ * The settings key under which Access keeps the ids of the trusted
+ * installations, in the order they were trusted. Callers pass only the id
+ * Rome Cloud gives each binding, never the platform's id for the place, so an
+ * id of an installation Rome has left trusts nothing (docs/design/connections.md,
+ * Installation).
+ */
+const TRUSTED_INSTALLATIONS_KEY = "access.trusted_installations";
 
 /**
  * {@link Access}'s reads and writes, with the same answers and rules, run
@@ -165,37 +174,37 @@ export class SyncAccess {
   }
 
   trust(installationId: string): void {
-    this.db
-      .insert(trustedInstallations)
-      .values({ installationId, trustedAt: new Date() })
-      .onConflictDoNothing()
-      .run();
+    const ids = this.trusted();
+    if (!ids.includes(installationId)) this.keepTrusted([...ids, installationId]);
   }
 
   stopTrusting(installationId: string): void {
-    this.db
-      .delete(trustedInstallations)
-      .where(eq(trustedInstallations.installationId, installationId))
-      .run();
+    const ids = this.trusted();
+    if (ids.includes(installationId)) this.keepTrusted(ids.filter((id) => id !== installationId));
   }
 
   isTrusted(installationId: string): boolean {
-    return (
-      this.db
-        .select({ id: trustedInstallations.installationId })
-        .from(trustedInstallations)
-        .where(eq(trustedInstallations.installationId, installationId))
-        .get() !== undefined
-    );
+    return this.trusted().includes(installationId);
   }
 
   trusted(): string[] {
-    return this.db
-      .select({ id: trustedInstallations.installationId })
-      .from(trustedInstallations)
-      .orderBy(trustedInstallations.trustedAt, sql`"trusted_installations".rowid`)
-      .all()
-      .map((row) => row.id);
+    const row = this.db
+      .select({ value: settings.value })
+      .from(settings)
+      .where(eq(settings.key, TRUSTED_INSTALLATIONS_KEY))
+      .get();
+    return Array.isArray(row?.value)
+      ? row.value.filter((id): id is string => typeof id === "string")
+      : [];
+  }
+
+  private keepTrusted(ids: string[]): void {
+    const updatedAt = new Date();
+    this.db
+      .insert(settings)
+      .values({ key: TRUSTED_INSTALLATIONS_KEY, value: ids, updatedAt })
+      .onConflictDoUpdate({ target: settings.key, set: { value: ids, updatedAt } })
+      .run();
   }
 }
 
