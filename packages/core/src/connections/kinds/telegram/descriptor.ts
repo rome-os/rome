@@ -15,13 +15,13 @@
 
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
-import type { TalkFeatures } from "../types.js";
-import { TelegramAdapter, type CreateTelegramBot } from "../kinds/telegram/telegram.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { tokenPaste } from "../schemes.js";
-import type { SetupFn } from "../setup/types.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../types.js";
-import { addressIsConversationFeature } from "./talk-features.js";
+import type { TalkFeatures } from "../../types.js";
+import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { tokenPaste } from "../../schemes.js";
+import type { SetupFn } from "../../setup/types.js";
+import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
+import { addressIsConversationFeature } from "../../integrations/talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /**

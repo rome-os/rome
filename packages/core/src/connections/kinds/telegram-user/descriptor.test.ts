@@ -17,15 +17,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
-import { createTestDb } from "../../test/db.js";
-import { installTestClock } from "../../test/kit/index.js";
-import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { ConnectionRegistry } from "../registry.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import type { Credential, ProfileRecord, SecretRecord, StreamFault, Talker } from "../types.js";
-import * as telegramUserModule from "../kinds/telegram-user/telegram-user.js" with {
-  rstest: "importActual",
-};
+import { createTestDb } from "../../../test/db.js";
+import { installTestClock } from "../../../test/kit/index.js";
+import { DrizzleConnectionsRepository } from "../../repository-db.js";
+import { ConnectionRegistry } from "../../registry.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import type { Credential, ProfileRecord, SecretRecord, StreamFault, Talker } from "../../types.js";
+import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 
 const fakeState: {
   startError: unknown;
@@ -55,7 +53,7 @@ const fakeState: {
   probeGate: null,
 };
 
-rs.mock("../kinds/telegram-user/telegram-user.js", () => {
+rs.mock("./telegram-user.js", () => {
   // Keep the real classifier + error class; only replace the adapter transport.
   return {
     ...telegramUserModule,
@@ -90,15 +88,13 @@ rs.mock("../kinds/telegram-user/telegram-user.js", () => {
   };
 });
 
-const { TelegramUserSessionNotAuthorizedError } = await import(
-  "../kinds/telegram-user/telegram-user.js"
-);
+const { TelegramUserSessionNotAuthorizedError } = await import("./telegram-user.js");
 const {
   makeTelegramUserDescriptor,
   telegramUserMaterialFromSettings,
   telegramUserProfileFromSettings,
   telegramUserSettingsFromMaterial,
-} = await import("./telegram-user.js");
+} = await import("./descriptor.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));

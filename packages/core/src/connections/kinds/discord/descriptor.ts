@@ -17,16 +17,16 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChannelActivity, ChannelInboundMedia } from "@rome-os/app-runtime";
-import type { TalkDirectory, TalkFeatures } from "../types.js";
-import { DiscordAdapter, type GuildChannelInfo } from "../kinds/discord/discord.js";
-import type { Commands } from "../command.js";
-import type { SetupFn } from "../setup/types.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { tokenPaste } from "../schemes.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../types.js";
-import { directoryPage } from "./talk-features.js";
-import { requireOnFirstUse } from "../../lib/require-on-first-use.js";
-import type { ChatSettingsPort } from "../types.js";
+import type { TalkDirectory, TalkFeatures } from "../../types.js";
+import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
+import type { Commands } from "../../command.js";
+import type { SetupFn } from "../../setup/types.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { tokenPaste } from "../../schemes.js";
+import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
+import { directoryPage } from "../../integrations/talk-features.js";
+import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
+import type { ChatSettingsPort } from "../../types.js";
 import { DISCORD_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const discordJs = requireOnFirstUse<typeof import("discord.js")>("discord.js");
@@ -441,7 +441,7 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
               }
               return adapter
                 .executeApiRequest(
-                  call.input as import("../../apps/platform-requests.js").ConnectionApiRequest,
+                  call.input as import("../../../apps/platform-requests.js").ConnectionApiRequest,
                 )
                 .then((result) => {
                   if (result.response?.status === 401) {

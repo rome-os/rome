@@ -1,7 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
-import { SetupSession } from "../setup/session.js";
-import type { SetupGrant } from "../setup/types.js";
-import { makeDiscordSetup } from "./discord.js";
+import { SetupSession } from "../../setup/session.js";
+import type { SetupGrant } from "../../setup/types.js";
+import { makeDiscordSetup } from "./descriptor.js";
 
 describe("discord credential setup", () => {
   it("grants validated credentials without consuming inbound messages or mapping an account", async () => {

@@ -13,10 +13,10 @@
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
-import type * as connections from "../message.js";
-import type { ConnectionApiRequest, ConnectionApiResult } from "../../apps/platform-requests.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import type { StreamFault, Talker } from "../types.js";
+import type * as connections from "../../message.js";
+import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import type { StreamFault, Talker } from "../../types.js";
 
 // ── Fake DiscordAdapter (module mock) ──────────────────────────────────────
 // Captures the config the descriptor passes (so we can drive onGatewayFault)
@@ -62,7 +62,7 @@ const fakeState: {
   hidden: [],
 };
 
-rs.mock("../kinds/discord/discord.js", () => ({
+rs.mock("./discord.js", () => ({
   DiscordAdapter: class {
     constructor(readonly config: FakeConfig) {
       fakeState.lastConfig = config;
@@ -110,7 +110,7 @@ rs.mock("../kinds/discord/discord.js", () => ({
 }));
 
 // Import AFTER the mock is registered.
-const { makeDiscordDescriptor } = await import("./discord.js");
+const { makeDiscordDescriptor } = await import("./descriptor.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));

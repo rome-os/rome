@@ -20,7 +20,7 @@ import { DrizzleConnectionsRepository } from "../../connections/repository-db.js
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupState } from "../../connections/setup/types.js";
-import { createWhatsAppDescriptor } from "../../connections/integrations/whatsapp.js";
+import { createWhatsAppDescriptor } from "../../connections/kinds/whatsapp/descriptor.js";
 
 const SAME_ORIGIN = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
 

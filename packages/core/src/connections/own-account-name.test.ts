@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { reviveDiscordProfile } from "./integrations/discord.js";
+import { reviveDiscordProfile } from "./kinds/discord/descriptor.js";
 import { reviveFeishuProfile } from "./kinds/feishu/descriptor.js";
 import { ownAccountNames } from "./own-account-name.js";
 import type { ProfileDisplay, ProfileRecord } from "./types.js";

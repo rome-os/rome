@@ -37,7 +37,7 @@ import {
   autoConnectEmail,
   makeEmailDescriptor,
   makeEmailSetup,
-} from "../../connections/integrations/email.js";
+} from "../../connections/kinds/email/descriptor.js";
 
 const EMAIL_ADDRESS = "slug@mail.romeos.cc";
 const EMAIL_SECRET = "setup-inbound-secret";

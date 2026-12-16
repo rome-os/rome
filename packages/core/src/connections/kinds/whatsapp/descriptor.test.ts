@@ -4,22 +4,22 @@
 // threading — without a real Baileys socket.
 
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../chats/connected-accounts/connection-ports.js";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
+import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import type { ChatId, ChannelMessage, MessageReceipt } from "@rome-os/app-runtime";
 import {
   WhatsAppAdapter,
   type WhatsAppAuthProvider,
   type WhatsAppSocketFactory,
-} from "../kinds/whatsapp/whatsapp.js";
-import type { WhatsAppSyncSink } from "../kinds/whatsapp/whatsapp-sync.js";
-import { createTestDb } from "../../test/db.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { ConnectionRegistry } from "../registry.js";
-import type { Credential, RuntimeKit, SecretRecord, StreamFault } from "../types.js";
-import { createWhatsAppDescriptor } from "./whatsapp.js";
-import { createWhatsAppAuthState } from "./whatsapp-auth-state.js";
+} from "./whatsapp.js";
+import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
+import { createTestDb } from "../../../test/db.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { DrizzleConnectionsRepository } from "../../repository-db.js";
+import { ConnectionRegistry } from "../../registry.js";
+import type { Credential, RuntimeKit, SecretRecord, StreamFault } from "../../types.js";
+import { createWhatsAppDescriptor } from "./descriptor.js";
+import { createWhatsAppAuthState } from "./auth-state.js";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));

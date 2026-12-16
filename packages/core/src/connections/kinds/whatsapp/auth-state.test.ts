@@ -4,7 +4,7 @@
 
 import { BufferJSON, initAuthCreds } from "@whiskeysockets/baileys";
 import { describe, expect, it } from "@rstest/core";
-import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./whatsapp-auth-state.js";
+import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
 
 /** A macrotask flush so the microtask-debounced persist settles. */
 function flush(): Promise<void> {

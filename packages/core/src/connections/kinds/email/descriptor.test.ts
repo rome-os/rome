@@ -1,9 +1,8 @@
 // The Email descriptor. Email is push-driven (no live transport
 // loop), so its fault mapping is exercised through the out-of-band signal
-// documented in email.ts:
+// documented in descriptor.ts:
 //   1. descriptor shape — one `inbox` grant, a talker needing it.
 //   2. registry-level: import unlocks talk; send()/ingestInbound() round-trip
-import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
 //      through the wrapped EmailAdapter.
 //   3. fault mapping: ingestInbound's bad_signature verdict is no fault; adapter.start() rejecting (Rome Cloud outage) →
 //      Disconnected.
@@ -11,6 +10,7 @@ import { channelMessageOf } from "../../chats/connected-accounts/channel-message
 //      leaves the inbox grant and the connection as they were.
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,15 +22,19 @@ import type {
   RomeMailMessage,
   SendMailInput,
   SendMailResult,
-} from "../kinds/email/rome-cloud-mail.js";
-import type { SettingsRepository } from "../../db/repositories/settings.js";
-import type { EmailInboundResult } from "../kinds/email/email-control.js";
-import { createTestDb } from "../../test/db.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { ConnectionRegistry } from "../registry.js";
-import type { ChatId, StreamFault, Talker } from "../types.js";
-import { makeEmailDescriptor, type EmailDescriptorDeps, type EmailInboxMaterial } from "./email.js";
+} from "./rome-cloud-mail.js";
+import type { SettingsRepository } from "../../../db/repositories/settings.js";
+import type { EmailInboundResult } from "./email-control.js";
+import { createTestDb } from "../../../test/db.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { DrizzleConnectionsRepository } from "../../repository-db.js";
+import { ConnectionRegistry } from "../../registry.js";
+import type { ChatId, StreamFault, Talker } from "../../types.js";
+import {
+  makeEmailDescriptor,
+  type EmailDescriptorDeps,
+  type EmailInboxMaterial,
+} from "./descriptor.js";
 
 const INBOUND_SECRET = "test-inbound-secret";
 const GUARDIAN = "guardian@example.com";
