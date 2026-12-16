@@ -364,6 +364,38 @@ describe("the Devices page's tools", () => {
     expect(error).not.toContain("nothing changed");
   });
 
+  describe("a turn for anyone but the guardian", () => {
+    const MEMBER_TURN = {
+      actor: { kind: "visitor" as const, accountId: "lin", email: "lin@example.test" },
+      channelContext: { channel: "webchat", threadId: "lin-chat" },
+    };
+
+    it.each([
+      ["reading the devices", readDevices, {}],
+      ["running on a device", runOnDeviceTool, { operation: "device.status" }],
+      ["renaming a device", renameDevice, { deviceId: "dev-phone", name: "Lin's phone" }],
+      ["removing a device", removeDevice, { deviceId: "dev-phone" }],
+    ] as const)("is refused %s, and nothing changes", async (_, tool, args) => {
+      for (const actor of [MEMBER_TURN.actor, { kind: "anonymous" as const }]) {
+        const result = await callTool(tool, deps, args, { ...MEMBER_TURN, actor });
+
+        expect(result).toEqual({
+          status: "error",
+          error: expect.stringMatching(/^guardian_only:/),
+        });
+      }
+      expect(runs).toEqual([]);
+      expect(deps.devices.renameDevice).not.toHaveBeenCalled();
+      expect(deps.devices.removeDevice).not.toHaveBeenCalled();
+    });
+
+    it("asks no one to approve removing a device", async () => {
+      const card = await approvalOf(removeDevice, deps, { deviceId: "dev-phone" }, MEMBER_TURN);
+
+      expect(card).toBeUndefined();
+    });
+  });
+
   describe("removing a device", () => {
     it("asks the guardian to approve, naming the device", async () => {
       const card = await approvalOf(removeDevice, deps, { deviceId: "dev-phone" });

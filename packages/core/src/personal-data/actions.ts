@@ -1,6 +1,7 @@
 // `core:personal_data_catalog` and `core:personal_data_query`: how an Agent reads user
 // data. Contract: docs/personal-data.md#agent-access.
 
+import { GUARDIAN_OWN_REFUSED, reachesGuardianOwn } from "../access/guardian-own.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { ActionRegistry } from "../apps/actions/types.js";
 import { askingDeviceOf, type LiveTurn } from "../connections/device/live-route.js";
@@ -39,6 +40,10 @@ function liveTurn(): LiveTurn {
   return { askingDeviceId: askingDeviceOf(actionExecutionContext.getStore()?.channelContext) };
 }
 
+function forTheGuardian(): boolean {
+  return reachesGuardianOwn(actionExecutionContext.getStore()?.actor);
+}
+
 export function registerPersonalDataActions(
   actions: Pick<ActionRegistry, "register">,
   deps: PersonalDataActionDeps,
@@ -62,6 +67,7 @@ export function registerPersonalDataActions(
     },
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
+      if (!forTheGuardian()) return { status: "error", error: GUARDIAN_OWN_REFUSED };
       const turn = liveTurn();
       // The envelope's connectionId is no longer read: the connection layer
       // chooses, by the asking device and the origin's install.
@@ -163,6 +169,7 @@ export function registerPersonalDataActions(
       additionalProperties: false,
     },
     execute: async (args) => {
+      if (!forTheGuardian()) return { status: "error", error: GUARDIAN_OWN_REFUSED };
       // A routine's fire adds the payload that fired it, which a query does not read.
       const { __triggerPayload: _payload, ...query } = args;
       const input = queryInputSchema.safeParse(query);

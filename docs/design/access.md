@@ -57,7 +57,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 9. **A sign-in replaces the one the browser had.** Someone who is signed in can switch to another of their accounts: Rome Cloud asks which account, and Access signs that account in and ends the earlier sign-in. Until the new sign-in succeeds, the earlier one stays. Case: the guardian switches to an account that is a member, and the dashboard then shows what a member sees.
 10. **Signing in to the dashboard with the invited email or using the link makes the person a member and ends the invite.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 11. **It records that an installation is trusted, and ends that, for whoever has a role or counts with one.** It knows an installation by its id only, and it lists the trusted ones. Stopping counts from the next request. Not yet true.
-12. **The work of a community account is never the guardian's own.** It reaches what a member may reach and nothing more. Case: Tao asks Rome in the trusted server for the guardian's health data, and the work that follows cannot read it. Not yet true.
+12. **The work of a community account is never the guardian's own.** It reaches what a member may reach and nothing more. Case: Tao asks Rome in the trusted server for the guardian's health data, and the work that follows cannot read it. Not yet true: no work runs as a community account yet.
 
 ## What it uses
 

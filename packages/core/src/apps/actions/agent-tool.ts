@@ -10,6 +10,7 @@ import {
   type PreviewPayload,
 } from "@rome-os/app-runtime";
 import type { z } from "zod";
+import { GUARDIAN_OWN_REFUSED, reachesGuardianOwn } from "../../access/guardian-own.js";
 import { type ActionExecutionStore, actionExecutionContext } from "./context.js";
 import { withApprovalPerCall } from "./types.js";
 
@@ -40,6 +41,10 @@ export interface AgentToolSpec<D, S extends z.ZodType> {
   /** The tool's arguments, each with a `.describe()` the agent reads. An
    *  argument that does not fit answers the agent with what is wrong. */
   input: S;
+  /** True for a tool on what belongs to the guardian as a person, such as
+   *  their devices. A turn for anyone else gets an error and no approval card,
+   *  and nothing runs. */
+  guardianOnly?: true;
   /** Present when the guardian approves a call on a card first: the card's
    *  words for the parsed input, or undefined for an input that runs without
    *  approval. A call whose approval throws does not run. */
@@ -102,7 +107,13 @@ function toolAction<D, S extends z.ZodType>(spec: AgentToolSpec<D, S>, deps: D):
   const action = defineAction({
     config,
     schema: spec.input,
-    execute: async (input) => resultOf(await spec.run(input, { deps, turn: runningTurn() })),
+    execute: async (input) => {
+      const turn = runningTurn();
+      if (spec.guardianOnly && !reachesGuardianOwn(turn.actor)) {
+        return { status: "error", error: GUARDIAN_OWN_REFUSED };
+      }
+      return resultOf(await spec.run(input, { deps, turn }));
+    },
   });
   const approval = spec.approval;
   if (!approval) return action;
@@ -114,7 +125,10 @@ function toolAction<D, S extends z.ZodType>(spec: AgentToolSpec<D, S>, deps: D):
       // An input that does not fit runs to the error `execute` answers it
       // with, which runs nothing.
       if (!parsed.success) return undefined;
-      const words = await approval(parsed.data, { deps, turn: runningTurn() });
+      const turn = runningTurn();
+      // A refused turn runs to the error `execute` answers it with.
+      if (spec.guardianOnly && !reachesGuardianOwn(turn.actor)) return undefined;
+      const words = await approval(parsed.data, { deps, turn });
       return words ? { kind: "generic", ...words } : undefined;
     },
   });

@@ -209,10 +209,34 @@ describe("personal-data actions", () => {
     expect(result).toMatchObject({ status: "error" });
   });
 
-  it("runs both actions in any turn", async () => {
+  it("runs both actions for the guardian and in a turn no person started", async () => {
+    const guardian = { kind: "guardian", userId: "guardian-1", via: "account" } as const;
     for (const name of ["core:personal_data_catalog", "core:personal_data_query"]) {
-      const result = await engine.run(name, { source: "apple_health", type: "stepCount" });
-      expect(result).toMatchObject({ status: "ok" });
+      for (const context of [{}, { actor: guardian }]) {
+        const result = await engine.run(
+          name,
+          { source: "apple_health", type: "stepCount" },
+          context,
+        );
+        expect(result).toMatchObject({ status: "ok" });
+      }
+    }
+  });
+
+  it("refuses both actions to a member and to a session that names no one", async () => {
+    const member = { kind: "visitor", accountId: "lin", email: "lin@example.test" } as const;
+    for (const name of ["core:personal_data_catalog", "core:personal_data_query"]) {
+      for (const actor of [member, { kind: "anonymous" } as const]) {
+        const result = await engine.run(
+          name,
+          { source: "apple_health", type: "stepCount" },
+          { actor },
+        );
+        expect(result).toEqual({
+          status: "error",
+          error: expect.stringMatching(/^guardian_only:/),
+        });
+      }
     }
   });
 

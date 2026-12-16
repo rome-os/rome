@@ -6,6 +6,7 @@
 // one needs no prompt or core change. Which device answers is the live
 // route's choice (live-route.ts). Concept: docs/design/connections.md.
 
+import { GUARDIAN_OWN_REFUSED, reachesGuardianOwn } from "../../access/guardian-own.js";
 import { runningTurn } from "../../apps/actions/agent-tool.js";
 import type { ActionRegistry } from "../../apps/actions/types.js";
 import type { ToolTurn } from "../../apps/actions/agent-tool.js";
@@ -70,6 +71,7 @@ export function registerDeviceActions(
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
       const turn = runningTurn();
+      if (!reachesGuardianOwn(turn.actor)) return { status: "error", error: GUARDIAN_OWN_REFUSED };
       return {
         status: "ok",
         data: describeDevices(deps.connections.list(), now(), askingDeviceOf(turn.channelContext)),
@@ -114,6 +116,7 @@ export function registerDeviceActions(
     },
     execute: async (input) => {
       const turn = runningTurn();
+      if (!reachesGuardianOwn(turn.actor)) return { status: "error", error: GUARDIAN_OWN_REFUSED };
       const {
         operation,
         args = {},

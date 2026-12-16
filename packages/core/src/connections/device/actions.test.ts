@@ -91,15 +91,22 @@ describe("device actions", () => {
       ...context,
     });
 
-  it("answers by either name whoever the turn is for", async () => {
+  it("answers by either name for the guardian, and refuses anyone else", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
-    const member = { actor: { kind: "visitor", accountId: "a", email: "a@example.test" } } as const;
+    const member = { kind: "visitor", accountId: "a", email: "a@example.test" } as const;
     for (const [name, args] of [
       [DEVICE_DESCRIBE_ACTION, {}],
       [DEVICE_RUN_ACTION, { operation: "device.status" }],
     ] as const) {
-      expect((await run(name, args, member)).status).toBe("ok");
+      expect((await run(name, args, { actor: GUARDIAN })).status).toBe("ok");
+      for (const actor of [member, { kind: "anonymous" } as const]) {
+        expect(await run(name, args, { actor })).toEqual({
+          status: "error",
+          error: expect.stringMatching(/^guardian_only:/),
+        });
+      }
     }
+    expect(calls).toHaveLength(1);
   });
 
   it("lists each device's capabilities, operations and state from the last report", async () => {
