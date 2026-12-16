@@ -359,6 +359,12 @@ enum SnapshotRunner {
                 model.openDemo()
                 try? await Task.sleep(for: .seconds(2))
             }
+            // A chat on a connection, read only with its platform's note.
+            if only.isEmpty || only.contains("24c-topic-connection") {
+                await capture("24c-topic-connection", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic(DemoBackend.discordChatID)) }
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.6))
+            }
             // An archived chat, read only with its Restore banner.
             if only.isEmpty || only.contains("24b-topic-archived") {
                 await capture("24b-topic-archived", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-archived-car")) }
