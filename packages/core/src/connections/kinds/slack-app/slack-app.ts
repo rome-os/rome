@@ -63,6 +63,9 @@ const SLACK_EMOJI_NAMES: Readonly<Record<string, string>> = {
   "⚠️": "warning",
 };
 const USER_NAME_CACHE_SIZE = 500;
+/** How long Slack's answer about an account is kept. An account made a guest
+ *  or deleted reads as it was until then. */
+const USER_NAME_TTL_MS = 5 * 60 * 1000;
 /** How long a history read waits for its authors' names. */
 const NAME_WAIT_MS = 3_000;
 
@@ -156,6 +159,9 @@ export interface SlackAppAdapterConfig {
    *  its own request a minute, apart from conversations.history. Defaults to
    *  `readGate` when one is given, else to Slack's allowance. */
   repliesGate?: SlackReadGate;
+  /** The clock Slack's answers about accounts are kept by. Defaults to
+   *  `Date.now`. */
+  now?: () => number;
 }
 
 /** What a read of a channel says when the workspace was connected before
@@ -237,7 +243,10 @@ const NOTHING: MailboxRead = { messages: [] };
 
 export class SlackAppAdapter {
   private readonly dedup = new InboundDedup(5_000);
-  private readonly userNames = new Map<string, SlackMember>();
+  private readonly userNames = new Map<string, { member: SlackMember; until: number }>();
+  /** The lookups Slack has not answered yet, so a second ask for the same
+   *  account waits on the first instead of asking Slack again. */
+  private readonly pendingNames = new Map<string, Promise<SlackMember>>();
   /** The workspace each author was heard under, so a read names them as
    *  they were heard. */
   private readonly heardWorkspaces = new Map<string, string>();
@@ -738,10 +747,23 @@ export class SlackAppAdapter {
     this.heardWorkspaces.set(user, workspace);
   }
 
+  private now(): number {
+    return this.config.now?.() ?? Date.now();
+  }
+
   /** A member's name, best effort: a failed lookup leaves the message unnamed. */
-  private async lookUpName(userId: string): Promise<SlackMember> {
+  private lookUpName(userId: string): Promise<SlackMember> {
     const cached = this.userNames.get(userId);
-    if (cached) return cached;
+    if (cached && cached.until > this.now()) return Promise.resolve(cached.member);
+    if (cached) this.userNames.delete(userId);
+    const pending = this.pendingNames.get(userId);
+    if (pending) return pending;
+    const lookup = this.askSlackForName(userId).finally(() => this.pendingNames.delete(userId));
+    this.pendingNames.set(userId, lookup);
+    return lookup;
+  }
+
+  private async askSlackForName(userId: string): Promise<SlackMember> {
     try {
       const name = await this.config.api.userName(this.config.teamId, userId, this.abort.signal);
       // An answer without the member's workspace is not kept, so a message
@@ -751,7 +773,7 @@ export class SlackAppAdapter {
         const oldest = this.userNames.keys().next().value;
         if (oldest !== undefined) this.userNames.delete(oldest);
       }
-      this.userNames.set(userId, name);
+      this.userNames.set(userId, { member: name, until: this.now() + USER_NAME_TTL_MS });
       return name;
     } catch (error) {
       if (isSlackCredentialError(error)) {
