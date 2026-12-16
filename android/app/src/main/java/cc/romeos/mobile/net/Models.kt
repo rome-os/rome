@@ -157,6 +157,17 @@ fun millisOf(value: kotlinx.serialization.json.JsonElement?): Long? {
 @Serializable
 data class TaskChatRef(val id: String, val name: String = "")
 
+/** One task chat as a task link draws it: its current name and its status (`GET /chats/:chatId/task-links`). */
+@Serializable
+data class TaskLinkInfo(
+    val id: String,
+    val name: String = "",
+    /** `needs_you`, `active`, `later` or `ended`; one this build does not know reads as active. */
+    val status: String = "active",
+    /** Why an ended task ended: `done`, `failed`, `stopped`, `no_response`. */
+    val endReason: String? = null,
+)
+
 /** A task's repeat: `HH:mm` on some days (null: every day). */
 @Serializable
 data class TaskSchedule(val at: String, val days: List<String>? = null)

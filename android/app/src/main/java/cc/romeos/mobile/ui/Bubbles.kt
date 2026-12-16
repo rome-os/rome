@@ -54,6 +54,9 @@ import cc.romeos.mobile.chat.Upload
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.markdownExtendedSpans
+import com.mikepenz.markdown.model.markdownInlineContent
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -183,10 +186,14 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
+                val taskLinks = rememberTaskLinkMarkdown(content)
                 Markdown(
                     content = content,
                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
                     imageTransformer = images,
+                    annotator = taskLinks?.annotator ?: markdownAnnotator(),
+                    inlineContent = taskLinks?.inlineContent ?: markdownInlineContent(),
+                    extendedSpans = taskLinks?.extendedSpans ?: markdownExtendedSpans(),
                     modifier = Modifier,
                 )
             }
