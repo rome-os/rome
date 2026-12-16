@@ -97,8 +97,6 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    BackHandler(enabled = agentPage != null && task == null && !drawer.isOpen) { workspace.closeAgentPage() }
-    BackHandler(enabled = task != null && !drawer.isOpen) { workspace.closeTask() }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -122,41 +120,65 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     ) {
         // A link in a reply opens here: a file of this Rome on the phone, anything else as the system opens it.
         CompositionLocalProvider(LocalUriHandler provides links) {
-            val openTask = task
             val current = store
-            val page = agentPage
-            when {
-                openTask != null -> ChatScreen(
-                    store = openTask,
-                    workspace = workspace,
-                    title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigation = {
-                        IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                    },
-                )
-                page != null -> AgentPage(workspace, page)
-                current != null -> {
-                    val chat = chats.firstOrNull { it.id == current.sessionId }
-                    val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
-                    ChatScreen(
-                        store = current,
-                        workspace = workspace,
-                        header = { modifier ->
-                            FloatingChatHeader(
-                                name = agentDisplayName(agentName),
-                                line = ActivityLine.of(activity[current.sessionId]),
-                                topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
-                                needsYou = needsYou,
-                                onMenu = { scope.launch { drawer.open() } },
-                                onAgent = workspace::openAgentPage,
-                                modifier = modifier,
-                            )
-                        },
-                    )
+            // A closing screen keeps drawing what it showed while it moves away.
+            val openTask = rememberLast(task)
+            val page = rememberLast(agentPage)
+            val layer = when {
+                task != null -> Layer.Task
+                agentPage != null -> Layer.Agent
+                else -> Layer.Chat
+            }
+            ScreenStack(
+                layer = layer,
+                below = if (layer == Layer.Task && agentPage != null) Layer.Agent else Layer.Chat,
+                backEnabled = !drawer.isOpen,
+                onBack = { if (task != null) workspace.closeTask() else workspace.closeAgentPage() },
+            ) { shown ->
+                when (shown) {
+                    Layer.Task -> openTask?.let { openTask ->
+                        ChatScreen(
+                            store = openTask,
+                            workspace = workspace,
+                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            navigation = {
+                                IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                            },
+                        )
+                    }
+                    Layer.Agent -> page?.let { AgentPage(workspace, it) }
+                    Layer.Chat -> if (current != null) {
+                        val chat = chats.firstOrNull { it.id == current.sessionId }
+                        val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                        ChatScreen(
+                            store = current,
+                            workspace = workspace,
+                            header = { modifier ->
+                                FloatingChatHeader(
+                                    name = agentDisplayName(agentName),
+                                    line = ActivityLine.of(activity[current.sessionId]),
+                                    topic = chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                    needsYou = needsYou,
+                                    onMenu = { scope.launch { drawer.open() } },
+                                    onAgent = workspace::openAgentPage,
+                                    modifier = modifier,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/** The last non-null [value]: what a screen showed, kept while it animates away after the value is gone. */
+@Composable
+private fun <T : Any> rememberLast(value: T?): T? {
+    val held = remember { arrayOfNulls<Any>(1) }
+    if (value != null) held[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return held[0] as T?
 }
 
 @Composable
