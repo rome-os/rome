@@ -2055,6 +2055,43 @@ describe("Concierge tools", () => {
     expect(keep).toHaveBeenLastCalledWith("task-1", "anthropic");
   });
 
+  it("chat_start leaves another agent's task as that agent is set up, unless a strength is named", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const keep = rs.fn(async () => null);
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: () => undefined,
+      release: rs.fn(async () => {}),
+    };
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    // Its own provider or model would lose to a stored one.
+    await s.tool("chat_start", { title: "Draw", brief: "Draw it", agent: "image_gen" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      { agentName: "image_gen", projectPath: undefined },
+      "guardian",
+    );
+    expect(keep).not.toHaveBeenCalled();
+    await s.tool("chat_start", {
+      title: "Look",
+      brief: "Look it up",
+      agent: "image_gen",
+      model: "fast",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ agentName: "image_gen", model: "openai/gpt-6-luna" }),
+      "guardian",
+    );
+    expect(keep).toHaveBeenLastCalledWith("task-2", "openai");
+    // Main by name is the default agent.
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", agent: "main" });
+    expect(keep).toHaveBeenLastCalledWith("task-3", "openai");
+  });
+
   it("chat_start stores no model for a task on a Claude that is an Anthropic-compatible provider", async () => {
     const s = setup();
     s.service.deps.defaults = { current: () => "anthropic" };

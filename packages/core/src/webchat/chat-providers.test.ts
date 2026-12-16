@@ -21,6 +21,8 @@ async function setup(
     slowWrites?: boolean;
     /** The model Rome picks for each chat by id, as for a Concierge chat. */
     romeModel?: Record<string, "anthropic/claude-opus-5-5[1m]" | "openai/gpt-6.1-sol">;
+    /** Claude is an Anthropic-compatible provider. */
+    compatible?: boolean;
   } = {},
 ) {
   const testDb = createTestDb();
@@ -60,7 +62,13 @@ async function setup(
   const providers = createChatProviders({
     webchatRepo,
     accounts: {
-      read: () => ({ openai: reportOf("available"), anthropic: reportOf("available") }),
+      read: () => ({
+        openai: reportOf("available"),
+        anthropic: reportOf(
+          "available",
+          options.compatible ? { authMethod: "stored-compatible" } : {},
+        ),
+      }),
     },
     selectModel: (chatId, _agentName, selection) => {
       selected.push([chatId, selection]);
@@ -191,6 +199,12 @@ describe("the model a kept chat stays on", () => {
     expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-5");
     const strong = await setup({ lastModel: {}, tier: "large" });
     expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-5[1m]");
+  });
+  it("holds a chat with no model to carry on a compatible Claude on its tier, inventing no Claude model", async () => {
+    const { providers, webchatRepo } = await setup({ compatible: true, lastModel: {} });
+    expect(await providers.keep("plain", "anthropic")).toBeNull();
+    expect((await webchatRepo.getSession("plain"))?.largeModelSelection ?? null).toBeNull();
+    expect(providers.heldProvider("webchat:plain")).toBe("anthropic");
   });
 });
 

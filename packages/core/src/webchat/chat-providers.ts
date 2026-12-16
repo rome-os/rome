@@ -221,6 +221,15 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         ? selectionOfModel(last.model, last.providerId)
         : null;
     if (last?.providerId === provider && !ran) return null;
+    // An Anthropic-compatible Claude serves its own models through the tier
+    // mappings: a chat with no model to carry is held there on its tier.
+    if (
+      !ran &&
+      provider === "anthropic" &&
+      deps.accounts.read().anthropic?.account.authMethod === "stored-compatible"
+    ) {
+      return null;
+    }
     if (ran) {
       if (MODEL_SELECTIONS[ran].providerId === provider) return ran;
       return selectionOfStrength(provider, strengthOfSelection(ran, codexAccount), codexAccount);

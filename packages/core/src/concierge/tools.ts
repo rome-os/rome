@@ -1431,7 +1431,7 @@ export async function buildConciergeTools(
             type: "string",
             enum: TASK_MODELS,
             description:
-              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both run on the provider this chat runs on. Defaults to strong. " +
+              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both run on the provider this chat runs on. Defaults to strong, or with another agent to how that agent is set up. " +
               "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it.",
           },
           effort: {
@@ -1536,18 +1536,25 @@ export async function buildConciergeTools(
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", TASK_MODELS);
             const effort = optionalEnum(args, "effort", ["low", "high"] as const);
-            // A strength is Rome's choice, strong when left out, and follows the
-            // default; an exact model is the guardian's and stays. Left out, the
-            // effort is the dashboard's.
+            // A strength is Rome's choice and follows the default; an exact
+            // model is the guardian's and stays. Left out, the effort is the
+            // dashboard's.
             const exactModel = isModelSelectionId(requestedModel) ? requestedModel : undefined;
+            // Left out, a task on main runs strong, and one on another agent
+            // runs as that agent is set up, on its own provider or model.
+            const agentName = optionalString(args, "agent");
+            const strength =
+              requestedModel === "fast" || requestedModel === "strong"
+                ? requestedModel
+                : exactModel || (agentName && agentName !== "main")
+                  ? undefined
+                  : "strong";
             // A Concierge chat pinned off the default keeps the task it starts
             // on its provider, so the task runs where the chat runs. Its model
             // is picked there, so the strength asked for holds.
-            const keptOn = exactModel ? null : await service.taskProvider(conciergeChatId);
+            const keptOn = strength ? await service.taskProvider(conciergeChatId) : null;
             const model =
-              exactModel ??
-              service.taskModel(requestedModel === "fast" ? "fast" : "strong", keptOn) ??
-              undefined;
+              exactModel ?? (strength ? service.taskModel(strength, keptOn) : null) ?? undefined;
             // The chat exists before its first turn runs, so a start that fails
             // is a task chat whose first turn failed: its owner opens it to read
             // what went wrong, and writes in it to try again.
@@ -1563,7 +1570,7 @@ export async function buildConciergeTools(
             }
             const chatId = await service.dashboard.chats.startChat(
               {
-                agentName: optionalString(args, "agent"),
+                agentName,
                 projectPath: deviceFolder ? undefined : projectPath,
                 ...(deviceFolder ? { deviceFolder } : {}),
                 ...(model ? { model } : {}),
