@@ -60,8 +60,6 @@ Why: the people of a community use Rome there without being let in one by one, a
 - Access answers community account only when Identity answered nobody and the reported installation is trusted `access.2`, `access.11`.
 - Check: No check yet.
 
-Not yet true: Participation hands Access no installation yet.
-
 True only of the whole:
 
 - An account stops counting with a role from the next message after someone stops trusting its community.
