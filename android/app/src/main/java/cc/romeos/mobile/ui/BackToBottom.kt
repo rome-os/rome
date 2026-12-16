@@ -23,6 +23,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -94,10 +95,26 @@ class TranscriptScroll {
     }
 }
 
-/** A transcript's scroll for one chat, read from its list as it moves. */
+/**
+ * Where one chat's transcript stands: its list's scroll and whether it follows the newest row.
+ * Whoever keeps it keeps the place while the transcript is off screen, as the shell keeps the
+ * Chat's under the Agent page and a task chat (iOS keeps the chat itself under them).
+ */
+@Stable
+class TranscriptPlace(val list: LazyListState, val scroll: TranscriptScroll)
+
+/** A transcript's place for one chat ([key]); the list's scroll also outlives the activity. */
 @Composable
-fun rememberTranscriptScroll(list: LazyListState, key: Any): TranscriptScroll {
-    val scroll = remember(key) { TranscriptScroll() }
+fun rememberTranscriptPlace(key: Any): TranscriptPlace {
+    val list = rememberSaveable(key, saver = LazyListState.Saver) { LazyListState() }
+    return remember(list) { TranscriptPlace(list, TranscriptScroll()) }
+}
+
+/** A transcript's scroll, read from its list as it moves. */
+@Composable
+fun rememberTranscriptScroll(place: TranscriptPlace): TranscriptScroll {
+    val list = place.list
+    val scroll = place.scroll
     val bottom = with(LocalDensity.current) { 7.dp.toPx() }
     LaunchedEffect(scroll, list) {
         snapshotFlow {

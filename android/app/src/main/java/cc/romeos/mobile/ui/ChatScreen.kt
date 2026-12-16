@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -130,6 +129,9 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
         // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
         CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
             val current = store
+            // The Chat's place in its transcript, kept while the Agent page or a task chat covers
+            // it, so coming back finds the chat where it was, as on iOS.
+            val chatPlace = current?.let { rememberTranscriptPlace(it) }
             // A closing screen keeps drawing what it showed while it moves away.
             val openTask = rememberLast(task)
             val page = rememberLast(agentPage)
@@ -156,12 +158,13 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                         )
                     }
                     Layer.Agent -> page?.let { AgentPage(workspace, it) }
-                    Layer.Chat -> if (current != null) {
+                    Layer.Chat -> if (current != null && chatPlace != null) {
                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                         val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                         ChatScreen(
                             store = current,
                             workspace = workspace,
+                            place = chatPlace,
                             header = { modifier, onCloseThread ->
                                 FloatingChatHeader(
                                     name = agentDisplayName(agentName),
@@ -219,12 +222,14 @@ fun ChatScreen(
     header: (@Composable (Modifier, (() -> Unit)?) -> Unit)? = null,
     /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
     footer: (@Composable () -> Unit)? = null,
+    /** Where the transcript stands, kept by the caller to outlast this screen. */
+    place: TranscriptPlace = rememberTranscriptPlace(store),
 ) {
     val state by store.state.collectAsStateWithLifecycle()
-    val list = rememberLazyListState()
+    val list = place.list
     val scope = rememberCoroutineScope()
     var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
-    val scroll = rememberTranscriptScroll(list, store)
+    val scroll = rememberTranscriptScroll(place)
     // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
     LaunchedEffect(store) { store.state.map { it.arrivals }.distinctUntilChanged().drop(1).collect { scroll.arrived() } }
     val jump: (String) -> Unit = { messageId ->
