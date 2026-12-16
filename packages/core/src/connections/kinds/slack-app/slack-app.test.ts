@@ -606,6 +606,11 @@ describe("Slack app reports the installation its sender belongs to", () => {
     expect(await reportedFor(dmEvent(1), grid)).toBe(INSTALLATION);
   });
 
+  it("reports none for an Enterprise Grid account whose teams leave out the workspace", async () => {
+    const grid = { ...OF_THE_WORKSPACE, teamId: "E_ORG", teams: ["T_OTHER"] };
+    expect(await reportedFor(dmEvent(1), grid)).toBeUndefined();
+  });
+
   it("reports none for a guest, a bot or a deleted account of the workspace", async () => {
     expect(await reportedFor(dmEvent(1), { ...OF_THE_WORKSPACE, guest: true })).toBeUndefined();
     expect(await reportedFor(dmEvent(1), { ...OF_THE_WORKSPACE, bot: true })).toBeUndefined();
