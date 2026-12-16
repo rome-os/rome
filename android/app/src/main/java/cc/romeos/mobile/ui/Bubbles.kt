@@ -2,7 +2,6 @@ package cc.romeos.mobile.ui
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,11 +11,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -34,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -51,7 +47,6 @@ import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.SendState
 import cc.romeos.mobile.chat.Upload
-import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownExtendedSpans
@@ -301,18 +296,11 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = combinedClic
 
 /** A stored picture: the instance's asset at the width it shows at; a pending one from the phone itself. A tap opens the viewer. */
 @Composable
-private fun UploadImage(upload: Upload, single: Boolean, onOpen: () -> Unit) {
-    val size = if (single) Modifier.widthIn(max = 260.dp).height(200.dp) else Modifier.size(120.dp)
-    AsyncImage(
-        model = imageAddress(upload.link, uploadWidth(single)),
-        contentDescription = upload.name,
-        contentScale = ContentScale.Crop,
-        modifier = size.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
-    )
-}
+private fun UploadImage(upload: Upload, single: Boolean, onOpen: () -> Unit) =
+    SentPhoto(imageAddress(upload.link, uploadWidth(single)), upload.name, single, onOpen)
 
 /** The width a sent photo's tile loads at: one photo alone, or one of several. */
-private fun uploadWidth(single: Boolean) = if (single) 900 else 320
+private fun uploadWidth(single: Boolean) = if (single) Pictures.CHAT_WIDTH else Pictures.SMALL_TILE_WIDTH
 
 /** A message's photos, for the viewer: each shows its tile while the original loads. */
 private fun uploadGallery(images: List<Upload>): List<Picture> =

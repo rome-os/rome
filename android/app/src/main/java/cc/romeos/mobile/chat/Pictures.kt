@@ -7,6 +7,15 @@ package cc.romeos.mobile.chat
  */
 data class Picture(val link: String, val thumb: String, val name: String)
 
+/** How a `pictures` fence lays its pictures out: two columns of 4:3 tiles, or rows with a 3:4 picture beside its text. */
+enum class PictureLayout { Grid, List }
+
+/** One picture of a `pictures` fence: its address, its title (the alt text) and the note after it on its line. */
+data class PictureItem(val link: String, val title: String, val note: String)
+
+/** The pictures of a `pictures` fence, in order. */
+data class PictureSet(val layout: PictureLayout, val items: List<PictureItem>)
+
 /** The rules of the picture viewer, as ios/Rome/Features/Chat/Images.swift has them. */
 object Pictures {
     /** What the viewer shows of a large still picture until its original is asked for. */
@@ -18,6 +27,18 @@ object Pictures {
     /** The largest file a share downloads, as for an output. */
     const val SHARE_LIMIT = 100L * 1024 * 1024
 
+    /**
+     * The widths the instance makes a picture's thumbnail at with `?w=`, as
+     * `IMAGE_THUMBNAIL_WIDTHS` in packages/api-types/src/image-thumbnails.ts lists them:
+     * a picture in a reply, a set's tile and one photo of the guardian's own load at
+     * `CHAT_WIDTH`; one of several photos at `SMALL_TILE_WIDTH`.
+     */
+    const val CHAT_WIDTH = 900
+    const val SMALL_TILE_WIDTH = 320
+
+    /** The tallest a picture in a reply shows, in dp; a taller one is cropped. */
+    const val REPLY_MAX_HEIGHT = 240f
+
     private val IMAGE = Regex("""!\[((?:[^\]\\]|\\.)*)]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)""")
     private val INLINE_CODE = Regex("`[^`\n]*`")
 
@@ -27,11 +48,17 @@ object Pictures {
      */
     fun ofMarkdown(text: String, fallbackName: String): List<Picture> {
         val pictures = mutableListOf<Picture>()
+        fun add(src: String, alt: String) {
+            if (src.isEmpty() || pictures.any { it.link == src }) return
+            pictures += Picture(src, src, alt.ifEmpty { fallbackName })
+        }
         var fence: String? = null
+        var pictureFence = false
         for (line in text.lines()) {
             val trimmed = line.trimStart()
             val marker = trimmed.takeWhile { it == '`' || it == '~' }
             if (marker.length >= 3 && marker.all { it == marker[0] }) {
+                if (fence == null) pictureFence = layoutOf(trimmed.removePrefix(marker)) != null
                 fence = when {
                     fence == null -> marker
                     marker[0] == fence[0] && marker.length >= fence.length -> null
@@ -39,15 +66,82 @@ object Pictures {
                 }
                 continue
             }
-            if (fence != null) continue
+            if (fence != null) {
+                // A `pictures` fence's lines are pictures; any other fence is code.
+                if (pictureFence) pictureLine(line)?.let { add(it.link, it.title) }
+                continue
+            }
             for (match in IMAGE.findAll(line.replace(INLINE_CODE, ""))) {
                 val src = match.groupValues[2].removePrefix("<").removeSuffix(">").trim()
-                if (src.isEmpty() || pictures.any { it.link == src }) continue
-                val alt = match.groupValues[1].replace("\\", "").trim()
-                pictures += Picture(src, src, alt.ifEmpty { fallbackName })
+                add(src, match.groupValues[1].replace("\\", "").trim())
             }
         }
         return pictures
+    }
+
+    /** One line of a `pictures` fence: a Markdown image, then its note. The grammar of the web's `PICTURE_LINE` and iOS's parser. */
+    private val PICTURE_LINE = Regex("""^\s*!\[((?:[^\]\\]|\\.)*)]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\s*\)(.*)$""")
+    private val LABEL_ESCAPE = Regex("""\\([!-/:-@\[-`{-~])""")
+
+    /**
+     * The layout a fence's info string asks for, or null for a fence that is not a
+     * `pictures` one: `pictures list` is a list, a bare `pictures` or any other word a grid.
+     */
+    fun layoutOf(info: String): PictureLayout? {
+        val words = info.trim().split(Regex("""\s+"""))
+        if (words.firstOrNull() != "pictures") return null
+        return if (words.getOrNull(1) == "list") PictureLayout.List else PictureLayout.Grid
+    }
+
+    /**
+     * The pictures in the body of a `pictures` fence, one per line, or null when no line
+     * holds one (the fence then stays a code block). A line that is not a Markdown image,
+     * or whose address is not https or the instance's own, is skipped.
+     */
+    fun pictureSet(info: String, body: String, origin: String?): PictureSet? {
+        val layout = layoutOf(info) ?: return null
+        val items = body.lines().mapNotNull(::pictureLine).filter { isPictureSource(it.link, origin) }
+        return if (items.isEmpty()) null else PictureSet(layout, items)
+    }
+
+    private fun pictureLine(line: String): PictureItem? {
+        val match = PICTURE_LINE.find(line) ?: return null
+        val title = match.groupValues[1].replace(LABEL_ESCAPE, "$1").trim()
+        return PictureItem(match.groupValues[2], title, match.groupValues[3].trim())
+    }
+
+    /** What a set's tile may load: an https picture, or one of the instance's own. */
+    private fun isPictureSource(link: String, origin: String?): Boolean =
+        link.startsWith("https://") || link.startsWith("/api/") || link.startsWith("/projects/") || isInstance(link, origin)
+
+    /** The host an outside picture names on its corner, without a leading `www.`; null for the instance's own. */
+    fun hostLabel(link: String, origin: String?): String? {
+        if (!link.startsWith("https://") || isInstance(link, origin)) return null
+        val host = runCatching { java.net.URI(link).host }.getOrNull() ?: return null
+        return host.removePrefix("www.").ifEmpty { null }
+    }
+
+    /**
+     * The size a picture of `pixelWidth` by `pixelHeight` shows at in a reply `width` wide, as
+     * width to height: as wide as the reply, or its own width (a pixel to a dp, as on the web)
+     * when smaller, and at its own shape up to `max` tall; a taller one is cropped to it, as on
+     * iOS. The caller gives all of them in one unit. Null while its size is unknown.
+     */
+    fun replySize(width: Float, pixelWidth: Float, pixelHeight: Float, max: Float): Pair<Float, Float>? {
+        if (pixelWidth <= 0f || pixelHeight <= 0f) return null
+        val shown = minOf(width, pixelWidth)
+        return shown to minOf(max, shown * pixelHeight / pixelWidth)
+    }
+
+    /**
+     * The size a photo of `pixelWidth` by `pixelHeight` takes in a box `boxWidth` by
+     * `boxHeight` at its own shape. A smaller one keeps its size, a pixel to a dp, as on
+     * iOS and the web.
+     */
+    fun fitted(pixelWidth: Float, pixelHeight: Float, boxWidth: Float, boxHeight: Float): Pair<Float, Float> {
+        if (pixelWidth <= 0f || pixelHeight <= 0f) return boxWidth to boxHeight
+        val scale = minOf(1f, boxWidth / pixelWidth, boxHeight / pixelHeight)
+        return pixelWidth * scale to pixelHeight * scale
     }
 
     /** Where the viewer opens: the page of `link`, else the first. */
