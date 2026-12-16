@@ -51,6 +51,7 @@ object RomeIcons {
     val PinFilled @Composable get() = icon(R.drawable.ic_keep_fill)
     val PinOff @Composable get() = icon(R.drawable.ic_keep_off)
     val Refresh @Composable get() = icon(R.drawable.ic_refresh)
+    val RemoveCircle @Composable get() = icon(R.drawable.ic_do_not_disturb_on)
     val Repeat @Composable get() = icon(R.drawable.ic_repeat)
     val Reply @Composable get() = icon(R.drawable.ic_reply)
     val Schedule @Composable get() = icon(R.drawable.ic_schedule)

@@ -125,6 +125,8 @@ fun FloatingChatHeader(
     modifier: Modifier = Modifier,
     /** A reply waits unread in another chat of the drawer: an orange dot on its button, like the Tasks dot. */
     menuDot: Boolean = false,
+    /** The chat's Settings, in the overflow menu; null while the chat has none to show (a blank new chat). */
+    onSettings: (() -> Unit)? = null,
 ) {
     val page = MaterialTheme.colorScheme.background
     Box(
@@ -162,7 +164,7 @@ fun FloatingChatHeader(
                         Icon(RomeIcons.Close, contentDescription = null)
                     }
                 } else {
-                    ChatHeaderActions(topic, needsYou, onAgent)
+                    ChatHeaderActions(topic, needsYou, onAgent, onSettings)
                 }
             }
         }
@@ -262,10 +264,11 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 
 /**
  * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
- * guardian, and ⋮, which holds Outputs under the topic chat's name.
+ * guardian, and ⋮, which holds Outputs under the topic chat's name, then the chat's Settings,
+ * as iOS's header menu groups them.
  */
 @Composable
-fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit) {
+fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit, onSettings: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     val tasks = stringResource(R.string.tasks)
     val waiting = stringResource(R.string.task_needs_you)
@@ -299,6 +302,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                             label = topic,
                             actions = listOf(MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) }),
                         ),
+                        MenuSection(actions = listOfNotNull(onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) })),
                     ),
                 )
             }

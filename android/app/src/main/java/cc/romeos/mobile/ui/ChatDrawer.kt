@@ -79,8 +79,9 @@ private val ROW_SHAPE = RoundedCornerShape(14.dp)
  * The drawer, as iOS draws it (`DrawerView`): Chat, then the topic chats under a header that
  * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, or
  * the app's icon with a small pin on its corner) and its unread count at its end. Older and
- * Archived open in place under the list. A long press on a row offers Pin or Unpin, Archive
- * and Delete; on an archived one Unarchive and Delete. The account row is last.
+ * Archived open in place under the list. A long press on a row offers Settings, Pin or Unpin,
+ * Archive and Delete (an app's main chat Settings and Pin); on an archived one Unarchive and
+ * Delete. The account row is last.
  */
 @Composable
 fun ChatDrawer(
@@ -92,6 +93,8 @@ fun ChatDrawer(
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
     onSignOut: () -> Unit,
+    /** A row's Settings, as its header's ⋮ opens them. */
+    onSettings: (ConciergeChat) -> Unit = {},
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -165,6 +168,7 @@ fun ChatDrawer(
                                 archived = isArchived,
                                 workspace = workspace,
                                 onOpen = { onOpen(chat.id) },
+                                onSettings = { onSettings(chat) },
                                 onPin = { workspace.pinTopic(chat.id, chat.pinnedAt == null) },
                                 onArchive = { retire.archive(scope, chat) },
                                 onUnarchive = { retire.restore(scope, chat) },
@@ -324,6 +328,7 @@ private fun TopicRow(
     archived: Boolean,
     workspace: Workspace,
     onOpen: () -> Unit,
+    onSettings: () -> Unit,
     onPin: () -> Unit,
     onArchive: () -> Unit,
     onUnarchive: () -> Unit,
@@ -374,7 +379,7 @@ private fun TopicRow(
             )
             if (unread > 0) UnreadBadge(unread)
         }
-        PressMenu(press, menu, { menu = false }, listOf(MenuSection(actions = rowActions(chat, archived, pinned, onPin, onArchive, onUnarchive, onDelete))))
+        PressMenu(press, menu, { menu = false }, listOf(MenuSection(actions = rowActions(chat, archived, pinned, onSettings, onPin, onArchive, onUnarchive, onDelete))))
     }
 }
 
@@ -384,6 +389,7 @@ private fun rowActions(
     chat: ConciergeChat,
     archived: Boolean,
     pinned: Boolean,
+    onSettings: () -> Unit,
     onPin: () -> Unit,
     onArchive: () -> Unit,
     onUnarchive: () -> Unit,
@@ -396,8 +402,9 @@ private fun rowActions(
     } else {
         MenuAction(stringResource(R.string.pin), RomeIcons.Pin, onClick = onPin)
     }
-    if (chat.appMain) return listOf(pin)
-    return listOf(pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, onClick = onArchive), delete)
+    val settings = MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = onSettings)
+    if (chat.appMain) return listOf(settings, pin)
+    return listOf(settings, pin, MenuAction(stringResource(R.string.archive), RomeIcons.Archive, onClick = onArchive), delete)
 }
 
 /** A topic chat's name in the drawer; one with none yet is "New chat". */

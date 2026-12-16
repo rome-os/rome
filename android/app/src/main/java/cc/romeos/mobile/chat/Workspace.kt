@@ -220,6 +220,26 @@ class Workspace(
         _outputs.value?.stop()
     }
 
+    private val _chatSettings = MutableStateFlow<ChatSettingsSession?>(null)
+    /** A chat's Settings open over the shell, with their unsaved edits; null while closed. Kept here, they outlive Activity recreation. */
+    val chatSettings: StateFlow<ChatSettingsSession?> = _chatSettings.asStateFlow()
+
+    fun openChatSettings(request: ChatSettingsRequest) {
+        if (_chatSettings.value?.request == request) return
+        lateinit var session: ChatSettingsSession
+        session = ChatSettingsSession(request, api, scope) {
+            // A new name shows in the drawer and the header.
+            refreshChats()
+            if (_chatSettings.value === session) _chatSettings.value = null
+        }
+        _chatSettings.value = session.also { it.start() }
+    }
+
+    /** Cancel: the edits go. */
+    fun closeChatSettings() {
+        _chatSettings.value = null
+    }
+
     fun openTask(chatId: String) {
         if (_task.value?.sessionId == chatId) return
         _task.value?.stop()
