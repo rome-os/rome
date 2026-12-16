@@ -43,6 +43,9 @@ describe("Dream source window", () => {
         ],
       },
     });
+    expect(JSON.stringify(result)).not.toContain('"connectionId"');
+    expect(JSON.stringify(result)).not.toContain('"threadId"');
+    expect(JSON.stringify(result)).not.toContain('"collectedAt"');
     expect(runAction).toHaveBeenCalledWith(
       "core:source_records_query",
       expect.objectContaining({

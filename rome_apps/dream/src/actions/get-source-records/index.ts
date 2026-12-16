@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   defineAction,
   z,
@@ -31,7 +32,19 @@ export function createAction(config: ActionConfig, { appContext }: AppActionRunt
       });
       if (result.status !== "ok") return result;
       const page = result.data as {
-        records: { actorName: string; threadId: string | null; connectionId: string }[];
+        records: {
+          recordKey: string;
+          source: string;
+          actorName: string;
+          subject: string;
+          excerpt: string;
+          occurredAt: string;
+          labels: string[];
+          addressedTo: string;
+          byYou: boolean;
+          threadId: string | null;
+          connectionId: string;
+        }[];
         cursor: string | null;
       };
       const groups = new Map<string, typeof page.records>();
@@ -42,7 +55,32 @@ export function createAction(config: ActionConfig, { appContext }: AppActionRunt
       return {
         status: "ok",
         data: {
-          groups: [...groups].map(([key, records]) => ({ key, records })),
+          groups: [...groups].map(([key, records]) => ({
+            key: createHash("sha256").update(key).digest("hex").slice(0, 16),
+            records: records.map(
+              ({
+                recordKey,
+                source,
+                actorName,
+                subject,
+                excerpt,
+                occurredAt,
+                labels,
+                addressedTo,
+                byYou,
+              }) => ({
+                recordKey,
+                source,
+                actorName,
+                subject,
+                excerpt: excerpt?.slice(0, 200),
+                occurredAt,
+                labels,
+                addressedTo,
+                byYou,
+              }),
+            ),
+          })),
           cursor: page.cursor,
           until: end,
           windowHours,

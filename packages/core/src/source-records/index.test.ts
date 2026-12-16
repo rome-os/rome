@@ -1,3 +1,4 @@
+import { createOutlookActor } from "../connections/outlook/api.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
 import type { ConnectionRegistry } from "../connections/index.js";
@@ -186,5 +187,52 @@ describe("unified mail reads", () => {
       status: "error",
       error: expect.stringContaining("gmail_not_connected"),
     });
+  });
+  it("reads a collected Outlook message after a simulated folder move", async () => {
+    let moved = false;
+    const fetch = rs.fn(async (url: URL, init?: RequestInit) => {
+      expect(init?.headers).toMatchObject({ Prefer: 'IdType="ImmutableId"' });
+      if (moved && url.pathname.endsWith("/mutable")) return Response.json({}, { status: 404 });
+      return Response.json({
+        id: "immutable",
+        body: { contentType: "text", content: "Still here" },
+      });
+    });
+    rs.stubGlobal("fetch", fetch);
+    try {
+      const native = createOutlookActor({
+        material: { accessToken: "synthetic-test-token" },
+        expiresAt: "never",
+      });
+      const connections = {
+        get: () => ({
+          connectionKind: "microsoft",
+          state: () => "working",
+          act: native,
+        }),
+      } as unknown as Pick<ConnectionRegistry, "get">;
+      const key = collectMailRecord(records, connections, "microsoft", "me@example.test", {
+        ...event,
+        messageId: "immutable",
+      });
+      moved = true;
+      const actions: Action[] = [];
+      registerSourceRecordActions(
+        {
+          register: (a) => {
+            actions.push(a);
+          },
+        },
+        records,
+        connections,
+      );
+      expect(await actions[1]!.execute({ recordKey: key })).toMatchObject({
+        status: "ok",
+        data: { body: { text: "Still here" } },
+      });
+      expect(fetch.mock.calls[0]![0].pathname).toBe("/v1.0/me/messages/immutable");
+    } finally {
+      rs.unstubAllGlobals();
+    }
   });
 });

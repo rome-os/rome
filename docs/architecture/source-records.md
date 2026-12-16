@@ -26,6 +26,9 @@ Source, time, thread and addressing have indexes. Text search scans only the ret
 
 A detail read resolves the record's exact connection, never another mailbox.
 It reads one fresh message, converts HTML to plain text, marks the body untrusted and limits it to 20,000 characters.
+Outlook reads request immutable message IDs, which survive folder moves within the same mailbox.
+Moving mail to another mailbox or exporting and reimporting it can change even an immutable ID.
+[Microsoft documents the ID lifetime and compatible delta cursors](https://learn.microsoft.com/en-us/graph/outlook-immutable-id).
 It neither writes the body to the record nor caches it.
 Action execution records retain the record key and caller.
 The full tool output may persist in the turn trace. This accepted limit is not a promise that bodies never reach persistent storage.

@@ -20,6 +20,20 @@ afterEach(() => {
 });
 
 describe("Outlook API boundary", () => {
+  it("requests stable message ids for lists, detail and every delta page", async () => {
+    const fetch = rs.fn(async (_url: URL, _init?: RequestInit) => Response.json({ value: [] }));
+    rs.stubGlobal("fetch", fetch);
+    for (const path of [
+      "/v1.0/me/messages",
+      "/v1.0/me/messages/stable",
+      "/v1.0/me/mailFolders/inbox/messages/delta",
+    ]) {
+      await actor().invoke({ operation: "read", input: { path } });
+    }
+    for (const [, init] of fetch.mock.calls)
+      expect(init?.headers).toMatchObject({ Prefer: 'IdType="ImmutableId"' });
+  });
+
   it("reads a message whose id has + or /, percent-encoded as one path segment", async () => {
     const fetch = rs.fn(async (_url: URL, _init?: RequestInit) => Response.json({ id: "x" }));
     rs.stubGlobal("fetch", fetch);
@@ -54,7 +68,11 @@ describe("Outlook API boundary", () => {
     expect(init).toMatchObject({
       method: "GET",
       redirect: "manual",
-      headers: { Authorization: "Bearer test-token", ConsistencyLevel: "eventual" },
+      headers: {
+        Authorization: "Bearer test-token",
+        ConsistencyLevel: "eventual",
+        Prefer: 'IdType="ImmutableId"',
+      },
     });
   });
 

@@ -413,6 +413,15 @@ describe("Microsoft deposits", () => {
 });
 
 describe("normalizeOutlookMail", () => {
+  it("persists the returned immutable id instead of the notification's mutable id", async () => {
+    handlers["core:outlook_read /v1.0/me/messages/mutable"] = () =>
+      read({ id: "immutable", subject: "Moved later" });
+    expect(await normalizeOutlookMail(ctx(), { messageId: "mutable" }, ME)).toMatchObject({
+      keep: true,
+      event: { id: `microsoft:${ME}:immutable`, messageId: "immutable" },
+    });
+  });
+
   const graphMessage = {
     id: "m1",
     conversationId: "thread1",
