@@ -1280,6 +1280,7 @@ async function main() {
     beforeDefaultChange: async () => {},
     heldProvider: () => undefined,
     keep: async () => null,
+    keptOn: async () => null,
     follow: async () => null,
     followingCount: async () => 0,
   };
