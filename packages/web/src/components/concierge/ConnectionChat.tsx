@@ -29,7 +29,11 @@ import { emitSessionsChanged } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
 import { ChatHeaderActions, type HeaderMenu } from "./ChatHeaderActions";
 import { ChatSettingsDialog } from "./ChatSettingsDialog";
-import { CONCIERGE_LEADING_SLOT, FLOATING_SURFACE } from "./ConciergeHeaderStatus";
+import {
+  CONCIERGE_LEADING_SLOT,
+  CONCIERGE_TITLEBAR_SLOT,
+  FLOATING_SURFACE,
+} from "./ConciergeHeaderStatus";
 import { useTaskList } from "./TaskListPane";
 
 /**
@@ -198,22 +202,41 @@ export function ConnectionChat({
   );
 
   const header = navbarSlot ? (
-    <SlotContent name={navbarSlot}>
-      {title}
-      <div className="min-w-0 flex-1" />
-      {actions}
-    </SlotContent>
+    // In the Mac app's title bar the buttons go into the bar, and the badge
+    // hangs from its middle, as every chat's does.
+    <>
+      <SlotContent name={navbarSlot}>
+        <div className="min-w-0 flex-1" />
+        {actions}
+      </SlotContent>
+      <SlotContent name={CONCIERGE_TITLEBAR_SLOT}>
+        <div className={cn("flex min-w-0 items-center rounded-full px-3 py-1", FLOATING_SURFACE)}>
+          {title}
+        </div>
+      </SlotContent>
+    </>
   ) : (
+    // As every chat's header: the chat's badge in the middle, the phone's
+    // drawer button on the left and the chat's buttons on the right.
     <div
       data-connection-chat-header
-      className="flex shrink-0 items-center gap-2 px-2 pt-2 max-md:pt-[calc(var(--rome-safe-area-top)+0.5rem)] md:px-3 md:pt-[var(--control-header-pt)]"
+      className="grid shrink-0 grid-cols-[1fr_minmax(0,max-content)_1fr] items-center gap-x-2 px-2 pt-2 max-md:pt-[calc(var(--rome-safe-area-top)+0.5rem)] md:px-3 md:pt-[var(--control-header-pt)]"
     >
-      <SlotOutlet name={CONCIERGE_LEADING_SLOT} className="flex items-center gap-1 md:hidden" />
-      <div className={cn("flex min-w-0 items-center rounded-full px-3 py-1", FLOATING_SURFACE)}>
+      <SlotOutlet
+        name={CONCIERGE_LEADING_SLOT}
+        className="col-start-1 row-start-1 flex items-center gap-1 justify-self-start md:hidden"
+      />
+      <div
+        className={cn(
+          "col-start-2 row-start-1 flex min-w-0 items-center rounded-full px-3 py-1",
+          FLOATING_SURFACE,
+        )}
+      >
         {title}
       </div>
-      <div className="min-w-0 flex-1" />
-      <div className="flex items-center gap-1">{actions}</div>
+      <div className="col-start-3 row-start-1 flex items-center gap-1 justify-self-end">
+        {actions}
+      </div>
     </div>
   );
 
