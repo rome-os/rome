@@ -1,6 +1,11 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { SystemNotifyContent } from "../instance/notify-client.js";
-import { actionCaller, callerNotifyService, sendForCaller } from "./caller-notify.js";
+import {
+  actionCaller,
+  callerNotifyService,
+  reachesGuardianOwn,
+  sendForCaller,
+} from "./caller-notify.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 
 // Only a Concierge chat is private to one person; every other chat is shared.
@@ -133,5 +138,37 @@ describe("send_notification's recipient", () => {
       () => service.send({ body: "hi" }),
     );
     expect(sent).toEqual([{ body: "hi", recipient: "acct-v" }]);
+  });
+});
+
+describe("what reaches the guardian's own personal data and devices", () => {
+  const chat = (threadId: string) => ({ channel: "webchat", threadId });
+
+  it.each([
+    ["the guardian's turn, in any chat", { actor: guardian, channelContext: chat("team") }],
+    ["work no person started, with no chat", {}],
+    [
+      "a turn for no one in the guardian's private chat",
+      { channelContext: chat("guardian-concierge") },
+    ],
+  ])("lets in %s", async (_, context) => {
+    expect(await reachesGuardianOwn(context, ownerOfChat)).toBe(true);
+  });
+
+  it.each([
+    [
+      "a member, even in the guardian's private chat",
+      { actor: visitor, channelContext: chat("guardian-concierge") },
+    ],
+    ["a session that names no one", { actor: { kind: "anonymous" as const } }],
+    // A turn that holds two people's input acts for no one (agent-input-queue.ts).
+    ["a mixed turn, which acts for no one, in a shared chat", { channelContext: chat("team") }],
+    ["a turn for no one in a member's private chat", { channelContext: chat("visitor-concierge") }],
+    [
+      "a turn for no one in a chat on a connection",
+      { channelContext: { channel: "slack", threadId: "C1" } },
+    ],
+  ])("refuses %s", async (_, context) => {
+    expect(await reachesGuardianOwn(context, ownerOfChat)).toBe(false);
   });
 });
