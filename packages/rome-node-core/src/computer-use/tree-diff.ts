@@ -65,7 +65,9 @@ export function changes(before: string[], after: string[]) {
   if (!old || !current || old.keys().next().value !== current.keys().next().value) return;
   let last = -1;
   const include = new Set<Row>();
+  const parentsWithInsertions = new Set<number | string>();
   for (const row of current.values()) {
+    const parent = row.parent?.id ?? row.section;
     const prior = old.get(row.id);
     if (prior) {
       if (
@@ -76,8 +78,9 @@ export function changes(before: string[], after: string[]) {
       )
         return;
       last = prior.order;
-      if (prior.line === row.line) continue;
-    }
+      const followsInsertion = parentsWithInsertions.delete(parent);
+      if (prior.line === row.line && !followsInsertion) continue;
+    } else parentsWithInsertions.add(parent);
     if (row.ambiguous || prior?.ambiguous) return;
     for (let ancestor: Row | undefined = row; ancestor; ancestor = ancestor.parent)
       include.add(ancestor);

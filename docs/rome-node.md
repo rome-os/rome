@@ -1231,11 +1231,11 @@ On a device whose guide lists `since`, opt into changes with `since: {}` on bind
 
 | `axTree.type` | How to read the result |
 | --- | --- |
-| `full` | Read `lines` as usual. Only keep a revision when supplied. |
-| `diff` | `baseRevision` identifies the previous read. Under `window`, `menuBar` or `popups`, `~` shows a changed line and `+` a new line. Plain ancestors give context. Discard numbers in `Removed element IDs: 4-6, 10`. |
+| `full` | Read `lines` as usual. A window with `truncated: true` loses its previous revision and gets no new one. Even one text value longer than the preview limit of 160 Unicode scalars can trigger this. |
+| `diff` | `baseRevision` identifies the previous read. Under `window`, `menuBar` or `popups`, `~` shows a changed line and `+` a new line. Plain lines give context. Each group of new siblings precedes the next sibling shown at that depth or comes last under its parent. Discard numbers in `Removed element IDs: 4-6, 10`. |
 | `unchanged` | The helper read the tree again and it matched `baseRevision`. There are no lines. |
 
-Keep the new `revision` even for `unchanged`. Only send a revision if you still have that context. Pass `disableDiffing: true` to request fresh full lines after a handoff or uncertain input. Check the result before retrying input. The helper still reads the target. Element numbers expire after 15 seconds.
+Keep the new `revision` even for `unchanged`. After a handoff or uncertain input, call `computer.refresh` with `since: {}` for full lines. Check the result before retrying input. Element numbers expire after 15 seconds.
 
 Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
 

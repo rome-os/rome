@@ -43,6 +43,14 @@ it("shows current lines in tree order and groups removals by surface", () => {
   ]);
 });
 
+it("shows the next sibling after an insertion and none after an append", () => {
+  const before = frame(label, save);
+  const added = ["window", root, ...group.map((line) => "+ " + line)];
+  expect(changes(before, frame(...group, label, save))).toEqual([...added, label]);
+  expect(changes(before, frame(label, ...group, save))).toEqual([...added, save]);
+  expect(changes(before, frame(label, save, ...group))).toEqual(added);
+});
+
 it("falls back on ambiguous edits, moves, reordering and changed roots", () => {
   const copy = save.replace("3 ", "9 ");
   const lines = frame(label, save, copy);

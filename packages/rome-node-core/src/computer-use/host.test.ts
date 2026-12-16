@@ -850,10 +850,9 @@ it("issues per-window revisions only on request and forgets them after interrupt
   expect(await read({ since })).toMatchObject({ type: "full" });
   expect(await read({})).toEqual({ type: "full", lines: complete.split("\n") });
   const next = await read({ since: {} });
-  expect(await read({ since: { 1: next.revision }, disableDiffing: true })).toMatchObject({
-    type: "full",
-  });
   const selected = await read({ since: {} });
+  expect(selected).toMatchObject({ type: "full", revision: expect.any(String) });
+  expect(selected.revision).not.toBe(next.revision);
   await f.json("computer.observe", { session, windows: [] });
   expect(await read({ since: { 1: selected.revision } })).not.toHaveProperty("revision");
   await f.json("computer.observe", { session, windows: [1] });
@@ -872,6 +871,8 @@ it("issues per-window revisions only on request and forgets them after interrupt
     expect(await f.json("computer.act", { ...input(session), since })).toMatchObject(
       error("invalid_request"),
     );
+  const invalid = { ...input(session), disableDiffing: true };
+  expect(await f.json("computer.act", invalid)).toMatchObject(error("invalid_request"));
   expect(helper.act).toHaveBeenCalledTimes(1);
 });
 
