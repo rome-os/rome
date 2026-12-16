@@ -1233,7 +1233,7 @@ export function startConciergeFollowing(
     ];
     const wanted = new Map<string, { owner: ConciergeOwner; localTime: string }>();
     for (const owner of owners) {
-      if (managed.owners.has(owner)) continue;
+      if (managed.installed) continue;
       for (const localTime of rulesOf(stored, owner).digestTimes) {
         const key =
           owner === GUARDIAN_OWNER
@@ -1819,6 +1819,7 @@ export function startConciergeFollowing(
           f.source === sourceName && (f.target === target || (!target && f.target === f.account)),
       );
       const followed = existing?.target ?? target;
+      let revokedRetired = false;
       const retiredDelivery = (await deps.settings.get("conciergeRetiredDelivery")) as {
         follows?: FollowRecord[];
       } | null;
@@ -1901,6 +1902,13 @@ export function startConciergeFollowing(
     quietUntil,
 
     async setRules(change, owner = GUARDIAN_OWNER) {
+      if (
+        change.digestTimes &&
+        managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY)).installed
+      )
+        throw new Error(
+          "Change brief times with brief_configure; a custom legacy schedule must be changed through its actual routines.",
+        );
       const stored = await readStored();
       const next = parseFollowRules({ ...rulesOf(stored, owner), ...change });
       await writeStored(

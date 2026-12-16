@@ -192,6 +192,22 @@ export class ConciergeBriefSchedules {
       await this.apply();
       state = await this.state();
     }
+    if (state?.owners[owner]?.phase === "legacy" && enabled === false && slot === "all" && !time) {
+      const changed = [];
+      for (const old of state.owners[owner]!.old) {
+        await this.deps.engine.deactivate(old.id);
+        await this.deps.routines.update(old.id, { enabled: false });
+        old.enabled = false;
+        const localTime = (old.trigger as { localTime: string }).localTime;
+        changed.push({
+          slot: localTime < "12:00" ? ("morning" as const) : ("evening" as const),
+          enabled: false,
+          time: localTime,
+        });
+      }
+      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+      return changed;
+    }
     if (!state || state.owners[owner]?.phase !== "active")
       throw new Error("This owner's legacy schedule needs an explicit migration choice");
     const changed = [];
@@ -220,15 +236,21 @@ export class ConciergeBriefSchedules {
 }
 
 /** Old digest synchronization leaves migrated owners' snapshot keys untouched. */
-export function managedBriefOwners(state: unknown): { owners: Set<string>; oldKeys: Set<string> } {
+export function managedBriefOwners(state: unknown): {
+  installed: boolean;
+  owners: Set<string>;
+  legacyOwners: Set<string>;
+  oldKeys: Set<string>;
+} {
   const parsed = state as BriefScheduleState | null;
   const owners = new Set<string>();
   const oldKeys = new Set<string>();
+  const legacyOwners = new Set<string>();
   if (parsed?.version === 1)
     for (const [owner, migration] of Object.entries(parsed.owners)) {
-      if (migration.phase === "legacy") continue;
-      owners.add(owner);
+      if (migration.phase === "legacy") legacyOwners.add(owner);
+      else owners.add(owner);
       for (const old of migration.old) oldKeys.add(old.key);
     }
-  return { owners, oldKeys };
+  return { installed: parsed?.version === 1, owners, legacyOwners, oldKeys };
 }

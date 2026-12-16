@@ -154,3 +154,18 @@ describe("brief schedule migration", () => {
     ).toMatchObject({ localTime: "19:00" });
   });
 });
+
+it("preserves every unsupported custom pause and lets an owner pause them all without choosing a new cadence", async () => {
+  const s = setup();
+  const first = await s.legacy("08:00", false);
+  const second = await s.legacy("10:00", true);
+  const third = await s.legacy("18:30", true);
+  const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+  await s.schedules.apply();
+  expect(state.owners.guardian?.phase).toBe("legacy");
+  expect(managedBriefOwners(state).oldKeys.size).toBe(3);
+  expect((await s.routines.findById(first))?.enabled).toBe(false);
+  await s.schedules.configure("guardian", "all", false);
+  for (const id of [first, second, third])
+    expect((await s.routines.findById(id))?.enabled).toBe(false);
+});

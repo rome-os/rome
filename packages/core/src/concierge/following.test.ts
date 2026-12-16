@@ -2576,3 +2576,27 @@ it("explicitly revokes a retired backlog permission without touching another own
   ).toEqual(["visitor:ann"]);
   s.stop();
 });
+
+it("does not let source synchronization reenable or change a frozen custom legacy schedule", async () => {
+  const s = setup();
+  await s.following().follow({ source: "gmail" });
+  const old = [...s.routines.values()].filter((row) => row.key?.startsWith("concierge-digest:"));
+  for (const row of old) row.enabled = false;
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: {
+      guardian: {
+        phase: "legacy",
+        plan: { status: "keep_legacy" },
+        old: old.map((row) => ({ id: row.id, key: row.key, enabled: false, trigger: row.trigger })),
+      },
+    },
+  });
+  await s.following().reconcile();
+  expect(old.every((row) => !s.routines.get(row.id)?.enabled)).toBe(true);
+  await expect(s.following().setRules({ digestTimes: ["07:00"] })).rejects.toThrow(
+    "actual routines",
+  );
+  s.stop();
+});
