@@ -56,7 +56,7 @@ Mei invited Lin to share the work of her Rome, so Lin does that work without wai
 - Never: a member handles billing, deletes this Rome, changes the guardian's own sign-in, or reaches what belongs to the guardian as a person, such as their personal data and their devices.
 - Always: on a hosted Rome, only the person who owns it becomes its guardian. Lin opens a Rome that has no guardian yet, and is refused.
 
-## 6. Always: the people of a trusted community reach Rome there without being let in one by one
+## 6. Always: whoever the platform says belongs to a trusted community is an insider there, without being let in one by one
 
 Mei trusts her family's Discord server. Her brother Tao is in the server and has no person in this Rome. Ana is not in the server.
 
@@ -70,11 +70,11 @@ Mei trusts her family's Discord server. Her brother Tao is in the server and has
 - Whenever an insider becomes a member and an account of theirs belongs to them, what they send from it counts as theirs, with their role.
 - Never: an account is an insider's on a platform that has no community, such as Telegram, LINE or email.
 
-When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there is an insider's. His request at the dashboard is still refused.
+When this requirement and requirement 2 disagree, this one wins for a message from a trusted community: Lin is removed, stays in a workspace that Mei trusts, and his next message there is an insider's. His request at the dashboard is still refused. Mei keeps Lin out of the community only by stopping to trust it, or by having him removed from it on the platform.
 
 ## Undecided
 
-- What an insider may do. Until it is decided, Rome answers an insider as it answers a stranger.
+- What an insider may do. Until it is decided, Rome answers an insider as it answers a stranger. The decision has to weigh that a removed member who stays in a trusted community is an insider there.
 - Whether an insider may approve what an agent asks to do. Until it is decided, an insider's press does nothing.
 - Whether a Feishu tenant is a community. It waits for a test that Feishu tells an account of the tenant from one outside it. Until then it is not a community.
 
