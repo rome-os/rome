@@ -59,7 +59,7 @@ export interface FeishuConfig {
    *  told what a change they make is recorded as, when they are let in, and
    *  answers whether it ran. Absent, nothing is answered. */
   pressed?: (
-    presser: { platform: string; id: string },
+    presser: { platform: string; id: string; installation?: string },
     answer: (by: SettingsActor["kind"]) => Promise<void>,
   ) => Promise<boolean>;
   listAgents?: () => string[];

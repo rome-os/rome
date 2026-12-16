@@ -57,7 +57,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 9. **A sign-in replaces the one the browser had.** Someone who is signed in can switch to another of their accounts: Rome Cloud asks which account, and Access signs that account in and ends the earlier sign-in. Until the new sign-in succeeds, the earlier one stays. Case: the guardian switches to an account that is a member, and the dashboard then shows what a member sees.
 10. **Signing in to the dashboard with the invited email or using the link makes the person a member and ends the invite.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 11. **It records that an installation is trusted, and ends that, for whoever has a role or counts with one.** It knows an installation by its id only, and it lists the trusted ones. Stopping counts from the next request. Not yet true: the dashboard shows no switch yet, and no message's answer reads the trusted ids yet.
-12. **The work of a community account is never the guardian's own.** It reaches what a member may reach and nothing more. Case: Tao asks Rome in the trusted server for the guardian's health data, and the work that follows cannot read it. Not yet true.
+12. **The work of a community account is never the guardian's own.** It reaches what a member may reach and nothing more. Case: Tao asks Rome in the trusted server for the guardian's health data, and the work that follows cannot read it. Not yet true: no work runs as a community account yet.
 
 ## What it uses
 
@@ -69,7 +69,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 ### Chosen
 
 - **A member has the same access as the guardian, apart from four things.** Billing, deleting this Rome, the guardian's own sign-in, and what belongs to the guardian as a person, such as their personal data and their devices, stay the guardian's. The guardian invites a member to share the work of this Rome, so a member can do that work without waiting for the guardian.
-- **A request from outside is checked once, at the border.** Every way in from outside asks Access before anything runs, and nothing inside asks again. The answer holds for one request, one connection or one message.
+- **A request from outside is checked once, at the border.** Every way in from outside asks Access before anything runs, and nothing inside asks again. The answer holds for one request, one connection or one message. The one exception is what belongs to the guardian as a person: the personal-data and device actions refuse any turn that is not for the guardian, because a turn let in for a member must still not reach them.
 - **A caller from inside Rome's own machine acts as the guardian without signing in.** An agent's shell, or a browser that an agent drives, already has full access to that machine, so a sign-in there would protect nothing.
 - **One invite lets one person join.** Direct sign-in works when Rome Cloud verifies the invited address. A link lets someone join with another address. Whichever succeeds first ends both options. See [Invite by a one-time link](../adrs/invite-by-one-time-link.md).
 - **Trust is kept for an installation, and not for the place.** When Rome leaves a place and comes back, that is another installation. So the trust ends without anyone telling Access that Rome left, and Access does not use Connections.

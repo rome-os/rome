@@ -5,6 +5,9 @@
 export interface EntryAccount {
   platform: string;
   id: string;
+  /** The installation the platform says they belong to, as
+   *  `MessageSender.installation` reports it. Absent for none. */
+  installation?: string;
 }
 
 export type Entry<Person = unknown> =

@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,11 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,7 +53,10 @@ import cc.romeos.mobile.chat.SendState
 import cc.romeos.mobile.chat.Upload
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.markdownExtendedSpans
+import com.mikepenz.markdown.model.markdownInlineContent
+import com.mikepenz.markdown.model.rememberMarkdownState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -66,7 +64,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val BubbleRadius = 20.dp
-private val BubbleTight = 6.dp
+private val BubbleTight = 4.dp
 
 /** The time line between messages an hour or more apart: "Today 09:12", "Yesterday 18:20", a weekday, or a date. */
 @Composable
@@ -92,13 +90,17 @@ fun TimeLine(at: Instant) {
 /** The guardian's message: a bubble on the right, with the files it sent and the Concierge's mark on its corner. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit, onSendAgain: () -> Unit) {
+fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val press = rememberPressPoint()
     val images = row.uploads.filter(Upload::isImage)
     val files = row.uploads.filterNot(Upload::isImage)
     val openViewer = LocalPictureViewer.current
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Box {
+    val selection = LocalTextSelection.current
+    val selecting = selection.isSelecting(row.key, row.text)
+    // 56 dp clear of the row's start, as on iOS.
+    Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
+        Box(Modifier.notePress(press)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -112,12 +114,21 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(BubbleRadius),
-                        modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(BubbleRadius)).pressMenu { menu = true },
+                        modifier = Modifier.clip(RoundedCornerShape(BubbleRadius)).pressMenu(!selecting) { menu = true },
                     ) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             row.quote?.let { QuoteLine(it, onPrimary = true, onJump = onJump) }
                             if (row.text.isNotBlank()) {
-                                Text(row.text, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f))
+                                // A white highlight on the coral bubble, as on iOS; the handles in the text's color, seen on the bubble and off it.
+                                val onPrimary = MaterialTheme.colorScheme.onPrimary
+                                val handles = MaterialTheme.colorScheme.onSurface
+                                SelectableMessage(row.key, row.text, TextSelectionColors(handleColor = handles, backgroundColor = onPrimary.copy(alpha = 0.35f))) {
+                                    Text(
+                                        row.text,
+                                        style = ChatTextStyle,
+                                        color = onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f),
+                                    )
+                                }
                             }
                             for (file in files) FileChip(file.name, onPrimary = true)
                         }
@@ -135,9 +146,11 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                 }
             }
             MessageMenu(
+                point = press,
                 expanded = menu,
                 onDismiss = { menu = false },
                 text = row.text,
+                select = { selection.begin(row.key, row.text) },
                 reply = if (canReply && row.messageId != null && row.state == SendState.Sent) {
                     { onReply(Quote(row.messageId, "guardian", null, row.text)) }
                 } else {
@@ -159,15 +172,23 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     }
 }
 
-/** An agent reply: a bubble on the left. Bubbles of one run share their inner corners. */
+/**
+ * An agent reply: a bubble on the left. Bubbles of one run share their inner corners.
+ * `parseNow` lays its words out in the first frame instead of a few frames later, for a
+ * bubble that must show whole the moment it appears: in a reply chain opening, or among the
+ * rows a chat opens on.
+ */
 @Composable
-fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit) {
+fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, parseNow: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
+    val press = rememberPressPoint()
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
     val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
     val content = ImageAuth.absolute(row.text)
     val openViewer = LocalPictureViewer.current
+    val selection = LocalTextSelection.current
+    val selecting = selection.isSelecting(row.key, row.text)
     val imageName = stringResource(R.string.image)
     // A tap on a picture opens the viewer there, among the reply's pictures.
     val images = remember(content, openViewer, imageName) {
@@ -176,27 +197,40 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             openViewer(gallery, Pictures.start(gallery, link))
         }
     }
-    // As wide as its words, up to most of the row.
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // As wide as its words, up to the whole row, as on iOS.
+    Box(Modifier.fillMaxWidth().notePress(press)) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = shape,
-            modifier = Modifier.widthIn(max = maxWidth * 0.92f).clip(shape).pressMenu { menu = true },
+            modifier = Modifier.clip(shape).pressMenu(!selecting) { menu = true },
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
-                Markdown(
-                    content = content,
-                    colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
-                    imageTransformer = images,
-                    modifier = Modifier,
-                )
+                val taskLinks = rememberTaskLinkMarkdown(content)
+                SelectableMessage(row.key, row.text) {
+                    Markdown(
+                        markdownState = rememberMarkdownState(content, immediate = parseNow),
+                        colors = chatMarkdownColors(),
+                        typography = chatMarkdownTypography(),
+                        padding = chatMarkdownPadding(),
+                        dimens = chatMarkdownDimens(),
+                        components = remember { chatMarkdownComponents() },
+                        success = ChatMarkdownBlocks,
+                        imageTransformer = images,
+                        annotator = taskLinks?.annotator ?: markdownAnnotator(),
+                        inlineContent = taskLinks?.inlineContent ?: markdownInlineContent(),
+                        extendedSpans = taskLinks?.extendedSpans ?: markdownExtendedSpans(),
+                        modifier = Modifier,
+                    )
+                }
             }
         }
         MessageMenu(
+            point = press,
             expanded = menu,
             onDismiss = { menu = false },
             text = row.text,
+            select = { selection.begin(row.key, row.text) },
             reply = if (canReply) {
                 { onReply(Quote(row.messageId, "agent", null, row.text)) }
             } else {
@@ -206,43 +240,32 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
     }
 }
 
-/** A long press opens the message's menu. */
+/** A long press opens the message's menu, where the finger is. In select mode it selects text instead. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.pressMenu(open: () -> Unit) = combinedClickable(onClick = {}, onLongClick = open)
+private fun Modifier.pressMenu(enabled: Boolean, open: () -> Unit) = if (enabled) combinedClickable(onClick = {}, onLongClick = open) else this
 
 @Composable
-private fun MessageMenu(expanded: Boolean, onDismiss: () -> Unit, text: String, reply: (() -> Unit)?) {
+private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, text: String, select: () -> Unit, reply: (() -> Unit)?) {
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (reply != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.reply)) },
-                leadingIcon = { Icon(RomeIcons.Reply, contentDescription = null) },
-                onClick = {
-                    onDismiss()
-                    reply()
-                },
-            )
-        }
+    val actions = buildList {
+        if (reply != null) add(MenuAction(stringResource(R.string.reply), RomeIcons.Reply, onClick = reply))
         if (text.isNotBlank()) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.copy)) },
-                onClick = {
-                    onDismiss()
-                    clipboard.setText(AnnotatedString(text))
-                },
-            )
+            add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(text)) })
+            add(MenuAction(stringResource(R.string.select_text), RomeIcons.SelectText, onClick = select))
         }
     }
+    PressMenu(point, expanded, onDismiss, listOf(MenuSection(actions = actions)))
 }
 
-/** A reply's quote: one line of what it answers; a tap goes there. */
+/** A reply's quote: one line of what it answers; a tap opens the reply chain. Plain text where `onJump` is null. */
 @Composable
-fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: (String) -> Unit) {
+fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: ((String) -> Unit)?) {
     val color = if (onPrimary) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).combinedClickableCompat { onJump(quote.messageId) },
+        modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).then(
+            if (onJump == null) Modifier else Modifier.combinedClickableCompat { onJump(quote.messageId) },
+        ),
     ) {
         Icon(RomeIcons.Reply, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
         Spacer(Modifier.size(6.dp))
@@ -278,7 +301,12 @@ fun imageAddress(link: String, width: Int): String = Pictures.address(link, Imag
 @Composable
 private fun FileChip(name: String, onPrimary: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-        Text("📎", style = MaterialTheme.typography.bodyMedium)
+        Icon(
+            RomeIcons.AttachFile,
+            contentDescription = null,
+            tint = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
         Spacer(Modifier.size(6.dp))
         Text(
             name,
@@ -295,7 +323,7 @@ private fun FileChip(name: String, onPrimary: Boolean) {
 fun Line(text: String, warning: Boolean) {
     val color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (warning) Icons.Filled.Warning else Icons.Filled.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        Icon(if (warning) RomeIcons.Warning else RomeIcons.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.size(8.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
     }

@@ -2,7 +2,7 @@
 // tests make, so a tool's tests cover only its operation.
 
 import type { Action, ActionResult, PreviewPayload } from "@rome-os/app-runtime";
-import type { AgentTool, ToolTurn } from "./agent-tool.js";
+import type { AgentTool, GuardianOwnGate, ToolTurn } from "./agent-tool.js";
 import { actionExecutionContext } from "./context.js";
 
 /** The guardian's own message in one of their chats. */
@@ -10,6 +10,17 @@ export const GUARDIAN_TURN: ToolTurn = {
   actor: { kind: "guardian", userId: "guardian", via: "cookie" },
   channelContext: { channel: "webchat", threadId: "guardian-chat" },
 };
+
+/** A gate as core's wiring hands a page (app-host/caller-notify.ts
+ * `reachesGuardianOwn`, which apps/ does not import), where of the dashboard
+ * chats only `guardianChats` are private to the guardian. */
+export function guardianOwnGate(...guardianChats: string[]): GuardianOwnGate {
+  return async ({ actor, channelContext: chat }) => {
+    if (actor) return actor.kind === "guardian";
+    if (!chat) return true;
+    return chat.channel === "webchat" && guardianChats.includes(chat.threadId ?? "");
+  };
+}
 
 /** The action core registers for `tool` over `deps`. */
 export function actionOf<D>(tool: AgentTool<D>, deps: D): Action {

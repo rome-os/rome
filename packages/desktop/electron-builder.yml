@@ -89,3 +89,32 @@ mac:
     # its code signature require this key, so earlier builds with the same
     # identifier and team are refused.
     RomeCallerAdmission: "1"
+
+# Windows: a one-click installer for the current user, x64. It needs no
+# administrator rights, installs to %LOCALAPPDATA%\Programs\Rome and opens
+# Rome when it finishes. Unsigned for now, so SmartScreen warns on first run.
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: x64
+  # The tray shows the app's own icon (src/main/tray.ts).
+  extraResources:
+    - from: build/icon.ico
+      to: tray/icon.ico
+  # Where installed builds look for updates. No Windows feed is published
+  # yet, so until one is, a check reports that it failed.
+  publish:
+    provider: generic
+    url: https://updates.romeos.io/desktop/stable/win32/x64
+nsis:
+  oneClick: true
+  perMachine: false
+  runAfterFinish: true
+  artifactName: Rome-Setup-${version}.${ext}
+  # Start menu and desktop shortcuts carry appId as their AppUserModelID,
+  # which src/main/index.ts sets too, so notifications show Rome's name.
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Rome
+  deleteAppDataOnUninstall: false

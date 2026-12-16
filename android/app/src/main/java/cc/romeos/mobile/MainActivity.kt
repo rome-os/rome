@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.ui.RomeApp
@@ -19,7 +20,15 @@ class MainActivity : ComponentActivity() {
     private var signInOpen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Android's launch screen stays while the app first opens the Rome it used, so the
+        // phone shows one launch screen, not that and then the app's own "Opening" page.
+        val launch = installSplashScreen()
         super.onCreate(savedInstanceState)
+        var opening = true
+        launch.setKeepOnScreenCondition {
+            opening = opening && model.phase.value.let { it == Phase.Starting || it == Phase.Connecting }
+            opening
+        }
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
         setContent {

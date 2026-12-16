@@ -98,8 +98,12 @@ const taskAnswer = (result: string, details = "Full details of the work.") =>
   result === NOTHING_TO_REPORT ? NOTHING_TO_REPORT : `${result}\n\n${details}`;
 
 const opened: TestDb[] = [];
-afterEach(() => {
+const stopEventHandlers: Array<() => void> = [];
+afterEach(async () => {
   rs.useRealTimers();
+  for (const stop of stopEventHandlers.splice(0)) stop();
+  // Let any in-flight event reads finish before disconnecting their databases.
+  if (opened.length > 0) await new Promise<void>((resolve) => setImmediate(resolve));
   for (const testDb of opened.splice(0)) testDb.close();
 });
 
@@ -599,8 +603,8 @@ function setup(
   });
   const listeners: Array<(event: AgentTurnFinishedEvent) => void> = [];
   const failedBeforeStartListeners: Array<(event: AgentTurnFailedBeforeStart) => void> = [];
-  const startEvents = () =>
-    startConciergeEvents(
+  const startEvents = () => {
+    const stop = startConciergeEvents(
       service,
       {
         listen: (listener: TurnLifecycleListener) => {
@@ -611,6 +615,9 @@ function setup(
       },
       { delay: options.delay, unrecovered: options.unrecovered },
     );
+    stopEventHandlers.push(stop);
+    return stop;
+  };
   if (options.startEvents !== false) startEvents();
   /** Lets the event handlers run: real time, or fake time moved a little. */
   const settle = async () => {
@@ -2886,6 +2893,8 @@ describe("Concierge tools", () => {
 
   it("lets a failed turn-down reach the expiry, and a stop go ahead anyway", async () => {
     const s = setup();
+    // Discard the pending stop retry when the fixture closes its database.
+    s.fakeTimers();
     s.service.attachApprovalExpiry(async () => {
       throw new Error("database is locked");
     });

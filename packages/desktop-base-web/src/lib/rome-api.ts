@@ -229,18 +229,24 @@ function createMockRomeApi(): RomeApi {
         window.location.href = window.location.pathname;
       },
     },
-    macPermissions: {
-      getAll: async () => permissions,
-      request: async (id) => {
-        if (id === "notifications") {
-          permissions = { ...permissions, notificationsRequested: true };
-        } else {
-          permissions = { ...permissions, [id]: id === "microphone" ? "on" : "waiting" };
-        }
-        publishPermissions();
-      },
-      openSystemSettings: async (id) => log("macPermissions.openSystemSettings", id),
-    },
+    // As the Windows app's guide gets it: no system permissions to ask for.
+    ...(/^win/i.test(navigator.platform)
+      ? {}
+      : {
+          macPermissions: {
+            getAll: async () => permissions,
+            request: async (id: MacPermissionId) => {
+              if (id === "notifications") {
+                permissions = { ...permissions, notificationsRequested: true };
+              } else {
+                permissions = { ...permissions, [id]: id === "microphone" ? "on" : "waiting" };
+              }
+              publishPermissions();
+            },
+            openSystemSettings: async (id: MacPermissionId) =>
+              log("macPermissions.openSystemSettings", id),
+          },
+        }),
     instance: {
       enroll: async () => {
         log("instance.enroll");

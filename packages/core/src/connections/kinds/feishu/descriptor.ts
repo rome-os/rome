@@ -41,7 +41,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { credentialsPaste } from "../../schemes.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import type { ChannelActivity } from "@rome-os/app-runtime";
-import type { TalkDirectory, TalkFeatures } from "../../types.js";
+import type { ChatId, TalkDirectory, TalkFeatures } from "../../types.js";
 import type {
   ConnectionDescriptor,
   ProfileDisplay,
@@ -49,7 +49,7 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { addressIsConversationFeature, directoryPage } from "../../talk-features.js";
+import { directoryPage } from "../../directory-page.js";
 import { createLogger } from "../../../logger.js";
 import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { ChatSettingsPort } from "../../types.js";
@@ -672,7 +672,13 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
             },
           };
           const features: TalkFeatures = {
-            directMessaging: addressIsConversationFeature(),
+            directMessaging: {
+              // The account's own address names its direct chat.
+              async chatFor(address: string) {
+                const trimmed = address.trim();
+                return trimmed === "" ? null : (trimmed as ChatId);
+              },
+            },
             activity,
             directory,
           };
