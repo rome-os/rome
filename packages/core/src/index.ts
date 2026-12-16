@@ -2152,9 +2152,10 @@ async function main() {
         }),
       registry: connectionRegistry,
       setups: setupManager,
-      // connectionKinds is made later in main, before any turn calls a tool;
-      // read_connections survives a call made before then.
-      communities: () => communities({ db, connectionKinds }),
+      // connectionKinds is made later in main, before any turn calls a tool.
+      // Async, so a call made before then rejects, and read_connections
+      // survives it.
+      communities: async () => communities({ db, connectionKinds }),
       trust: createAccess(db),
     },
     // The copy of this instance's telemetry that every Rome process writes.
