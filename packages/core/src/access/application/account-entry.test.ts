@@ -31,7 +31,7 @@ describe("accountEntry", () => {
   });
   afterEach(() => testDb.close());
 
-  const enter = (account: { platform: string; id: string }) =>
+  const enter = (account: { platform: string; id: string; installation?: string }) =>
     accountEntry({ db: testDb.db })(account);
 
   it("lets in the guardian as their seat", async () => {
@@ -73,6 +73,58 @@ describe("accountEntry", () => {
   it("knows nobody by an account no person holds", async () => {
     expect(await enter({ platform: "slack", id: "T1:U9" })).toEqual({ kind: "unknown" });
     expect(await enter({ platform: "email", id: "zed@example.com" })).toEqual({ kind: "unknown" });
+  });
+
+  describe("in a community", () => {
+    const TRUSTED = "installation-trusted";
+    const TAO = { platform: "discord", id: "D9", installation: TRUSTED };
+    beforeEach(() => memberContext(testDb.db).access.trust(TRUSTED));
+
+    it("counts an account nobody holds with the default role of a trusted installation", async () => {
+      expect(await enter(TAO)).toEqual({
+        kind: "community",
+        account: {
+          kind: "community",
+          account: { platform: "discord", id: "D9" },
+          installationId: TRUSTED,
+          role: "member",
+        },
+      });
+    });
+
+    it("knows nobody by an account of an installation nobody trusted, or of none", async () => {
+      expect(await enter({ ...TAO, installation: "installation-other" })).toEqual({
+        kind: "unknown",
+      });
+      expect(await enter({ platform: "discord", id: "D9" })).toEqual({ kind: "unknown" });
+    });
+
+    it("knows nobody by the account from the next message after trust stops", async () => {
+      await memberContext(testDb.db).access.stopTrusting(TRUSTED);
+      expect(await enter(TAO)).toEqual({ kind: "unknown" });
+    });
+
+    it("lets in a person with a role as that person, and refuses one with none", async () => {
+      expect(await enter({ ...OWNER, installation: TRUSTED })).toEqual({
+        kind: "entered",
+        person: GUARDIAN,
+      });
+      const { identity } = memberContext(testDb.db);
+      await identity.createPerson({ accounts: [{ platform: "slack", accountId: "T1:U8" }] });
+      expect(await enter({ platform: "slack", id: "T1:U8", installation: TRUSTED })).toEqual({
+        kind: "refused",
+      });
+    });
+
+    it("refuses an account no one verified", async () => {
+      expect(
+        await enter({
+          platform: "email",
+          id: "unauthenticated:tao@example.com",
+          installation: TRUSTED,
+        }),
+      ).toEqual({ kind: "refused" });
+    });
   });
 
   it("refuses an account no one named or verified", async () => {

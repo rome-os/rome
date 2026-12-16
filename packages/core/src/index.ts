@@ -81,6 +81,7 @@ import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attrib
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
 import {
+  type CommunityActor,
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
@@ -888,8 +889,13 @@ async function main() {
   const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
   // What people say or press on a connection passes this before it starts
   // anything (docs/domains/participation.md#entry).
-  const entrance = entranceOf<TeamActor>({
-    enter: accountEntry({ db }),
+  const enterAccount = accountEntry({ db });
+  const entrance = entranceOf<TeamActor | CommunityActor>({
+    // A community account is let in as itself, and its work runs as it.
+    enter: async (account) => {
+      const answer = await enterAccount(account);
+      return answer.kind === "community" ? { kind: "entered", person: answer.account } : answer;
+    },
   });
   const readBotsOfPersons = botsOfPersons(createIdentity(db));
   // The platform a message's sender is on. A grant that recorded no account
