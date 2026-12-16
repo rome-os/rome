@@ -80,6 +80,13 @@ describe("source records", () => {
     expect(repo.query({ limit: 200 }).records).toHaveLength(200);
   });
 
+  it("matches exact Unicode text with consistent ASCII case folding and literal wildcards", () => {
+    repo.put({ ...mail("unicode"), subject: "Été UPDATES %_" });
+    expect(repo.query({ search: "Été updates" }).records).toHaveLength(1);
+    expect(repo.query({ search: "%_" }).records).toHaveLength(1);
+    expect(repo.query({ search: "%' OR 1=1" }).records).toHaveLength(0);
+  });
+
   it("has no time expiry and disconnect deletes only that connection", () => {
     repo.put(mail("old"));
     repo.put(mail("other", "c2"));

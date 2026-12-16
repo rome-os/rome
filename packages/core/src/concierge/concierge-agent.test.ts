@@ -674,3 +674,9 @@ describe("the Concierge agent", () => {
     expect(prompt.match(/^# Tasks$/gm)).toHaveLength(1);
   });
 });
+
+it("does not treat the collected inbox store as complete mailbox history", () => {
+  expect(prompt).toContain("not sent mail, archived mail or older history");
+  expect(prompt).toContain("An empty result never proves");
+  expect(prompt).toContain("start a task to search provider metadata");
+});

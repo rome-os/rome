@@ -2066,7 +2066,7 @@ export function startConciergeFollowing(
           const outcome = await run(source.provider, "ensure", {
             source: source.source,
             target: source.account,
-            kinds: ["new_mail"],
+            kinds: source.kinds.map((k) => k.kind),
             dryRun: false,
           });
           if (outcome.status !== "ok")
@@ -2205,7 +2205,13 @@ export function startConciergeFollowing(
         const outcome = await run(
           provider,
           "normalize",
-          { source, eventName, payload, account: target, kinds: ["new_mail"] },
+          {
+            source,
+            eventName,
+            payload,
+            account: target,
+            kinds: watchedSource!.kinds.map((k) => k.kind),
+          },
           { omitFromRecord: ["payload"] },
         );
         if (outcome.status !== "ok") throw new Error(failure(provider.actions.normalize, outcome));
@@ -2223,7 +2229,12 @@ export function startConciergeFollowing(
         }
       }
       for (const follow of follows) {
-        if (collectingMail && !follow.kinds.includes("new_mail")) continue;
+        if (
+          collectingMail &&
+          collected?.keep &&
+          !follow.kinds.includes(String(collected.event.kind))
+        )
+          continue;
         const owner = ownerOfFollow(follow);
         // The event itself (a whole mail, say) stays out of the execution record.
         const outcome = collectingMail

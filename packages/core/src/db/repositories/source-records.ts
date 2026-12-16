@@ -94,7 +94,7 @@ export class SourceRecordsRepository {
       }
       cursor = decoded as { at: number; key: string };
     }
-    const search = input.search?.toLowerCase();
+    const search = input.search?.replace(/[A-Z]/g, (c) => c.toLowerCase());
     const rows = this.db
       .select()
       .from(sourceRecords)
