@@ -453,6 +453,14 @@ it("reads focused window metadata and a shared integer index space across the wi
   ).toThrow("invalid_frame");
 });
 
+it("keeps the action target separate from the subtree to read after a batch", () => {
+  const target = { session: "s1", windowId: 7 };
+  const steps = [{ type: "click", element: 3 }];
+  const single = sessionParams("act", { ...target, action: "click", element: 3 });
+  expect(single).toEqual({ session: "s1", window: 7, steps });
+  expect(sessionParams("act", { ...target, steps, element: 5 })).toEqual({ ...single, element: 5 });
+});
+
 it("maps a single action to one native step and rejects mixed addressing", () => {
   const target = { session: "s1", windowId: 7, action: "perform", name: "AXShowMenu", element: 2 };
   expect(sessionParams("act", target)).toEqual({
