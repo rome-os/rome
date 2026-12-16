@@ -19,12 +19,16 @@
   },
   "filter": {
     "all": "全部例程",
-    "active": "已启用",
-    "disabled": "已暂停",
     "failing": "失败",
     "schedule": "定时",
     "eventBus": "事件",
-    "manual": "手动"
+    "manual": "手动",
+    "stateGroup": "状态",
+    "triggerGroup": "触发方式",
+    "showPaused": "显示已暂停",
+    "pausedCount_one": "{{count}} 个已暂停",
+    "pausedCount_other": "{{count}} 个已暂停",
+    "withPaused": "+ 已暂停"
   },
   "relativeDetailed": {
     "starting": "即将开始",
@@ -275,5 +279,10 @@
     "noTrace": "此次运行未记录执行。",
     "whatItRuns": "运行内容",
     "action": "动作"
+  },
+  "paused": {
+    "hidden_one": "已隐藏 {{count}} 个已暂停的例程",
+    "hidden_other": "已隐藏 {{count}} 个已暂停的例程",
+    "show": "显示"
   }
 }
