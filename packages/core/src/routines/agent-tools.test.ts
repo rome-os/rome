@@ -434,7 +434,6 @@ describe("changing a routine", () => {
   });
 
   it.each([
-    "concierge-digest:09:00",
     "concierge-follow:github:repo:push",
   ])("leaves core's own %s routine as it is, its name too", async (key) => {
     const routineId = await createSendRoutine({ key });
@@ -452,6 +451,7 @@ describe("changing a routine", () => {
 
   it.each([
     "concierge-task-schedule:chat-1",
+    "concierge-digest:09:00",
   ])("leaves what core's %s routine runs and when to the Concierge's records, but renames it", async (key) => {
     const routineId = await createSendRoutine({ key });
 
