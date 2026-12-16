@@ -1598,6 +1598,12 @@ async function main() {
     accounts: modelAccounts,
     defaults: defaultProviders,
     held: (chatId) => chatProviders.heldProvider(webchatSessionKey(chatId)) !== undefined,
+    // Read at each call: chatProviders is built further down.
+    chatProviders: {
+      keep: (chatId, provider) => chatProviders.keep(chatId, provider),
+      heldProvider: (key) => chatProviders.heldProvider(key),
+      release: (chatId) => chatProviders.release(chatId),
+    },
     // Task chats are read from Chats, where their lines are now said.
     messages: chatsTaskChatMessages(db),
     agentSessionManager: { find: (continuityKey) => agentSessionManager.find(continuityKey) },
