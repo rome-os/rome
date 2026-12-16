@@ -13,18 +13,22 @@ import { fetchJson } from "@/lib/fetch-json";
 /**
  * The switch that trusts the installation `installationId`, or stops trusting
  * it. It shows `trusted` as the server read it, the asked-for position while
- * the change is under way, and a position the server took until a read shows
- * it, so a read that fails afterwards does not show the old one. `onChanged`
+ * the change is under way, and a position the server took until the next read
+ * that succeeds, which changes `readAt`, so a read that fails afterwards does
+ * not show the old one. `onChanged`
  * reads the server again once a change is done, whether it went through or failed.
  */
 export function CommunityTrustSwitch({
   installationId,
   trusted,
+  readAt,
   disabled = false,
   onChanged,
 }: {
   installationId: string;
   trusted: boolean;
+  /** Changes with each read of `trusted` that succeeds. */
+  readAt: number;
   /** Holds the switch still, such as while the server is being removed. */
   disabled?: boolean;
   onChanged: () => Promise<unknown>;
@@ -33,8 +37,8 @@ export function CommunityTrustSwitch({
   const id = useId();
   const [asked, setAsked] = useState<boolean | null>(null);
   const [taken, setTaken] = useState<boolean | null>(null);
-  // A new read of `trusted` replaces the position the server took.
-  useEffect(() => setTaken(null), [trusted]);
+  // A read that succeeds replaces the position the server took.
+  useEffect(() => setTaken(null), [readAt]);
 
   async function change(trust: boolean) {
     setAsked(trust);
@@ -72,7 +76,7 @@ export function CommunityTrustSwitch({
 /** The switch on a Slack connection's page, for the workspace its account is
  *  in. Nothing while Rome Cloud names no installation for that workspace. */
 export function SlackCommunityTrust({ slot }: { slot: ConnectionSlot }) {
-  const { data, refetch } = useTeamSlack();
+  const { data, dataUpdatedAt, refetch } = useTeamSlack();
   const workspace = data?.workspaces.find(
     (each) => slot.account && each.accountId === slot.account.id,
   );
@@ -81,6 +85,7 @@ export function SlackCommunityTrust({ slot }: { slot: ConnectionSlot }) {
     <CommunityTrustSwitch
       installationId={workspace.installationId}
       trusted={workspace.trusted}
+      readAt={dataUpdatedAt}
       onChanged={refetch}
     />
   );

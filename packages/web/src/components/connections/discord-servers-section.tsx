@@ -147,12 +147,14 @@ export function DiscordServersSection({
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
   const load = useCallback(async () => {
     try {
       const response = await fetch(`${BASE}/servers`);
       if (!response.ok) throw new Error(String(response.status));
       const data = (await response.json()) as { servers: DiscordServer[] };
       setServers(data.servers);
+      setReads((n) => n + 1);
       setLoadError(false);
     } catch {
       setLoadError(true);
@@ -273,6 +275,7 @@ export function DiscordServersSection({
                   <CommunityTrustSwitch
                     installationId={server.installationId}
                     trusted={server.trusted}
+                    readAt={reads}
                     disabled={removing === server.serverId}
                     onChanged={load}
                   />

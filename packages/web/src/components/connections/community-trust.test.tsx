@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
+import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { DiscordServersSection } from "@/components/connections/discord-servers-section";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import { statusOfState } from "@/test/connection-state";
@@ -250,5 +251,40 @@ describe("the switch on a Slack connection's page", () => {
     // A mounted switch would have asked for the workspaces by now.
     expect(calls).not.toContain("GET /api/connections/slack-app/team");
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+});
+
+describe("the switch after a trust Rome took", () => {
+  it("shows the next read that succeeds, even when it reads what it read before", async () => {
+    let reads = 0;
+    const { trusted } = server({});
+    // Trusting goes through, then reading the trust back fails.
+    const failingRead = async () => {};
+    const { rerender } = render(
+      <CommunityTrustSwitch
+        installationId="inst-5"
+        trusted={false}
+        readAt={reads}
+        onChanged={failingRead}
+      />,
+    );
+    const toggle = screen.getByRole("switch", { name: TRUST });
+    fireEvent.click(toggle);
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(trusted.has("inst-5")).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    // Someone else stops trusting it, and the next read succeeds.
+    trusted.delete("inst-5");
+    reads += 1;
+    rerender(
+      <CommunityTrustSwitch
+        installationId="inst-5"
+        trusted={false}
+        readAt={reads}
+        onChanged={failingRead}
+      />,
+    );
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 });
