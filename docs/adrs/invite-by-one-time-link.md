@@ -1,4 +1,4 @@
-# People join a Rome through a one-time invite link, not an address typed in for them
+# People join a Rome with the invited email or a one-time link
 
 - **Status**: Accepted
 - **Date**: 2026-12-02
@@ -16,7 +16,7 @@ Rome Cloud verifies only who signs in. It issues an identity code to any account
 
 ## Decision
 
-The team invites with a link that works once, for 7 days. Whoever signs in through it joins with the email they signed in with, and the link ends in the same write. Rome can email the link from its own Rome Mail address. The address only delivers the link and binds nothing.
+The team invites with a link that works once, for 7 days. Whoever signs in through it joins with the email they signed in with, and the link ends in the same write. Rome can email the link from its own Rome Mail address. The recipient can also sign in to the dashboard with the invited email, even if delivery fails. Rome checks the verified address against pending invites at sign-in. Either way of joining consumes the same invite.
 
 ## Alternatives
 
@@ -28,7 +28,7 @@ The team invites with a link that works once, for 7 days. Whoever signs in throu
 
 ## Consequences
 
-Inviting needs no knowledge of the person's sign-in address, and no part of Rome learns whether an address has an account. The guardian learns a person's email only when that person signs in.
+A typo can let the owner of the mistyped address join. The team can revoke the invite before anyone joins. Sending an invite reveals nothing about whether an address has an account.
 
 A forwarded link lets in whoever uses it first. The guardian is told who joined, and removing the member ends their access at once. Removing anyone also ends every pending link, since every member can see them, so the team sends new links to the people still invited.
 

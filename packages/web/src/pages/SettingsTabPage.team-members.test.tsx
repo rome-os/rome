@@ -265,7 +265,9 @@ describe("SettingsPage Team tab", () => {
 
     expect(await screen.findByText("Couldn't email lin@example.com")).toBeTruthy();
     expect(
-      screen.getByText("The invite was created. Copy the link below and send it to them yourself."),
+      screen.getByText(
+        "They can sign in to this Rome with the invited email or use the link below.",
+      ),
     ).toBeTruthy();
     const field = screen.getByLabelText("Invite link") as HTMLInputElement;
     expect(field.value).toBe(`https://team.example/join/${TOKEN}`);
@@ -273,7 +275,7 @@ describe("SettingsPage Team tab", () => {
     // The pending invite keeps the address, to email it again.
     const pending = await screen.findByRole("list", { name: "Pending invites" });
     const row = within(pending).getByText("lin@example.com").closest("li") as HTMLElement;
-    expect(within(row).getByText("Email not delivered · share the link yourself")).toBeTruthy();
+    expect(within(row).getByText("Email not delivered · direct sign-in available")).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Retry email" })).toBeTruthy();
     expect(within(row).queryByRole("button", { name: "Resend" })).toBeNull();
 

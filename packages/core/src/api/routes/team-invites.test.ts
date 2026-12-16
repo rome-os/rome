@@ -138,6 +138,7 @@ describe("Team invites API", () => {
     delete process.env.PANTHEON_INSTANCE_ORIGIN;
     const made = await create(appFor(guardian), { email: "lin@example.com" });
     expect(made.body.email).toBe("unavailable");
+    expect(made.body.invite.undeliveredTo).toBe("lin@example.com");
     expect(made.body.url).toBeNull();
     expect(sent).toEqual([]);
   });

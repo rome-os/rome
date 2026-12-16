@@ -6,7 +6,7 @@ Access decides who may use this Rome: in the dashboard, by talking to its agents
 
 ## Concepts
 
-A Rome has one **guardian**, the person it serves. To let another person use this Rome too, the guardian **invites** that person with an **invite link**, and the person becomes a **member**. Whoever signs in through the link joins with the email address they signed in with. Rome can email the link from its own Rome Mail address, and that address only delivers the link. Guardian and member are the two **roles**. A role determines the **access** that a person has: what the person can see and do in this Rome. Someone without a role has no access, with one exception: an app that the guardian shares.
+A Rome has one **guardian**, the person it serves. To let another person use this Rome too, the guardian **invites** that person with an **invite link**, and the person becomes a **member**. Rome can email the link from its own Rome Mail address. The recipient can sign in to the dashboard directly with the invited email, even if delivery fails. Whoever signs in through the link can still join with a different email. Guardian and member are the two **roles**. A role determines the **access** that a person has: what the person can see and do in this Rome. Someone without a role has no access, with one exception: an app that the guardian shares.
 
 To apply a role, Rome must first know which person is asking. At the dashboard, the person **signs in**, which proves their email address, and Rome finds the person that the address belongs to. A message from a platform such as Slack arrives without a sign-in to Rome, so Rome finds the person that the sending account belongs to. For example, a member writes to Rome from their Slack account, and Rome acts on the message because that Slack account belongs to the member.
 
@@ -46,7 +46,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 7. **It signs in the guardian, members and visitors.** A verified email address alone lets nobody in: after Rome Cloud has verified the address, Access checks the role or the share again.
 8. **On a hosted Rome, only the account that Rome Cloud names as the owner becomes the guardian.** Rome Cloud can vouch for any account that signs in, so a sign-in arriving proves nothing about who owns the Rome. Access makes the guardian, or gives a guardian without an account its account, only when Rome Cloud says that the account owns this Rome. Case: a member opens a Rome that has no guardian yet, and is refused. Why: threat T2 in [threats/sign-in.md](../threats/sign-in.md).
 9. **A sign-in replaces the one the browser had.** Someone who is signed in can switch to another of their accounts: Rome Cloud asks which account, and Access signs that account in and ends the earlier sign-in. Until the new sign-in succeeds, the earlier one stays. Case: the guardian switches to an account that is a member, and the dashboard then shows what a member sees.
-10. **A sign-in through a working invite link invites the email that signed in, and ends the link.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
+10. **Signing in to the dashboard with the invited email or using the link makes the person a member and ends the invite.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 
 ## What it uses
 
@@ -60,7 +60,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 - **A member has the same access as the guardian, apart from four things.** Billing, deleting this Rome, the guardian's own sign-in, and what belongs to the guardian as a person, such as their personal data and their devices, stay the guardian's. The guardian invites a member to share the work of this Rome, so a member can do that work without waiting for the guardian.
 - **A request from outside is checked once, at the border.** Every way in from outside asks Access before anything runs, and nothing inside asks again. The answer holds for one request, one connection or one message.
 - **A caller from inside Rome's own machine acts as the guardian without signing in.** An agent's shell, or a browser that an agent drives, already has full access to that machine, so a sign-in there would protect nothing.
-- **People join through a link, not by an address typed in for them.** The guardian does not need to know which address the person signs in with, and Rome never has to learn whether an address has an account. See [Invite by a one-time link](../adrs/invite-by-one-time-link.md).
+- **One invite lets one person join.** Direct sign-in works when Rome Cloud verifies the invited address. A link lets someone join with another address. Whichever succeeds first ends both options. See [Invite by a one-time link](../adrs/invite-by-one-time-link.md).
 - **This Rome's own record decides every sign-in.** Rome Cloud keeps a copy of the invited addresses only to show someone which Romes they can open, so a late copy lets nobody in.
 
 ### Decided against

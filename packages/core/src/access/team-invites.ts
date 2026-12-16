@@ -30,7 +30,7 @@ export interface StoredInvite {
   inviter: string | null;
   createdAt: number;
   expiresAt: number;
-  /** The address the link was last emailed to. It only delivers the link: anyone who signs in through it joins. */
+  /** The address the link was last emailed to. The recipient can also join by signing in directly. */
   sentTo: string | null;
   sentAt: number | null;
   /** The address the last email did not reach, so the team can retry it. Null once one gets through. */
@@ -189,7 +189,7 @@ export interface TeamInviteDelivery {
     text: string;
     html: string;
   }): Promise<InviteMailOutcome>;
-  /** Tells the guardian that `email` joined through an invite link. */
+  /** Tells the guardian that `email` joined through an invite. */
   joined(email: string): Promise<void>;
 }
 
@@ -237,9 +237,21 @@ export function teamInviteDelivery(ports: TeamInviteDeliveryPorts): TeamInviteDe
       }
     },
     async joined(email) {
-      await ports.notify(`${email} joined your Rome through an invite link.`);
+      await ports.notify(`${email} joined your Rome.`);
     },
   };
+}
+
+/** Without an email, checks whether a dashboard sign-in can start. */
+export async function pendingEmailInvite(
+  store: Pick<DashboardAccessStore, "invites">,
+  email?: string,
+): Promise<StoredInvite | undefined> {
+  const normalized = normalizeVisitorEmail(email);
+  return (await store.invites(Date.now())).find((invite) => {
+    const recipient = invite.failedTo ?? invite.sentTo;
+    return recipient !== null && (email === undefined || recipient === normalized);
+  });
 }
 
 export interface RedeemDeps {
@@ -264,7 +276,7 @@ export async function redeemInvite(
   if (!saved) return false;
   await deps.dashboardAccessState.load(deps.db);
   deps.visitorAllowListSync.push(saved);
-  log.info("member joined through an invite link", { revision: saved.revision });
+  log.info("member joined through an invite", { revision: saved.revision });
   // The sign-in goes on without waiting: a slow push must not hold the new
   // member at the callback. A failed push is only logged.
   void Promise.resolve()

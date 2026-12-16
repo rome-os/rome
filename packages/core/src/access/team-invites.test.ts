@@ -55,7 +55,7 @@ describe("teamInviteDelivery", () => {
       notify: async (body) => void pushed.push(body),
     });
     await delivery.joined("lin@example.com");
-    expect(pushed).toEqual(["lin@example.com joined your Rome through an invite link."]);
+    expect(pushed).toEqual(["lin@example.com joined your Rome."]);
   });
 });
 
