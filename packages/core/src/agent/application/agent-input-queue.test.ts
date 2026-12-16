@@ -3,6 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import type { InputStatusEvent } from "@rome-os/app-runtime";
 import type { AgentTurnHandle, AgentTurnInput } from "./agent-session.js";
 import type { ModelSession } from "../domain/model-port.js";
+import type { TurnActor } from "../domain/turn-facts.js";
 import { AgentInputQueue } from "./agent-input-queue.js";
 import { INTERRUPTED_WORK_NOTE, NEW_INPUT_NOTE } from "../domain/input-queue.js";
 
@@ -318,7 +319,7 @@ describe("who an input turn acts for", () => {
 
   function actorSetup() {
     const startedWith: Array<{ actor?: object; askedByGuardian?: true }> = [];
-    const mixed: string[] = [];
+    const mixed: Array<[string, TurnActor | undefined]> = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
       (_input, options) => {
@@ -327,13 +328,9 @@ describe("who an input turn acts for", () => {
       },
       () => ({ steerUserInput: steer }),
       rs.fn(),
-      (turnId) => mixed.push(turnId),
+      (turnId, actor) => mixed.push([turnId, actor]),
     );
-    const submit = (
-      inputId: string,
-      actor?: { kind: string; userId?: string; accountId?: string },
-      priority?: "now",
-    ) =>
+    const submit = (inputId: string, actor?: TurnActor, priority?: "now") =>
       queue.submit(
         { inputId, prompt: inputId },
         { ...(actor ? { actor } : {}), ...(priority ? { priority } : {}) },
@@ -353,7 +350,28 @@ describe("who an input turn acts for", () => {
     s.submit("c", visitor);
     await tick();
     expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b", "c"]);
-    expect(s.mixed).toEqual([a.turnId]);
+    expect(s.mixed).toEqual([[a.turnId, undefined]]);
+  });
+
+  it("keeps a community account as whom a mixed turn acts for when its input is steered in", async () => {
+    const s = actorSetup();
+    const a = s.submit("a", guardian);
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    s.submit("b", visitor);
+    await tick();
+    await s.queue.observe({ type: "input_status", inputId: "b", state: "consumed" }, a.turnId);
+    const tao = {
+      kind: "community",
+      account: { platform: "slack", id: "U-tao" },
+      installationId: "i",
+    };
+    s.submit("c", tao);
+    await tick();
+    expect(s.mixed).toEqual([
+      [a.turnId, undefined],
+      [a.turnId, tao],
+    ]);
   });
 
   it("starts a turn that bundles two people's inputs as acting for no one", async () => {
@@ -367,6 +385,25 @@ describe("who an input turn acts for", () => {
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(guardian);
     expect(s.startedWith[1]).not.toHaveProperty("actor");
+  });
+
+  it("starts a turn that bundles a community account's input as acting for that account", async () => {
+    const s = actorSetup();
+    const community = (id: string, installationId: string) => ({
+      kind: "community",
+      account: { platform: "slack", id },
+      installationId,
+    });
+    const tao = community("U-tao", "inst-1");
+    const a = s.submit("a", tao);
+    // The stopped turn's input "a" is carried into the next one, ahead of the rest.
+    s.submit("b", guardian, "now");
+    s.submit("c", community("U-ana", "inst-1"), "now");
+    s.queue.finish(a.turnId);
+    await tick();
+    expect(s.startedWith).toHaveLength(2);
+    expect(s.startedWith[0]?.actor).toBe(tao);
+    expect(s.startedWith[1]?.actor).toBe(tao);
   });
 
   it("starts a bundled turn as the guardian's ask when any of its inputs is theirs", async () => {

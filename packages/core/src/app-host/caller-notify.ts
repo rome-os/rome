@@ -30,7 +30,9 @@ export function actionCaller(
   };
 }
 
-/** Whom a call's push goes to: `recipient` names a visitor, and none names the guardian. */
+/** Whom a call's push goes to: `recipient` names a visitor, and none names
+ *  the guardian. `"unknown"` sends nothing: a call in a shared chat that acts
+ *  for no one person, or any call a community account made. */
 export type NotifyTarget = { recipient?: string } | "unknown";
 
 /**
@@ -40,12 +42,17 @@ export type NotifyTarget = { recipient?: string } | "unknown";
  * one person (a Concierge chat, its task chats) rings that person, and a call
  * in a shared chat is `"unknown"` and sends nothing: it never falls back to
  * the chat's owner or the guardian. A call with no chat rings the guardian.
+ * A call a community account made is `"unknown"` wherever it is, even in a
+ * private chat: that account is no person, and no one's phone is its own.
  */
 export async function notifyRecipient(
   caller: ActionCaller,
   privateOwnerOf: (chatId: string) => Promise<ConciergeOwner | null>,
 ): Promise<NotifyTarget> {
   if (caller.actor?.kind === "visitor") return { recipient: caller.actor.accountId };
+  // A community account has no phone of Rome's to ring, and the guardian's is
+  // not theirs.
+  if (caller.actor?.kind === "community") return "unknown";
   if (caller.actor?.kind === "guardian") return { recipient: recipientOf(GUARDIAN_OWNER) };
   const owner = caller.chatId ? await privateOwnerOf(caller.chatId) : null;
   if (owner) return { recipient: recipientOf(owner) };

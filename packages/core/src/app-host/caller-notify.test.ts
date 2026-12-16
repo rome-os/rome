@@ -114,6 +114,22 @@ describe("send_notification's recipient", () => {
     expect(sent).toEqual([undefined, { body: "x", recipient: "acct-v" }]);
   });
 
+  it("rings no one for a community account's call, not even the guardian or a private chat's owner", async () => {
+    const { notify, sent } = recorder();
+    const community = {
+      kind: "community" as const,
+      account: { platform: "discord", id: "tao" },
+      installationId: "inst-1",
+      role: "member" as const,
+    };
+    for (const chatId of [null, "guardian-concierge"]) {
+      expect(
+        await sendForCaller(notify, ownerOfChat, { actor: community, chatId }, { body: "x" }),
+      ).toEqual({ kind: "recipient_unknown" });
+    }
+    expect(sent).toEqual([]);
+  });
+
   it("reads only a dashboard chat as the calling chat", () => {
     expect(
       actionCaller({ actor: visitor, channelContext: { channel: "webchat", threadId: "c1" } }),

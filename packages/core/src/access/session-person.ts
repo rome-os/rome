@@ -17,7 +17,8 @@ export async function guardianPerson(db: DrizzleDb): Promise<string | null> {
 }
 
 export async function sessionPerson(db: DrizzleDb, actor: SessionActor): Promise<string | null> {
-  if (actor.kind === "anonymous") return null;
+  // A community account is no person.
+  if (actor.kind === "anonymous" || actor.kind === "community") return null;
   if (actor.kind === "guardian") return guardianPerson(db);
   return (await visitorPerson(db, actor.email))?.id ?? null;
 }

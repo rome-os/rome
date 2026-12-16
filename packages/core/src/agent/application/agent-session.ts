@@ -2573,10 +2573,10 @@ class AgentSessionImpl implements AgentSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       }),
-    (turnId) => {
+    (turnId, actor) => {
       if (this.currentSink?.turnId === turnId) {
         this.taskInputEpoch++;
-        this.currentSink.actor = undefined;
+        this.currentSink.actor = actor;
       }
     },
     // A system turn, such as an `after` input's, runs outside the queue.
