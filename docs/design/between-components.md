@@ -4,7 +4,7 @@ status: draft
 
 # Between components
 
-What only several components together can do. An item written as `<component>.<item>` is the contract item of that name in that component's doc. This file holds only what involves the [mailbox](mailbox.md) so far.
+What only several components together can do. An item written as `<component>.<item>` is the contract item of that name in that component's doc. This file holds what involves the [mailbox](mailbox.md), and how an account that belongs to nobody comes to count with a role.
 
 ## 1. Whenever: an outside service posts for one part of Rome
 
@@ -48,3 +48,22 @@ Why: a disabled app may stay disabled for long, and nothing can check a signatur
 
 - Entry: the app host's receiver for the app answers rejected while the app is disabled, and not yet while it loads. Not yet true: a disabled app's requests are dropped as having no receiver.
 - Check: No check yet.
+
+## 4. Always: an account that belongs to nobody counts with a role only through an installation that someone trusted
+
+Why: the people of a community use Rome there without being let in one by one, and nobody else does ([requirement 6](../product/access/between-concepts.md)).
+
+- Entry: `access.2`. A message, a command or a press starts work only after that answer, and [Participation](../domains/participation.md#entry) asks for it when the turn runs.
+- Connections reports the installation that the sender belongs to `connections.9`. It never says whether the installation is trusted.
+- Participation hands that report to Access as Connections made it. It never puts the installation of the chat in the place of the sender's.
+- Identity answers nobody for the account `identity.1`.
+- Access answers community account only when Identity answered nobody and the reported installation is trusted `access.2`, `access.11`.
+- Check: No check yet.
+
+Not yet true: Connections reports no installation, and Participation asks Access with the account alone.
+
+True only of the whole:
+
+- An account stops counting with a role from the next message after someone stops trusting its community.
+- A community that Rome left is not trusted when Rome comes back: the place is bound again as another installation, and nobody trusted that one.
+- A guest and an account of another workspace on Slack, a direct message on Discord, and a bot never count with a role this way.
