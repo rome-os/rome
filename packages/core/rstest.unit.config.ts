@@ -7,8 +7,9 @@ export default defineConfig(
     : {
         ...config,
         isolate: false,
+        // Leave CPU headroom during local editing. Override with --pool.maxWorkers.
         pool: { ...config.pool, maxWorkers: 2 },
-        setupFiles: ["./src/test/reset-unit-worker-state.ts"],
+        setupFiles: ["./src/test/reset-unit-worker-state.ts"].concat(config.setupFiles ?? []),
         plugins: [
           ...(config.plugins ?? []),
           {

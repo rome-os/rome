@@ -302,9 +302,14 @@ sleep 0.1
     const metricsDir = join(profileDir, "BrowserMetrics");
     mkdirSync(binDir);
     mkdirSync(metricsDir, { recursive: true });
-    // Long filenames reach the platform's argument limit with fewer files.
-    const argumentLimit = Number(execFileSync("getconf", ["ARG_MAX"], { encoding: "utf8" }));
-    expect(Number.isSafeInteger(argumentLimit) && argumentLimit > 0).toBe(true);
+    // Long filenames reach the argument limit with fewer files. Bound the
+    // fixture even when getconf reports an effectively unlimited value.
+    const reportedLimit = Number(execFileSync("getconf", ["ARG_MAX"], { encoding: "utf8" }));
+    const maximumArgumentBytes = 8 * 1024 * 1024;
+    const argumentLimit =
+      Number.isSafeInteger(reportedLimit) && reportedLimit > 0
+        ? Math.min(reportedLimit, maximumArgumentBytes)
+        : maximumArgumentBytes;
     const prefix = `BrowserMetrics-${"0".repeat(224)}`;
     const shortestPathLength = Buffer.byteLength(join(metricsDir, `${prefix}-0.pma`)) + 1;
     const fileCount = Math.floor(argumentLimit / shortestPathLength) + 1;
