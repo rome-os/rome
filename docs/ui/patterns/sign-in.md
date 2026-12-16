@@ -49,7 +49,6 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 ## Not there yet
 
-- Rome's `/login`, `/join`, `/connect`, `/onboard` and `/callback`: today `/login`, `/join` and `/connect` stand on the canvas with no card and a centered title, while `/onboard` and `/callback` use shadowed cards with small titles and `/callback` shows a raw error code. [#3443](https://github.com/rome-os/rome/pull/3443) moves all five onto this pattern.
 - Rome Cloud's `/login` and `/device`: a card under the site navigation with the Title role for the title. [amantru/rome-cloud#450](https://github.com/amantru/rome-cloud/pull/450) moves them onto this pattern, with the consent screen's card.
 
 ## Check
