@@ -31,7 +31,17 @@
 
   // Host tools the runtime shells out to, installed in the container image or
   // on the operator's machine rather than as npm packages.
-  "ignoreBinaries": ["composio", "rg", "lipo", "vale", "gofmt", "flock", "mkfifo", "swift", "chcp.com"],
+  "ignoreBinaries": [
+    "composio",
+    "rg",
+    "lipo",
+    "vale",
+    "gofmt",
+    "flock",
+    "mkfifo",
+    "swift",
+    "chcp.com"
+  ],
 
   // Severity decides the exit code: `error` fails the command, while `warn`
   // prints and passes. The export rules are `warn` because a barrel that
