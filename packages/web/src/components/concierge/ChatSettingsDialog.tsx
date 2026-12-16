@@ -356,10 +356,11 @@ export function ChatSettingsDialog({
           <Field>
             <FieldLabel>{t("chatSettings.model")}</FieldLabel>
             {model === null ? (
-              <Skeleton className="h-[var(--control-h-md)] w-40" />
+              <Skeleton className="h-[var(--control-h-md)] w-full" />
             ) : (
               <div data-chat-settings-model>
                 <ModelSelectorMenu
+                  appearance="field"
                   open={modelMenuOpen}
                   onOpenChange={setModelMenuOpen}
                   value={model}

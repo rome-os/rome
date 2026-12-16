@@ -33,6 +33,11 @@ export interface ModelSelectorMenuProps {
   disabled: boolean;
   /** Signed-in providers. Models of the others are not offered; null offers all. */
   signedIn?: Record<DefaultModelProvider, boolean> | null;
+  /**
+   * `inline`: a borderless button, as in the composer. `field`: a full-width
+   * bordered box, as a form's text field, its menu opening below it.
+   */
+  appearance?: "inline" | "field";
 }
 
 /**
@@ -51,6 +56,7 @@ export function ModelSelectorMenu({
   onChange,
   disabled,
   signedIn = null,
+  appearance = "inline",
 }: ModelSelectorMenuProps) {
   const { t } = useTranslation("chat");
   const [query, setQuery] = useState("");
@@ -145,19 +151,27 @@ export function ModelSelectorMenu({
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
-          size="sm"
+          variant={appearance === "field" ? "outline" : "ghost"}
+          size={appearance === "field" ? "md" : "sm"}
           disabled={disabled}
           aria-label={t("modelSelector.label")}
           title={t("modelSelector.label")}
-          className="touch-target"
+          className={cn(
+            "touch-target",
+            appearance === "field" &&
+              "w-full justify-between border-input bg-transparent px-[var(--control-px-start-md)] font-normal hover:border-border-strong hover:bg-transparent aria-expanded:bg-transparent dark:bg-input/30",
+          )}
         >
           <span>{selected.label}</span>
-          <ChevronDown data-icon="inline-end" aria-hidden="true" />
+          <ChevronDown
+            data-icon="inline-end"
+            aria-hidden="true"
+            className={cn(appearance === "field" && "text-muted-foreground")}
+          />
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
+        side={appearance === "field" ? "bottom" : "top"}
         align="start"
         sideOffset={8}
         aria-label={t("modelSelector.label")}
