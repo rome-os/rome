@@ -5,6 +5,12 @@
       "reason": "A connect card's own OAuth start names its chat (POST /api/oauth/:provider/start?chatId=) and leaves telling the Concierge to the instance, which instances do only from #3436; the capability report carries suggestion and intro",
       "pr": 3436,
       "server": "#3436"
+    },
+    {
+      "tier": "background",
+      "reason": "The drawer draws topic chats in the order GET /api/concierge/chats lists them, groups Older by its older mark, and reads the Archived group from ?status=archived, which instances know only from #3407. Against an older instance the drawer lists topic chats oldest first, with no Older group and an empty Archived group",
+      "pr": 3420,
+      "server": "#3407"
     }
   ]
 }

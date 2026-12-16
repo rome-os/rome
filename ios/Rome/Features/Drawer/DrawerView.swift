@@ -191,7 +191,7 @@ struct DrawerView: View {
             let chats = topics.chats
             let archived = workspace.archivedTopics.chats
             let openId: String? = if case .topic(let id) = section { id } else { nil }
-            let groups = TopicChatsStore.groups(chats, lastActive: topics.lastActive, pinnedAt: topics.pinnedAt, held: topics.heldCurrent)
+            let groups = TopicChatsStore.groups(chats, held: topics.heldCurrent)
             let rows = folded ? TopicChatsStore.foldedRows(chats, openId: openId) : TopicChatsStore.page(
                 groups.current, limit: topicLimit, pinnedAt: topics.pinnedAt, openId: openId
             )
