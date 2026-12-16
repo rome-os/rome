@@ -1824,7 +1824,6 @@ export function startConciergeFollowing(
       // Check first, so a refusal (no admin rights for a webhook) leaves nothing behind.
       await ensure(source.provider, next, true);
       await ensure(source.provider, next, false);
-      await service.briefSchedules?.ensure(owner);
       armCached(source, next.kinds);
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({

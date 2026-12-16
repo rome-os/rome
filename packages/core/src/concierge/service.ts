@@ -1986,7 +1986,7 @@ export class ConciergeService {
    * false when no runtime could be found or opened, and when the turn errored
    * or was stopped.
    */
-  briefSchedules: Pick<ConciergeBriefSchedules, "configure" | "ensure"> | null = null;
+  briefSchedules: Pick<ConciergeBriefSchedules, "configure"> | null = null;
   deliverImportant:
     | ((items: ConciergeFollowItemRow[], owner: string, chatId: string) => Promise<boolean>)
     | null = null;

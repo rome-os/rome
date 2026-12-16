@@ -69,7 +69,8 @@ describe("chatListModeForRoute", () => {
 });
 
 describe("railChatHref", () => {
-  it("opens the main chat in Concierge mode", () => {
+  it("opens the given Concierge chat in Concierge mode, else the main chat", () => {
+    expect(railChatHref("concierge", "mine", true, "/chat/topic-1")).toBe("/chat/topic-1");
     expect(railChatHref("concierge", "mine", true)).toBe("/message");
   });
 

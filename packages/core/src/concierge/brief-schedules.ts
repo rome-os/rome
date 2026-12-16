@@ -3,6 +3,7 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import type { ScheduleTrigger } from "../routines/types.js";
 import type { RoutineEngine } from "../routines/engine.js";
+import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { BRIEF_KEY_PREFIX, HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
 import { wallClock } from "../personal-data/domain/zoned-time.js";
@@ -14,6 +15,7 @@ const prefix = (owner: string) =>
   `${BRIEF_KEY_PREFIX}${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}`;
 export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening"): string =>
   `${prefix(owner)}daily`;
+const DEFAULT_TIMES = ["09:00", "18:00"];
 
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
 type OldRoutine = { id: string; key: string; enabled: boolean; trigger: unknown };
@@ -31,6 +33,8 @@ export interface BriefScheduleState {
   cutoff: number;
   owners: Record<string, OwnerMigration>;
   mailLifecycleSeeded?: boolean;
+  /** Set once the paused rows made for people who never turned briefs on are gone. */
+  unusedBriefsRemoved?: boolean;
   legacyFollowing?: unknown;
   legacySuggestions?: unknown;
 }
@@ -41,13 +45,17 @@ export interface BriefScheduleDeps {
     "findAll" | "findByKey" | "findById" | "create" | "update" | "deleteIfNoActiveRuns"
   >;
   engine: Pick<RoutineEngine, "activate" | "deactivate">;
+  routineRuns: Pick<RoutineRunsRepository, "findByRoutineId">;
   ownerOfChat(chatId: string): Promise<string | null>;
   timezone(owner: string): Promise<string>;
-  ownerJoinedAt?(owner: string): Promise<number | null>;
   now?: () => number;
 }
 
-/** Saves consent before Following can synchronize legacy digests. One routine owns both fires. */
+/**
+ * Saves consent before Following can synchronize legacy digests. One routine owns both fires.
+ * Only the guardian and the owners of legacy digests get a routine at boot; anyone else gets
+ * one when they turn briefs on.
+ */
 export class ConciergeBriefSchedules {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private deps: BriefScheduleDeps) {}
@@ -79,7 +87,7 @@ export class ConciergeBriefSchedules {
     }));
     const base: OwnerMigration = {
       phase: "planned",
-      times: ["09:00", "18:00"],
+      times: DEFAULT_TIMES,
       enabled: !existing,
       ownerZone: zone,
       old,
@@ -159,24 +167,55 @@ export class ConciergeBriefSchedules {
         const owner = await this.ownerOf(row);
         if (owner) grouped.set(owner, [...(grouped.get(owner) ?? []), row]);
       }
+      if (!state.unusedBriefsRemoved)
+        state.unusedBriefsRemoved = await this.removeUnusedBriefs(state, rows);
       const known = new Map(owners.map((item) => [item.owner, item.existing]));
       for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
       for (const [owner, existing] of known) {
         if (!state.owners[owner])
-          state.owners[owner] = await this.plan(
-            owner,
-            existing && !(((await this.deps.ownerJoinedAt?.(owner)) ?? 0) > state.cutoff),
-            grouped.get(owner) ?? [],
-          );
+          state.owners[owner] = await this.plan(owner, existing, grouped.get(owner) ?? []);
       }
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       return state;
     });
   }
-  async ensure(owner: string): Promise<void> {
-    const state = await this.state();
-    const joined = await this.deps.ownerJoinedAt?.(owner);
-    await this.prepare([{ owner, existing: !(state && joined && joined > state.cutoff) }]);
+  /**
+   * Boot once made a paused routine for every owner with a chat, and a follow
+   * made one for its owner. Removes those that turning briefs on would make
+   * again as they are: paused, never run, no legacy digest behind them, the
+   * default times. Answers whether every one of them is gone.
+   */
+  private async removeUnusedBriefs(
+    state: BriefScheduleState,
+    rows: RoutineRow[],
+  ): Promise<boolean> {
+    let removedAll = true;
+    for (const [owner, migration] of Object.entries(state.owners)) {
+      if (owner === "guardian" || migration.phase !== "active" || migration.old.length) continue;
+      const row = rows.find((item) => item.key === briefRoutineKey(owner));
+      if (!row || row.actionName !== BRIEF_ACTION || row.enabled) continue;
+      const trigger = row.trigger as ScheduleTrigger;
+      let times: string[] | null = null;
+      try {
+        times =
+          trigger.type === "schedule" && !trigger.date && trigger.rrule
+            ? dailyClockTimes(trigger.rrule, trigger.localTime)
+            : null;
+      } catch {
+        times = null;
+      }
+      if (times?.join() !== DEFAULT_TIMES.join()) continue;
+      // Deleting a routine deletes its run history, which turning on would not bring back.
+      if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) continue;
+      await this.deps.engine.deactivate(row.id);
+      if ((await this.deps.routines.deleteIfNoActiveRuns(row.id)).status === "deleted")
+        delete state.owners[owner];
+      else removedAll = false;
+    }
+    return removedAll;
+  }
+  private async ensure(owner: string): Promise<void> {
+    await this.prepare([{ owner, existing: true }]);
     await this.apply();
   }
   private async applyState(state: BriefScheduleState): Promise<void> {
@@ -245,6 +284,18 @@ export class ConciergeBriefSchedules {
         throw new Error(
           "A morning occurrence is required; choose at most one morning and one evening time",
         );
+    }
+    // Briefs stay off, with no routine, until their owner turns them on.
+    if (
+      enabled !== true &&
+      (await this.state())?.owners[owner]?.phase !== "legacy" &&
+      !(await this.deps.routines.findByKey(briefRoutineKey(owner)))
+    ) {
+      if (times)
+        throw new Error(
+          "Briefs are off for this person. To set their times, turn them on: pass enabled: true with the times.",
+        );
+      return { enabled: false, times: [] };
     }
     await this.ensure(owner);
     return this.serial(async () => {

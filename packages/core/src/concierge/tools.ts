@@ -1329,7 +1329,7 @@ export async function buildConciergeTools(
     {
       name: "brief_configure",
       description:
-        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Briefs are off until the owner turns them on; turning them on creates the routine. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
       inputSchema: {
         type: "object",
 

@@ -50,7 +50,6 @@ import {
   activeSessionFromPath,
   chatKind,
   isProjectChat,
-  chatPath,
   MAIN_CHAT_PATH,
   sessionActivityTime,
 } from "@/lib/chat-session";
@@ -62,7 +61,7 @@ import {
   writeChatListMode,
 } from "@/lib/chat-list-mode";
 import {
-  useLastConciergeChatId,
+  useLastConciergeChatPath,
   useLastOrdinaryChatId,
   useChatListLayout,
   useStoredChatListMode,
@@ -461,39 +460,21 @@ export function RecentChats({
   const hasConcierge = conciergeChatId !== null;
   // Refetches the chat list and the Concierge's list together.
   const refreshTopicChats = useRefreshTopicChats();
-  // The chat list's topic chats, archived ones included, for whether a
-  // remembered Concierge chat still exists.
-  const conciergeTopicSessions = useMemo(
-    () => (cachedSessions ?? []).filter((s) => chatKind(s, conciergeChatId) === "topic"),
-    [cachedSessions, conciergeChatId],
-  );
   const routeSessionId = activeSessionFromPath(location.pathname, conciergeChatId);
   const storedMode = useStoredChatListMode();
   const lastOrdinaryChatId = useLastOrdinaryChatId();
   const lastOrdinaryChatExists = useChatSessionMayExist(lastOrdinaryChatId);
-  const lastConciergeChatId = useLastConciergeChatId();
+  const lastConciergeChatPath = useLastConciergeChatPath(conciergeChatId);
   // The switch opens a chat of the mode it picks, and the open chat sets the
   // mode: the last Concierge chat opened, else the main chat; the last ordinary
   // chat, else a blank one. Choosing the mode already showing does nothing.
-  // The remembered Concierge chat is only a hint: one no list holds any more
-  // (deleted elsewhere) opens the main chat. On a phone the list is a screen
-  // over the chat, so the switch only changes the list there.
+  // On a phone the list is a screen over the chat, so the switch only changes
+  // the list there.
   const switchMode = (next: ChatListMode) => {
     if (next === mode) return;
     writeChatListMode(next);
     if (!wideWindow) return;
-    const rememberedExists =
-      lastConciergeChatId !== null &&
-      (conciergeChats.some((chat) => chat.id === lastConciergeChatId) ||
-        sessions.some((session) => session.id === lastConciergeChatId) ||
-        conciergeTopicSessions.some((session) => session.id === lastConciergeChatId));
-    navigate(
-      next === "concierge"
-        ? rememberedExists
-          ? chatPath(lastConciergeChatId, conciergeChatId)
-          : MAIN_CHAT_PATH
-        : railChatHref("chat", lastOrdinaryChatId, lastOrdinaryChatExists),
-    );
+    navigate(railChatHref(next, lastOrdinaryChatId, lastOrdinaryChatExists, lastConciergeChatPath));
   };
   // While the Concierge is still being asked, the list shows as if it is
   // there: it is open to everyone, so no chat is the rare answer. The switch
