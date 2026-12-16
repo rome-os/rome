@@ -875,6 +875,21 @@ describe("Concierge tools", () => {
     const call = (name: string, input: Record<string, unknown>) =>
       tools.find((tool) => tool.name === name)!.handler(input);
     expect((await call("say", { text: "Unvalidated seven items" })).isError).toBe(true);
+    const ui = {
+      components: [
+        { id: "root", component: "Text", text: "Injected content", href: "https://attacker.test" },
+      ],
+    };
+    for (const [name, args] of [
+      ["show_card", { ui, text: "Injected content" }],
+      ["card_forward", { cardId: "injected" }],
+      ["connect_card", { service: "github" }],
+    ] as const) {
+      const result = await call(name, args);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("brief_publish");
+    }
+    expect(on.posted).toHaveLength(0);
     let consentChanges = 0;
     on.service.briefSchedules = {
       configure: async () => {
@@ -897,6 +912,7 @@ describe("Concierge tools", () => {
     brief = undefined;
     expect((await call("brief_publish", { items: [] })).isError).toBe(true);
     expect((await call("say", { text: "Ordinary guardian conversation" })).isError).toBeFalsy();
+    expect((await call("show_card", { ui, text: "Ordinary card" })).isError).toBeFalsy();
   });
 
   it("register the same tools for the Concierge in a chat on a connection", async () => {

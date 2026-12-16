@@ -981,14 +981,27 @@ export async function buildConciergeTools(
     return typeof value === "string" ? value : undefined;
   };
 
+  const assertPublication = (permit?: { runId: string; messageId: string }) => {
+    if (briefRunId() && permit?.runId !== briefRunId())
+      throw new Error("Publish this brief with brief_publish, not say or a card");
+  };
+  const postMessage = (
+    chatId: string,
+    turnId: string,
+    parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
+    options: Parameters<typeof webchatRepo.addBackendMessage>[3] = {},
+    permit?: { runId: string; messageId: string },
+  ) => {
+    assertPublication(permit);
+    return webchatRepo.addBackendMessage(chatId, turnId, parts, options);
+  };
+
   const addMessage = async (
     parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
     replyTo?: { id: string; role: "user" | "assistant"; content: string; senderId?: string | null },
     publishedBrief?: { runId: string; messageId: string },
   ) => {
-    if (briefRunId() && publishedBrief?.runId !== briefRunId()) {
-      throw new Error("Publish this brief with brief_publish, not say or a card");
-    }
+    assertPublication(publishedBrief);
     // On a connection the platform draws only text: the parts' text goes there.
     if (onConnection) {
       const text = parts
@@ -1002,7 +1015,7 @@ export async function buildConciergeTools(
           taskCardLine(service.taskCardSources(), card, waitedOn),
         )
       : null;
-    const { id } = await webchatRepo.addBackendMessage(
+    const { id } = await postMessage(
       chatId,
       turnId,
       quote ? [quote, ...parts] : parts,
@@ -1010,6 +1023,7 @@ export async function buildConciergeTools(
         ...(replyTo ? { replyTo: replyTo.id } : {}),
         ...(publishedBrief ? { id: publishedBrief.messageId } : {}),
       },
+      publishedBrief,
     );
     return id;
   };
@@ -1233,7 +1247,7 @@ export async function buildConciergeTools(
     const id =
       context.widgets === "card"
         ? (
-            await webchatRepo.addBackendMessage(
+            await postMessage(
               chatId,
               turnId,
               [{ type: "task_chat", chatId: taskChatId, title, show: "ask", waitedOn }],
@@ -1281,7 +1295,7 @@ export async function buildConciergeTools(
           `The task chat's card cannot be shown: ${issued.problems.join("; ")}. Nothing was sent. Tell the result yourself with say, replying to the task's start message.`,
         );
       }
-      ({ id } = await webchatRepo.addBackendMessage(
+      ({ id } = await postMessage(
         chatId,
         turnId,
         [{ ...issued.part, forwardedFrom: from }],
@@ -2396,6 +2410,7 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("card_forward", input, async (args) => {
+          assertPublication();
           const cardId = requireString(args, "cardId");
           currentTurn();
           const replyTo = await replyTargetOf(optionalString(args, "replyTo"));
@@ -2476,6 +2491,7 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("connect_card", input, async (args) => {
+          assertPublication();
           const wanted = requireString(args, "service");
           const { chatId, turnId } = currentTurn();
           const { connectors } = await service.following.list(await ownerHere());
@@ -2561,7 +2577,7 @@ export async function buildConciergeTools(
               `The card was not shown: ${card.problems.join("; ")}. Fix it and call show_card once more, or say the content with say instead.`,
             );
           }
-          const { id } = await webchatRepo.addBackendMessage(chatId, turnId, [card.part]);
+          const { id } = await postMessage(chatId, turnId, [card.part]);
           said(chatId, turnId, card.part.text);
           await settleAnswered(undefined, undefined);
           return {
