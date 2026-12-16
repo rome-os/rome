@@ -9,7 +9,7 @@ import { CONCIERGE_UNREAD_CAP, ChatSettingsError, unreadOfChats } from "../../co
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { enteredOwnerKey, enteredPerson } from "../../access/require-entry.js";
+import { enteredOwnerKey } from "../../access/require-entry.js";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { timestampToMillis } from "../../lib/timestamp.js";
 import { timestampToIso } from "../helpers.js";
@@ -90,7 +90,7 @@ export function conciergeRoutes(
     if (scope !== "mine" && scope !== "all") {
       return c.json({ error: "scope is mine or all" }, 400);
     }
-    const allTopics = scope === "all" && enteredPerson(c).kind === "guardian";
+    const allTopics = scope === "all";
     const rows = await concierge.listChatRows(owner, allTopics);
     // Counted once: the rows' counts and the total the app icons show.
     const ownRows = rows.filter((row) => !row.ownerKey || row.ownerKey === owner);
