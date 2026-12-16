@@ -27,6 +27,7 @@ import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import type { SessionActor } from "../access/session-actor.js";
 import type { SessionToolContext } from "../core/session-tools.js";
+import { AgentInputQueue, type AgentTurnHandle, type SendTurnOptions } from "../agent/index.js";
 import type { NotifyLevel, SendOutcome, SystemNotifyContent } from "../instance/notify-client.js";
 import type { ConciergeFollowing } from "./following.js";
 import { ChatRepository as StoredChats } from "../chats/storage/chat-repository.js";
@@ -1022,6 +1023,44 @@ describe("Concierge tools", () => {
         s,
         "chat_start",
         { title: "Flights", brief: "Find flights" },
+      );
+      expect(result.isError).toBe(true);
+      expect(s.chats.startChat).not.toHaveBeenCalled();
+    });
+
+    it("starts no task from a turn that bundles two community accounts' messages", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const community = (id: string): SessionActor => ({
+        kind: "community",
+        account: { platform: "discord", id },
+        installationId: "inst-1",
+        role: "member",
+      });
+      const started: SendTurnOptions[] = [];
+      const queue = new AgentInputQueue(
+        (_input, options) => {
+          started.push(options);
+          const turn = { id: `turn-${started.length}`, stop: async () => "requested" };
+          return turn as unknown as AgentTurnHandle;
+        },
+        () => ({}),
+        rs.fn(),
+      );
+      const first = queue.submit({ inputId: "a", prompt: "a" }, { actor: community("tao") });
+      queue.submit({ inputId: "b", prompt: "b" }, { actor: community("tao"), priority: "now" });
+      queue.submit({ inputId: "c", prompt: "c" }, { actor: community("ana"), priority: "now" });
+      queue.finish(first.turnId);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const turnActor = started[1]?.actor as SessionActor | undefined;
+      const result = await run(
+        { ...there(s, chatId), getTurnActor: () => turnActor },
+        s,
+        "chat_start",
+        {
+          title: "Flights",
+          brief: "Find flights",
+        },
       );
       expect(result.isError).toBe(true);
       expect(s.chats.startChat).not.toHaveBeenCalled();
