@@ -8324,12 +8324,15 @@ describe("AgentRunner", () => {
         agentName: "test-main",
         channelThreadKey: "webchat:per-turn-model",
       });
-      await collectMessages((await startAfter(session, { prompt: "Sol" })).events());
+      await collectMessages((await startAfter(session, { prompt: "Astra" })).events());
 
       state.openai = reportOf("available", RESTRICTED_PLAN);
       await collectMessages((await startAfter(session, { prompt: "Terra" })).events());
 
-      expect(opens.map((params) => params.config.model)).toEqual(["gpt-6.1-sol", "gpt-5.6-terra"]);
+      expect(opens.map((params) => params.config.model)).toEqual([
+        "gpt-6.3-astra",
+        "gpt-5.6-terra",
+      ]);
       expect(opens[1]).toMatchObject({
         thread: { kind: "resume", modelThreadId: "codex-thread" },
       });
@@ -8379,7 +8382,7 @@ describe("AgentRunner", () => {
       });
 
       // First turn fails on Codex → no pin recorded.
-      await collectMessages((await startAfter(session, { prompt: "Sol" })).events());
+      await collectMessages((await startAfter(session, { prompt: "Astra" })).events());
       expect((await sessionRepository.session(session.sessionId))!.model).toBeNull();
 
       // Codex quota exhausts; the unpinned session re-resolves to Claude and
@@ -8770,9 +8773,9 @@ describe("AgentRunner", () => {
       });
 
       await collectMessages((await startAfter(session, { prompt: "first" })).events());
-      expect(opens.map((params) => params.config.model)).toEqual(["gpt-6.1-sol"]);
+      expect(opens.map((params) => params.config.model)).toEqual(["gpt-6.3-astra"]);
 
-      // Sol access is lost. The pinned session must fail closed with the
+      // Astra access is lost. The pinned session must fail closed with the
       // structured error — no tier re-map to Terra, no Claude substitution.
       state.openai = reportOf("available", RESTRICTED_PLAN);
       const second = await collectMessages(
@@ -8823,16 +8826,16 @@ describe("AgentRunner", () => {
         runner.run({ agentName: "test-main", sessionId: legacyId, prompt: "Continue" }),
       );
 
-      // Tier resolution as before the pin (large → Sol with access), carrying
+      // Tier resolution as before the pin (large → Astra with access), carrying
       // the stored model thread; the successful turn then records the pin.
       expect(opens).toHaveLength(1);
       expect(opens[0]).toMatchObject({
-        config: { model: "gpt-6.1-sol" },
+        config: { model: "gpt-6.3-astra" },
         thread: { kind: "resume", modelThreadId: "codex-thread" },
       });
       expect(await sessionRepository.session(legacyId)).toMatchObject({
         provider: "openai",
-        model: "gpt-6.1-sol",
+        model: "gpt-6.3-astra",
       });
       await manager.shutdown();
     });

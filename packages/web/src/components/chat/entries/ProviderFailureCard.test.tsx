@@ -148,6 +148,25 @@ describe("ProviderFailureCard", () => {
     expect(settled).toHaveBeenCalled();
   });
 
+  it("names the model a switch runs the chat on, when the card says", async () => {
+    const calls = mockApi();
+    renderCard({
+      provider: "anthropic",
+      alternatives: ["openai"],
+      alternativeModels: { openai: "gpt-6.3-astra" },
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Switch to ChatGPT (GPT-6.3 Astra)" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Switch" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.method === "POST")).toMatchObject({
+        body: { kind: "provider", provider: "openai" },
+      }),
+    );
+  });
+
   it("makes it the default and leaves the other chats where they are", async () => {
     const calls = mockApi();
     renderCard({});

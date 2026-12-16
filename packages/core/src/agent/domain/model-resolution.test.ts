@@ -23,7 +23,11 @@ const limited: ModelAccountReport = {
 };
 const restricted: ModelAccountReport = {
   ...available,
-  account: { ...available.account, modelsDenied: ["gpt-6.1-sol", "gpt-6-luna"] },
+  account: { ...available.account, modelsDenied: ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-luna"] },
+};
+const noAstra: ModelAccountReport = {
+  ...available,
+  account: { ...available.account, modelsDenied: ["gpt-6.3-astra"] },
 };
 const credits = (modelsServed: readonly string[] | null = null): CodexLogin => ({
   kind: "rome_credits",
@@ -38,6 +42,7 @@ const facts = (over: Partial<ModelResolutionFacts> = {}): ModelResolutionFacts =
   ...over,
 });
 const large: ModelResolutionRequest = { kind: "tier", tier: "large" };
+const medium: ModelResolutionRequest = { kind: "tier", tier: "medium" };
 const small: ModelResolutionRequest = { kind: "tier", tier: "small" };
 const reports = (
   openai?: ModelAccountReport,
@@ -65,13 +70,13 @@ describe("resolveModel", () => {
       reports: reports({ ...available, requiresChatgptCredits: true }, available),
     });
     for (const request of [
-      { kind: "exact", providerId: "openai", model: "gpt-6.1-sol" },
+      { kind: "exact", providerId: "openai", model: "gpt-6.3-astra" },
       { kind: "tier", tier: "large", providerId: "openai" },
     ] as const) {
       expect(resolveModel(request, given)).toEqual({
         ok: true,
         providerId: "openai",
-        model: "gpt-6.1-sol",
+        model: "gpt-6.3-astra",
       });
     }
   });
@@ -95,10 +100,18 @@ describe("resolveModel", () => {
   });
 
   it.each([
-    ["Codex first when its account is usable", large, facts(), "openai", "gpt-6.1-sol"],
+    ["Codex first when its account is usable", large, facts(), "openai", "gpt-6.3-astra"],
+    ["Sol for a medium tier", medium, facts(), "openai", "gpt-6.1-sol"],
     ["Luna for a small tier", small, facts(), "openai", "gpt-6-luna"],
     [
-      "Terra when the plan withholds Sol",
+      "Sol when the plan withholds Astra",
+      large,
+      facts({ reports: reports(noAstra) }),
+      "openai",
+      "gpt-6.1-sol",
+    ],
+    [
+      "Terra when the plan withholds Astra and Sol",
       large,
       facts({ reports: reports(restricted) }),
       "openai",
@@ -123,10 +136,20 @@ describe("resolveModel", () => {
       large,
       facts({ reports: reports(unauthorized, unauthorized), logins: { openai: credits() } }),
       "openai",
+      "gpt-6.3-astra",
+    ],
+    [
+      "Sol on credits when the gateway serves Sol but not Astra",
+      large,
+      facts({
+        reports: reports(unauthorized, unauthorized),
+        logins: { openai: credits(["gpt-6.1-sol", "gpt-5.6-terra"]) },
+      }),
+      "openai",
       "gpt-6.1-sol",
     ],
     [
-      "Terra on credits when the gateway does not serve Sol",
+      "Terra on credits when the gateway serves neither Astra nor Sol",
       large,
       facts({
         reports: reports(unauthorized, unauthorized),

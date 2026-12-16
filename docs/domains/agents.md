@@ -178,9 +178,11 @@ Anything else shows one of three **cards**, by what the guardian has to do:
 
 Every card, an account card included, also offers "Retry", which runs the stopped turn where it ran.
 
+"Switch to {other account}" names the model that switching this chat alone runs it on, such as "Switch to ChatGPT (GPT-6.3 Astra)": the chat's own model at the same [strength](#model-strength) there, an owner's pick included. The card stores it as `alternativeModels` when it is written. A card written before that, or where the model is not known yet, names the account alone. With "Also make default", the chat follows the new default instead and runs what any chat that follows it runs, which for a chat Rome picks no model for is its agent's tier there and can differ from the named model.
+
 A card's switch asks in a dialog. It moves this chat only (it becomes [pinned](#pinned-chat) to that provider), unless the guardian ticks "Also make default". That changes the default as AI Tools does, with the same "Move existing chats too", checked, shown while another chat would move. Checked, every existing chat moves at its next run, kept ones included. Unchecked, the other chats stay where they run. "Use Rome credits" makes them the default, for every chat, and names the balance. It asks no "Move existing chats too": the card offers it only when no account can run, so no chat has anywhere else to stay. An owner's pick stays theirs, at its strength on the credits.
 
-A card's options stay as it wrote them. Clicking one that does not work now, such as a switch to an account whose login has expired, writes a fresh card with the options that work now, and runs nothing.
+A card's options stay as it wrote them. Clicking one that does not work now, such as a switch to an account whose login has expired, or a switch of this chat alone that would now run another model than its button names, writes a fresh card with the options that work now, and runs nothing.
 
 A chat shows one open card. A turn refused before it started leaves nothing of its own in the chat, so when one is refused while the open card is still the chat's newest message, that card is rewritten in place with the newest refusal: a retry refused again and again adds no message and no unread count. A turn that ran and failed, or a refusal after anything newer was said, gets its own card, and the older one stays hidden under its turn.
 
@@ -206,7 +208,7 @@ Which provider and model a turn uses. An [exact selection](#exact-selection) or 
 
 ## Model strength
 
-How strong a model a chat runs on, per provider: **fast** is the provider's quick model (Sonnet on Claude, Luna on Codex), **strong** its best (Opus on Claude, Sol on Codex). On Codex each falls back to Terra when the account may not use it.
+How strong a model a chat runs on, per provider: **fast** is the provider's quick model (Sonnet on Claude, Luna on Codex), **strong** its best (Opus on Claude, GPT-6.3 Astra on Codex). On Codex, strong falls back to Sol and then Terra, and fast to Terra, when the account may not use the model. Codex's large [tier](../concepts/agents.md#model-selection) runs the same strong model. The list is `CODEX_STRONG_SELECTIONS` in [`packages/api-types/src/models.ts`](../../packages/api-types/src/models.ts).
 
 - A Concierge chat runs the strong model of the default provider. A topic chat starts on it as Rome's choice, whatever the main chat runs, and a Concierge chat on another model Rome chose moves to it before its next turn.
 - The Concierge picks fast or strong for each task chat it starts, strong when it names neither on the main agent, and stores it as the task chat's [selection](#model-selection), made by Rome, together with the task's reasoning effort. A selection Rome made follows the default provider at the same strength. A task started with no effort runs at the dashboard's effort. A task on another agent with neither runs as that agent is set up, on its tier or its own model, and is kept nowhere. On a Claude that is an Anthropic-compatible provider no model is stored, as for a Concierge chat, and the task runs by its agent's tier, held there when its Concierge chat is.

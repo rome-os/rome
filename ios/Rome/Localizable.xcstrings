@@ -6793,6 +6793,16 @@
         }
       }
     },
+    "Switch to %@ (%@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换到 %@（%@）"
+          }
+        }
+      }
+    },
     "Switch to %@?" : {
       "localizations" : {
         "zh-Hans" : {

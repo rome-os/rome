@@ -868,6 +868,7 @@
     },
     "logIn": "登入",
     "switchTo": "切換到 {{target}}",
+    "switchToModel": "切換到 {{provider}}（{{model}}）",
     "useCredits": "改用 Rome 額度",
     "alsoMakeDefault": "同時設為預設",
     "details": "詳細資訊",

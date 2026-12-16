@@ -4,7 +4,7 @@
 
 import {
   CODEX_LUNA_MODEL,
-  CODEX_SOL_MODEL,
+  CODEX_STRONG_SELECTIONS,
   MODEL_SELECTIONS,
   type ModelSelectionId,
 } from "./model-selection.js";
@@ -20,11 +20,17 @@ export function codexFastSelection(account: ModelAccountReport["account"]): Mode
     : "openai/gpt-5.6-terra";
 }
 
-/** Codex's strongest model the account may use: Sol, else Terra. */
+/** The first of Codex's strong models that `allows`, else Terra. */
+export function firstStrongSelection(allows: (model: string) => boolean): ModelSelectionId {
+  return (
+    CODEX_STRONG_SELECTIONS.find((id) => allows(MODEL_SELECTIONS[id].model)) ??
+    CODEX_STRONG_SELECTIONS[CODEX_STRONG_SELECTIONS.length - 1]
+  );
+}
+
+/** Codex's strongest model the account may use: Astra, else Sol, else Terra. */
 export function codexStrongSelection(account: ModelAccountReport["account"]): ModelSelectionId {
-  return accountAllowsModel(account, CODEX_SOL_MODEL)
-    ? "openai/gpt-6.1-sol"
-    : "openai/gpt-5.6-terra";
+  return firstStrongSelection((model) => accountAllowsModel(account, model));
 }
 
 /** The model of `strength` on a provider: Sonnet or Opus on Claude, by the account on Codex. */
@@ -35,7 +41,7 @@ export function selectionOfStrength(
 ): ModelSelectionId {
   if (provider === "anthropic")
     return strength === "fast" ? "anthropic/claude-sonnet-5-5" : "anthropic/claude-opus-5-5[1m]";
-  if (!codexAccount) return strength === "fast" ? "openai/gpt-6-luna" : "openai/gpt-6.1-sol";
+  if (!codexAccount) return strength === "fast" ? "openai/gpt-6-luna" : CODEX_STRONG_SELECTIONS[0];
   return strength === "fast"
     ? codexFastSelection(codexAccount)
     : codexStrongSelection(codexAccount);
@@ -44,7 +50,7 @@ export function selectionOfStrength(
 /**
  * How strong a selection is: each provider's quick models are fast, the rest
  * strong. Terra is Codex's strong model for an account whose plan withholds
- * Sol, so it counts as strong there.
+ * Astra and Sol, so it counts as strong there.
  */
 export function strengthOfSelection(
   id: ModelSelectionId,

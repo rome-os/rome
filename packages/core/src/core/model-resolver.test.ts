@@ -48,10 +48,10 @@ function resolver(
 }
 
 describe("ModelResolver", () => {
-  it("maps Codex tiers through Sol and Luna", async () => {
+  it("maps Codex tiers through Astra, Sol and Luna", async () => {
     await expect(resolver().resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
       modelProvider: codex,
-      model: "gpt-6.1-sol",
+      model: "gpt-6.3-astra",
     });
     await expect(resolver().resolve({ kind: "tier", tier: "medium" })).resolves.toMatchObject({
       model: "gpt-6.1-sol",
@@ -73,7 +73,7 @@ describe("ModelResolver", () => {
     );
     await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
       modelProvider: codex,
-      model: "gpt-6.1-sol",
+      model: "gpt-6.3-astra",
     });
     await expect(r.resolve({ kind: "tier", tier: "medium" })).resolves.toMatchObject({
       model: "gpt-6-astra",
@@ -103,7 +103,7 @@ describe("ModelResolver", () => {
       });
     });
 
-    it("uses Sol and Luna when the gateway serves them", async () => {
+    it("uses Sol and Luna when the gateway serves them but not Astra", async () => {
       const r = resolver(loggedOut, {}, true, ["gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"]);
       await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
         model: "gpt-6.1-sol",
@@ -178,7 +178,7 @@ describe("ModelResolver", () => {
       );
       await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
         modelProvider: codex,
-        model: "gpt-6.1-sol",
+        model: "gpt-6.3-astra",
       });
     });
 
@@ -204,7 +204,7 @@ describe("ModelResolver", () => {
       const r = resolver({}, {}, false, []);
       await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
         modelProvider: codex,
-        model: "gpt-6.1-sol",
+        model: "gpt-6.3-astra",
       });
       await expect(
         r.resolve({ kind: "exact", providerId: "openai", model: "gpt-6-astra" }),
@@ -353,7 +353,7 @@ describe("ModelResolver", () => {
     );
 
     await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
-      model: "gpt-6.1-sol",
+      model: "gpt-6.3-astra",
     });
     await expect(
       r.resolve({ kind: "tier", tier: "medium", providerId: "anthropic" }),
@@ -383,7 +383,7 @@ describe("ModelResolver", () => {
 
     await expect(r.resolve({ kind: "tier", tier: "large" })).resolves.toMatchObject({
       modelProvider: codex,
-      model: "gpt-6.1-sol",
+      model: "gpt-6.3-astra",
     });
     await expect(
       r.resolve({ kind: "tier", tier: "large", providerId: "anthropic" }),
@@ -455,7 +455,7 @@ describe("ModelResolver", () => {
 
   it("resolves GPT-6.1 Sol selections and exact aliases with Sol access", async () => {
     await expect(
-      resolver().resolve({ kind: "tier", tier: "large", providerId: "openai" }),
+      resolver().resolve({ kind: "tier", tier: "medium", providerId: "openai" }),
     ).resolves.toMatchObject({ modelProvider: codex, model: "gpt-6.1-sol" });
     await expect(resolver().resolve(selected("openai/gpt-6.1-sol"))).resolves.toMatchObject({
       modelProvider: codex,

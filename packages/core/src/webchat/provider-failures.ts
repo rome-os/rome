@@ -37,6 +37,7 @@ import {
   type DefaultProviders,
   type ModelAccounts,
   type ModelResolutionErrorPayload,
+  type ModelSelectionId,
   type ProviderFailureReason,
 } from "../agent/index.js";
 import type { SessionActor } from "../access/session-actor.js";
@@ -141,7 +142,7 @@ export interface ProviderFailuresDeps {
   /** `refresh`, when given, reads a provider's account again, as for a reset time a card lacks. */
   accounts: Pick<ModelAccounts, "read" | "onChanged"> & Partial<Pick<ModelAccounts, "refresh">>;
   defaults: Pick<DefaultProviders, "current" | "signedIn" | "choose">;
-  chats: Pick<ChatProviders, "keep" | "follow" | "pick">;
+  chats: Pick<ChatProviders, "keep" | "keptOn" | "follow" | "pick">;
   webchatRepo: Pick<
     WebChatRepository,
     "getSession" | "addBackendMessage" | "updateMessageContent" | "updateSessionLargeModelSelection"
@@ -558,6 +559,27 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     void (runs.get(chatId) ?? Promise.resolve()).then(() => resume(chatId, agentName, provider));
   };
 
+  /**
+   * The model a switch to each of `providers` runs the chat on, for its
+   * button, as `moveChat` moves this chat alone. A provider whose model is
+   * not known yet is left out.
+   */
+  const switchModels = async (
+    chat: { id: string; largeModelSelection: string | null; largeModelSelectionBy?: string | null },
+    providers: DefaultModelProvider[],
+  ) => {
+    const models: Partial<Record<AccountedProviderId, string>> = {};
+    for (const provider of providers) {
+      if (provider === "rome_credits") continue;
+      const selection =
+        ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)
+          ? ownersPickOn(chat.largeModelSelection, provider)
+          : await deps.chats.keptOn(chat.id, provider).catch(() => null);
+      if (selection) models[provider] = MODEL_SELECTIONS[selection].model;
+    }
+    return models;
+  };
+
   const cardPart = async (
     chatId: string,
     agentName: string,
@@ -566,6 +588,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     const chat = await deps.webchatRepo.getSession(chatId);
     if (!chat) return null;
     const card = cardKindOf(failed.reason);
+    const ways = card === "model" ? [] : alternatives(failed.provider);
+    const wayModels = await switchModels({ ...chat, id: chatId }, ways);
     const replacement =
       card === "model" && failed.model
         ? sameProviderTarget(deps.accounts.read(), failed.provider, failed.model)
@@ -588,7 +612,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       reason: failed.reason,
       ...(failed.until ? { until: failed.until } : {}),
       followsDefault: !ownerPicked(chat),
-      alternatives: card === "model" ? [] : alternatives(failed.provider),
+      alternatives: ways,
+      ...(Object.keys(wayModels).length > 0 ? { alternativeModels: wayModels } : {}),
       chatId,
       card,
       agentName,
@@ -789,6 +814,16 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     });
 
   /**
+   * Where a switch to `provider` moves a model its owner picked: the same
+   * strength there, still theirs.
+   */
+  const ownersPickOn = (stored: ModelSelectionId, provider: AccountedProviderId) => {
+    if (MODEL_SELECTIONS[stored].providerId === provider) return stored;
+    const account = deps.accounts.read().openai?.account;
+    return selectionOfStrength(provider, strengthOfSelection(stored, account), account);
+  };
+
+  /**
    * Moves one chat as a switch asks, before its stopped turn runs again. Rome
    * credits are the instance's: choosing them makes them the default, and
    * every chat follows.
@@ -836,17 +871,20 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       return;
     }
     if (!alternatives(card.runsOn).includes(change.provider)) throw new StaleOption();
+    // The button named the model this chat alone moves to: a switch that
+    // would run another one now, as after the account's plan changed,
+    // refreshes the card to name it. Making the provider the default instead
+    // lets the chat follow it, on whatever a chat that follows it runs.
+    const advertised = card.part.alternativeModels?.[change.provider];
+    if (advertised && !change.makeDefault) {
+      const runs = await switchModels({ ...chat, id: chatId }, [change.provider]);
+      if (runs[change.provider] !== advertised) throw new StaleOption();
+    }
     if (change.makeDefault) await choose(change.provider, change.moveExisting !== false);
     const provider = providerOfDefault(change.provider);
     if (ownerPicked(chat) && isModelSelectionId(chat.largeModelSelection)) {
-      // A model its owner picked moves to the same strength on the new
-      // provider, still theirs.
       const stored = chat.largeModelSelection;
-      const account = deps.accounts.read().openai?.account;
-      const selection =
-        MODEL_SELECTIONS[stored].providerId === provider
-          ? stored
-          : selectionOfStrength(provider, strengthOfSelection(stored, account), account);
+      const selection = ownersPickOn(stored, provider);
       // Still the owner's, in one transition with its hold, so its subagents follow.
       if (selection !== stored) await deps.chats.pick(chatId, selection);
       return;
