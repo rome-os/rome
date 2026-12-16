@@ -129,9 +129,16 @@ jobs:
             echo "::error::The APK is signed with a debug key"
             exit 1
           fi
-          fingerprint="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$/\1/p' <<< "$certs")"
+          # apksigner names the signer "Signer #1" or by scheme ("V2 Signer"),
+          # depending on its version and the schemes used; read every digest
+          # line and require that they all name one certificate.
+          fingerprint="$(sed -nE 's/^.*[Ss]igner.* certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' <<< "$certs" | sort -u)"
           if [ -z "$fingerprint" ]; then
             echo "::error::Could not read the signing certificate"
+            exit 1
+          fi
+          if [ "$(wc -l <<< "$fingerprint")" -ne 1 ]; then
+            echo "::error::The APK is signed with more than one certificate"
             exit 1
           fi
 
