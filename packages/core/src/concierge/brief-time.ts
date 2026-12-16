@@ -1,0 +1,25 @@
+import { fromWallClock, wallClock } from "../personal-data/domain/zoned-time.js";
+import type { BriefContext, BriefSlot } from "./brief.js";
+
+export function localBriefContext(
+  owner: string,
+  slot: BriefSlot,
+  timeZone: string,
+  now: number,
+  intendedDate?: string,
+): BriefContext & { timeZone: string } {
+  const clock = wallClock(now, timeZone);
+  const localDate =
+    intendedDate ??
+    `${clock.year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate)) throw new Error("Brief date must be YYYY-MM-DD");
+  const [year, month, day] = localDate.split("-").map(Number) as [number, number, number];
+  return {
+    owner,
+    slot,
+    localDate,
+    timeZone,
+    now,
+    daylightStart: fromWallClock(timeZone, year, month, day, 9),
+  };
+}
