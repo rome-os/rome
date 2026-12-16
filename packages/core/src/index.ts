@@ -188,7 +188,7 @@ import {
 } from "./chats/connected-accounts/connection-ports.js";
 import { ChannelRecordsRepository } from "./db/repositories/channel-records.js";
 import { ConnectedAccountsRepository } from "./db/repositories/connected-accounts.js";
-import { accountEntryPort } from "./access/application/account-entry.js";
+import { accountEntryPort } from "./wiring/entry.js";
 import { backfillMembers } from "./access/application/backfill-members.js";
 import { ownAccountConnected } from "./access/application/own-account-connect.js";
 import {
