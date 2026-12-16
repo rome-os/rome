@@ -24,6 +24,10 @@ import {
 } from "./OutputsPanel";
 import { indexingRefetchOf, outputOfLink } from "./chat-outputs";
 import { projectPathOf } from "./OutputEditor";
+import { copyPathOf } from "./OutputActions";
+
+const toast = rs.hoisted(() => ({ success: rs.fn(), error: rs.fn() }));
+rs.mock("sonner", () => ({ toast }));
 
 // The editor is the Projects page's own browser; here it shows what it was
 // asked to select and how, saves by itself or not, and holds the panel's exits
@@ -174,6 +178,19 @@ afterEach(() => {
   rs.unstubAllGlobals();
 });
 
+/** The open file's header menu, opened. */
+async function openHeaderMenu(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  await user.click(await screen.findByRole("button", { name: /^Actions for / }));
+  return screen.findByRole("menu");
+}
+
+/** The names in the open menu, in order. */
+function menuItems(menu: HTMLElement): string[] {
+  return within(menu)
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent ?? "");
+}
+
 function renderPanel(
   props: {
     selectedId?: string;
@@ -217,7 +234,8 @@ describe("OutputsPanel", () => {
     // The tab or the sheet around the list names it: it has no heading of its own.
     expect(screen.queryByRole("heading", { name: /Outputs/ })).toBeNull();
     const rows = within(today).getAllByRole("listitem");
-    expect(rows.map((row) => within(row).getByRole("button").textContent)).toEqual([
+    // Each row opens its file, and its "…" holds what else it offers.
+    expect(rows.map((row) => within(row).getAllByRole("button")[0].textContent)).toEqual([
       "Trip notes.md",
       "Trip budget.csv",
     ]);
@@ -265,6 +283,9 @@ describe("OutputsPanel", () => {
     renderPanel({ onOpenTaskChat, onNavigate });
     const chip = await screen.findByRole("link", { name: "from Draft the report" });
     expect(chip.getAttribute("href")).toBe("/chat/task-1");
+    // A right-click on the link is the link's, not the row's.
+    fireEvent.contextMenu(chip);
+    expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(chip);
     expect(onOpenTaskChat).toHaveBeenCalledWith("task-1", "Draft the report");
     expect(onNavigate).not.toHaveBeenCalled();
@@ -291,6 +312,7 @@ describe("OutputsPanel", () => {
     const names = () =>
       within(screen.getByRole("list", { name: "Today" }))
         .getAllByRole("button")
+        .filter((button) => button.dataset.outputId)
         .map((row) => row.textContent);
     await user.click(screen.getByRole("radio", { name: "Media" }));
     expect(names()).toEqual(["Pic.png", "Clip.mp4", "Song.mp3"]);
@@ -327,6 +349,10 @@ describe("OutputsPanel", () => {
     renderPanel({ selectedId: "gone" });
     expect((await screen.findAllByText("Moved or deleted")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Back to outputs" }));
+    await screen.findByRole("list", { name: "Today" });
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   });
 
   it("previews ordinary Markdown with links and images, sanitizes HTML, and goes back to the list", async () => {
@@ -407,7 +433,8 @@ describe("OutputsPanel", () => {
 
     await user.click(screen.getByRole("button", { name: "Bundle.zip" }));
     expect(screen.getByText("This file has no preview.")).toBeTruthy();
-    const download = screen.getByRole("link", { name: "Download" });
+    const menu = await openHeaderMenu(user);
+    const download = within(menu).getByRole("menuitem", { name: "Download" });
     expect(download.getAttribute("href")).toBe(outputs[2].contentUrl);
     expect(download.getAttribute("download")).toBe("bundle.zip");
   });
@@ -436,16 +463,19 @@ describe("OutputsPanel", () => {
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame.getAttribute("srcdoc")).toBe("<h1>Trip</h1><script>alert(1)</script>");
     expect(frame.getAttribute("src")).toBeNull();
-    const open = screen.getByRole("link", { name: "Open in new tab" });
+    const open = within(await openHeaderMenu(user)).getByRole("menuitem", {
+      name: "Open in new tab",
+    });
     expect(open.getAttribute("href")).toBe("/projects/demo/trip-map.html");
     expect(open.getAttribute("target")).toBe("_blank");
     expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+    await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "Back to outputs" }));
 
     // A copy of a file outside both folders only downloads, so it has nowhere to open.
     await user.click(screen.getByRole("button", { name: "Copy.html" }));
     expect((await screen.findByTitle("copy.html")).getAttribute("sandbox")).toBe("");
-    expect(screen.queryByRole("link", { name: "Open in new tab" })).toBeNull();
+    expect(menuItems(await openHeaderMenu(user))).toEqual(["Download"]);
   });
 
   it("previews video, audio, PDF and SVG as the projects viewer does", async () => {
@@ -614,10 +644,86 @@ describe("OutputsPanel", () => {
     expect(screen.getByText("Sunset.mp4")).toBeTruthy();
     expect(screen.getByText("Video")).toBeTruthy();
     expect(screen.getByText("Shown")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("button", { name: "Back to outputs" })).toBeTruthy();
+    // One "…" holds what the header offers.
+    const menu = await openHeaderMenu(user);
+    expect(menuItems(menu)).toEqual(["Copy path", "Download"]);
+    expect(within(menu).getByRole("menuitem", { name: "Download" }).getAttribute("href")).toBe(
       outputs[0].contentUrl,
     );
-    expect(screen.getByRole("button", { name: "Back to outputs" })).toBeTruthy();
+  });
+
+  it("offers a row's actions from its \u2026 and on a right-click: Copy path, Download, a page's tab", async () => {
+    const user = userEvent.setup();
+    outputs = [
+      output("plan", {
+        name: "trip-plan.md",
+        mimeType: "text/markdown",
+        link: "/projects/demo/trip-plan.md",
+      }),
+      output("map", {
+        name: "trip-map.html",
+        mimeType: "text/html",
+        link: "/projects/demo/trip-map.html",
+      }),
+    ];
+    resolved["projects/demo/trip-plan.md"] = {};
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Actions for Trip plan.md" }));
+    // No Edit on a row: the file's header offers it.
+    expect(menuItems(await screen.findByRole("menu"))).toEqual(["Copy path", "Download"]);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Trip map.html" }));
+    const menu = await screen.findByRole("menu");
+    expect(menuItems(menu)).toEqual(["Copy path", "Download", "Open in new tab"]);
+    expect(
+      within(menu).getByRole("menuitem", { name: "Open in new tab" }).getAttribute("href"),
+    ).toBe("/projects/demo/trip-map.html");
+    // The list stays: neither menu opens the file.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.getByRole("list", { name: "Today" })).toBeTruthy();
+  });
+
+  it("copies the file's project path as the agent's links name it, and says so", async () => {
+    const user = userEvent.setup();
+    toast.success.mockClear();
+    toast.error.mockClear();
+    const name = "行程 计划.md";
+    outputs = [
+      output("plan", {
+        name,
+        mimeType: "text/markdown",
+        path: `/home/rome/.rome/default/projects/旅行/2026/12/16/${name}`,
+        link: `/projects/旅行/2026/12/16/${name}`,
+      }),
+    ];
+    renderPanel();
+    await user.click(
+      await screen.findByRole("button", { name: `Actions for ${outputTitle(name)}` }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Copy path" }));
+    const path = `/projects/旅行/2026/12/16/${name}`;
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Path copied", { description: path }),
+    );
+    expect(await navigator.clipboard.readText()).toBe(path);
+
+    // A clipboard that refuses says so.
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: rs.fn().mockRejectedValue(new Error("denied")) },
+    });
+    try {
+      await user.click(screen.getByRole("button", { name: `Actions for ${outputTitle(name)}` }));
+      await user.click(await screen.findByRole("menuitem", { name: "Copy path" }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't copy the path"));
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    }
   });
 
   it("keeps a file open when the agent writes it again under a new record, and shows the new text", async () => {
@@ -717,7 +823,28 @@ describe("OutputsPanel", () => {
 });
 
 describe("editing an output in the projects folder", () => {
-  const edit = () => screen.queryByRole("button", { name: "Edit" });
+  /** Whether the header's menu offers Edit now, read by opening it and closing it again. */
+  async function editOffered(): Promise<boolean> {
+    if (!screen.queryByRole("button", { name: /^Actions for / })) return false;
+    const user = userEvent.setup();
+    const menu = await openHeaderMenu(user);
+    const offered = within(menu).queryByRole("menuitem", { name: "Edit" }) !== null;
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    return offered;
+  }
+
+  /** Waits for the header's menu to offer Edit, and chooses it when `choose` says so. */
+  async function findEdit(user = userEvent.setup(), choose = true) {
+    const menu = await openHeaderMenu(user);
+    const edit = await within(menu).findByRole("menuitem", { name: "Edit" });
+    expect(menuItems(menu)[0]).toBe("Edit");
+    if (choose) await user.click(edit);
+    else {
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    }
+  }
 
   /** Opens `output` after the projects folder has answered for `path`. */
   async function open(
@@ -737,19 +864,19 @@ describe("editing an output in the projects folder", () => {
 
   it("offers Edit on a written text file, an empty one and a Markdown one", async () => {
     await open({ name: "notes.txt" });
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+    await findEdit(undefined, false);
     cleanup();
 
     await open({ name: "empty.txt" }, {}, "projects/demo/empty.txt", "");
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+    await findEdit(undefined, false);
     cleanup();
 
     await open({ name: "plan.md", mimeType: "text/markdown" });
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+    await findEdit(undefined, false);
     cleanup();
 
     await open({ name: "plan.md", mimeType: "text/markdown" }, { size: LARGE_TEXT_FILE_BYTES });
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+    await findEdit(undefined, false);
   });
 
   it("offers nothing to edit for any other output", async () => {
@@ -792,7 +919,7 @@ describe("editing an output in the projects folder", () => {
         expect(screen.getByRole("button", { name: "Back to outputs" })).toBeTruthy(),
       );
       await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(edit(), label).toBeNull();
+      expect(await editOffered(), label).toBe(false);
     }
   });
 
@@ -805,7 +932,7 @@ describe("editing an output in the projects folder", () => {
     files[outputs[0].contentUrl!] = "hello";
     resolved[`projects/旅行/${name}`] = {};
     renderPanel({ selectedId: "one" });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await findEdit(user);
     const editor = await screen.findByTestId("project-browser");
     expect(editor.textContent).toBe(`projects/旅行/${name}`);
     expect(editor.dataset.api).toBe("/api/projects");
@@ -814,16 +941,16 @@ describe("editing an output in the projects folder", () => {
     expect(editor.dataset.autosave).toBe("projects");
     expect(editor.dataset.single).toBe("yes");
     expect(editor.dataset.embedded).toBe("yes");
-    // The preview is not drawn under it, and Edit has become Done.
+    // The preview is not drawn under it, and Done stands beside a menu without Edit.
     expect(screen.queryByText("hello")).toBeNull();
-    expect(edit()).toBeNull();
     expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    expect(await editOffered()).toBe(false);
   });
 
   it("settles unsaved edits before Done or Back, and stays when it is told not to leave", async () => {
     const user = userEvent.setup();
     await open({ name: "notes.txt" });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await findEdit(user);
     await screen.findByTestId("project-browser");
 
     browser.canLeave = false;
@@ -843,7 +970,7 @@ describe("editing an output in the projects folder", () => {
     files[outputs[0].contentUrl!] = "hello";
     resolved["projects/demo/notes.txt"] = {};
     renderPanel({ selectedId: "one", taskChats: true });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await findEdit(user);
     await screen.findByTestId("project-browser");
     const mounts = browser.mounts;
 
@@ -871,7 +998,7 @@ describe("editing an output in the projects folder", () => {
   it("keeps the editor when the folder later says the file cannot be edited", async () => {
     const user = userEvent.setup();
     await open({ name: "notes.txt" });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await findEdit(user);
     await screen.findByTestId("project-browser");
 
     resolved["projects/demo/notes.txt"] = { editable: false, size: LARGE_TEXT_FILE_BYTES + 1 };
@@ -886,13 +1013,13 @@ describe("editing an output in the projects folder", () => {
   it("shows the file as it was saved once Done returns to the preview", async () => {
     const user = userEvent.setup();
     await open({ name: "notes.txt" });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await findEdit(user);
     await screen.findByTestId("project-browser");
     files[outputs[0].contentUrl!] = "hello, edited";
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("hello, edited")).toBeTruthy();
     expect(screen.queryByTestId("project-browser")).toBeNull();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    await findEdit(user, false);
   });
 
   it("hands its host the guard, which is the editor's while one is open and none after", async () => {
@@ -914,14 +1041,37 @@ describe("editing an output in the projects folder", () => {
       </QueryClientProvider>,
     );
     expect(guard.current).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await findEdit(user);
     await screen.findByTestId("project-browser");
     browser.canLeave = false;
     expect(await guard.current?.()).toBe(false);
     browser.canLeave = true;
     await user.click(screen.getByRole("button", { name: "Done" }));
-    await screen.findByRole("button", { name: "Edit" });
+    await findEdit(user, false);
     expect(guard.current).toBeNull();
+  });
+});
+
+describe("copyPathOf", () => {
+  it("copies a project or memory file's route as it is, a shown copy's source, and nothing else", () => {
+    expect(copyPathOf({ link: "/projects/demo/a b/行程.md" })).toBe("/projects/demo/a b/行程.md");
+    expect(
+      copyPathOf({ link: null, links: ["/home/rome/.rome/default/memory/me.md", "/memory/me.md"] }),
+    ).toBe("/memory/me.md");
+    expect(
+      copyPathOf({
+        link: "/api/assets/abc.png",
+        links: [
+          "/api/assets/abc.png",
+          "/home/rome/.rome/default/projects/demo/a.png",
+          "/projects/demo/a.png",
+        ],
+      }),
+    ).toBe("/projects/demo/a.png");
+    expect(
+      copyPathOf({ link: "/api/assets/abc.png", links: ["/api/assets/abc.png", "/tmp/a.png"] }),
+    ).toBeNull();
+    expect(copyPathOf({ link: null })).toBeNull();
   });
 });
 

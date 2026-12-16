@@ -2,8 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AppWindow,
   ChevronLeft,
-  Download,
-  ExternalLink,
   File as FileIcon,
   FileAudio,
   FileCode,
@@ -41,6 +39,13 @@ import { isPlainClick } from "@/lib/plain-click";
 import { cn } from "@/lib/utils";
 import { type ChatOutput, thumbnailAt, useChatOutputs, useTaskChatOutputs } from "./chat-outputs";
 import {
+  copyPathOf,
+  type OutputAction,
+  OutputActionsMenu,
+  OutputContextMenu,
+  useOutputActions,
+} from "./OutputActions";
+import {
   type LeaveGuard,
   OutputEditor,
   leaveEditor,
@@ -75,9 +80,7 @@ export function pageHrefOf(
   output: Pick<ChatOutput, "name" | "path" | "mimeType" | "fileKind" | "link" | "links">,
 ): string | null {
   if (outputTypeOf(output) !== "page" && output.mimeType !== "text/html") return null;
-  const route = [output.link, ...(output.links ?? [])].find(
-    (link): link is string => link !== null && /^\/(projects|memory)\//.test(link),
-  );
+  const route = copyPathOf(output);
   return route ? route.split("/").map(encodeURIComponent).join("/") : null;
 }
 
@@ -492,6 +495,8 @@ function SourceText({
     <Link
       to={`/chat/${encodeURIComponent(taskChatId)}`}
       onClick={(event) => onNavigate?.(event, taskChatId, output.from?.name ?? "")}
+      // A right-click keeps the browser's own link menu, not the row's.
+      onContextMenu={(event) => event.stopPropagation()}
       className={cn(
         "relative z-10 min-w-0 truncate hover:text-foreground hover:underline",
         className,
@@ -518,36 +523,57 @@ function OutputRow({
 }) {
   const { t } = useTranslation("chat");
   const type = outputTypeOf(output);
+  const actions = useOutputActions(output, pageHrefOf(output));
   return (
-    <li
-      className={cn(
-        "relative flex min-w-0 items-center gap-3 px-3 py-2 transition-colors hover:bg-surface-hover",
-        viewed && "bg-surface-muted",
-      )}
-    >
-      <OutputIcon key={output.thumbnailUrl ?? output.id} output={output} type={type} />
-      <div className="min-w-0 flex-1">
-        {/* The whole row opens the output; the task chat's link sits above it. */}
-        <button
-          type="button"
-          onClick={onOpen}
-          data-output-id={output.id}
-          title={output.name}
-          className={cn(
-            "block w-full cursor-pointer truncate text-left text-ui outline-none after:absolute after:inset-0 after:rounded-[inherit] after:outline-1 after:-outline-offset-1 after:outline-transparent focus-visible:after:outline-solid focus-visible:after:outline-ring/50",
-            output.missing ? "text-muted-foreground" : "text-foreground",
-          )}
-        >
-          {outputTitle(output.name)}
-        </button>
-        <div className="flex min-w-0 items-center gap-1 text-aux text-muted-foreground">
-          <span className="shrink-0">{t(`outputs.types.${type}`)}</span>
-          <span aria-hidden>·</span>
-          <SourceText output={output} onNavigate={onNavigate} />
+    <OutputContextMenu actions={actions}>
+      <li
+        className={cn(
+          "group/output-row relative flex min-w-0 items-center gap-3 px-3 py-2 transition-colors hover:bg-surface-hover",
+          viewed && "bg-surface-muted",
+        )}
+      >
+        <OutputIcon key={output.thumbnailUrl ?? output.id} output={output} type={type} />
+        <div className="min-w-0 flex-1">
+          {/* The whole row opens the output; the task chat's link sits above it. */}
+          <button
+            type="button"
+            onClick={onOpen}
+            data-output-id={output.id}
+            title={output.name}
+            className={cn(
+              "block w-full cursor-pointer truncate text-left text-ui outline-none after:absolute after:inset-0 after:rounded-[inherit] after:outline-1 after:-outline-offset-1 after:outline-transparent focus-visible:after:outline-solid focus-visible:after:outline-ring/50",
+              output.missing ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {outputTitle(output.name)}
+          </button>
+          <div className="flex min-w-0 items-center gap-1 text-aux text-muted-foreground">
+            <span className="shrink-0">{t(`outputs.types.${type}`)}</span>
+            <span aria-hidden>·</span>
+            <SourceText output={output} onNavigate={onNavigate} />
+          </div>
         </div>
-      </div>
-      <span className="shrink-0 text-aux tabular-nums text-muted-foreground">{when}</span>
-    </li>
+        {/* Where the pointer can hover, the row's "…" takes its time's place
+          while the row is hovered, the button focused or its menu open; on
+          touch both show. */}
+        <span className="relative flex shrink-0 items-center gap-1">
+          <span
+            className={cn(
+              "text-aux tabular-nums text-muted-foreground",
+              actions.length > 0 &&
+                "transition-opacity group-hover/output-row:opacity-0 group-has-[[data-output-actions]:focus-visible]/output-row:opacity-0 group-has-[[data-output-actions][data-state=open]]/output-row:opacity-0 [@media(hover:none)]:opacity-100",
+            )}
+          >
+            {when}
+          </span>
+          <OutputActionsMenu
+            actions={actions}
+            label={t("outputs.actionsFor", { name: outputTitle(output.name) })}
+            className="absolute top-1/2 right-0 z-10 -translate-y-1/2 opacity-0 group-hover/output-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100"
+          />
+        </span>
+      </li>
+    </OutputContextMenu>
   );
 }
 
@@ -606,47 +632,27 @@ function OutputPreview({
     enabled: textual && Boolean(url) && !editing,
   });
 
-  // An icon, like Edit beside it.
-  const download = !url ? null : (
-    <Button asChild variant="ghost" size="icon-sm">
-      <a
-        href={url}
-        download={output.name}
-        aria-label={t("outputs.download")}
-        title={t("outputs.download")}
-      >
-        <Download />
-      </a>
+  // A page draws here with nothing in it running; its own tab runs it, but
+  // not while the file is being edited.
+  const shared = useOutputActions(output, editing ? null : page);
+  // Edit heads the header's menu; Done stays out of it while editing.
+  const actions: OutputAction[] =
+    editablePath !== null
+      ? [
+          {
+            key: "edit",
+            label: t("outputs.edit"),
+            icon: <Pencil />,
+            onSelect: () => onEdit(editablePath),
+          },
+          ...shared,
+        ]
+      : shared;
+  const done = editing ? (
+    <Button variant="outline" size="sm" onClick={onDone}>
+      {t("outputs.doneEditing")}
     </Button>
-  );
-  // A page draws here with nothing in it running; its own tab runs it.
-  const openPage =
-    page && editingPath === null ? (
-      <Button asChild variant="ghost" size="icon-sm">
-        <a
-          href={page}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={t("outputs.openInNewTab")}
-          title={t("outputs.openInNewTab")}
-        >
-          <ExternalLink />
-        </a>
-      </Button>
-    ) : null;
-  const editToggle =
-    editingPath !== null ? (
-      <Button variant="outline" size="sm" onClick={onDone}>
-        {t("outputs.doneEditing")}
-      </Button>
-    ) : editablePath !== null ? (
-      <IconButton
-        size="sm"
-        label={t("outputs.edit")}
-        icon={<Pencil />}
-        onClick={() => onEdit(editablePath)}
-      />
-    ) : null;
+  ) : null;
   // The file's header row, in the side pane's Outputs tab and a sheet alike.
   const header = (
     <div className="flex items-center gap-2 pt-2 pr-4 pl-2">
@@ -661,9 +667,11 @@ function OutputPreview({
           <SourceText output={output} onNavigate={onNavigate} />
         </div>
       </div>
-      {editToggle}
-      {openPage}
-      {download}
+      {done}
+      <OutputActionsMenu
+        actions={actions}
+        label={t("outputs.actionsFor", { name: outputTitle(output.name) })}
+      />
     </div>
   );
   const frame = "flex flex-col gap-3";
