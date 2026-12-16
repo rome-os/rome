@@ -9,7 +9,7 @@ import {
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { WebChatRepository } from "../../webchat/repository.js";
-import { chatMessages } from "../../db/schema.js";
+import { chatMessages, sessions } from "../../db/schema.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import {
   COOKIE_NAME,
@@ -687,6 +687,8 @@ describe("/concierge/chats/:chatId/settings", () => {
         notes: "Discuss first.",
         decisions: [],
         canChangeInstructions: true,
+        // The main chat keeps its name.
+        ...(id === "concierge" ? { fixedName: true } : {}),
       });
     }
     expect((await app().request("/concierge/chats/gone/settings", guardian)).status).toBe(404);
@@ -759,6 +761,181 @@ describe("/concierge/chats/:chatId/settings", () => {
       }
     }
     expect(updates).toEqual([]);
+  });
+});
+
+describe("chats on connections", () => {
+  let testDb: TestDb;
+  let webchatRepo: ChatsWebChatRepository;
+  /** A Concierge session ran in chat `chatId`, under its address. */
+  const ranConcierge = (chatId: string, key: string) =>
+    testDb.db
+      .insert(sessions)
+      .values({
+        id: `session-${chatId}`,
+        agentName: "core:concierge",
+        channelThreadKey: key,
+        chatId,
+        createdAt: new Date(),
+        lastActiveAt: new Date(),
+        status: "active",
+      })
+      .run();
+  const service = () =>
+    new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo,
+      tasks: { repo: { listForConciergeChat: async () => [] } },
+      sessionRepository: { current: async () => null },
+      // Discord answers with the Concierge, Slack with main; the old account is gone.
+      channelAgentOf: (channel: string) =>
+        channel === "discord_app" ? "core:concierge" : channel === "slack_app" ? "core:main" : undefined,
+      channelAccountOf: (channel: string) =>
+        channel === "old_app" ? null : { platform: channel.replace("_app", ""), connected: true },
+    } as unknown as ConciergeDeps);
+  let dm: string;
+  let thread: string;
+  let parent: string;
+  let slack: string;
+  let old: string;
+  beforeEach(async () => {
+    testDb = createTestDb();
+    webchatRepo = new ChatsWebChatRepository(testDb.db);
+    const { mainChatIdOf } = await import("../../concierge/main-chat.js");
+    for (const owner of ["guardian", "visitor:acct-ann"]) {
+      await webchatRepo.createSession(
+        mainChatIdOf(owner),
+        "Concierge",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "core:concierge",
+        "webchat",
+        null,
+        { ownerKey: owner },
+      );
+    }
+    dm = (
+      await webchatRepo.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "100",
+        threadType: "private",
+        agentName: "main",
+      })
+    ).id;
+    // A platform thread's row makes a row for its channel too, where no
+    // Concierge session ran.
+    thread = (
+      await webchatRepo.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "301",
+        parentThreadId: "300",
+        threadName: "plans",
+        threadType: "group",
+        agentName: "main",
+      })
+    ).id;
+    parent = (await webchatRepo.findChatIdByAddress("discord_app", "300")) ?? "";
+    slack = (
+      await webchatRepo.ensureChannelChat({
+        channel: "slack_app",
+        threadId: "C1",
+        threadName: "general",
+        threadType: "group",
+        agentName: "main",
+      })
+    ).id;
+    old = (
+      await webchatRepo.ensureChannelChat({
+        channel: "old_app",
+        threadId: "9",
+        threadName: "archive",
+        threadType: "group",
+        agentName: "main",
+      })
+    ).id;
+    ranConcierge(dm, "discord_app:100");
+    ranConcierge(thread, "discord_app:301");
+    ranConcierge(slack, "slack_app:C1");
+    ranConcierge(old, "old_app:9");
+  });
+  afterEach(() => testDb.close());
+
+  it("lists them only when asked, each a chat a Concierge session ran in", async () => {
+    const routes = mount(testDb, service(), webchatRepo);
+    const list = async (query: string, actor = guardian) =>
+      (
+        (await (await routes.request(`/concierge/chats${query}`, actor)).json()) as {
+          chats: { id: string; name: string; owner?: string; connection?: unknown }[];
+        }
+      ).chats;
+    expect((await list("")).map((chat) => chat.id)).toEqual(["concierge"]);
+    const listed = await list("?includeChannelChats=1");
+    expect(parent).not.toBe("");
+    // Not the channel row a thread's made, nor a chat Slack's main answers.
+    expect(listed.map((chat) => chat.id).sort()).toEqual(["concierge", dm, old, thread].sort());
+    expect(listed.find((chat) => chat.id === dm)).toMatchObject({
+      name: "Direct message",
+      connection: { platform: "discord", direct: true, reachable: true },
+    });
+    expect(listed.find((chat) => chat.id === thread)).toMatchObject({
+      name: "plans",
+      connection: { platform: "discord", place: "plans", reachable: true },
+    });
+    // Its account is gone: it can still be read, and nothing reaches it.
+    expect(listed.find((chat) => chat.id === old)).toMatchObject({
+      name: "archive",
+      connection: { place: "archive", reachable: false },
+    });
+    // The guardian keeps them: an admin's own list has none, All has them.
+    expect((await list("?includeChannelChats=1", ann)).some((chat) => chat.connection)).toBe(false);
+    expect(
+      (await list("?includeChannelChats=1&scope=all", ann)).find((chat) => chat.id === dm),
+    ).toMatchObject({ owner: "guardian" });
+  });
+
+  it("reads and changes their settings, never their name", async () => {
+    const routes = mount(testDb, service(), webchatRepo);
+    const at = `/concierge/chats/${encodeURIComponent(thread)}/settings`;
+    await expect((await routes.request(at, guardian)).json()).resolves.toEqual({
+      name: "plans",
+      workingFolders: [],
+      notes: "",
+      decisions: [],
+      canChangeInstructions: true,
+      fixedName: true,
+    });
+    const patch = (body: unknown, actor = guardian) =>
+      routes.request(at, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json", ...actor.headers },
+      });
+    expect((await patch({ name: "Plans" })).status).toBe(400);
+    expect((await patch({ notes: "Tell me less." }, ann)).status).toBe(403);
+    const changed = await patch({ notes: "Tell me less." });
+    expect(changed.status).toBe(200);
+    await expect(changed.json()).resolves.toMatchObject({ notes: "Tell me less.", fixedName: true });
+    expect((await webchatRepo.getSession(thread))?.chatInstructions).toMatchObject({
+      notes: "Tell me less.",
+    });
+    // A chat Slack's main answers, and the row a thread made, have none.
+    for (const id of [slack, parent]) {
+      expect(
+        (await routes.request(`/concierge/chats/${encodeURIComponent(id)}/settings`, guardian))
+          .status,
+      ).toBe(404);
+    }
+  });
+
+  it("opens each Concierge turn there with the chat's settings", async () => {
+    const concierge = service();
+    await concierge.updateChatSettings(thread, "guardian", { notes: "Tell me less." });
+    const header = await concierge.connectionTurnHeader(thread);
+    expect(header).toContain(`<working_folders chat="${thread}"/>`);
+    expect(header).toContain("notes: Tell me less.");
+    expect(await concierge.connectionTurnHeader("concierge")).toBeNull();
   });
 });
 
