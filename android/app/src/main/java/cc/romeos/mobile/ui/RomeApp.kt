@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -86,7 +87,7 @@ private fun Opening() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(painterResource(R.drawable.rome_logo), contentDescription = null, modifier = Modifier.size(72.dp))
+        Mascot(Modifier.width(72.dp), alive = true)
         Spacer(Modifier.height(32.dp))
         CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
         Spacer(Modifier.height(16.dp))
@@ -101,7 +102,7 @@ private fun SignIn(error: AuthError?, busy: Boolean, onSignIn: (LoginProvider) -
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(painterResource(R.drawable.rome_logo), contentDescription = null, modifier = Modifier.size(96.dp))
+        Mascot(Modifier.width(96.dp), blinks = true)
         Spacer(Modifier.height(28.dp))
         Text(stringResource(R.string.sign_in_title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(32.dp))

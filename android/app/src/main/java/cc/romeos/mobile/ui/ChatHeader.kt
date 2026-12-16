@@ -6,7 +6,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,8 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -63,26 +61,19 @@ import cc.romeos.mobile.agent.AgentTab
 @Composable
 fun agentDisplayName(name: String?): String = name ?: stringResource(R.string.rome_name)
 
-/** The mascot in its round avatar. While the Concierge works, it bobs. */
+/**
+ * The mascot in its round avatar, drawn at 28/50 of the disc as on iOS. It blinks now and then;
+ * while the Concierge works it bobs, glances and nods; each new [pokes] plays a tap's reaction.
+ */
 @Composable
-fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier) {
-    val bob = if (busy) {
-        val transition = rememberInfiniteTransition(label = "mascot")
-        transition.animateFloat(0f, -size.value * 0.06f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "bob").value
-    } else {
-        0f
-    }
+fun MascotAvatar(size: Dp, busy: Boolean, modifier: Modifier = Modifier, pokes: Int = 0) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = modifier.size(size).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Image(
-                painterResource(R.drawable.rome_logo),
-                contentDescription = null,
-                modifier = Modifier.size(size * 0.56f).graphicsLayer { translationY = bob * density },
-            )
+            Mascot(Modifier.height(size * 28f / 50f), alive = busy, blinks = true, pokes = pokes)
         }
     }
 }
@@ -190,11 +181,16 @@ internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alp
 @Composable
 fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
     val status = line?.let { activityText(it) }
+    // Each tap pokes the mascot as the Agent page opens, as on iOS.
+    var pokes by remember { mutableIntStateOf(0) }
     // One element for TalkBack, as on iOS: "name, status", a button that opens the Agent page.
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clickable(role = Role.Button, onClick = onOpen, interactionSource = null, indication = null)
+            .clickable(role = Role.Button, interactionSource = null, indication = null) {
+                pokes += 1
+                onOpen()
+            }
             .clearAndSetSemantics {
                 contentDescription = listOfNotNull(name, status).joinToString(", ")
                 role = Role.Button
@@ -206,6 +202,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
             50.dp,
             busy = line?.busy == true,
             modifier = Modifier.shadow(3.dp, CircleShape),
+            pokes = pokes,
         )
         Capsule(Modifier.offset(y = (-6).dp)) {
             Text(
