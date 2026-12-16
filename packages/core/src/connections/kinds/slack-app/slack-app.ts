@@ -159,6 +159,9 @@ export interface SlackAppAdapterConfig {
    *  its own request a minute, apart from conversations.history. Defaults to
    *  `readGate` when one is given, else to Slack's allowance. */
   repliesGate?: SlackReadGate;
+  /** The clock Slack's answers about accounts are kept by. Defaults to
+   *  `Date.now`. */
+  now?: () => number;
 }
 
 /** What a read of a channel says when the workspace was connected before
@@ -744,10 +747,14 @@ export class SlackAppAdapter {
     this.heardWorkspaces.set(user, workspace);
   }
 
+  private now(): number {
+    return this.config.now?.() ?? Date.now();
+  }
+
   /** A member's name, best effort: a failed lookup leaves the message unnamed. */
   private lookUpName(userId: string): Promise<SlackMember> {
     const cached = this.userNames.get(userId);
-    if (cached && cached.until > Date.now()) return Promise.resolve(cached.member);
+    if (cached && cached.until > this.now()) return Promise.resolve(cached.member);
     if (cached) this.userNames.delete(userId);
     const pending = this.pendingNames.get(userId);
     if (pending) return pending;
@@ -766,7 +773,7 @@ export class SlackAppAdapter {
         const oldest = this.userNames.keys().next().value;
         if (oldest !== undefined) this.userNames.delete(oldest);
       }
-      this.userNames.set(userId, { member: name, until: Date.now() + USER_NAME_TTL_MS });
+      this.userNames.set(userId, { member: name, until: this.now() + USER_NAME_TTL_MS });
       return name;
     } catch (error) {
       if (isSlackCredentialError(error)) {
