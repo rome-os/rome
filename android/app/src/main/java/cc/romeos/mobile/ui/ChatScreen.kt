@@ -1,6 +1,8 @@
 package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,6 +50,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -57,6 +61,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatState
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
+import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
@@ -153,7 +158,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                         ChatScreen(
                             store = current,
                             workspace = workspace,
-                            header = { modifier ->
+                            header = { modifier, onCloseThread ->
                                 FloatingChatHeader(
                                     name = agentDisplayName(agentName),
                                     line = ActivityLine.of(activity[current.sessionId]),
@@ -161,6 +166,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                                     needsYou = needsYou,
                                     onMenu = { scope.launch { drawer.open() } },
                                     onAgent = workspace::openAgentPage,
+                                    onCloseThread = onCloseThread,
                                     modifier = modifier,
                                 )
                             },
@@ -255,8 +261,11 @@ fun ChatScreen(
     workspace: Workspace,
     title: @Composable () -> Unit = {},
     navigation: @Composable () -> Unit = {},
-    /** A header floating over the transcript (a Concierge chat's), in place of the top app bar. */
-    header: (@Composable (Modifier) -> Unit)? = null,
+    /**
+     * A header floating over the transcript (a Concierge chat's), in place of the top app bar.
+     * While a reply chain is in focus it gets the chain's close action.
+     */
+    header: (@Composable (Modifier, (() -> Unit)?) -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
@@ -270,6 +279,20 @@ fun ChatScreen(
             if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
         }
     }
+    // A quote in a Chat opens its reply chain over the chat; a server without chains goes to the original instead.
+    val onQuote: (String, String?, String) -> Unit = { row, from, original ->
+        if (store.concierge && from != null) {
+            scope.launch { store.openThread(from, row, original)?.let(jump) }
+        } else {
+            jump(original)
+        }
+    }
+    val thread = state.thread
+    // The chain drawn: kept while it hands its rows back to the chat after it closed. The
+    // header's close, the composer's placeholder and the chat's own controls follow it.
+    var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
+    if (thread != null) layer = thread
+    BackHandler(enabled = thread != null) { store.closeThread() }
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val density = LocalDensity.current
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
@@ -277,23 +300,46 @@ fun ChatScreen(
         Column(modifier.imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    state.loaded -> Transcript(
-                        state = state,
-                        list = list,
-                        store = store,
-                        workspace = workspace,
-                        onReply = { replyTo = it },
-                        onJump = jump,
-                        scroll = scroll,
-                        top = top,
-                    )
+                    state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize()) {
+                        val handoff = remember(store) { ThreadHandoff(this) }
+                        LaunchedEffect(thread == null) {
+                            if (thread == null && layer != null) {
+                                handoff.move(toLayer = false)
+                                layer = null
+                            }
+                        }
+                        Transcript(
+                            state = state,
+                            list = list,
+                            store = store,
+                            workspace = workspace,
+                            onReply = { replyTo = it },
+                            onQuote = onQuote,
+                            scroll = scroll,
+                            top = top,
+                            handoff = handoff,
+                            covered = layer != null,
+                        )
+                        layer?.let { view ->
+                            ThreadLayer(
+                                view = view,
+                                handoff = handoff,
+                                main = list,
+                                chatRows = state.rows,
+                                top = top,
+                                onLoad = store::loadThread,
+                                onRetry = store::retryThread,
+                                onClose = store::closeThread,
+                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null) }
+                        }
+                    }
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton(onClick = store::refresh) { Text(stringResource(R.string.try_again)) }
                     }
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
-                if (state.loaded) {
+                if (state.loaded && layer == null) {
                     BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
                     TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), headerPx)
                     UnreadPillButton(
@@ -329,13 +375,17 @@ fun ChatScreen(
                 running = state.running,
                 loaded = state.loaded,
                 replyTo = replyTo,
+                inThread = layer != null,
                 onCancelReply = { replyTo = null },
                 onRestoreReply = { replyTo = it },
                 onSent = {
                     replyTo = null
-                    // The guardian's own message brings the list to it.
-                    scroll.follow(true)
-                    scope.launch { list.animateScrollToItem(0) }
+                    // The guardian's own message brings the list to it. Under a reply chain the
+                    // chat stays where it is; the chain shows the send at its end.
+                    if (layer == null) {
+                        scroll.follow(true)
+                        scope.launch { list.animateScrollToItem(0) }
+                    }
                 },
             )
         }
@@ -351,7 +401,7 @@ fun ChatScreen(
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             body(Modifier.fillMaxSize(), headerHeight)
-            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } })
+            header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
         }
     }
 }
@@ -377,12 +427,15 @@ private fun Transcript(
     store: ChatStore,
     workspace: Workspace,
     onReply: (Quote) -> Unit,
-    onJump: (String) -> Unit,
+    /** A quote's tap: the tapped row, its message (null while pending) and the quoted message. */
+    onQuote: (String, String?, String) -> Unit,
     scroll: TranscriptScroll,
     /** How far down the transcript starts: under a floating header, which it scrolls beneath. */
     top: Dp = 0.dp,
+    handoff: ThreadHandoff? = null,
+    /** A reply chain covers the list: it stays where it is, hidden and still, until the chain closes. */
+    covered: Boolean = false,
 ) {
-    val sessions by workspace.sessions.collectAsStateWithLifecycle()
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
@@ -390,38 +443,19 @@ private fun Transcript(
     // New rows at the bottom come into view while the list follows the newest row. The list
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
     val bottomKey = if (state.running) "working" else rows.firstOrNull()?.key
-    LaunchedEffect(bottomKey) { if (scroll.following) list.animateScrollToItem(0) }
+    LaunchedEffect(bottomKey) { if (scroll.following && !covered) list.animateScrollToItem(0) }
 
     LazyColumn(
         state = list,
         reverseLayout = true,
-        modifier = Modifier.fillMaxSize(),
+        userScrollEnabled = !covered,
+        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp),
     ) {
         if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp)) { Working() } }
         items(rows, key = { it.key }) { row ->
-            Box(Modifier.padding(top = rowGap(row))) {
-                when (row) {
-                    is TranscriptRow.Time -> TimeLine(row.at)
-                    is TranscriptRow.UserText -> UserBubble(
-                        row = row,
-                        canReply = store.concierge,
-                        onReply = onReply,
-                        onJump = onJump,
-                        onSendAgain = { store.retry(row.key) },
-                    )
-                    is TranscriptRow.AgentText -> AgentBubble(row, canReply = store.concierge, onReply = onReply, onJump = onJump)
-                    is TranscriptRow.Error -> Line(
-                        text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
-                        warning = true,
-                    )
-                    is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
-                    is TranscriptRow.TaskCard -> TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) })
-                    is TranscriptRow.Approval -> ApprovalCard(row.part, store)
-                    is TranscriptRow.Widget -> WidgetRow(row, store)
-                    is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
-                    TranscriptRow.UnreadDivider -> UnreadDividerLine()
-                }
+            Box(Modifier.padding(top = rowGap(row)).handoff(handoff, row.key, inLayer = false)) {
+                TranscriptRowView(row, store, workspace, onReply, onQuote)
             }
         }
         if (state.loadingOlder) item(key = "older") {
@@ -430,8 +464,50 @@ private fun Transcript(
     }
 }
 
+/**
+ * One row of a chat or of a reply chain over it. `onQuote` null: quotes are plain text, as in
+ * the chain, and its cards keep taps on blank space inside them from closing it.
+ */
+@Composable
+private fun TranscriptRowView(
+    row: TranscriptRow,
+    store: ChatStore,
+    workspace: Workspace,
+    onReply: (Quote) -> Unit,
+    onQuote: ((String, String?, String) -> Unit)?,
+) {
+    val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    val card = if (onQuote == null) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
+    when (row) {
+        is TranscriptRow.Time -> TimeLine(row.at)
+        is TranscriptRow.UserText -> UserBubble(
+            row = row,
+            canReply = store.concierge,
+            onReply = onReply,
+            onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
+            onSendAgain = { store.retry(row.key) },
+        )
+        is TranscriptRow.AgentText -> AgentBubble(
+            row,
+            canReply = store.concierge,
+            onReply = onReply,
+            onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
+        )
+        is TranscriptRow.Error -> Line(
+            text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
+            warning = true,
+        )
+        is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
+        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
+        is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
+        is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
+        TranscriptRow.UnreadDivider -> UnreadDividerLine()
+    }
+}
+
 /** Space above a row: bubbles of one run sit close, everything else apart. */
-private fun rowGap(row: TranscriptRow) = when (row) {
+internal fun rowGap(row: TranscriptRow) = when (row) {
     TranscriptRow.UnreadDivider -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp

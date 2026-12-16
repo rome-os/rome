@@ -103,6 +103,8 @@ fun Composer(
     /** The chat's messages are read: its unsent messages can come back. */
     loaded: Boolean,
     replyTo: Quote?,
+    /** A reply chain is in focus: a send with no reply picked goes to it. */
+    inThread: Boolean = false,
     onCancelReply: () -> Unit,
     /** A restored draft says what it replies to, if anything: the reply bar follows it. */
     onRestoreReply: (Quote?) -> Unit,
@@ -219,7 +221,13 @@ fun Composer(
                             Box {
                                 if (text.isEmpty()) {
                                     Text(
-                                        stringResource(if (dictation != null) R.string.listening else R.string.message),
+                                        stringResource(
+                                            when {
+                                                dictation != null -> R.string.listening
+                                                inThread -> R.string.message_in_thread
+                                                else -> R.string.message
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                                         color = MaterialTheme.colorScheme.outline,
                                         maxLines = 1,

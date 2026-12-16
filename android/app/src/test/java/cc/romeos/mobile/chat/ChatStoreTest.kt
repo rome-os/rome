@@ -295,4 +295,59 @@ class ChatStoreTest {
         assertEquals("look", draft.text)
         assertEquals("m0", draft.replyTo?.messageId)
     }
+
+    private val chain = """{"messages":[
+        {"id":"a","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:00:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Which day?\"}]"},
+        {"id":"x","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:01:00Z","chatThreadId":"x","content":"[{\"type\":\"text\",\"content\":\"Other\"}]"},
+        {"id":"b","sessionId":"c1","role":"user","createdAt":"2026-12-16T10:02:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Friday\"}]"}]}"""
+
+    @Test fun aQuoteOpensItsChainAndASendJoinsIt() = runBlocking {
+        answer("/api/chat/sessions/c1/messages", json(chain))
+        answer("/api/chat/sessions/c1/messages/b/thread", json("""{"messages":[
+            {"id":"a","sessionId":"c1","role":"assistant","createdAt":"2026-12-16T10:00:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Which day?\"}]"},
+            {"id":"b","sessionId":"c1","role":"user","createdAt":"2026-12-16T10:02:00Z","chatThreadId":"a","content":"[{\"type\":\"text\",\"content\":\"Friday\"}]"}],
+            "hasOlder":false,"hasNewer":false}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.size >= 3 }
+        assertNull(store.openThread("b", "b:0", "a"))
+        val thread = store.state.value.thread!!
+        assertEquals(null, thread.read)
+        assertEquals(listOf("a", "b"), thread.rows.mapNotNull { (it as? Row.AgentText)?.messageId ?: (it as? Row.UserText)?.messageId })
+        val read = requests.first { it.url.encodedPath.endsWith("/thread") }
+        assertEquals("10", read.url.queryParameter("limit"))
+
+        // No reply picked: the send answers the chain's last message.
+        store.send("Make it Saturday")
+        waitFor { sends().isNotEmpty() }
+        assertTrue(sends()[0].body!!.utf8().contains("\"replyToMessageId\":\"b\""))
+        waitFor { store.state.value.thread!!.rows.any { it is Row.UserText && it.text == "Make it Saturday" } }
+
+        store.closeThread()
+        assertNull(store.state.value.thread)
+    }
+
+    @Test fun aServerWithoutChainsGoesToTheOriginal() = runBlocking {
+        answer("/api/chat/sessions/c1/messages", json(chain))
+        answer("/api/chat/sessions/c1/messages/b/thread", json("""{"error":"Not found"}""", 404))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.size >= 3 }
+        assertEquals("a", store.openThread("b", "b:0", "a"))
+        assertNull(store.state.value.thread)
+    }
+
+    @Test fun aFailedReadOffersRetry() = runBlocking {
+        answer("/api/chat/sessions/c1/messages", json(chain))
+        answer("/api/chat/sessions/c1/messages/b/thread", json("{}", 500))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.size >= 3 }
+        assertNull(store.openThread("b", "b:0", "a"))
+        assertEquals(ThreadRead.Failed, store.state.value.thread?.read)
+        // What the chat held of the chain still shows.
+        assertEquals(2, store.state.value.thread!!.rows.count { it is Row.UserText || it is Row.AgentText })
+        store.retryThread()
+        waitFor { store.state.value.thread?.read == null }
+    }
 }

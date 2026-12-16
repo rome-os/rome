@@ -87,7 +87,7 @@ fun TimeLine(at: Instant) {
 /** The guardian's message: a bubble on the right, with the files it sent and the Concierge's mark on its corner. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit, onSendAgain: () -> Unit) {
+fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val press = rememberPressPoint()
     val images = row.uploads.filter(Upload::isImage)
@@ -158,7 +158,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
 
 /** An agent reply: a bubble on the left. Bubbles of one run share their inner corners. */
 @Composable
-fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit) {
+fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val press = rememberPressPoint()
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
@@ -219,13 +219,15 @@ private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> U
     PressMenu(point, expanded, onDismiss, listOf(MenuSection(actions = actions)))
 }
 
-/** A reply's quote: one line of what it answers; a tap goes there. */
+/** A reply's quote: one line of what it answers; a tap opens the reply chain. Plain text where `onJump` is null. */
 @Composable
-fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: (String) -> Unit) {
+fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: ((String) -> Unit)?) {
     val color = if (onPrimary) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).combinedClickableCompat { onJump(quote.messageId) },
+        modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).then(
+            if (onJump == null) Modifier else Modifier.combinedClickableCompat { onJump(quote.messageId) },
+        ),
     ) {
         Icon(RomeIcons.Reply, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
         Spacer(Modifier.size(6.dp))
