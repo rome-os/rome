@@ -2090,6 +2090,8 @@ describe("Concierge tools", () => {
     // Main by name is the default agent.
     await s.tool("chat_start", { title: "Plan", brief: "Plan it", agent: "main" });
     expect(keep).toHaveBeenLastCalledWith("task-3", "openai");
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", agent: "core:main" });
+    expect(keep).toHaveBeenLastCalledWith("task-4", "openai");
   });
 
   it("chat_start stores no model for a task on a Claude that is an Anthropic-compatible provider", async () => {

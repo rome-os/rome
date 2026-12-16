@@ -23,6 +23,8 @@ A guardian whose Claude ran out switched their Concierge chat to ChatGPT from it
 
 A task started from a Concierge chat pinned off the default shows "On ChatGPT · Back to default" (or the other provider), like any kept chat, and Back to default moves it to the default. Rome credits keep no task, since a kept chat never runs on them. A checked change of the default lets these tasks follow it again, as it does every kept chat.
 
+A scheduled task runs every later run in the chat it started in, so it stays on the provider its Concierge chat had when it was set up, also after that chat goes back to the default, until Back to default on the task.
+
 Future diffs must respect:
 
 - A task chat's provider is read from its Concierge chat once, at its start, never on later turns.

@@ -26,6 +26,7 @@ import {
   showCardDescription,
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
+import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import type { SendLanding, SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
@@ -1546,7 +1547,7 @@ export async function buildConciergeTools(
             const strength =
               requestedModel === "fast" || requestedModel === "strong"
                 ? requestedModel
-                : exactModel || (agentName && agentName !== "main")
+                : exactModel || (agentName && !isCoreMainAgentId(agentName))
                   ? undefined
                   : "strong";
             // A Concierge chat pinned off the default keeps the task it starts
