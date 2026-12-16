@@ -119,6 +119,7 @@ import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser"
 import { memoryFileHandlers } from "./memory-files";
 import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
+import { linkPreviewHandlers } from "./link-preview";
 import { chatOutputHandlers, outputProjectFolder } from "./chat-outputs";
 import { routineHandlers } from "./routines";
 import { sessionQueryHandlers } from "./sessions";
@@ -2513,6 +2514,7 @@ export const handlers = [
   // MSW's first-match rule only bites within a path family.
   ...appHandlers,
   ...taskListHandlers,
+  ...linkPreviewHandlers,
   ...chatOutputHandlers,
   ...activityHandlers,
   ...assistantHandlers,

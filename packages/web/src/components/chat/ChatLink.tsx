@@ -11,6 +11,7 @@ import { taskChatOfLink } from "@rome/api-types/task-link";
 import { parseAssetHref } from "@/lib/asset-links";
 import { ChatMedia, InsideLinkContext } from "./ChatImage";
 import { FileChip } from "./FileChip";
+import { LinkWithPreview, leavesRome } from "./link-preview/LinkPreview";
 import { MemoryFileSheet } from "./MemoryFileSheet";
 import { type OutputLinks, useOutputLinks } from "./outputs/chat-outputs";
 import { TaskLink } from "./task-link/TaskLink";
@@ -320,5 +321,6 @@ function ChatLinkTarget(props: MarkdownLinkProps) {
   const localFile = outputs && href ? localFileHref(href) : null;
   if (localFile) return <LocalFileLink {...props} path={localFile} />;
 
+  if (leavesRome(href)) return <LinkWithPreview {...props} href={href} />;
   return <MarkdownLink {...props} />;
 }

@@ -301,6 +301,8 @@ import {
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
+import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
 import { composioRestApi } from "./connections/composio/rest.js";
 import { readComposioApiKey, readComposioOrgId } from "./connections/integrations/composio-cli.js";
@@ -3354,6 +3356,7 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       composio: new ComposioConnections({
         apiKey: readComposioApiKey,
         project: () => readComposioProject(settingsRepo),

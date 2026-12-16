@@ -96,6 +96,7 @@ import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
 import type { KindMount } from "../connections/kind-mount.js";
+import type { LinkPreviews } from "../link-previews/index.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 
 export interface ApiConfig {
@@ -344,6 +345,8 @@ export interface ApiDeps {
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
+  /** The card for a link in a chat, shown while the pointer rests on it. */
+  linkPreviews?: LinkPreviews;
   /** The services Composio connects for Rome, listed beside Rome's own kinds. */
   composio?: ComposioConnections;
 }

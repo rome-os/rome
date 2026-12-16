@@ -965,6 +965,19 @@
     "mainChat": "Main chat",
     "backTo": "Back to {{name}}"
   },
+  "linkPreview": {
+    "status": {
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed",
+      "completed": "Closed",
+      "not_planned": "Not planned"
+    },
+    "private": "Private",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars"
+  },
   "searchJump": {
     "missing": "Can't find that message in this chat"
   },

@@ -965,6 +965,19 @@
     "mainChat": "主對話",
     "backTo": "返回{{name}}"
   },
+  "linkPreview": {
+    "status": {
+      "open": "開放中",
+      "draft": "草稿",
+      "merged": "已合併",
+      "closed": "已關閉",
+      "completed": "已關閉",
+      "not_planned": "不計劃處理"
+    },
+    "private": "私有",
+    "stars_one": "{{count}} 個星標",
+    "stars_other": "{{count}} 個星標"
+  },
   "searchJump": {
     "missing": "在這個對話裡找不到那則訊息"
   },

@@ -14,6 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "./dropdown-menu.js";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "./hover-card.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select.js";
 import { Sheet } from "./sheet.js";
@@ -67,6 +68,16 @@ const FLOATING: Array<{
         <PopoverTrigger>open</PopoverTrigger>
         <PopoverContent>content</PopoverContent>
       </Popover>
+    ),
+  },
+  {
+    name: "HoverCard",
+    selector: "[data-slot=hover-card-content]",
+    element: () => (
+      <HoverCard open>
+        <HoverCardTrigger>open</HoverCardTrigger>
+        <HoverCardContent>content</HoverCardContent>
+      </HoverCard>
     ),
   },
   {

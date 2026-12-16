@@ -1,0 +1,176 @@
+import { describe, expect, it } from "@rstest/core";
+import { githubTargetOf, readGithubTarget } from "./github.js";
+
+describe("githubTargetOf", () => {
+  it.each([
+    ["https://github.com/rome-os/rome", { kind: "repo", owner: "rome-os", repo: "rome" }],
+    ["https://www.github.com/rome-os/rome.git", { kind: "repo", owner: "rome-os", repo: "rome" }],
+    [
+      "https://github.com/rome-os/rome/issues/12",
+      { kind: "item", owner: "rome-os", repo: "rome", number: 12 },
+    ],
+    [
+      "https://github.com/rome-os/rome/pull/3444/files#diff-1",
+      { kind: "item", owner: "rome-os", repo: "rome", number: 3444 },
+    ],
+    [
+      "https://github.com/rome-os/rome/issues/12#issuecomment-99",
+      { kind: "item", owner: "rome-os", repo: "rome", number: 12 },
+    ],
+    [
+      "https://github.com/rome-os/rome/commit/DC92BC1A5",
+      { kind: "commit", owner: "rome-os", repo: "rome", sha: "dc92bc1a5" },
+    ],
+    [
+      "https://github.com/rome-os/rome/pull/3444/commits/dc92bc1a55af812503c8b12a7eae9f7edf2957f9",
+      {
+        kind: "commit",
+        owner: "rome-os",
+        repo: "rome",
+        sha: "dc92bc1a55af812503c8b12a7eae9f7edf2957f9",
+      },
+    ],
+  ])("reads %s", (href, target) => {
+    expect(githubTargetOf(href)).toEqual(target);
+  });
+
+  it.each([
+    "https://example.com/rome-os/rome",
+    "https://gist.github.com/rome-os/abc",
+    "https://github.com/rome-os",
+    "https://github.com/rome-os/rome/blob/main/README.md",
+    "https://github.com/rome-os/rome/issues",
+    "https://github.com/rome-os/rome/issues/0",
+    "https://github.com/rome-os/rome/commit/xyz",
+    "https://github.com/-bad/rome",
+    "https://github.com:8443/rome-os/rome",
+    "ftp://github.com/rome-os/rome",
+    "/projects/rome",
+    "not a url",
+  ])("has nothing for %s", (href) => {
+    expect(githubTargetOf(href)).toBeNull();
+  });
+});
+
+function answer(status: number, body: unknown): typeof fetch {
+  return (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+}
+
+const user = { login: "yunfanye", avatar_url: "https://avatars.githubusercontent.com/u/1" };
+
+describe("readGithubTarget", () => {
+  const item = { kind: "item", owner: "rome-os", repo: "rome", number: 7 } as const;
+  const issue = { number: 7, title: "Crash", created_at: "2026-12-01T00:00:00Z", user };
+
+  it.each([
+    [{ state: "open" }, "github_issue", "open"],
+    [{ state: "closed", state_reason: "completed" }, "github_issue", "completed"],
+    [{ state: "closed", state_reason: null }, "github_issue", "completed"],
+    [{ state: "closed", state_reason: "not_planned" }, "github_issue", "not_planned"],
+    [{ state: "closed", state_reason: "duplicate" }, "github_issue", "not_planned"],
+    [{ state: "open", draft: false, pull_request: { merged_at: null } }, "github_pull", "open"],
+    [{ state: "open", draft: true, pull_request: { merged_at: null } }, "github_pull", "draft"],
+    [
+      { state: "closed", pull_request: { merged_at: "2026-12-02T00:00:00Z" } },
+      "github_pull",
+      "merged",
+    ],
+    [{ state: "closed", pull_request: { merged_at: null } }, "github_pull", "closed"],
+  ])("tells %j apart", async (fields, kind, status) => {
+    const read = await readGithubTarget(item, "t", answer(200, { ...issue, ...fields }));
+    expect(read).toEqual({
+      result: "found",
+      preview: {
+        kind,
+        repo: "rome-os/rome",
+        number: 7,
+        title: "Crash",
+        status,
+        author: { name: "yunfanye", avatarUrl: user.avatar_url },
+        createdAt: "2026-12-01T00:00:00Z",
+      },
+    });
+  });
+
+  it("reads a commit from the list that starts at it, and its first line only", async () => {
+    let asked = "";
+    const fetchImpl = (async (input: string | URL | Request) => {
+      asked = String(input);
+      return new Response(
+        JSON.stringify([
+          {
+            sha: "dc92bc1a55af",
+            commit: {
+              message: "feat: join\n\nbody",
+              author: { name: "Yun", date: "2026-12-16T02:45:03Z" },
+            },
+            author: null,
+          },
+        ]),
+      );
+    }) as typeof fetch;
+    const read = await readGithubTarget(
+      { kind: "commit", owner: "rome-os", repo: "rome", sha: "dc92bc1a5" },
+      "t",
+      fetchImpl,
+    );
+    expect(asked).toBe(
+      "https://api.github.com/repos/rome-os/rome/commits?sha=dc92bc1a5&per_page=1",
+    );
+    expect(read).toEqual({
+      result: "found",
+      preview: {
+        kind: "github_commit",
+        repo: "rome-os/rome",
+        sha: "dc92bc1a55af",
+        title: "feat: join",
+        author: { name: "Yun", avatarUrl: null },
+        committedAt: "2026-12-16T02:45:03Z",
+      },
+    });
+  });
+
+  it("has nothing for a short hash that GitHub read as a branch", async () => {
+    const body = [
+      { sha: "ffff", commit: { message: "x", author: { date: "2026-12-16T00:00:00Z" } } },
+    ];
+    const target = { kind: "commit", owner: "o", repo: "r", sha: "abcdef1" } as const;
+    expect(await readGithubTarget(target, "t", answer(200, body))).toEqual({ result: "gone" });
+  });
+
+  it("reads a repository under the name GitHub answers with", async () => {
+    const body = {
+      full_name: "rome-os/rome",
+      description: null,
+      private: true,
+      stargazers_count: 1121,
+      language: "TypeScript",
+      owner: { avatar_url: "https://avatars.githubusercontent.com/u/2" },
+    };
+    const target = { kind: "repo", owner: "Rome-OS", repo: "Rome" } as const;
+    expect(await readGithubTarget(target, "t", answer(200, body))).toEqual({
+      result: "found",
+      preview: {
+        kind: "github_repo",
+        repo: "rome-os/rome",
+        description: null,
+        private: true,
+        stars: 1121,
+        language: "TypeScript",
+        ownerAvatarUrl: "https://avatars.githubusercontent.com/u/2",
+      },
+    });
+  });
+
+  it("is gone where the token cannot read, and failed where GitHub did not answer", async () => {
+    expect(await readGithubTarget(item, "t", answer(404, {}))).toEqual({ result: "gone" });
+    expect(await readGithubTarget(item, "t", answer(403, {}))).toEqual({
+      result: "failed",
+      status: 403,
+    });
+    const offline = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    expect(await readGithubTarget(item, "t", offline)).toEqual({ result: "failed" });
+  });
+});
