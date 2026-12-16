@@ -270,6 +270,10 @@ class InstanceApi(
         call("/chat/turns/${seg(turnId)}/interrupt", "POST")
     }
 
+    /** The chat's read mark, `lastSeenActivityAt`: an ISO time, or null when the chat was never read. */
+    suspend fun readMark(sessionId: String): String? =
+        ((RomeJson.parseToJsonElement(call("/chat/sessions/${seg(sessionId)}")) as? JsonObject)?.get("lastSeenActivityAt") as? JsonPrimitive)?.contentOrNull
+
     suspend fun markRead(sessionId: String) {
         call("/chat/sessions/${seg(sessionId)}/read", "POST")
     }

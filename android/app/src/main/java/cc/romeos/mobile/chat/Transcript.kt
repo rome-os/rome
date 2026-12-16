@@ -61,6 +61,11 @@ sealed interface Row {
     data class Widget(override val key: String, val messageId: String, val part: WidgetPart) : Row
     /** A question card that was answered or dismissed, folded to one line. */
     data class Settled(override val key: String, val title: String, val outcome: Outcome) : Row
+
+    /** "New messages", above the first message that was unread when the chat opened. */
+    data object UnreadDivider : Row {
+        override val key = "unread-divider"
+    }
 }
 
 /**
@@ -71,7 +76,14 @@ object Transcript {
     /** Messages this far apart, or on another day, get a time line between them. */
     private const val TIME_GAP_SECONDS = 3600L
 
-    fun rows(messages: List<ChatMessage>, pending: List<PendingSend>, concierge: Boolean = true, zone: ZoneId = ZoneId.systemDefault()): List<Row> {
+    fun rows(
+        messages: List<ChatMessage>,
+        pending: List<PendingSend>,
+        concierge: Boolean = true,
+        zone: ZoneId = ZoneId.systemDefault(),
+        /** The first message that was unread at open: "New messages" goes above it. */
+        unreadFrom: String? = null,
+    ): List<Row> {
         val parsed = messages.map { Part.parse(it.content) }
         val storedErrors = messages.indices
             .filter { !messages[it].isTrace && parsed[it].any { p -> p is Part.Error } }
@@ -103,6 +115,7 @@ object Transcript {
             }
             if (at != null && (lastAt == null || newStretch(lastAt, at, zone))) rows += Row.Time("time-${message.id}", at)
             if (at != null) lastAt = at
+            if (message.id == unreadFrom) rows += Row.UnreadDivider
             val quote = parsed[index].firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
             var quoted = false
             for ((partIndex, part) in parsed[index].withIndex()) {

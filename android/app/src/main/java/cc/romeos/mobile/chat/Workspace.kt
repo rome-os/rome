@@ -144,8 +144,11 @@ class Workspace(
         if (on) {
             live.resume()
             refreshChats()
+            // Back in front, the chat opens again: what arrived meanwhile is unread.
+            _current.value?.reopen()
         } else {
             live.pause()
+            _current.value?.endOpen()
         }
     }
 

@@ -13,11 +13,13 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -34,6 +36,8 @@ data class ChatState(
     val writing: Boolean = false,
     /** Goes up when a reply or card arrives, live or by a read, so the list can count what came below. */
     val arrivals: Int = 0,
+    /** What was unread when the chat opened; the rows put "New messages" above its first. Null when nothing was. */
+    val unread: UnreadSummary? = null,
 )
 
 /** A file picked for the next message, with its local address for the bubble while it uploads. */
@@ -92,14 +96,104 @@ class ChatStore(
     private var refreshing: Job? = null
     private var refreshAgain = false
 
+    // The open: what was unread when the chat came on screen (`beginOpen` on iOS). The read
+    // mark is read before the open marks the chat read, and stays fixed while the chat shows.
+    /** Reads the read mark; a read of the chat waits for it. Null between opens. */
+    private var openRead: Job? = null
+    private var openMark: Long? = null
+    /** The newest page came in since the open. */
+    private var openFetched = false
+    private var openedThrough = Long.MIN_VALUE
+    private var openUnread: UnreadAtOpen.Snapshot? = null
+    private var unread: UnreadSummary? = null
+    /** Whether the "N new messages" pill shows; one per open. */
+    val unreadPill = UnreadPill(scope)
+    /** How long an open waits for the read mark before it reads the chat anyway. */
+    var readMarkWait = 2_000L
+
     fun start() {
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
+        beginOpen()
         refresh()
     }
 
     fun stop() {
         subscription?.let(live::unsubscribe)
         subscription = null
+        endOpen()
+    }
+
+    /**
+     * The chat opened: it came on screen, or the app came back to the front. Reads the read
+     * mark before the open marks the chat read, so the rows can show where the unread
+     * messages start; what the chat holds waits for the next read of the newest page.
+     */
+    fun beginOpen() {
+        if (!concierge || openRead != null) return
+        openFetched = false
+        openedThrough = Long.MIN_VALUE
+        openRead = scope.launch {
+            val mark = withTimeoutOrNull(readMarkWait) { runCatching { api.readMark(sessionId) }.getOrNull() }
+            openMark = mark?.let(UnreadAtOpen::second)
+            settleUnread()
+        }
+    }
+
+    /** The chat closed or went to the background: the line goes, and the next open looks again. */
+    fun endOpen() {
+        openRead?.cancel()
+        openRead = null
+        openMark = null
+        openFetched = false
+        openedThrough = Long.MIN_VALUE
+        openUnread = null
+        unreadPill.reset()
+        if (unread != null) {
+            unread = null
+            publish { it }
+        }
+    }
+
+    /** The app came back to the front: a new open, which the read of the newest page completes. */
+    fun reopen() {
+        beginOpen()
+        refresh()
+    }
+
+    /** Fixes what was unread at open, once the read mark and the newest page are both known. */
+    private fun settleUnread() {
+        val mark = openMark ?: return
+        if (openUnread != null || !openFetched) return
+        openUnread = UnreadAtOpen.Snapshot(mark, openedThrough)
+        summarizeUnread()
+        publish { it }
+    }
+
+    private fun summarizeUnread() {
+        unread = openUnread?.let { UnreadAtOpen.summary(messages, it, hasOlder = cursor != null) }
+        // No line drawn yet, the run going on into an older page: the pill shows as for a line above the screen.
+        if (unread?.let { it.firstId == null } == true) unreadPill.dividerAbove(true)
+    }
+
+    /**
+     * The pill was tapped: older pages come in until the line is drawn. True when it is,
+     * false when the start of the run cannot be found, null when the chat closed meanwhile.
+     */
+    suspend fun revealUnread(): Boolean? {
+        if (unread == null) return null
+        var stalled = 0
+        while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
+            val before = messages.size
+            loadOlderNow()
+            if (messages.size == before) {
+                stalled += 1
+                delay(150)
+            } else {
+                stalled = 0
+            }
+        }
+        val found = unread ?: return null
+        return found.firstId != null
     }
 
     /** Reads the newest page and whether a turn runs. */
@@ -119,6 +213,11 @@ class ChatStore(
                     val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null)
                     if (merged.restarted || !_state.value.loaded) cursor = page.nextCursor
                     messages = merged.messages
+                    if (openRead != null && !openFetched) {
+                        openFetched = true
+                        openedThrough = UnreadAtOpen.newest(page.messages)
+                        settleUnread()
+                    }
                     val running = api.activeTurns(sessionId).any { it.quiet != true }
                     publish {
                         it.copy(
@@ -140,19 +239,26 @@ class ChatStore(
     }
 
     fun loadOlder() {
-        val before = cursor ?: return
-        if (_state.value.loadingOlder) return
+        if (cursor == null || _state.value.loadingOlder) return
         _state.update { it.copy(loadingOlder = true) }
-        scope.launch {
-            try {
-                val page = api.messages(sessionId, before = before)
-                messages = Transcript.prepend(messages, page.messages)
-                cursor = page.nextCursor
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-            }
-            publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
+        scope.launch { loadOlderNow(started = true) }
+    }
+
+    private suspend fun loadOlderNow(started: Boolean = false) {
+        val before = cursor ?: return
+        if (!started) {
+            if (_state.value.loadingOlder) return
+            _state.update { it.copy(loadingOlder = true) }
         }
+        try {
+            val page = api.messages(sessionId, before = before)
+            messages = Transcript.prepend(messages, page.messages)
+            cursor = page.nextCursor
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+        summarizeUnread()
+        publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
     }
 
     /**
@@ -285,7 +391,16 @@ class ChatStore(
         runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
 
     private fun markRead() {
-        scope.launch { runCatching { api.markRead(sessionId) } }
+        // A read before the open's read mark is known would erase it.
+        val waiting = openRead
+        scope.launch {
+            if (waiting != null) {
+                waiting.join()
+                // The chat closed, or opened again, while it waited: a read now would clear messages never seen.
+                if (openRead !== waiting) return@launch
+            }
+            runCatching { api.markRead(sessionId) }
+        }
     }
 
     private fun handle(event: LiveEvent) {
@@ -327,6 +442,6 @@ class ChatStore(
         val stored = messages.map { it.id }.toSet()
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
-        _state.update { change(it).copy(rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge)) }
+        _state.update { change(it).copy(rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId), unread = unread) }
     }
 }

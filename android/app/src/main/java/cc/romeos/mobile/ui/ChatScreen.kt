@@ -66,6 +66,7 @@ import cc.romeos.mobile.net.ConciergeChat
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -238,7 +239,10 @@ fun ChatScreen(
             if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
         }
     }
+    var unreadNotFound by remember(store) { mutableStateOf(false) }
+    val density = LocalDensity.current
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
+        val headerPx = with(density) { top.roundToPx() }
         Column(modifier.imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -258,7 +262,33 @@ fun ChatScreen(
                     }
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
-                if (state.loaded) BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                if (state.loaded) {
+                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), headerPx)
+                    UnreadPillButton(
+                        store = store,
+                        unread = state.unread,
+                        notFound = unreadNotFound,
+                        onTap = {
+                            store.unreadPill.tapped()
+                            scope.launch {
+                                when (store.revealUnread()) {
+                                    true -> {
+                                        scroll.follow(false)
+                                        UnreadLine.reveal(list, UnreadLine.index(store.state.value), headerPx, with(density) { 8.dp.roundToPx() })
+                                    }
+                                    false -> {
+                                        unreadNotFound = true
+                                        delay(2_500)
+                                        unreadNotFound = false
+                                    }
+                                    null -> Unit
+                                }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = 16.dp),
+                    )
+                }
             }
             Composer(
                 store = store,
@@ -282,7 +312,6 @@ fun ChatScreen(
         return
     }
     // The transcript runs the full height, under the header, which it starts below.
-    val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(0.dp) }
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
@@ -356,6 +385,7 @@ private fun Transcript(
                     is TranscriptRow.Approval -> ApprovalCard(row.part, store)
                     is TranscriptRow.Widget -> WidgetRow(row, store)
                     is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
+                    TranscriptRow.UnreadDivider -> UnreadDividerLine()
                 }
             }
         }
@@ -367,6 +397,7 @@ private fun Transcript(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 private fun rowGap(row: TranscriptRow) = when (row) {
+    TranscriptRow.UnreadDivider -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

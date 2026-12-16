@@ -34,6 +34,12 @@
     <string name="load_failed">无法加载此聊天</string>
     <string name="scroll_to_latest">回到最新消息</string>
     <string name="new_messages_scroll_to_latest">有新消息，回到最新消息</string>
+    <string name="new_messages">以下为新消息</string>
+    <string name="new_messages_more">%d+ 条新消息</string>
+    <string name="cant_find_new_messages">找不到新消息的起点</string>
+    <plurals name="new_messages_count">
+        <item quantity="other">%d 条新消息</item>
+    </plurals>
     <string name="not_sent">未发送</string>
     <string name="send_again">再发一次</string>
     <string name="not_sure_sent">不确定 Chat 是否收到。可以再发一次。</string>
