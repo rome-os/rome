@@ -164,6 +164,9 @@ async function handleRomeUrl(rawUrl: string): Promise<void> {
   try {
     if (!deps.deferNavigation?.(target.toString())) await win.loadURL(target.toString());
   } catch (err) {
+    // -3 is a load another navigation replaced, never a failure. On a cold
+    // start Electron reports the dashboard load this one replaced here too.
+    if ((err as { errno?: unknown }).errno === -3) return;
     const message = err instanceof Error ? err.message : String(err);
     log.warn(`failed to navigate to install confirmation: ${target.toString()} (${message})`);
   }
