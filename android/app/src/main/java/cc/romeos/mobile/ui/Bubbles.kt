@@ -54,6 +54,7 @@ import cc.romeos.mobile.chat.Upload
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.model.rememberMarkdownState
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -156,9 +157,13 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     }
 }
 
-/** An agent reply: a bubble on the left. Bubbles of one run share their inner corners. */
+/**
+ * An agent reply: a bubble on the left. Bubbles of one run share their inner corners.
+ * `parseNow` lays its words out in the first frame instead of a few frames later, for a
+ * bubble that must show whole the moment it appears, as in a reply chain opening.
+ */
 @Composable
-fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?) {
+fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, parseNow: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     val press = rememberPressPoint()
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
@@ -184,7 +189,7 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
                 Markdown(
-                    content = content,
+                    markdownState = rememberMarkdownState(content, immediate = parseNow),
                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
                     imageTransformer = images,
                     modifier = Modifier,

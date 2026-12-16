@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -62,29 +64,66 @@ private val HandoffBounds = BoundsTransform { _, _ -> spring<Rect>(HANDOFF_DAMPI
 
 /**
  * The handoff between the chat's list and a reply chain's list over it
- * (docs/domains/chats.md#chat-thread): a row both lists draw glides from its place in one to
- * its place in the other, and the rows only one list draws fade with their list. The chat's
- * list stays composed and still under the chain, so closing puts it back as it was.
+ * (docs/domains/chats.md#chat-thread), as iOS's `TranscriptFocusPosition.move`: a row both
+ * lists show on screen glides from its place in one to its place in the other at full
+ * opacity, and the rows only one list shows fade with that list. The chat's list stays
+ * composed and still under the chain, so closing puts it back as it was.
  */
 @Stable
-class ThreadHandoff(val scope: SharedTransitionScope) {
+class ThreadHandoff(val scope: SharedTransitionScope, private val main: LazyListState) {
     /** The chain's list shows: its rows are the visible copies. */
     var shown by mutableStateOf(false)
         private set
+    /** The chain's list, while it is composed. */
+    var layer: LazyListState? = null
+    /** The rows that glide in the handoff under way or last run: on screen in both lists when it began. */
+    private var pairs by mutableStateOf(emptySet<Any>())
     /** A handoff runs: the shared rows glide. Off otherwise, so a row scrolling in and out of the chain never glides. */
     private var handing by mutableStateOf(false)
     /** The chain's list's opacity; the chat's list takes the rest. */
     val layerAlpha = Animatable(0f)
 
+    /**
+     * Only a row on screen in both lists takes part, and only while a handoff runs. A row the
+     * other list has only composed off screen (a prefetch) has no place to glide from, so it
+     * fades with its list instead, and a row scrolling in and out of the chain never glides.
+     */
     val config = object : SharedTransitionScope.SharedContentConfig {
-        override val SharedTransitionScope.SharedContentState.isEnabled: Boolean get() = handing
+        override val SharedTransitionScope.SharedContentState.isEnabled: Boolean get() = handing && key in pairs
     }
 
-    /** Moves the shared rows to the chain's list (`toLayer`) or back to the chat's, and waits until they land. */
-    suspend fun move(toLayer: Boolean) {
+    /** Which copy of a row draws: a gliding row's copy in the list that shows, any other row's in both. */
+    fun visible(key: Any, inLayer: Boolean): Boolean = key !in pairs || inLayer == shown
+
+    /**
+     * A row's opacity. A gliding row is whole from the first frame of its handoff: its copy
+     * draws in place for a frame before the glide takes it over, so it must not fade with its
+     * list. Any other row fades with its list.
+     */
+    fun alpha(key: Any, inLayer: Boolean): Float = when {
+        inLayer -> if (shown && key in pairs) 1f else layerAlpha.value
+        else -> if (!shown && key in pairs) 1f else 1f - layerAlpha.value
+    }
+
+    /**
+     * Picks the rows that will glide: those on screen in both lists now. They take part from
+     * then on, so a switch at least a frame later finds both copies.
+     */
+    fun pair() {
+        val mainKeys = main.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
+        pairs = layer?.layoutInfo?.visibleItemsInfo?.mapNotNullTo(HashSet()) { item -> item.key.takeIf { it in mainKeys } }.orEmpty()
         handing = true
-        // The shared rows take part from the frame before the switch, so the switch finds both copies.
-        withFrameNanos {}
+    }
+
+    /**
+     * Moves the shared rows to the chain's list (`toLayer`) or back to the chat's, and waits
+     * until they land. `paired`: `pair` ran at least a frame ago.
+     */
+    suspend fun move(toLayer: Boolean, paired: Boolean = false) {
+        if (!paired) {
+            pair()
+            withFrameNanos {}
+        }
         shown = toLayer
         coroutineScope {
             launch { layerAlpha.animateTo(if (toLayer) 1f else 0f, spring(Spring.DampingRatioNoBouncy, HANDOFF_STIFFNESS)) }
@@ -103,7 +142,7 @@ fun Modifier.handoff(handoff: ThreadHandoff?, key: String, inLayer: Boolean): Mo
         val state = rememberSharedContentState(key, handoff.config)
         return this@handoff.sharedElementWithCallerManagedVisibility(
             state,
-            visible = if (inLayer) handoff.shown else !handoff.shown,
+            visible = handoff.visible(key, inLayer),
             boundsTransform = HandoffBounds,
         )
     }
@@ -120,6 +159,30 @@ fun mainRowTop(list: LazyListState, key: String, gap: Int): Int? {
     // A reversed list measures offsets up from its bottom edge, after the padding there.
     val bottom = info.viewportSize.height - info.beforeContentPadding - item.offset
     return bottom - item.size + gap
+}
+
+/** A row of the chain by its key, and where its top sits on screen, in pixels from the list's top. */
+private data class Reading(val key: Any, val top: Int)
+
+/**
+ * Lays the chain out still under the chat before it shows: the tapped row goes back to `at`
+ * each frame, until a frame changes nothing on screen (at most about 200 ms).
+ */
+private suspend fun settle(list: LazyListState, key: String, gap: Int, at: Int) {
+    fun shape() = list.layoutInfo.visibleItemsInfo.map { (it.offset.toLong() shl 32) or it.size.toLong() }
+    var last = shape()
+    var still = 0
+    for (frame in 0 until 12) {
+        withFrameNanos {}
+        val info = list.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.key == key } ?: continue
+        val off = info.beforeContentPadding + item.offset + gap - at
+        if (off != 0) list.scrollBy(off.toFloat())
+        val now = shape()
+        still = if (off == 0 && now == last) still + 1 else 0
+        if (still >= 1) return
+        last = now
+    }
 }
 
 /**
@@ -147,6 +210,9 @@ fun ThreadLayer(
         val height = constraints.maxHeight
         // A screen of room above and below, so the tapped row can keep its place at either end of a short chain.
         val room = with(density) { height.toDp() }
+        // The row whose place on screen holds while the chain's rows change (iOS `threadReading`):
+        // the tapped row until the guardian scrolls, then the top row they read.
+        var reading by remember(view.anchor) { mutableStateOf<Reading?>(null) }
         LaunchedEffect(view.anchor) {
             val index = view.rows.indexOfFirst { it.key == view.row }.takeIf { it >= 0 }
                 ?: view.rows.indexOfFirst { it.key.startsWith("${view.anchor}:") }.coerceAtLeast(0)
@@ -156,18 +222,37 @@ fun ThreadLayer(
             val at = mainRowTop(main, view.row, mainGap) ?: with(density) { (top + 12.dp).roundToPx() }
             // In a list with `room` above its first row, a row scrolled `s` past sits at `room - s`.
             list.scrollToItem(index, (height - at + gap).coerceAtLeast(0))
-            // Bubbles grow a frame or two after they first lay out, which moves the row: put it back
-            // before the chain shows.
-            repeat(4) {
+            // The chat stays on screen until the chain is laid out under it, still, with the
+            // tapped row in place: a picture or a card can settle a few frames late.
+            // The rows on screen in both lists now are the ones that glide; settling takes the frame they need.
+            handoff.pair()
+            settle(list, tapped?.key ?: view.row, gap, at)
+            reading = Reading(tapped?.key ?: view.row, at - gap)
+            handoff.move(toLayer = true, paired = true)
+        }
+        // The guardian's own scroll moves the reading row to the top row they see once it stops.
+        val dragged by list.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragged) { if (dragged) reading = null }
+        val headerPx = with(density) { top.roundToPx() }
+        LaunchedEffect(list.isScrollInProgress, reading == null, handoff.shown) {
+            if (list.isScrollInProgress || reading != null || !handoff.shown) return@LaunchedEffect
+            val info = list.layoutInfo
+            reading = info.visibleItemsInfo.firstOrNull { info.beforeContentPadding + it.offset + it.size > headerPx }
+                ?.let { Reading(it.key, info.beforeContentPadding + it.offset) }
+        }
+        // A read that fills the chain, a bubble that grows, or the keyboard keeps the reading row where it is.
+        LaunchedEffect(view.rows, height) {
+            repeat(3) {
                 withFrameNanos {}
-                val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return@repeat
-                val off = list.layoutInfo.beforeContentPadding + item.offset + gap - at
+                val held = reading ?: return@LaunchedEffect
+                if (list.isScrollInProgress) return@LaunchedEffect
+                val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == held.key } ?: return@LaunchedEffect
+                val off = list.layoutInfo.beforeContentPadding + item.offset - held.top
                 if (off != 0) list.scrollBy(off.toFloat())
             }
-            handoff.move(toLayer = true)
         }
         // A message that joins the chain's end, such as the guardian's send and its answer,
-        // comes into view above the composer. A bubble grows a frame after it first lays out.
+        // comes into view above the composer.
         val margin = with(density) { 12.dp.roundToPx() }
         LaunchedEffect(view.rows.lastOrNull()?.key) {
             if (!handoff.shown) return@LaunchedEffect
@@ -176,26 +261,32 @@ fun ThreadLayer(
                 val info = list.layoutInfo
                 val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 } ?: return@LaunchedEffect
                 val over = info.beforeContentPadding + last.offset + last.size - (height - margin)
-                if (over > 0) list.animateScrollBy(over.toFloat())
+                if (over > 0) {
+                    reading = null
+                    list.animateScrollBy(over.toFloat())
+                }
             }
         }
-        val reading = view.read == null
+        val ready = view.read == null
         val nearTop by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.firstOrNull()?.index == 0 } }
         val nearBottom by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1 } }
-        LaunchedEffect(nearTop, reading, view.hasOlder, view.rows.size) { if (nearTop && reading && view.hasOlder) onLoad(ThreadFocus.Side.Before) }
-        LaunchedEffect(nearBottom, reading, view.hasNewer, view.rows.size) { if (nearBottom && reading && view.hasNewer) onLoad(ThreadFocus.Side.After) }
+        LaunchedEffect(nearTop, ready, view.hasOlder, view.rows.size) { if (nearTop && ready && view.hasOlder) onLoad(ThreadFocus.Side.Before) }
+        LaunchedEffect(nearBottom, ready, view.hasNewer, view.rows.size) { if (nearBottom && ready && view.hasNewer) onLoad(ThreadFocus.Side.After) }
 
+        DisposableEffect(list) {
+            handoff.layer = list
+            onDispose { if (handoff.layer === list) handoff.layer = null }
+        }
         LazyColumn(
             state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = room, bottom = room),
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = handoff.layerAlpha.value }
                 // Rows take their own taps; one on blank space closes the chain.
                 .pointerInput(Unit) { detectTapGestures { onClose() } },
         ) {
             items(view.rows, key = { it.key }) { item ->
-                Box(Modifier.padding(top = rowGap(item)).handoff(handoff, item.key, inLayer = true)) { row(item) }
+                Box(Modifier.padding(top = rowGap(item)).graphicsLayer { alpha = handoff.alpha(item.key, inLayer = true) }.handoff(handoff, item.key, inLayer = true)) { row(item) }
             }
         }
         if (view.read == ThreadRead.Failed) {

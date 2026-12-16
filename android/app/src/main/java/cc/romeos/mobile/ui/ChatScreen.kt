@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -300,8 +301,9 @@ fun ChatScreen(
         Column(modifier.imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize()) {
-                        val handoff = remember(store) { ThreadHandoff(this) }
+                    // The gliding rows draw over both lists, clipped to the transcript as the lists are.
+                    state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
+                        val handoff = remember(store) { ThreadHandoff(this, list) }
                         LaunchedEffect(thread == null) {
                             if (thread == null && layer != null) {
                                 handoff.move(toLayer = false)
@@ -330,7 +332,7 @@ fun ChatScreen(
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
-                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null) }
+                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -449,24 +451,27 @@ private fun Transcript(
         state = list,
         reverseLayout = true,
         userScrollEnabled = !covered,
-        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) },
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp),
     ) {
-        if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp)) { Working() } }
+        // Under a reply chain each row fades on its own, so a row that glides stays whole.
+        val fade = Modifier.graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) }
+        if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp).then(fade)) { Working() } }
         items(rows, key = { it.key }) { row ->
-            Box(Modifier.padding(top = rowGap(row)).handoff(handoff, row.key, inLayer = false)) {
+            Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
                 TranscriptRowView(row, store, workspace, onReply, onQuote)
             }
         }
         if (state.loadingOlder) item(key = "older") {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+            Box(Modifier.fillMaxWidth().then(fade), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
         }
     }
 }
 
 /**
- * One row of a chat or of a reply chain over it. `onQuote` null: quotes are plain text, as in
- * the chain, and its cards keep taps on blank space inside them from closing it.
+ * One row of a chat or of a reply chain over it. `onQuote` null: quotes are plain text. In
+ * the chain (`inLayer`), cards keep taps on blank space inside them from closing it, and
+ * replies lay out whole in their first frame, so the chain never shows an empty bubble.
  */
 @Composable
 private fun TranscriptRowView(
@@ -475,9 +480,10 @@ private fun TranscriptRowView(
     workspace: Workspace,
     onReply: (Quote) -> Unit,
     onQuote: ((String, String?, String) -> Unit)?,
+    inLayer: Boolean = false,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
-    val card = if (onQuote == null) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
+    val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
     when (row) {
         is TranscriptRow.Time -> TimeLine(row.at)
         is TranscriptRow.UserText -> UserBubble(
@@ -492,6 +498,7 @@ private fun TranscriptRowView(
             canReply = store.concierge,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
+            parseNow = inLayer,
         )
         is TranscriptRow.Error -> Line(
             text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
