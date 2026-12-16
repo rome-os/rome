@@ -27,7 +27,7 @@ export interface TeamSlackWorkspace {
   teamId: string;
   teamName: string;
   /** The id of the account its Slack connection reaches. */
-  accountId: string;
+  accountId: string | null;
   /** The installation, or null while Rome Cloud names none. */
   installationId: string | null;
   /** Whether someone trusts the installation. */
