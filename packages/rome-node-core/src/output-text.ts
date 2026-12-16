@@ -2,6 +2,7 @@
 // Contract: docs/rome-node.md, "exec" (text mode).
 import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
+import { platform } from "node:os";
 
 /** TextDecoder labels of the Windows code pages a console can use. Others have no decoder. */
 const CODE_PAGES: Record<number, string> = {
@@ -39,9 +40,29 @@ export function codePageDecoder(chcpOutput: string): TextDecoder | null {
   }
 }
 
-/** Valid UTF-8 decodes as UTF-8. Other bytes decode with `fallback`, or as UTF-8 with U+FFFD. */
-export function decodeOutput(data: Buffer, fallback: TextDecoder | null): string {
-  return isUtf8(data) || !fallback ? data.toString("utf8") : fallback.decode(data);
+/**
+ * Valid UTF-8 decodes as UTF-8. Other bytes decode with `fallback`, or as UTF-8 with U+FFFD.
+ * Each secret becomes "[redacted]". Never changes `data`.
+ */
+export function decodeOutput(data: Buffer, fallback: TextDecoder | null, secrets: string[] = []) {
+  const decoder = isUtf8(data) ? null : fallback;
+  const decode = (part: Buffer) => (decoder ? decoder.decode(part) : part.toString("utf8"));
+  const needles = secrets.filter(Boolean).map((secret) => Buffer.from(secret));
+  // Cut at each secret's bytes before decoding. In a double-byte code page a lead byte right
+  // before a secret would take the secret's first character, and the decoded text would no
+  // longer contain the secret.
+  const redacted = (part: Buffer, [needle, ...rest]: Buffer[]): string => {
+    if (!needle) return decode(part);
+    const pieces: string[] = [];
+    let from = 0;
+    for (let at = part.indexOf(needle); at !== -1; at = part.indexOf(needle, from)) {
+      pieces.push(redacted(part.subarray(from, at), rest));
+      from = at + needle.length;
+    }
+    pieces.push(redacted(part.subarray(from), rest));
+    return pieces.join("[redacted]");
+  };
+  return redacted(data, needles);
 }
 
 let consoleDecoder: Promise<TextDecoder | null> | undefined;
@@ -50,21 +71,27 @@ let consoleDecoder: Promise<TextDecoder | null> | undefined;
  * The decoder for this computer's console code page, or null when it is not Windows or the
  * code page is unknown. Windows console programs such as cmd write in that code page, GBK on
  * Chinese Windows, not UTF-8. The first call runs `chcp` in a console like the one exec gives a
- * program. Later calls reuse its answer.
+ * program. Later calls reuse its answer, unless `chcp` failed: then the next call asks again.
  */
 function consoleOutputDecoder(): Promise<TextDecoder | null> {
-  if (process.platform !== "win32") return Promise.resolve(null);
+  if (platform() !== "win32") return Promise.resolve(null);
   consoleDecoder ??= new Promise((resolve) => {
     execFile(
       "chcp.com",
       { windowsHide: true, encoding: "latin1", timeout: 5000 },
-      (error, stdout) => resolve(error ? null : codePageDecoder(stdout)),
+      (error, stdout) => {
+        if (error) consoleDecoder = undefined;
+        resolve(error ? null : codePageDecoder(stdout));
+      },
     );
   });
   return consoleDecoder;
 }
 
-/** Output text for an exec result: UTF-8, or this computer's console code page when not UTF-8. */
-export async function outputText(data: Buffer): Promise<string> {
-  return decodeOutput(data, isUtf8(data) ? null : await consoleOutputDecoder());
+/**
+ * Output text for an exec result, each secret replaced by "[redacted]": UTF-8, or this
+ * computer's console code page when not UTF-8. Never changes `data`.
+ */
+export async function outputText(data: Buffer, secrets: string[] = []): Promise<string> {
+  return decodeOutput(data, isUtf8(data) ? null : await consoleOutputDecoder(), secrets);
 }

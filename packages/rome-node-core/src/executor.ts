@@ -336,8 +336,7 @@ export function createExecutor(
       });
     });
   }
-  const redactText = async (data: Buffer) =>
-    secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), await outputText(data));
+  const redactText = (data: Buffer) => outputText(data, secrets);
   const isOutput = (value: ProgramOutput | ActionResponse): value is ProgramOutput =>
     !("type" in value);
 
