@@ -261,4 +261,45 @@
     <string name="stop_them">停止它们</string>
     <string name="move_them_back">挪回这个对话</string>
     <string name="keep_in_chat">留在 Chat</string>
+
+    <!-- 聊天空白页：问候语，以及新话题聊天的工作目录和应用 -->
+    <string name="blank_hi">你好 %1$s，</string>
+    <string name="blank_welcome">欢迎，</string>
+    <string name="guardian">守护者</string>
+    <string name="blank_main_headline">今天要做点什么？</string>
+    <string name="blank_topic_headline">这个话题聊什么？</string>
+    <string name="add_working_folder">添加工作目录</string>
+    <string name="rome_cloud">Rome Cloud</string>
+    <string name="remove_item">移除 %1$s</string>
+    <string name="remove_folder_on">移除 %1$s（%2$s）</string>
+    <string name="choose_app">选择应用</string>
+    <string name="search_apps">搜索应用</string>
+    <string name="no_apps_with_page">没有带页面的应用</string>
+    <string name="search_places">搜索 Rome Cloud 和电脑</string>
+    <string name="nothing_matches">没有匹配 “%1$s” 的结果。</string>
+    <string name="places_failed">无法载入可选的位置。</string>
+    <string name="search_projects">搜索项目</string>
+    <string name="no_projects">还没有项目。</string>
+    <string name="no_projects_match">没有项目匹配 “%1$s”。</string>
+    <string name="new_project">新建项目</string>
+    <string name="project_name">项目名称</string>
+    <string name="action_create">创建</string>
+    <string name="project_create_failed">无法创建项目。</string>
+    <string name="parent_folder">上一级文件夹</string>
+    <string name="search_folder">搜索当前文件夹</string>
+    <string name="no_folders">这里没有文件夹。</string>
+    <string name="no_folders_match">没有文件夹匹配 “%1$s”。</string>
+    <string name="use_this_folder">使用这个文件夹</string>
+    <string name="new_folder">新建文件夹</string>
+    <string name="folder_name">文件夹名称</string>
+    <string name="computer_offline">这台电脑离线了。</string>
+    <string name="folder_open_failed">无法打开这个文件夹。</string>
+    <string name="folder_create_failed">无法新建文件夹。</string>
+    <string name="folder_exists">这里已有同名的文件或文件夹。</string>
+    <string name="folder_invalid_name">文件夹名称不能包含 / 或 \\。</string>
+    <string name="folder_upgrade_node">请先在这台电脑上更新 rome-node，才能新建文件夹。</string>
+    <string name="folder_permission_denied">这台电脑上的用户无权在这里新建文件夹。</string>
+    <string name="clear_search">清除搜索</string>
+    <string name="start_failed">没能开始这个聊天</string>
+    <string name="start_failed_reason">没能开始聊天 · %1$s</string>
 </resources>

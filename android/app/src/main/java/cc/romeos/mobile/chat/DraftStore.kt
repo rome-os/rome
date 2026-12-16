@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
@@ -174,10 +175,53 @@ class DraftStore(
         }
     }
 
+    /**
+     * A blank page's first messages did not start its chat: they go back into its composer
+     * (takeBack on iOS). The live slot takes them, before what was typed meanwhile, and only
+     * once it is written do their own slots go.
+     */
+    fun takeBack(chat: String, inputIds: List<String>, draft: Draft) {
+        unsettled -= inputIds.toSet()
+        debounce.remove(chat)?.cancel()
+        val typed = pending.remove(chat)
+        val folder = folder(chat)
+        onDisk {
+            val live = File(folder, LIVE)
+            val merged = combined(listOfNotNull(draft, typed ?: read(live)))
+            if (write(live, merged)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
+        }
+    }
+
     /** A failed send's bubble left the screen: the next time the chat opens, it comes back into the composer. */
     fun release(inputId: String) {
         unsettled -= inputId
     }
+
+    // A new topic chat's working folders
+
+    /**
+     * The working folders a new topic chat's blank page picked, kept beside the drafts until its
+     * first message starts the chat with them (NewTopicFolders on iOS), and wiped with them.
+     */
+    suspend fun newTopicFolders(): List<WorkingFolder> = value(emptyList()) {
+        runCatching { json.decodeFromString(FOLDERS, newTopicFile().readText()) }.getOrDefault(emptyList())
+    }
+
+    fun keepNewTopicFolders(folders: List<WorkingFolder>) {
+        val file = newTopicFile()
+        onDisk {
+            if (folders.isEmpty()) {
+                file.delete()
+            } else {
+                runCatching {
+                    file.parentFile?.mkdirs()
+                    atomically(file) { it.writeText(json.encodeToString(FOLDERS, folders)) }
+                }
+            }
+        }
+    }
+
+    private fun newTopicFile() = File(File(root, safe(instance)), NEW_TOPIC_FOLDERS)
 
     /**
      * No more disk work: the account signed out, another Rome opened, or the app closed. What
@@ -277,6 +321,8 @@ class DraftStore(
         private const val LIVE = "live"
         private const val SENDING = "sending-"
         private const val MANIFEST = "draft.json"
+        private const val NEW_TOPIC_FOLDERS = "new-topic-folders.json"
+        private val FOLDERS = kotlinx.serialization.builtins.ListSerializer(WorkingFolder.serializer())
         /** Where a Rome opened past Rome Cloud (debug builds) keeps its drafts: never swept by Cloud's list. */
         private const val LOCAL_PREFIX = "local-"
 

@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cc.romeos.mobile.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Draft
 import cc.romeos.mobile.chat.DraftStore
@@ -119,10 +120,18 @@ fun Composer(
     // The field as typed, with its cursor. Text put in from outside (a restored draft, dictation)
     // takes the cursor to its end.
     var field by remember(store.sessionId) { mutableStateOf(TextFieldValue()) }
-    ComposerDraft(workspace.drafts, store, loaded, text, picked, replyTo) { draft ->
+    val restore: (Draft) -> Unit = { draft ->
         text = draft.text
         picked = draft.files
         onRestoreReply(draft.replyTo)
+    }
+    ComposerDraft(workspace.drafts, store, loaded, text, picked, replyTo, restore)
+    // A blank page's first message that could not start its chat comes back, before anything typed since.
+    val takenBack = store.state.collectAsStateWithLifecycle().value.takenBack
+    LaunchedEffect(takenBack) {
+        val taken = takenBack ?: return@LaunchedEffect
+        restore(DraftStore.combined(listOf(taken, Draft(text, picked, replyTo))))
+        store.tookBack()
     }
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
