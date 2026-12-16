@@ -781,8 +781,10 @@
       "disconnect": "中斷連線： Discord"
     },
     "community": {
-      "trust": "這裡的人都可以使用 Rome",
-      "trustFailed": "無法更改這裡誰可以使用 Rome"
+      "trustWorkspace": "這個工作區裡的每個人都算作成員",
+      "trustServer": "這個伺服器裡的每個人都算作成員",
+      "trustFailedWorkspace": "無法更改這個工作區裡的每個人是否算作成員",
+      "trustFailedServer": "無法更改這個伺服器裡的每個人是否算作成員"
     },
     "telegramUser": {
       "fallbackName": "Telegram 使用者",

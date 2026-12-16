@@ -4,7 +4,6 @@
 
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
-import { slackAppAccountId } from "../descriptor.js";
 import { type SlackAppCloud, SlackAppRefused } from "../rome-cloud.js";
 
 /** A Slack account someone connected, with the name and avatar it showed. */
@@ -77,7 +76,8 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
         return {
           teamId,
           teamName,
-          accountId: slackAppAccountId({ teamId, botUserId }),
+          // The id slackAppAccountId gives the connection's account.
+          accountId: `${teamId}/${botUserId}`,
           installationId: installationId ?? null,
           trusted,
           you,

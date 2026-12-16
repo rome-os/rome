@@ -272,7 +272,9 @@ export function DiscordServersSection({
                 {server.installationId && (
                   <CommunityTrustSwitch
                     installationId={server.installationId}
+                    place="server"
                     trusted={server.trusted}
+                    disabled={removing === server.serverId}
                     onChanged={load}
                   />
                 )}

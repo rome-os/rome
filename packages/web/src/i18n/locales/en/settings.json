@@ -781,8 +781,10 @@
       "disconnect": "Disconnect Discord"
     },
     "community": {
-      "trust": "Everyone here can use Rome",
-      "trustFailed": "Could not change who can use Rome here"
+      "trustWorkspace": "Everyone in this workspace counts as a member",
+      "trustServer": "Everyone in this server counts as a member",
+      "trustFailedWorkspace": "Could not change whether everyone in this workspace counts as a member",
+      "trustFailedServer": "Could not change whether everyone in this server counts as a member"
     },
     "telegramUser": {
       "fallbackName": "Telegram user",

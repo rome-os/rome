@@ -17,13 +17,15 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-const TRUST = "Everyone here can use Rome";
+const SERVER = "Everyone in this server counts as a member";
+const WORKSPACE = "Everyone in this workspace counts as a member";
 
 /** Rome's API as far as trust goes: the installations someone trusts, the
  *  routes that change that, and `reads` for whatever lists them. */
 function server(
   reads: Record<string, (trusted: Set<string>) => unknown>,
   refuse: string | null = null,
+  hold: Promise<void> | null = null,
 ) {
   const trusted = new Set<string>();
   const calls: string[] = [];
@@ -38,6 +40,7 @@ function server(
     if (method === "GET" && read) return Response.json(read(trusted));
     const id = url.match(/^\/api\/access\/trusted-installations\/(.+)$/)?.[1];
     if (!id) return new Response(null, { status: 404 });
+    if (hold) await hold;
     if (refuse) return Response.json({ error: refuse }, { status: 503 });
     if (method === "PUT") trusted.add(decodeURIComponent(id));
     if (method === "DELETE") trusted.delete(decodeURIComponent(id));
@@ -59,7 +62,7 @@ const discordServers = (trusted: Set<string>) => ({
 
 const switchOf = async (name: string) => {
   const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
-  return within(tile).queryByRole("switch", { name: TRUST });
+  return within(tile).queryByRole("switch", { name: SERVER });
 };
 
 describe("the switch on each Discord server", () => {
@@ -82,6 +85,30 @@ describe("the switch on each Discord server", () => {
     expect(trusted.has("inst-5")).toBe(false);
     expect(calls).toContain("PUT /api/access/trusted-installations/inst-5");
     expect(calls).toContain("DELETE /api/access/trusted-installations/inst-5");
+  });
+
+  it("holds the asked-for position and stays still until Rome answers", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { trusted } = server(
+      { "/api/connections/discord-app/servers": discordServers },
+      null,
+      held,
+    );
+    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+
+    const toggle = (await switchOf("Ray's Lab"))!;
+    fireEvent.click(toggle);
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(true));
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(trusted.size).toBe(0);
+
+    answer();
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(trusted.has("inst-5")).toBe(true);
   });
 
   it("offers no switch on a server whose installation Rome Cloud did not name", async () => {
@@ -121,13 +148,13 @@ describe("the switch on a Slack connection's page", () => {
     })),
   });
 
-  function slackPage(accountId: string) {
+  function slackPage(accountId: string, state: "working" | "broken" = "working") {
     const slot: ConnectionSlot = {
       key: "bot",
       connectionId: "slack-app-1",
       grant: "bot",
-      state: "working",
-      status: statusOfState("working"),
+      state,
+      status: statusOfState(state),
       identity: "Rome (T2)",
       display: null,
       activeSetupCid: null,
@@ -151,7 +178,7 @@ describe("the switch on a Slack connection's page", () => {
     const { trusted } = server({ "/api/connections/slack-app/team": workspaces });
     slackPage("T2/UB");
 
-    const toggle = await screen.findByRole("switch", { name: TRUST });
+    const toggle = await screen.findByRole("switch", { name: WORKSPACE });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
@@ -163,6 +190,16 @@ describe("the switch on a Slack connection's page", () => {
     slackPage("T9/UB");
 
     await waitFor(() => expect(calls).toContain("GET /api/connections/slack-app/team"));
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("offers no switch on a broken connection", async () => {
+    const { calls } = server({ "/api/connections/slack-app/team": workspaces });
+    slackPage("T2/UB", "broken");
+
+    await screen.findAllByRole("button");
+    // A mounted switch would have asked for the workspaces by now.
+    expect(calls).not.toContain("GET /api/connections/slack-app/team");
     expect(screen.queryByRole("switch")).toBeNull();
   });
 });
