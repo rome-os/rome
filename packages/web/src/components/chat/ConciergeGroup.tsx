@@ -8,7 +8,10 @@ import { ConciergeBubble } from "@/components/chat/ConciergeBubble";
 import { UserMessageBubble } from "@/components/chat/UserMessageBubble";
 import { ReactionBadge, useMessageStatus, useReaction } from "@/components/chat/reaction";
 import { renderFlatEntries } from "@/components/chat/entries";
-import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
+import {
+  parseMessageEntries,
+  withoutExplainedErrors,
+} from "@/components/chat/entries/parse-entries";
 import type { BlockActions, ShareSelection } from "@/components/chat/MessageList";
 import { SelectableRow } from "@/components/chat/SelectableRow";
 import { userMessageText } from "@/components/chat/chat-view";
@@ -98,7 +101,8 @@ const AgentEntry = memo(function AgentEntry({
   rateable: boolean;
 }) {
   const { message } = entry;
-  const parts = parseMessageEntries(message);
+  // Each part is drawn on its own below, so the card replaces its error here.
+  const parts = withoutExplainedErrors(parseMessageEntries(message));
   const quote = parts.find((part) => part.type === "reply_to");
   const lastText = parts.findLastIndex((part) => part.type === "text" && part.content.trim());
   // A quote of this message jumps to its first bubble.
