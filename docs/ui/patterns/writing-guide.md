@@ -16,7 +16,7 @@ Read this before adding or changing a pattern in this folder.
 
 > "Sign in": the reader is not signed in, wants in, and arrived by a link with no navigation to lean on.
 
-**Two screens share a pattern when they share a situation, not when they look alike.** Test it by swapping: if one screen's arrangement serves the other's reader just as well, they share a pattern. `/login` and `/onboard` look different and share one, since both readers arrive signed out to take one step. A confirm card at `/callback` and one at `/install-app` look alike and do not, since only the second reader is inside the dashboard.
+**Two screens share a pattern when they share a situation, not when they look alike.** Test it by swapping: if one screen's arrangement serves the other's reader just as well, they share a pattern. `/login` and `/onboard` ask for different things and share one, since both readers arrive signed out to take one step. A confirm card at `/callback` and one at `/install-app` look alike and do not, since only the second reader is inside the dashboard.
 
 **How many screens share a situation says how much its pattern matters, not whether it is one.** Write the patterns that the most screens need first. A pattern lands together with its reference page, so the rule and a page that keeps it are read together.
 
