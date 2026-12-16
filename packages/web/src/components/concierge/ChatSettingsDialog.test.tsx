@@ -22,6 +22,10 @@ rs.mock("@/lib/chat-api", () => ({
   updateSessionModel: rs.fn(),
 }));
 
+rs.mock("@/hooks/use-default-provider", () => ({
+  useSignedInProviders: () => null,
+}));
+
 rs.mock("@/hooks/use-chat-locations", () => ({
   useChatLocations: () => ({
     query: { data: undefined, isPending: false, error: null },

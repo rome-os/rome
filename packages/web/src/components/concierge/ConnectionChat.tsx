@@ -13,12 +13,7 @@ import {
   useConciergeName,
   useRefreshTopicChats,
 } from "@/hooks/use-concierge";
-import {
-  getSession,
-  listSessionMessages,
-  markSessionRead,
-  pinSession,
-} from "@/lib/chat-api";
+import { getSession, listSessionMessages, markSessionRead, pinSession } from "@/lib/chat-api";
 import type { ChatMessage } from "@/lib/chat-types";
 import { platformName } from "@/lib/connection-chat";
 import { emitSessionsChanged } from "@/lib/session-events";
