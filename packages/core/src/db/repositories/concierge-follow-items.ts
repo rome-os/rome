@@ -13,6 +13,7 @@ export interface FollowItemInput {
   target: string;
   decision: FollowItemDecision;
   reason: string;
+  triageStatus?: ConciergeFollowItemRow["triageStatus"];
   line: string;
   url?: string | null;
   /** The Concierge chat its follow reports to. Null or absent is the guardian's main chat. */
@@ -43,6 +44,7 @@ export class ConciergeFollowItemsRepository {
           target: item.target,
           decision: item.decision,
           reason: item.reason,
+          triageStatus: item.triageStatus ?? "unknown",
           line: item.line,
           url: item.url ?? null,
           chatId: item.chatId ?? null,

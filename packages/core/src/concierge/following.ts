@@ -1,3 +1,4 @@
+import { BRIEF_SETTINGS_KEY, managedBriefOwners } from "./brief-schedules.js";
 // What the Concierge follows for the guardian. What can be followed belongs to
 // the connections: the connector app answers which services it connects and,
 // for each one it can watch, its status, kinds and options
@@ -900,17 +901,19 @@ export function startConciergeFollowing(
       const kindLabel = kindLabelsOf(await readSources().catch(() => [] as WatchSource[]));
       const ran =
         chatId !== null &&
-        (await service.runSystemTurn(chatId, renderImportantTurn(items, held, at, kindLabel), {
-          quiet: true,
-          inputLabel: `Following · important (${items.length})`,
-          // Its replies are labelled with what it follows: the kind of
-          // events, when they are all of one kind.
-          inputSource: {
-            type: "following",
-            name: oneKind(items, kindLabel),
-          },
-          pushLevel: "active",
-        }));
+        (service.deliverImportant
+          ? await service.deliverImportant(items, owner, chatId)
+          : await service.runSystemTurn(chatId, renderImportantTurn(items, held, at, kindLabel), {
+              quiet: true,
+              inputLabel: `Following · important (${items.length})`,
+              // Its replies are labelled with what it follows: the kind of
+              // events, when they are all of one kind.
+              inputSource: {
+                type: "following",
+                name: oneKind(items, kindLabel),
+              },
+              pushLevel: "active",
+            }));
       // Items the Concierge never had stay owed, and the delivery tries again.
       if (!ran) throw new Error("the Concierge's important turn did not run to its end");
       await deps.items.markOffered(
@@ -1042,6 +1045,14 @@ export function startConciergeFollowing(
             ? "important"
             : decision.decision,
         reason: decision.reason,
+        triageStatus:
+          decision.reason === "triage failed"
+            ? ("failed" as const)
+            : decision.reason === "triage gave no decision"
+              ? ("missing" as const)
+              : decision.uncertain
+                ? ("unsure" as const)
+                : ("ok" as const),
         line: decision.uncertain ? `Not classified: ${decision.line}` : decision.line,
         url: event.url ?? null,
         // An event queued before its follow went reports to its owner's main
@@ -1085,6 +1096,8 @@ export function startConciergeFollowing(
    * its end, so one chat's failure leaves only its own owed.
    */
   const deliverDigest = async (owner: ConciergeOwner): Promise<{ items: number }> => {
+    if (managedBriefOwners(await deps.settings.get("conciergeBriefs")).owners.has(owner))
+      return { items: 0 };
     const allOwed = await deps.items.owedToDigest(owner);
     // A follow with no digest leaves its items out, whenever they were kept.
     const { follows: stored } = await readStored();
@@ -1198,6 +1211,7 @@ export function startConciergeFollowing(
    */
   const syncDigestRoutines = async () => {
     const stored = await readStored();
+    const managed = managedBriefOwners(await deps.settings.get(BRIEF_SETTINGS_KEY));
     const owedOwners = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
     const owed: string[] = [];
     for (const owner of owedOwners) {
@@ -1219,6 +1233,7 @@ export function startConciergeFollowing(
     ];
     const wanted = new Map<string, { owner: ConciergeOwner; localTime: string }>();
     for (const owner of owners) {
+      if (managed.owners.has(owner)) continue;
       for (const localTime of rulesOf(stored, owner).digestTimes) {
         const key =
           owner === GUARDIAN_OWNER
@@ -1229,6 +1244,7 @@ export function startConciergeFollowing(
     }
     for (const routine of await deps.routines.listRoutines()) {
       if (!routine.key?.startsWith(DIGEST_KEY_PREFIX)) continue;
+      if (managed.oldKeys.has(routine.key)) continue;
       if (!wanted.has(routine.key)) await removeRoutine(routine.id);
     }
     for (const [key, { owner, localTime }] of wanted) {

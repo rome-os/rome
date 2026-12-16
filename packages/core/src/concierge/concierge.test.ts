@@ -845,6 +845,7 @@ describe("Concierge tools", () => {
   it("register only for the Concierge agent", async () => {
     const on = setup();
     expect((await buildConciergeTools(on.service, on.context())).map((t) => t.name)).toEqual([
+      "brief_configure",
       "brief_publish",
       "say",
       "react",
@@ -874,6 +875,15 @@ describe("Concierge tools", () => {
     const call = (name: string, input: Record<string, unknown>) =>
       tools.find((tool) => tool.name === name)!.handler(input);
     expect((await call("say", { text: "Unvalidated seven items" })).isError).toBe(true);
+    let consentChanges = 0;
+    on.service.briefSchedules = {
+      configure: async () => {
+        consentChanges++;
+        return [];
+      },
+    };
+    expect((await call("brief_configure", { slot: "all", enabled: false })).isError).toBe(true);
+    expect(consentChanges).toBe(0);
     expect((await call("brief_publish", { items: [] })).isError).toBe(true);
     on.service.briefPublisher = {
       publish: async (runId, chatId, _draft, send) => {

@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { and, eq, gte, inArray, lt, or } from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
 import { conciergeBriefRuns, conciergeTold } from "../schema.js";
-import { briefFactKey, type BriefDraftItem } from "../../concierge/brief.js";
+import {
+  briefFactKey,
+  publicationFingerprint,
+  type BriefDraftItem,
+} from "../../concierge/brief.js";
 
 type BriefRun = typeof conciergeBriefRuns.$inferSelect;
 type Told = typeof conciergeTold.$inferInsert;
@@ -50,6 +54,15 @@ export class ConciergeBriefsRepository {
       )
       .returning();
     return resumed[0] ?? null;
+  }
+
+  async settled(runKey: string, owner: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ phase: conciergeBriefRuns.phase })
+      .from(conciergeBriefRuns)
+      .where(and(eq(conciergeBriefRuns.runKey, runKey), eq(conciergeBriefRuns.ownerKey, owner)))
+      .limit(1);
+    return rows[0]?.phase === "published" || rows[0]?.phase === "empty";
   }
 
   private owns(lease: BriefLease) {
@@ -101,7 +114,7 @@ export class ConciergeBriefsRepository {
             id: randomUUID(),
             ownerKey: run.ownerKey,
             topicKey: item.id,
-            fingerprint: item.fingerprint,
+            fingerprint: publicationFingerprint(item),
             via,
             chatId: run.chatId as string,
             messageId: run.messageId as string,

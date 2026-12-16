@@ -123,6 +123,7 @@ function setup(
     (settings.get("connectionSuggestions") as { offers?: StoredOffer[] } | undefined)?.offers ?? [];
   return {
     suggestions,
+    settings,
     said,
     rewritten,
     turns,
@@ -410,6 +411,29 @@ describe("automatic mail reminders", () => {
     expect(s.said).toHaveLength(1);
     await s.suggestions.connected(account("mail-2"));
     expect(s.follows).toHaveLength(1);
+  });
+  it("recovers a preparing crash without silently re-granting a same-connection off decision", async () => {
+    const s = setup({ language: "zh-CN" });
+    s.settings.set("mailAutoFollow:guardian:mail-1", { outcome: "preparing" });
+    await s.suggestions.connected(account());
+    expect(s.follows).toEqual([]);
+    expect(s.said[0]?.[1].content).toContain("目前没有开启");
+    await s.suggestions.connected(account());
+    expect(s.said).toHaveLength(1);
+  });
+  it("cancels a pending enabled intro if the owner turned reminders off before it was sent", async () => {
+    const s = setup();
+    s.settings.set("mailAutoFollow:guardian:mail-1", {
+      outcome: "enabled",
+      pending: true,
+      chatId: "main",
+      content: "Important mail at once",
+      messageId: "intro-before-crash",
+    });
+    await s.suggestions.connected(account());
+    expect(s.follows).toEqual([]);
+    expect(s.said).toEqual([]);
+    expect(s.settings.get("mailAutoFollow:guardian:mail-1")).toMatchObject({ pending: false });
   });
   it("leaves the Health schedule as a card with no task created before approval", async () => {
     const s = setup();

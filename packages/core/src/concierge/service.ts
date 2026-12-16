@@ -1,3 +1,5 @@
+import type { ConciergeBriefSchedules } from "./brief-schedules.js";
+import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
 import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
 import { automatedInputLabel } from "./automated-input.js";
 // Concierge: texting-style chats that hand work to task chats. One Concierge
@@ -1921,6 +1923,11 @@ export class ConciergeService {
    * false when no runtime could be found or opened, and when the turn errored
    * or was stopped.
    */
+  briefSchedules: Pick<ConciergeBriefSchedules, "configure"> | null = null;
+  deliverImportant:
+    | ((items: ConciergeFollowItemRow[], owner: string, chatId: string) => Promise<boolean>)
+    | null = null;
+
   briefPublisher: {
     publish(
       runId: string,

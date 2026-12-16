@@ -974,6 +974,9 @@ export const conciergeFollowItems = sqliteTable(
     kind: text("kind").notNull(),
     target: text("target").notNull(),
     decision: text("decision", { enum: ["important", "digest"] }).notNull(),
+    triageStatus: text("triage_status", { enum: ["ok", "failed", "missing", "unsure", "unknown"] })
+      .notNull()
+      .default("unknown"),
     /** Why triage decided so, in one line. */
     reason: text("reason").notNull(),
     /** What happened, in one line, as triage wrote it. */
@@ -1830,7 +1833,18 @@ export const conciergeBriefRuns = sqliteTable(
       .$type<{ id: string; fingerprint: string; firstObservedAt: number }[]>()
       .notNull(),
     draft: text("draft", { mode: "json" }).$type<
-      { id: string; fingerprint: string; text: string }[] | null
+      | {
+          id: string;
+          fingerprint: string;
+          text: string;
+          deadlineRisk?: {
+            evidenceId: string;
+            evidenceFingerprint: string;
+            quote: string;
+            deadlineAt: string;
+          };
+        }[]
+      | null
     >(),
     chatId: text("chat_id"),
     messageId: text("message_id"),

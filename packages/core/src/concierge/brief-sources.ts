@@ -7,6 +7,7 @@ import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
+import type { SettingsRepository } from "../db/repositories/settings.js";
 
 const log = createLogger("concierge-brief");
 const DAY = 86_400_000;
@@ -19,8 +20,15 @@ export interface BriefSourceDeps {
     { id: string | null; state: string | null; kindLabel: string; connectionKind: string }[]
   >;
   calendar(context: BriefContext): Promise<BriefCandidate[]>;
-  mailAllowed(source: string, target: string, owner: string): Promise<boolean>;
+  mailPolicy(
+    source: string,
+    target: string,
+    owner: string,
+    kind: string,
+    exit: BriefContext["slot"],
+  ): Promise<{ allowed: boolean; preference: string | null; nowAllowed?: boolean }>;
   legacyCutoff: number;
+  settings: Pick<SettingsRepository, "get" | "set">;
 }
 
 /** Reads this feature's candidates from existing stores, not from a new shared data-source layer. */
@@ -54,21 +62,48 @@ export async function collectBriefSources(
   };
   await read("mail", async () => {
     const rows = await deps.mail.owedToDigest(context.owner);
-    for (const row of rows.slice(-100)) {
-      if (row.createdAt.getTime() < context.now - 14 * DAY) continue;
-      if (row.offeredAt && row.createdAt.getTime() < deps.legacyCutoff) continue;
+    for (const row of rows) {
+      if (
+        row.createdAt.getTime() < context.now - 14 * DAY &&
+        !(row.decision === "important" && row.offeredAt === null)
+      )
+        continue;
+
       const uncertain =
-        row.reason === "triage failed" ||
-        row.reason === "triage gave no decision" ||
-        row.line.startsWith("Not classified:");
+        row.triageStatus === "unknown"
+          ? row.reason === "triage failed" ||
+            row.reason === "triage gave no decision" ||
+            row.line.startsWith("Not classified:")
+          : row.triageStatus !== "ok";
+      const policy = await deps.mailPolicy(
+        row.source,
+        row.target,
+        context.owner,
+        row.kind,
+        context.slot,
+      );
+      if (
+        row.offeredAt &&
+        row.createdAt.getTime() < deps.legacyCutoff &&
+        policy.nowAllowed !== false
+      )
+        continue;
       add({
         id: `mail:${row.eventId}`,
-        source: uncertain ? "uncertain_mail" : "important_mail",
+        source: uncertain
+          ? "uncertain_mail"
+          : row.decision === "important"
+            ? "important_mail"
+            : "mail",
         at: row.createdAt.getTime(),
         title: row.kind,
         facts: row.line.slice(0, 700),
         url: row.url ?? undefined,
-        allowed: await deps.mailAllowed(row.source, row.target, context.owner),
+        allowed: policy.allowed,
+        preference: policy.preference,
+        ...(policy.preference
+          ? { version: { line: row.line, preference: policy.preference } }
+          : {}),
       });
     }
   });
@@ -99,12 +134,21 @@ export async function collectBriefSources(
           url,
           allowed: true,
           at: held ? row.putOffAt!.getTime() : (status.waitingSince ?? row.createdAt.getTime()),
-          ...(held && row.putOffUntil ? { putOffDueAt: row.putOffUntil.getTime() } : {}),
+          ...(held ? { putOffAt: row.putOffAt!.getTime() } : {}),
+          ...(held && row.putOffUntil
+            ? {
+                putOffDueAt: row.putOffUntil.getTime(),
+                changedAt:
+                  row.putOffUntil.getTime() <= context.now
+                    ? row.putOffUntil.getTime()
+                    : row.putOffAt!.getTime(),
+              }
+            : {}),
         });
       }
       if (row.noResponseUnlisted)
         add({
-          id: `task:${row.id}:no_response`,
+          id: `task:${row.id}:no_response:${row.expiredWaitAt?.getTime() ?? row.updatedAt.getTime()}`,
           source: "ended_task",
           title: row.title,
           facts: "This task ended because its question received no response. It can be resumed.",
@@ -112,7 +156,11 @@ export async function collectBriefSources(
           allowed: true,
           at: row.endedAt?.getTime() ?? context.now,
         });
-      if (row.lastOutcome === "failed" && (row.reportGivenUp || row.outcomeUnsaid))
+      if (
+        row.lastOutcome === "failed" &&
+        (row.reportGivenUp ||
+          (row.outcomeUnsaid && row.updatedAt.getTime() <= context.now - 60 * 60_000))
+      )
         add({
           id: `task:${row.id}:failed:${row.updatedAt.getTime()}`,
           source: "failed_routine",
@@ -149,19 +197,34 @@ export async function collectBriefSources(
       });
     }
   });
-  await read("connections", async () => {
-    for (const view of await deps.connections()) {
-      if (!view.id || view.state !== "broken") continue;
-      add({
-        id: `connection:${view.id}:broken`,
-        source: "broken_connection",
-        title: view.kindLabel,
-        facts: `${view.kindLabel} needs its connection repaired.`,
-        url: `/settings/connections/${view.connectionKind}`,
-        allowed: true,
-      });
-    }
-  });
+  if (context.owner === "guardian")
+    await read("connections", async () => {
+      const key = "conciergeBriefConnectionObservations";
+      const previous = (await deps.settings.get(key)) as Record<
+        string,
+        { broken: boolean; since: number }
+      > | null;
+      const state: Record<string, { broken: boolean; since: number }> = { ...previous };
+      for (const view of await deps.connections()) {
+        if (!view.id) continue;
+        const broken = view.state === "broken";
+        const prior = previous?.[view.id];
+        const since = broken && prior?.broken ? prior.since : context.now;
+        state[view.id] = { broken, since };
+        if (!broken) continue;
+        add({
+          id: `connection:${view.id}:broken`,
+          source: "broken_connection",
+          title: view.kindLabel,
+          facts: `${view.kindLabel} needs its connection repaired.`,
+          url: `/settings/connections/${view.connectionKind}`,
+          allowed: true,
+          at: since,
+          version: { connection: view.id, brokenSince: since },
+        });
+      }
+      await deps.settings.set(key, state);
+    });
   if (context.owner === "guardian")
     await read("calendar", async () => {
       candidates.push(...(await deps.calendar(context)));
@@ -169,23 +232,32 @@ export async function collectBriefSources(
   await read("spoken_dates", async () => {
     const main = await deps.service.findChatId(context.owner);
     if (!main) return;
-    const recent = await latestSaid(
-      deps.service.deps.messages,
-      taskChatPlace(main),
-      30,
-      (message) => message.direction === "toRome" && message.at.getTime() >= context.now - 7 * DAY,
-    );
-    for (const message of recent) {
-      const sender = message.saidBy?.account;
-      if (!sender || sender.id !== context.owner) continue;
-      add({
-        id: `date:${message.id}`,
-        source: "spoken_date",
-        title: "A date the owner mentioned",
-        facts: `Owner-authored message, not a confirmed commitment. Mention a date only if explicitly stated and still applicable: ${message.body.text.slice(0, 1000)}`,
-        at: message.at.getTime(),
-        allowed: true,
-      });
+    const places = new Set([main]);
+    for (const chat of (await deps.service.deps.webchatRepo.listSessions("all")).slice(0, 30)) {
+      if (!chat.appId && (await deps.service.ownerOfLiveChat(chat.id)) === context.owner)
+        places.add(chat.id);
+      if (places.size >= 10) break;
+    }
+    for (const chatId of places) {
+      const recent = await latestSaid(
+        deps.service.deps.messages,
+        taskChatPlace(chatId),
+        30,
+        (message) =>
+          message.direction === "toRome" && message.at.getTime() >= context.now - 7 * DAY,
+      );
+      for (const message of recent) {
+        const sender = message.saidBy?.account;
+        if (!sender || sender.id !== context.owner) continue;
+        add({
+          id: `date:${message.id}`,
+          source: "spoken_date",
+          title: "A date the owner mentioned",
+          facts: `Owner-authored message from chat ${chatId}, not a confirmed commitment. Mention a date only if explicitly stated and still applicable: ${message.body.text.slice(0, 1000)}`,
+          at: message.at.getTime(),
+          allowed: true,
+        });
+      }
     }
   });
   return candidates;

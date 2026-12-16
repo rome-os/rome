@@ -346,6 +346,7 @@ export class ConnectionSuggestions {
     const key = `mailAutoFollow:${owner}:${account.connectionId}`;
     return this.#exclusive(async () => {
       const previous = (await this.#deps.settings.get(key)) as {
+        outcome?: string;
         pending?: boolean;
         chatId?: string;
         content?: string;
@@ -353,12 +354,44 @@ export class ConnectionSuggestions {
       } | null;
       if (previous) {
         if (previous.pending && previous.chatId && previous.content && previous.messageId) {
+          const active = await this.#deps
+            .following()
+            ?.isFollowing(suggestion.follow?.source ?? account.kind, owner)
+            .catch(() => false);
+          if (previous.outcome === "enabled" && !active) {
+            await this.#deps.settings.set(key, { ...previous, pending: false });
+            return "none";
+          }
           await this.#deps.service.sayAsRome(
             previous.chatId,
             { type: "text", content: previous.content },
             previous.messageId,
           );
           await this.#deps.settings.set(key, { ...previous, pending: false });
+          return "intro";
+        }
+        if (previous.outcome === "preparing") {
+          const active = await this.#deps
+            .following()
+            ?.isFollowing(suggestion.follow?.source ?? account.kind, owner)
+            .catch(() => false);
+          const language = await this.#deps.service.language().catch(() => null);
+          const chatId = fromChat ?? (await this.#deps.service.ensureChatId(owner));
+          const content = active
+            ? `${account.label} connected. ${wordsIn(suggestion.note, language)}`
+            : language?.startsWith("zh")
+              ? `${account.label} 已连接。邮件提醒的设置被中断了，目前没有开启。你可以让我开启。`
+              : `${account.label} connected. Mail alert setup was interrupted; alerts are currently off. Ask me to enable them.`;
+          const posted = {
+            outcome: active ? "enabled" : "unavailable",
+            pending: true,
+            chatId,
+            content,
+            messageId: `mail-intro:${uuidv7()}`,
+          };
+          await this.#deps.settings.set(key, posted);
+          await this.#deps.service.sayAsRome(chatId, { type: "text", content }, posted.messageId);
+          await this.#deps.settings.set(key, { ...posted, pending: false });
           return "intro";
         }
         return "none";

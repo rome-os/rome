@@ -1306,16 +1306,55 @@ export async function buildConciergeTools(
 
   const tools: RomeTool[] = [
     {
+      name: "brief_configure",
+      description:
+        "Change this owner's morning/evening briefs when they ask. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+      inputSchema: {
+        type: "object",
+        required: ["slot"],
+        properties: {
+          slot: { type: "string", enum: ["morning", "evening", "all"] },
+          enabled: { type: "boolean" },
+          time: {
+            type: "string",
+            description: "HH:mm in their local time. Change each slot separately.",
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("brief_configure", input, async (args) => {
+          if (briefRunId())
+            throw new Error("A proactive input cannot change the owner's notification consent");
+          const { chatId } = currentTurn();
+          const chat = await webchatRepo.getSession(chatId);
+          if (onConnection || chat?.appId || !service.briefSchedules)
+            throw new Error("Change private briefs in the owner's private main or topic chat");
+          const owner = await service.ownerOfChat(chatId);
+          if (!owner || !["morning", "evening", "all"].includes(String(args.slot)))
+            throw new Error("No owner or invalid brief slot");
+          if (args.enabled !== undefined && typeof args.enabled !== "boolean")
+            throw new Error("enabled must be true or false");
+          if (args.enabled === undefined && args.time === undefined)
+            throw new Error("Name whether to enable, pause, or change the time");
+          return service.briefSchedules.configure(
+            owner,
+            args.slot as "morning" | "evening" | "all",
+            args.enabled as boolean | undefined,
+            optionalString(args, "time"),
+          );
+        }),
+    },
+    {
       name: "brief_publish",
       description:
-        "Publish this proactive brief after choosing and ranking zero to six candidate facts. This works only in a code-started brief turn. Use the ids and fingerprints supplied, and plain factual text without URLs. The code adds source links and checks permissions, duplicate facts and the six-item limit. Empty items means silence.",
+        "Publish this proactive selection: at most six items for a scheduled brief, or the supplied important-mail batch. This works only in a code-started brief turn. Use the ids and fingerprints supplied, and plain factual text without URLs. The code adds source links and checks permissions, duplicate facts and the six-item limit. Empty items means silence.",
       inputSchema: {
         type: "object",
         required: ["items"],
         properties: {
           items: {
             type: "array",
-            maxItems: 6,
+            maxItems: 40,
             items: {
               type: "object",
               required: ["id", "fingerprint", "text"],
@@ -1323,6 +1362,17 @@ export async function buildConciergeTools(
                 id: { type: "string" },
                 fingerprint: { type: "string" },
                 text: { type: "string", maxLength: 1000 },
+                deadlineRisk: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["evidenceId", "evidenceFingerprint", "quote", "deadlineAt"],
+                  properties: {
+                    evidenceId: { type: "string" },
+                    evidenceFingerprint: { type: "string" },
+                    quote: { type: "string", maxLength: 500 },
+                    deadlineAt: { type: "string" },
+                  },
+                },
               },
             },
           },

@@ -28,14 +28,25 @@ export function collectBriefCalendar(
   );
   if ("error" in answer) return [];
   const sync = answer.freshness.events?.syncedThrough;
-  if (!sync || context.now - Date.parse(sync) > 24 * 60 * 60_000) return [];
+  if (
+    !sync ||
+    !Number.isFinite(Date.parse(sync)) ||
+    context.now - Date.parse(sync) > 24 * 60 * 60_000
+  )
+    return [];
   const candidates: BriefCandidate[] = [];
   for (const result of answer.results) {
     if (!("records" in result)) continue;
     for (const raw of result.records) {
       const record = raw as Record<string, unknown>;
       if (String(record.status ?? "").startsWith("cancel")) continue;
-      if (typeof record.endISO !== "string" || Date.parse(record.endISO) <= context.now) continue;
+      if (
+        typeof record.endISO !== "string" ||
+        !Number.isFinite(Date.parse(record.endISO)) ||
+        Date.parse(record.endISO) <= context.now
+      )
+        continue;
+      if (typeof (record.id ?? record.key) !== "string") continue;
       const title =
         typeof record.title === "string" ? record.title.slice(0, 200) : "Calendar event";
       const facts = JSON.stringify({

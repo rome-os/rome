@@ -43,6 +43,16 @@ describe("ConciergeTasksRepository: a task is its task chat", () => {
     });
   });
 
+  it("settles only the expired question version actually published", async () => {
+    await make({ id: "expired", title: "Waiting" });
+    await repo.markWaitExpired("expired", new Date(1000));
+    await repo.markWaitExpired("expired", new Date(2000));
+    await repo.markNoResponseVersionListed("expired", 1000);
+    expect((await repo.get("expired"))?.noResponseUnlisted).toBe(true);
+    await repo.markNoResponseVersionListed("expired", 2000);
+    expect((await repo.get("expired"))?.noResponseUnlisted).toBe(false);
+  });
+
   it("reads the task's id, name, owner and archive state from its chat", async () => {
     const task = await make({ id: "chat-1", title: "Book flights", ownerKey: "visitor:ann" });
     expect(task).toMatchObject({

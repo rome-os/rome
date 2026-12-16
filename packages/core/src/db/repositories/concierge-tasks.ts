@@ -1364,6 +1364,22 @@ export class ConciergeTasksRepository {
       .where(inArray(taskChats.sessionId, [...taskIds]));
   }
 
+  /** Settles only the expired wait version actually published, not a newer unanswered question. */
+  async markNoResponseVersionListed(id: string, version: number): Promise<void> {
+    await this.db
+      .update(taskChats)
+      .set({ noResponseUnlisted: false })
+      .where(
+        and(
+          eq(taskChats.sessionId, id),
+          or(
+            eq(taskChats.expiredWaitAt, new Date(version)),
+            and(isNull(taskChats.expiredWaitAt), eq(taskChats.updatedAt, new Date(version))),
+          ),
+        ),
+      );
+  }
+
   /** The task chat of every stopped task, and when it stopped, so nothing approved later runs for one. */
   async stoppedTaskChats(): Promise<{ chatId: string; stoppedAt: number }[]> {
     const rows = await this.db

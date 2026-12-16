@@ -14,6 +14,8 @@ export function localBriefContext(
     `${clock.year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate)) throw new Error("Brief date must be YYYY-MM-DD");
   const [year, month, day] = localDate.split("-").map(Number) as [number, number, number];
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.toISOString().slice(0, 10) !== localDate) throw new Error("Invalid brief date");
   return {
     owner,
     slot,
@@ -21,5 +23,6 @@ export function localBriefContext(
     timeZone,
     now,
     daylightStart: fromWallClock(timeZone, year, month, day, 9),
+    daylightEnd: fromWallClock(timeZone, year, month, day + 1),
   };
 }

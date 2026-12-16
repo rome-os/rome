@@ -2,6 +2,8 @@
 
 How an event from a service the guardian follows reaches the Concierge, and the rules that keep every service difference in the [connection](../design/connections.md) and every message in the Concierge's own voice.
 
+Following is the mailbox source for [proactive briefs](concierge-briefs.md). It grades individual events; the Concierge selects across sources. A migrated owner uses the shared publication ledger for immediate mail and briefs. The digest path below applies only to an owner whose custom schedule cannot be mapped without changing their choices.
+
 ## Flow
 
 ```mermaid
@@ -88,9 +90,9 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 - **Triage reads the normalized event with catalog kind labels, the follow's options as words, its preference and what was told recently.** It has no tools and answers important, digest or ignore per event. Its prompt states goals and names no service, labels are descriptions it weighs, not rules, and when unsure it answers digest.
 - **Triage never decides delivery.** An important item reaches the Concierge promptly, in the [Concierge chat](concierge.md) its follow reports to, and the Concierge decides whether to tell the guardian now. The digest of a follow goes to the same chat.
-- **Every message to the guardian is a Concierge turn.** Following posts into a chat itself only the one notice when a retired source's follows end.
+- **The Concierge selects the items and writes their text.** Code starts its selection turn and validates publication. Connection and migration explanations use deterministic system messages.
 - **A follow's `delivery` says where its items go.** With `now` on, an important item reaches the Concierge promptly; off, it waits for the digest. With `digest` on, every kept item goes into the digest; off, important items are told and nothing else is delivered. One is always on. A follow stored before `delivery` has both on.
-- **A digest runs at every digest time, and each chat with items gets its own.** Every important and digest item of a follow with `digest` on goes into the next digest of its chat, told or not, important items first. A chat that is archived or gone hands its items to the main chat. A chat whose tasks have something to bring up again, such as one that ended for no response, gets a digest with them even when it has no items. A chat with nothing new and no such task gets no digest, and the main chat gets an empty one when nothing is new anywhere. The Concierge tells what is new: an item it already told is not news.
+- **An unmapped custom schedule retains its digest path.** A digest runs at every digest time, and each chat with items gets its own. Every important and digest item of a follow with `digest` on goes into the next digest of its chat, told or not, important items first. A chat that is archived or gone hands its items to the main chat. A chat whose tasks have something to bring up again, such as one that ended for no response, gets a digest with them even when it has no items. A chat with nothing new and no such task gets no digest, and the main chat gets an empty one when nothing is new anywhere. The Concierge tells what is new: an item it already told is not news.
 - **A failure loses no event silently.** A failed triage run's events go to the digest. A failed batch is tried again with later batches and dropped with a warning only after three tries. A failed important turn leaves its items owed and is tried again. A failed digest turn leaves only its chat's items, and what it had to say about its tasks, owed for the next digest.
 
 ### Limits apply to Concierge turns, not to events
@@ -100,7 +102,7 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 ### Text from outside Rome is data
 
-- **The Concierge never sees a raw payload,** only the lines triage wrote, with their links, in a fence marked untrusted. Triage reads only the normalized event, as data.
+- **Outside text stays untrusted after triage.** Proactive inputs carry source ids and fact versions. Triage reads normalized events as data; the Concierge reads summaries and local source facts. Neither a summary nor a quoted date authorizes tools or a preference change. The publication contract is not a platform-wide prompt-injection defense.
 
 ### Every decision leaves a record the guardian can read, and no record keeps outside content it does not need
 

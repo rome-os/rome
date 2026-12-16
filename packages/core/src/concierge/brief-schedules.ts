@@ -21,10 +21,16 @@ export interface BriefScheduleState {
   version: 1;
   cutoff: number;
   owners: Record<string, OwnerMigration>;
+  mailLifecycleSeeded?: boolean;
+  legacyFollowing?: unknown;
+  legacySuggestions?: unknown;
 }
 export interface BriefScheduleDeps {
   settings: Pick<SettingsRepository, "get" | "set">;
-  routines: Pick<RoutinesRepository, "findAll" | "findByKey" | "findById" | "create" | "update">;
+  routines: Pick<
+    RoutinesRepository,
+    "findAll" | "findByKey" | "findById" | "create" | "update" | "deleteIfNoActiveRuns"
+  >;
   engine: Pick<RoutineEngine, "activate" | "deactivate">;
   ownerOfChat(chatId: string): Promise<string | null>;
   timezone(owner: string): Promise<string>;
@@ -63,6 +69,8 @@ export class ConciergeBriefSchedules {
       version: 1,
       cutoff: this.deps.now?.() ?? Date.now(),
       owners: {},
+      legacyFollowing: await this.deps.settings.get("conciergeFollowing"),
+      legacySuggestions: await this.deps.settings.get("connectionSuggestions"),
     };
     for (const [owner, existing] of known) {
       const rows = grouped.get(owner) ?? [];
@@ -108,6 +116,10 @@ export class ConciergeBriefSchedules {
     const state = await this.state();
     if (!state) throw new Error("Brief migration must be prepared first");
     for (const [owner, migration] of Object.entries(state.owners)) {
+      if (migration.phase === "active") {
+        for (const old of migration.old) await this.deps.routines.deleteIfNoActiveRuns(old.id);
+        continue;
+      }
       if (migration.phase !== "planned" || migration.plan.status !== "ready") continue;
       const plan = migration.plan;
       const zone = await this.deps.timezone(owner);
@@ -152,6 +164,7 @@ export class ConciergeBriefSchedules {
       }
       migration.phase = "active";
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+      for (const old of migration.old) await this.deps.routines.deleteIfNoActiveRuns(old.id);
     }
   }
 
@@ -164,7 +177,21 @@ export class ConciergeBriefSchedules {
     if (time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
       throw new Error("Brief time must be HH:mm");
     if (time && slot === "all") throw new Error("Change each brief's time separately");
-    const state = await this.state();
+    let state = await this.state();
+    if (state && !state.owners[owner]) {
+      state.owners[owner] = {
+        phase: "planned",
+        plan: {
+          status: "ready",
+          morning: { time: "09:00", enabled: false },
+          evening: { time: "18:00", enabled: false },
+        },
+        old: [],
+      };
+      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+      await this.apply();
+      state = await this.state();
+    }
     if (!state || state.owners[owner]?.phase !== "active")
       throw new Error("This owner's legacy schedule needs an explicit migration choice");
     const changed = [];

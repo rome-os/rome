@@ -10,9 +10,9 @@ export const GMAIL_SUGGESTION: ConnectionSuggestion = {
   id: "gmail.inbox",
   title: { en: "Watch my inbox", "zh-CN": "帮我看收件箱" },
   note: {
-    en: "I'll watch your inbox: important new mail at once, other worthwhile items in the morning and evening briefs. Say 'stop mail alerts' to turn this off.",
+    en: "I'll watch your inbox: important new mail at once, other worthwhile items can appear in your briefs when they are enabled. Say 'stop mail alerts' to turn this off.",
     "zh-CN":
-      "我会帮你看收件箱：重要的新邮件马上告诉你，其余值得一提的放进早晚简报。不想收提醒，跟我说「别提醒我邮件了」。",
+      "我会帮你看收件箱：重要的新邮件马上告诉你，其余值得一提的可放进已开启的简报。不想收提醒，跟我说「别提醒我邮件了」。",
   },
   follow: { automatic: true, kinds: { new_mail: true } },
 };

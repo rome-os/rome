@@ -39,3 +39,10 @@ describe("brief local dates and daylight window", () => {
     expect(held.localDate).toBe("2026-12-15");
   });
 });
+
+it("refuses impossible calendar dates instead of rolling them into another day", () => {
+  for (const date of ["2026-02-30", "2026-99-99", "2026-12-32"])
+    expect(() =>
+      localBriefContext("guardian", "evening", "America/Los_Angeles", Date.now(), date),
+    ).toThrow();
+});

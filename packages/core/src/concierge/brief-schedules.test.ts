@@ -75,7 +75,7 @@ describe("brief schedule migration", () => {
     expect((await s.routines.findByKey(briefRoutineKey("guardian", "evening")))?.enabled).toBe(
       true,
     );
-    expect((await s.routines.findById(old))?.enabled).toBe(false);
+    expect(await s.routines.findById(old)).toBeNull();
   });
   it("does not reenable a brief paused after migration on restart or reconcile", async () => {
     const s = setup();

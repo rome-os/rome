@@ -1,3 +1,6 @@
+import { createLogger } from "../logger.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { MAX_IMPORTANT_LINES } from "./alerts.js";
 import { randomUUID } from "node:crypto";
 import type { ConciergeBriefsRepository, BriefLease } from "../db/repositories/concierge-briefs.js";
 import {
@@ -6,18 +9,23 @@ import {
   briefPrompt,
   renderBrief,
   validateBriefDraft,
+  validateDeadlineRisks,
   type BriefCandidate,
   type BriefContext,
   type BriefDraftItem,
 } from "./brief.js";
 
+const log = createLogger("concierge-brief");
+
 export interface BriefRuntimeDeps {
   repository: ConciergeBriefsRepository;
   mainChat(owner: string): Promise<string>;
   collect(context: BriefContext): Promise<BriefCandidate[]>;
-  turn(chatId: string, prompt: string, runId: string): Promise<boolean>;
-  deliver(chatId: string, text: string, messageId: string): Promise<string>;
+  turn(chatId: string, prompt: string, runId: string, context: BriefContext): Promise<boolean>;
+  deliver(chatId: string, text: string, messageId: string, context?: BriefContext): Promise<string>;
   messageExists(chatId: string, messageId: string): Promise<boolean>;
+  onPublished?(context: BriefContext, items: BriefDraftItem[]): Promise<void>;
+  canPublish?(context: BriefContext): Promise<boolean>;
   now?: () => number;
 }
 interface BriefScope {
@@ -31,6 +39,7 @@ interface BriefScope {
 
 /** One shared publication queue checks actual delivery, across immediate and scheduled exits. */
 export class ConciergeBriefRuntime {
+  private readonly outsideAction = AsyncLocalStorage.snapshot();
   private readonly scopes = new Map<string, BriefScope>();
   private readonly publications = new Map<string, Promise<unknown>>();
   private readonly now: () => number;
@@ -50,43 +59,72 @@ export class ConciergeBriefRuntime {
     }));
   }
 
-  async run(context: BriefContext): Promise<{ items: number; ran: boolean }> {
+  async run(
+    context: BriefContext,
+    options: { chatId?: string; runKey?: string; candidateIds?: ReadonlySet<string> } = {},
+  ): Promise<{ items: number; ran: boolean }> {
+    return this.outsideAction(() => this.runOutside(context, options));
+  }
+
+  private async runOutside(
+    context: BriefContext,
+    options: { chatId?: string; runKey?: string; candidateIds?: ReadonlySet<string> },
+  ): Promise<{ items: number; ran: boolean }> {
     const at = new Date(this.now());
+    const runKey =
+      options.runKey ?? JSON.stringify([context.owner, context.localDate, context.slot]);
     const lease = await this.deps.repository.reserve(
       {
-        runKey: JSON.stringify([context.owner, context.localDate, context.slot]),
+        runKey,
         owner: context.owner,
         slot: context.slot,
         localDate: context.localDate,
       },
       at,
     );
-    if (!lease) return { items: 0, ran: false };
+    if (!lease) {
+      if (!(await this.deps.repository.settled(runKey, context.owner)))
+        throw new Error("Proactive run is still in progress; its items remain owed");
+      return { items: 0, ran: false };
+    }
+    const via = context.slot === "now" ? "now" : "brief";
+    const limit = context.slot === "now" ? MAX_IMPORTANT_LINES : 6;
     let scope: BriefScope | undefined;
     try {
       if (lease.draft?.length && lease.chatId && lease.messageId) {
-        if (await this.deps.messageExists(lease.chatId, lease.messageId)) {
-          await this.deps.repository.stage(lease, lease.draft, lease.chatId, lease.messageId, at);
-          if (!(await this.deps.repository.published(lease, "brief", at)))
-            throw new Error("Could not recover sent brief");
-          return { items: lease.draft.length, ran: false };
-        }
-        const fresh = await this.collect(context);
-        const told = await this.deps.repository.told(
-          context.owner,
-          new Date(context.now - 30 * 86_400_000),
-        );
-        const eligible = briefCandidates(fresh, context, told);
-        const keys = new Set(eligible.map(briefFactKey));
-        const items = lease.draft.filter((item) => keys.has(briefFactKey(item)));
-        const text = renderBrief(items, eligible);
-        await this.deps.repository.stage(lease, items, lease.chatId, lease.messageId, at);
-        if (text !== null) {
-          const id = await this.deps.deliver(lease.chatId, text, lease.messageId);
-          if (id !== lease.messageId || !(await this.deps.repository.published(lease, "brief", at)))
-            throw new Error("Could not confirm recovered brief");
-        }
-        return { items: items.length, ran: false };
+        const { draft, chatId, messageId } = lease;
+        return await this.inOwnerQueue(context.owner, async () => {
+          if (await this.deps.messageExists(chatId, messageId)) {
+            await this.deps.repository.stage(lease, draft, chatId, messageId, at);
+            if (!(await this.deps.repository.published(lease, via, at)))
+              throw new Error("Could not recover sent brief");
+            await this.settleSources(context, draft);
+            return { items: draft.length, ran: false };
+          }
+          context = { ...context, now: this.now() };
+          if (this.deps.canPublish && !(await this.deps.canPublish(context)))
+            throw new Error("Proactive publication paused or quiet");
+          const fresh = await this.collect(context);
+          const told = await this.deps.repository.told(context.owner, new Date(0));
+          const eligible = briefCandidates(fresh, context, told, true);
+          const keys = new Set(eligible.map(briefFactKey));
+          const items = validateDeadlineRisks(
+            draft.filter((item) => keys.has(briefFactKey(item))),
+            briefCandidates(fresh, context, new Set(), true),
+            context,
+            told,
+          );
+          const text = renderBrief(items, eligible, limit);
+          if (!(await this.deps.repository.stage(lease, items, chatId, messageId, at)))
+            throw new Error("Brief lease changed during recovery");
+          if (text !== null) {
+            const id = await this.deps.deliver(chatId, text, messageId, context);
+            if (id !== messageId || !(await this.deps.repository.published(lease, via, at)))
+              throw new Error("Could not confirm recovered brief");
+          }
+          if (items.length) await this.settleSources(context, items);
+          return { items: items.length, ran: false };
+        });
       }
       const pool = await this.collect(context);
       await this.deps.repository.seen(
@@ -94,19 +132,53 @@ export class ConciergeBriefRuntime {
         pool.map(({ id, fingerprint, firstObservedAt }) => ({ id, fingerprint, firstObservedAt })),
         at,
       );
-      const told = await this.deps.repository.told(
-        context.owner,
-        new Date(context.now - 30 * 86_400_000),
+      const told = await this.deps.repository.told(context.owner, new Date(0));
+      const candidates = briefCandidates(pool, context, told, true).filter(
+        (item) => !options.candidateIds || options.candidateIds.has(item.id),
       );
-      const candidates = briefCandidates(pool, context, told);
-      const chatId = await this.deps.mainChat(context.owner);
-      if (!candidates.length) {
+      const bounded: BriefCandidate[] = [];
+      const grouped = new Map<string, BriefCandidate[]>();
+      for (const item of candidates)
+        grouped.set(item.source, [...(grouped.get(item.source) ?? []), item]);
+      for (const items of grouped.values()) {
+        if (context.slot === "now" || items.length <= 20) bounded.push(...items);
+        else {
+          const sorted = [...items].sort(
+            (a, b) => (b.changedAt ?? b.firstObservedAt) - (a.changedAt ?? a.firstObservedAt),
+          );
+          bounded.push(...sorted.slice(0, 15), ...sorted.slice(-5));
+        }
+      }
+      const chatId = options.chatId ?? (await this.deps.mainChat(context.owner));
+      const evidence = briefCandidates(pool, context, new Set(), true)
+        .filter((item) => ["calendar", "spoken_date", "important_mail"].includes(item.source))
+        .sort((a, b) => b.firstObservedAt - a.firstObservedAt)
+        .slice(0, 60);
+      const hasGroundedRiskContext = bounded.some(
+        (item) =>
+          item.source === "put_off" &&
+          evidence.some((fact) => fact.firstObservedAt > (item.putOffAt ?? item.firstObservedAt)),
+      );
+      if (
+        !hasGroundedRiskContext &&
+        !bounded.some(
+          (item) =>
+            item.source !== "put_off" ||
+            item.newDeadlineRisk ||
+            (item.putOffDueAt !== undefined && item.putOffDueAt <= context.now),
+        )
+      ) {
         await this.deps.repository.stage(lease, [], chatId, "", at);
         return { items: 0, ran: false };
       }
-      scope = { lease, context, chatId, candidates, published: false, itemCount: 0 };
+      scope = { lease, context, chatId, candidates: bounded, published: false, itemCount: 0 };
       this.scopes.set(lease.id, scope);
-      const ran = await this.deps.turn(chatId, briefPrompt(candidates, context), lease.id);
+      const ran = await this.deps.turn(
+        chatId,
+        briefPrompt(bounded, context, context.slot === "now" ? [] : evidence),
+        lease.id,
+        context,
+      );
       if (!ran || !scope.published)
         throw new Error("Brief ended before a validated publication or explicit silence");
       return { items: scope.itemCount, ran: true };
@@ -115,6 +187,16 @@ export class ConciergeBriefRuntime {
       throw error;
     } finally {
       this.scopes.delete(lease.id);
+    }
+  }
+
+  private async settleSources(context: BriefContext, items: BriefDraftItem[]): Promise<void> {
+    try {
+      await this.deps.onPublished?.(context, items);
+    } catch (error) {
+      log.warn("published brief source cleanup failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -140,17 +222,22 @@ export class ConciergeBriefRuntime {
       throw new Error("No brief publication for this chat and turn");
     return this.inOwnerQueue(scope.context.owner, async () => {
       if (scope.published) throw new Error("This brief already published or chose silence");
-      const selected = validateBriefDraft(draft, scope.candidates);
+      const limit = scope.context.slot === "now" ? MAX_IMPORTANT_LINES : 6;
+      const selected = validateBriefDraft(draft, scope.candidates, limit);
       const context = { ...scope.context, now: this.now() };
+      if (this.deps.canPublish && !(await this.deps.canPublish(context)))
+        throw new Error("Proactive publication paused or quiet");
       const fresh = await this.collect(context);
-      const told = await this.deps.repository.told(
-        context.owner,
-        new Date(context.now - 30 * 86_400_000),
-      );
-      const allowed = briefCandidates(fresh, context, told);
+      const told = await this.deps.repository.told(context.owner, new Date(0));
+      const allowed = briefCandidates(fresh, context, told, true);
       const keys = new Set(allowed.map(briefFactKey));
-      const items = selected.filter((item) => keys.has(briefFactKey(item)));
-      const text = renderBrief(items, allowed);
+      const items = validateDeadlineRisks(
+        selected.filter((item) => keys.has(briefFactKey(item))),
+        briefCandidates(fresh, context, new Set(), true),
+        context,
+        told,
+      );
+      const text = renderBrief(items, allowed, limit);
       const messageId = `brief:${randomUUID()}`;
       if (
         !(await this.deps.repository.stage(
@@ -166,9 +253,16 @@ export class ConciergeBriefRuntime {
         const sent = await send(text, messageId);
         if (sent !== messageId)
           throw new Error("Brief publisher did not preserve the staged message id");
-        if (!(await this.deps.repository.published(scope.lease, "brief", new Date(this.now()))))
+        if (
+          !(await this.deps.repository.published(
+            scope.lease,
+            scope.context.slot === "now" ? "now" : "brief",
+            new Date(this.now()),
+          ))
+        )
           throw new Error("Could not confirm brief publication");
       }
+      if (items.length) await this.settleSources(context, items);
       scope.published = true;
       scope.itemCount = items.length;
       return { items: items.length, ...(text !== null ? { messageId } : {}) };

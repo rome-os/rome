@@ -1,0 +1,207 @@
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { createTestDb } from "../test/db.js";
+import { RoutinesRepository } from "../db/repositories/routines.js";
+import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
+import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
+import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
+import { prepareConciergeBriefs } from "./brief-install.js";
+import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
+import type { ConciergeService, SystemTurnOptions } from "./service.js";
+import type { Action } from "../apps/actions/types.js";
+import type { BriefCandidate } from "./brief.js";
+
+const closes: (() => void)[] = [];
+afterEach(() => {
+  for (const close of closes.splice(0)) close();
+  rs.useRealTimers();
+});
+async function setup(existing = false) {
+  rs.useFakeTimers();
+  rs.setSystemTime(new Date("2026-12-15T17:00:00Z"));
+  const test = createTestDb();
+  closes.push(test.close);
+  const routines = new RoutinesRepository(test.db);
+  const mail = new ConciergeFollowItemsRepository(test.db);
+  const repository = new ConciergeBriefsRepository(test.db);
+  const settings = new Map<string, unknown>();
+  settings.set("conciergeFollowing", {
+    follows: [
+      {
+        source: "google",
+        target: "me",
+        owner: "guardian",
+        kinds: ["new_mail"],
+        delivery: { now: true, digest: true },
+      },
+    ],
+  });
+  if (existing) settings.set("system.lastBootedVersion", "1.1.270");
+  const actions: Action[] = [];
+  const messages = new Map<string, { content: string; role: "assistant" }>();
+  const turns: SystemTurnOptions[] = [];
+  const pool = {
+    calendar: [] as BriefCandidate[],
+    choice: [] as { id: string; fingerprint: string; text: string }[],
+    quietUntil: null as number | null,
+  };
+  const service = {
+    briefPublisher: null,
+    briefSchedules: null,
+    deliverImportant: null,
+    deps: {
+      webchatRepo: {
+        listSessions: async () => [],
+        getSession: async () => null,
+        getReplyTarget: async (_chat: string, id: string) => messages.get(id) ?? null,
+        addBackendMessage: async (
+          _chat: string,
+          _turn: string,
+          parts: { content: string }[],
+          options: { id: string },
+        ) => {
+          messages.set(options.id, { content: parts[0]!.content, role: "assistant" });
+          return { id: options.id };
+        },
+      },
+      tasks: { repo: { listForAgent: async () => [] }, statusOf: async () => new Map() },
+      messages: { recent: async () => ({ messages: [], older: null }) },
+    },
+    following: { quietUntil: async () => pool.quietUntil },
+    ownerOfChat: async () => "guardian",
+    ownerOfLiveChat: async () => "guardian",
+    ensureChatId: async () => "main",
+    findChatId: async () => "main",
+    said: () => {},
+    runSystemTurn: async (_chat: string, _prompt: string, options: SystemTurnOptions) => {
+      turns.push(options);
+      await (service as unknown as ConciergeService).briefPublisher!.publish(
+        String(options.sharedContext?.conciergeBriefRun),
+        "main",
+        { items: pool.choice },
+        async (text, id) => {
+          messages.set(id, { role: "assistant", content: text });
+          return id;
+        },
+      );
+      return true;
+    },
+  } as unknown as ConciergeService;
+  const prepared = await prepareConciergeBriefs(service, {
+    settings: {
+      get: (async (key: string) => settings.get(key) ?? null) as never,
+      set: async (key, value) => {
+        settings.set(key, value);
+      },
+    },
+    routines,
+    routineRuns: new RoutineRunsRepository(test.db),
+    mail,
+    repository,
+    engine: { activate: async () => {}, deactivate: async () => {} },
+    actions: {
+      register: (action) => {
+        actions.push(action);
+      },
+    },
+    timezone: async () => "America/Los_Angeles",
+    connections: async () =>
+      existing
+        ? [{ id: "legacy-gmail", state: "working", kindLabel: "Gmail", connectionKind: "google" }]
+        : [],
+    calendar: async () => pool.calendar,
+  });
+  await prepared.apply();
+  const fire = (slot = "morning") =>
+    actions
+      .find((action) => action.config.name === BRIEF_ACTION)!
+      .execute({ owner: "guardian", slot }, {} as never);
+  return { service, settings, routines, mail, repository, messages, turns, pool, fire };
+}
+
+describe("proactive brief installation and exits", () => {
+  it("leaves ambiguous old owners paused and never opens an empty new-owner turn", async () => {
+    const old = await setup(true);
+    expect(old.settings.get("mailAutoFollow:guardian:legacy-gmail")).toMatchObject({
+      outcome: "legacy",
+    });
+    expect((await old.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
+      false,
+    );
+    const fresh = await setup();
+    await fresh.fire();
+    expect(fresh.turns).toHaveLength(0);
+    expect(fresh.messages.size).toBe(0);
+  });
+  it("runs selected calendar facts in a passive Concierge turn with a code-bound publisher", async () => {
+    const s = await setup();
+    s.pool.calendar = [
+      {
+        id: "event:1",
+        source: "calendar",
+        owner: "guardian",
+        fingerprint: "v1",
+        firstObservedAt: Date.now(),
+        title: "Review",
+        facts: "Review at noon",
+        allowed: true,
+      },
+    ];
+    s.pool.choice = [{ id: "event:1", fingerprint: "v1", text: "Your review is at noon." }];
+    expect(await s.fire()).toMatchObject({ status: "ok" });
+    expect(s.turns[0]).toMatchObject({ quiet: true, pushLevel: "passive" });
+    expect(typeof s.turns[0]?.sharedContext?.conciergeBriefRun).toBe("string");
+    expect(s.messages.size).toBe(1);
+  });
+  it("pauses actual routines and holds a quiet-hours run in a durable dated routine", async () => {
+    const s = await setup();
+    s.pool.quietUntil = Date.now() + 60 * 60_000;
+    expect(await s.fire()).toMatchObject({ status: "ok", data: { heldUntil: s.pool.quietUntil } });
+    const held = (await s.routines.findAll()).find((row) =>
+      row.key?.startsWith("concierge-brief-held:"),
+    );
+    expect(held?.trigger).toMatchObject({
+      type: "schedule",
+      date: "2026-12-15",
+      localTime: "10:00",
+    });
+    await s.service.briefSchedules!.configure("guardian", "all", false);
+    expect(await s.fire()).toMatchObject({ status: "ok", data: { skipped: "paused" } });
+    expect(s.turns).toHaveLength(0);
+  });
+  it("uses one told ledger for immediate mail and the following brief", async () => {
+    const s = await setup();
+    const [mail] = await s.mail.add(
+      [
+        {
+          eventId: "google:me:1",
+          source: "google",
+          target: "me",
+          kind: "new_mail",
+          decision: "important",
+          reason: "needs reply",
+          line: "Alex asks for an answer",
+        },
+      ],
+      new Date(),
+    );
+    const { briefFingerprint } = await import("./brief.js");
+    s.pool.choice = [
+      {
+        id: "mail:google:me:1",
+        fingerprint: briefFingerprint({
+          title: "new_mail",
+          facts: "Alex asks for an answer",
+          url: undefined,
+        }),
+        text: "Alex asks for your answer.",
+      },
+    ];
+    await s.service.deliverImportant!([mail!], "guardian", "main");
+    expect(s.turns[0]?.pushLevel).toBe("active");
+    expect(s.messages.size).toBe(1);
+    await s.fire();
+    expect(s.messages.size).toBe(1);
+    expect(s.turns).toHaveLength(1);
+    expect(await s.mail.owedToDigest()).toEqual([]);
+  });
+});
