@@ -150,8 +150,9 @@ while true; do sleep 1; done
       `#!/usr/bin/env bash
 count="$(cat "$FAKE_CHROME_COUNT_FILE")"
 count=$((count + 1))
+printf '%s\\n' "$@" >"$FAKE_CHROME_ARGS_FILE.tmp"
+mv "$FAKE_CHROME_ARGS_FILE.tmp" "$FAKE_CHROME_ARGS_FILE"
 printf '%s\\n' "$count" >"$FAKE_CHROME_COUNT_FILE"
-printf '%s\\n' "$@" >"$FAKE_CHROME_ARGS_FILE"
 sleep 0.1
 `,
     );
@@ -173,6 +174,8 @@ sleep 0.1
       },
     });
 
+    // fake-chrome swaps in a whole args file before it bumps the count, so once the
+    // count reaches 2 the args file is complete, even if a third launch is starting.
     const count = await waitForCount(countFile, 2);
     const chromeArgs = readFileSync(argsFile, "utf8").trim().split("\n");
 
@@ -511,11 +514,13 @@ exit 73
       `#!/usr/bin/env bash
 count="$(cat "$FAKE_CHROMIUM_COUNT_FILE")"
 count=$((count + 1))
-printf '%s\\n' "$count" >"$FAKE_CHROMIUM_COUNT_FILE"
-printf '%s\\n' "$@" >"$FAKE_CHROMIUM_ARGS_FILE"
+printf '%s\\n' "$@" >"$FAKE_CHROMIUM_ARGS_FILE.tmp"
+mv "$FAKE_CHROMIUM_ARGS_FILE.tmp" "$FAKE_CHROMIUM_ARGS_FILE"
 env | sort | grep -E \
   '^(GOOGLE_API_KEY|GOOGLE_DEFAULT_CLIENT_ID|GOOGLE_DEFAULT_CLIENT_SECRET)=' \
-  >"$FAKE_CHROMIUM_ENV_FILE" || true
+  >"$FAKE_CHROMIUM_ENV_FILE.tmp" || true
+mv "$FAKE_CHROMIUM_ENV_FILE.tmp" "$FAKE_CHROMIUM_ENV_FILE"
+printf '%s\\n' "$count" >"$FAKE_CHROMIUM_COUNT_FILE"
 sleep 0.1
 `,
     );
@@ -543,6 +548,8 @@ sleep 0.1
       },
     });
 
+    // fake-chrome swaps in whole files before it bumps the count, so once the count
+    // reaches 2 they are complete, even if a third launch is starting.
     const count = await waitForCount(countFile, 2);
     const chromeArgs = readFileSync(argsFile, "utf8").trim().split("\n");
     const googleEnv = readFileSync(envFile, "utf8").trim();

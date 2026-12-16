@@ -175,6 +175,10 @@ test("a dashboard just wide enough for every column keeps long figures inside th
   await page.setViewportSize({ width: 700, height: 900 });
   await page.goto("/projects");
   await page.getByRole("radio", { name: "Overview" }).click();
+  const table = page.getByRole("table", { name: /^Usage by provider/ });
+  // The loading skeleton carries the dashboard class too, so measure only once the
+  // loaded dashboard shows.
+  await expect(table).toBeVisible();
   const dashboard = page.locator(".\\@container\\/project-dashboard");
   // The breakpoint measures the dashboard, so size the viewport until the dashboard is
   // the narrowest width that still shows the token split.
@@ -182,7 +186,6 @@ test("a dashboard just wide enough for every column keeps long figures inside th
   await page.setViewportSize({ width: 641 + chrome, height: 900 });
   expect(await dashboard.evaluate((element) => element.clientWidth)).toBe(641);
 
-  const table = page.getByRole("table", { name: /^Usage by provider/ });
   await expect(table.getByRole("columnheader", { name: "Cached" })).toBeVisible();
   await expect(table.getByRole("cell", { name: "987.7M" }).first()).toBeVisible();
   expect(await tableOverflow(table)).toBeLessThanOrEqual(0);

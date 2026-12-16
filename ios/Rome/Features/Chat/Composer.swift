@@ -480,6 +480,12 @@ struct Composer: View {
             }
             .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
             Button {
+                #if DEBUG
+                if let photo = Self.libraryStandIn {
+                    Task { await attachments.add(data: [photo]) }
+                    return
+                }
+                #endif
                 choosingPhotos = true
             } label: {
                 Label("Choose from library", systemImage: "photo.on.rectangle")
@@ -495,6 +501,22 @@ struct Composer: View {
         .disabled(attachments.isFull || voice.active || callHere)
         .accessibilityLabel("Add photos")
     }
+
+    #if DEBUG
+    /// With ROME_LIBRARY_PHOTO=1, Choose from library adds this photo instead
+    /// of opening the system picker. The picker runs in another process and
+    /// fails now and then on a busy CI simulator, so the UI tests that check
+    /// the + use this; ComposerLibraryPickerTests keeps the real picker.
+    private static let libraryStandIn: Data? = {
+        guard ProcessInfo.processInfo.environment["ROME_LIBRARY_PHOTO"] == "1" else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format).jpegData(withCompressionQuality: 0.9) { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+    }()
+    #endif
 }
 
 /// A new topic chat's blank page, for a voice conversation started on it:

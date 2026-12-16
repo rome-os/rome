@@ -14,7 +14,8 @@ on:
     paths:
       - "ios/**"
       - ".github/workflows/ios-ci.yml"
-  # Nightly, every voice input UI test, including the ones too long for each PR.
+  # Nightly, every voice input UI test, including the ones too long for each PR,
+  # and the photo test that goes through the system picker.
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
@@ -261,6 +262,12 @@ jobs:
             # not fail the job. The voice input suite gets none: its rules exist to
             # catch a start that misses now and then.
             extra=(-only-testing:RomeUITests/LaunchTests -only-testing:RomeUITests/SingleSelectTests -only-testing:RomeUITests/ComposerPhotoTests -retry-tests-on-failure -test-iterations 2)
+          fi
+          # The system photo picker runs in its own process and fails now and then
+          # on these runners, so only the nightly (or a manual) run goes through it;
+          # every other run checks the + with a fixed photo (ComposerPhotoTests).
+          if [ "$LONG" != "true" ]; then
+            extra+=(-skip-testing:RomeUITests/ComposerLibraryPickerTests)
           fi
           xcodebuild test-without-building \
             -project Rome.xcodeproj \
