@@ -48,8 +48,63 @@ sealed interface ChatLink {
     /** Another page of the instance, by its full address. */
     data class Page(val url: String) : ChatLink
 
+    /** A task chat, by its id: the Concierge's task link (`TaskLinks`). */
+    data class Task(val chatId: String) : ChatLink
+
     /** Another site, `mailto:` and the like: as the system opens it. */
     data object Other : ChatLink
+}
+
+/**
+ * The link to a task chat in the Concierge's text, a plain Markdown link:
+ * `[name](#rome-task=CHAT_ID)` (docs/domains/chats.md#task-link), as the iOS app reads it (`TaskLink`).
+ */
+object TaskLinks {
+    /** The start of the href of a link to a task chat, followed by its id. */
+    const val PREFIX = "#rome-task="
+
+    /** The task chat a link names, or null for any other href and for an id that does not decode, which then reads as the plain link it is. */
+    fun chatId(href: String?): String? {
+        if (href == null || !href.startsWith(PREFIX)) return null
+        return strictDecode(href.substring(PREFIX.length))?.takeIf { it.isNotEmpty() }
+    }
+
+    /** The task chats a Markdown text links to. */
+    fun ids(text: String): Set<String> {
+        if (PREFIX !in text) return emptySet()
+        val found = mutableSetOf<String>()
+        var at = text.indexOf(PREFIX)
+        while (at >= 0) {
+            var end = at
+            while (end < text.length && text[end] != ')' && text[end] != ' ' && text[end] != '\n') end++
+            chatId(text.substring(at, end))?.let(found::add)
+            at = text.indexOf(PREFIX, end)
+        }
+        return found
+    }
+
+    /** Percent-decodes as UTF-8; null for a malformed escape or bytes that are no UTF-8. A `+` stays a `+`. */
+    private fun strictDecode(value: String): String? {
+        if ('%' !in value) return value
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            if (c == '%') {
+                val hex = value.substring(i + 1, minOf(i + 3, value.length)).takeIf { it.length == 2 }?.toIntOrNull(16) ?: return null
+                out.write(hex)
+                i += 3
+            } else {
+                out.write(c.toString().toByteArray(Charsets.UTF_8))
+                i += 1
+            }
+        }
+        return try {
+            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
+    }
 }
 
 object ChatLinks {
@@ -61,6 +116,8 @@ object ChatLinks {
      * a file the phone cannot open.
      */
     fun classify(link: String, origin: String?): ChatLink {
+        // The Concierge's link to a task chat is no page: the task chat opens.
+        TaskLinks.chatId(link)?.let { return ChatLink.Task(it) }
         val home = origin?.toHttpUrlOrNull()
         val scheme = Regex("^([A-Za-z][A-Za-z0-9+.-]*):").find(link)?.groupValues?.get(1)?.lowercase()
         val path: String

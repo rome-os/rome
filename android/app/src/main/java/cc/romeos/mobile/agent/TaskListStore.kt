@@ -79,13 +79,13 @@ class TaskListStore(
         subscription = null
     }
 
-    /** Reads the list; a read asked for during one runs once after it. */
-    fun read() {
-        if (reading?.isActive == true) {
+    /** Reads the list; a read asked for during one runs once after it. Returns the read, which ends with that one. */
+    fun read(): Job {
+        reading?.takeIf { it.isActive }?.let {
             readAgain = true
-            return
+            return it
         }
-        reading = scope.launch {
+        return scope.launch {
             do {
                 readAgain = false
                 try {
@@ -104,7 +104,7 @@ class TaskListStore(
                     _state.update { it.copy(failed = !it.loaded) }
                 }
             } while (readAgain)
-        }
+        }.also { reading = it }
     }
 
     /** The next page of ended rows. */
@@ -245,15 +245,14 @@ class OutputsStore(
         subscription = null
     }
 
-    fun read() {
-        scope.launch {
-            try {
-                val reply = api.outputs(chatId)
-                _state.value = State(reply.outputs, reply.indexing, loaded = true)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                _state.update { it.copy(failed = !it.loaded) }
-            }
+    /** Reads the outputs; returns the read. */
+    fun read(): Job = scope.launch {
+        try {
+            val reply = api.outputs(chatId)
+            _state.value = State(reply.outputs, reply.indexing, loaded = true)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            _state.update { it.copy(failed = !it.loaded) }
         }
     }
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
+import { once } from "node:events";
+import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -16,7 +17,7 @@ import { RELAY_DRAINED_HEADER } from "./protocol.js";
 // sends `ready` + every un-acked event in seq order, and prunes on `ack`. This
 // lets us drive the drainer through real WebSocket frames (black-box) rather
 // than poking its internals.
-function startFakeRelay(
+async function startFakeRelay(
   events: Array<{ seq: number; body: string; headers?: Record<string, string> }>,
 ) {
   let ackedUpTo = 0;
@@ -24,7 +25,7 @@ function startFakeRelay(
   let protocolPings = 0;
   let lastConnectUrl: string | undefined;
   let lastAuthHeader: string | undefined;
-  const wss = new WebSocketServer({ port: 0 });
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   wss.on("connection", (ws: ServerSocket, req: IncomingMessage) => {
     connections++;
     lastConnectUrl = req.url;
@@ -58,6 +59,7 @@ function startFakeRelay(
       protocolPings++;
     });
   });
+  await once(wss, "listening");
   const port = (wss.address() as AddressInfo).port;
   return {
     wss,
@@ -106,7 +108,7 @@ function speedUpDeliveryRetryTimers(): void {
 
 describe("RelayDrainer", () => {
   let drainer: RelayDrainer | null = null;
-  let relay: ReturnType<typeof startFakeRelay> | null = null;
+  let relay: Awaited<ReturnType<typeof startFakeRelay>> | null = null;
 
   afterEach(async () => {
     await drainer?.stop();
@@ -117,7 +119,7 @@ describe("RelayDrainer", () => {
   });
 
   it("delivers buffered events in seq order with decoded body and acks each", async () => {
-    relay = startFakeRelay([
+    relay = await startFakeRelay([
       { seq: 1, body: '{"n":1}' },
       { seq: 2, body: '{"n":2}' },
     ]);
@@ -135,7 +137,7 @@ describe("RelayDrainer", () => {
   });
 
   it("delivers a drained event to the configured target app + path", async () => {
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     const seen: Array<{ appId: string; path: string[] }> = [];
     drainer = new RelayDrainer([relay.drain()], async (drain) => {
       seen.push({ appId: drain.targetAppId, path: drain.targetPath });
@@ -148,7 +150,7 @@ describe("RelayDrainer", () => {
   });
 
   it("acks a permanently-rejected (4xx) event to avoid a poison-redelivery loop", async () => {
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let calls = 0;
     drainer = new RelayDrainer([relay.drain()], async () => {
       calls++;
@@ -164,7 +166,7 @@ describe("RelayDrainer", () => {
 
   it("retries a transient 4xx (429) on the same socket and then acks", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let attempts = 0;
     drainer = new RelayDrainer(
       [relay.drain()],
@@ -182,7 +184,7 @@ describe("RelayDrainer", () => {
   });
 
   it("honors a delivery Retry-After without reconnecting the socket", async () => {
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let attempts = 0;
     drainer = new RelayDrainer(
       [relay.drain()],
@@ -203,7 +205,7 @@ describe("RelayDrainer", () => {
 
   it("preserves a delivery's attempts and next attempt across a transport reconnect", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let attempts = 0;
     drainer = new RelayDrainer(
       [relay.drain()],
@@ -232,7 +234,7 @@ describe("RelayDrainer", () => {
   });
 
   it("drops an event at once when its Retry-After outlasts the delivery budget", async () => {
-    relay = startFakeRelay([
+    relay = await startFakeRelay([
       { seq: 1, body: "{}" },
       { seq: 2, body: "{}" },
     ]);
@@ -254,7 +256,7 @@ describe("RelayDrainer", () => {
 
   it("retries a non-2xx (3xx redirect) on the same socket", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let attempts = 0;
     drainer = new RelayDrainer(
       [relay.drain()],
@@ -273,7 +275,7 @@ describe("RelayDrainer", () => {
 
   it("retries a transient 5xx on the same socket", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let attempts = 0;
     drainer = new RelayDrainer(
       [relay.drain()],
@@ -292,7 +294,7 @@ describe("RelayDrainer", () => {
 
   it("drops an event after its retries, acking it so the next one flows", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([
+    relay = await startFakeRelay([
       { seq: 1, body: "{}" },
       { seq: 2, body: "{}" },
     ]);
@@ -317,7 +319,7 @@ describe("RelayDrainer", () => {
 
   it("drops an event whose handler never returns, aborting each attempt", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([
+    relay = await startFakeRelay([
       { seq: 1, body: "{}" },
       { seq: 2, body: "{}" },
     ]);
@@ -343,7 +345,7 @@ describe("RelayDrainer", () => {
 
   it("retries a handler that throws before returning a promise", async () => {
     speedUpDeliveryRetryTimers();
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     let attempts = 0;
     drainer = new RelayDrainer(
       [relay.drain()],
@@ -361,7 +363,7 @@ describe("RelayDrainer", () => {
   });
 
   it("reports connected status once the socket opens and clears it after stop", async () => {
-    relay = startFakeRelay([]);
+    relay = await startFakeRelay([]);
     drainer = new RelayDrainer([relay.drain()], async () => ({ status: 200 }));
     drainer.start();
 
@@ -375,7 +377,7 @@ describe("RelayDrainer", () => {
   it("uses WebSocket control frames for periodic heartbeats", async () => {
     rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      relay = startFakeRelay([]);
+      relay = await startFakeRelay([]);
       drainer = new RelayDrainer([relay.drain()], async () => ({ status: 200 }));
       drainer.start();
 
@@ -390,20 +392,32 @@ describe("RelayDrainer", () => {
   });
 
   it("keeps a socket whose relay answers every heartbeat", async () => {
+    let receivedPongs = 0;
+    const sendPing = WebSocket.prototype.ping;
+    const ping = rs.spyOn(WebSocket.prototype, "ping").mockImplementation(function (
+      this: WebSocket,
+      ...args: Parameters<WebSocket["ping"]>
+    ) {
+      this.once("pong", () => receivedPongs++);
+      return sendPing.apply(this, args);
+    });
     rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      relay = startFakeRelay([]);
+      relay = await startFakeRelay([]);
       drainer = new RelayDrainer([relay.drain()], async () => ({ status: 200 }));
       drainer.start();
 
       await waitFor(() => drainer!.getStatus()[0]?.connected === true);
       for (let i = 1; i <= 3; i++) {
         await rs.advanceTimersByTimeAsync(30_000);
-        await waitFor(() => relay!.protocolPings() === i);
+        await waitFor(() => receivedPongs >= i);
       }
+      expect(relay.protocolPings()).toBe(3);
+      expect(receivedPongs).toBe(3);
       expect(relay.connections()).toBe(1);
       expect(drainer.getStatus()[0]?.connected).toBe(true);
     } finally {
+      ping.mockRestore();
       await drainer?.stop();
       drainer = null;
       rs.useRealTimers();
@@ -449,7 +463,7 @@ describe("RelayDrainer", () => {
   });
 
   it("reports connection uptime and delivery counters once events flow", async () => {
-    relay = startFakeRelay([
+    relay = await startFakeRelay([
       { seq: 1, body: "{}" },
       { seq: 2, body: "{}" },
     ]);
@@ -467,7 +481,7 @@ describe("RelayDrainer", () => {
   });
 
   it("does not count a rejected delivery toward the delivered counter", async () => {
-    relay = startFakeRelay([{ seq: 1, body: "{}" }]);
+    relay = await startFakeRelay([{ seq: 1, body: "{}" }]);
     drainer = new RelayDrainer([relay.drain()], async () => ({ status: 401 }));
     drainer.start();
 
@@ -479,7 +493,7 @@ describe("RelayDrainer", () => {
   });
 
   it("presents the drain key as an Authorization bearer header, never on the URL", async () => {
-    relay = startFakeRelay([]);
+    relay = await startFakeRelay([]);
     const base = relay.drain();
     // A pasted connectUrl may carry a query (e.g. a stale `?t=` credential) or
     // `user:pass@` userinfo; the dialed URL must be the bare mailbox path and
@@ -498,7 +512,7 @@ describe("RelayDrainer", () => {
   });
 
   it("ignores a duplicate start() instead of opening a second socket per drain", async () => {
-    relay = startFakeRelay([]);
+    relay = await startFakeRelay([]);
     drainer = new RelayDrainer([relay.drain()], async () => ({ status: 200 }));
     drainer.start();
     await waitFor(() => drainer!.getStatus()[0]?.connected === true);
@@ -511,7 +525,7 @@ describe("RelayDrainer", () => {
   });
 
   it("awaits the in-flight delivery and acks it before tearing down, dropping the rest of the backlog", async () => {
-    relay = startFakeRelay([
+    relay = await startFakeRelay([
       { seq: 1, body: "{}" },
       { seq: 2, body: "{}" },
       { seq: 3, body: "{}" },
@@ -543,8 +557,8 @@ describe("RelayDrainer", () => {
   });
 
   it("reload swaps the live connection to a new mailbox and drains it", async () => {
-    relay = startFakeRelay([{ seq: 1, body: '{"from":"a"}' }]);
-    const second = startFakeRelay([{ seq: 1, body: '{"from":"b"}' }]);
+    relay = await startFakeRelay([{ seq: 1, body: '{"from":"a"}' }]);
+    const second = await startFakeRelay([{ seq: 1, body: '{"from":"b"}' }]);
     const delivered: string[] = [];
     drainer = new RelayDrainer([relay.drain()], async (_drain, event) => {
       delivered.push(event.body ? Buffer.from(event.body).toString("utf8") : "");

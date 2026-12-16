@@ -26,6 +26,8 @@ const en = {
     logOutConfirm: "Log Out",
     cancel: "Cancel",
   },
+  settings: "Settings…",
+  unread: (count: string) => `Rome · ${count} unread`,
   quit: "Quit Rome",
 };
 
@@ -56,6 +58,8 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
       logOutConfirm: "退出登录",
       cancel: "取消",
     },
+    settings: "设置…",
+    unread: (count) => `Rome · ${count} 条未读`,
     quit: "退出 Rome",
   },
   "zh-Hant": {
@@ -83,6 +87,8 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
       logOutConfirm: "登出",
       cancel: "取消",
     },
+    settings: "設定…",
+    unread: (count) => `Rome · ${count} 則未讀`,
     quit: "結束 Rome",
   },
   ja: {
@@ -113,6 +119,8 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
       logOutConfirm: "ログアウト",
       cancel: "キャンセル",
     },
+    settings: "設定…",
+    unread: (count) => `Rome · 未読 ${count} 件`,
     quit: "Rome を終了",
   },
 };

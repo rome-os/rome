@@ -53,7 +53,7 @@ import {
   sessions,
 } from "../db/schema.js";
 import { isWebchatChat, storedSessionType } from "../db/session-kind.js";
-import type { SessionActor } from "../access/session-actor.js";
+import type { CommunityActor, SessionActor } from "../access/session-actor.js";
 import { TurnLinks } from "../sessions/turn-links.js";
 import {
   ChatReadModel,
@@ -1309,8 +1309,8 @@ function dashboardAccountId(agentName: string | null): string {
   return `agent:${agentName ?? "main"}`;
 }
 
-/** Who said a dashboard line the person `actor` sent: the guardian, or a
- *  visitor by their account, named by their email. */
+/** Who said a dashboard line the person `actor` sent: the guardian, a
+ *  visitor by their account, named by their email, or a community account. */
 function dashboardSender(actor: SessionActor | undefined): SaidBy {
   if (actor?.kind === "visitor") {
     return {
@@ -1318,7 +1318,44 @@ function dashboardSender(actor: SessionActor | undefined): SaidBy {
       name: actor.email,
     };
   }
+  // Never the guardian's: a community account said it as itself.
+  if (actor?.kind === "community") {
+    return { account: { platform: WEBCHAT_PLATFORM, id: communitySenderId(actor) } };
+  }
   return { account: { platform: WEBCHAT_PLATFORM, id: "guardian" } };
+}
+
+const COMMUNITY_SENDER = "community:";
+
+/**
+ * The dashboard account a community account's line is said as. A line keeps
+ * only its account's id, and its platform reads back as the chat's, so the id
+ * carries the account's own platform, id and installation as a JSON object.
+ * {@link sessionLines} builds the same object in SQL for a session in no
+ * chat, and the two need not match byte for byte (key order, escaping): read
+ * one only by {@link communityOfSenderId}, never by comparing it as a string.
+ */
+function communitySenderId(actor: CommunityActor): string {
+  return `${COMMUNITY_SENDER}${JSON.stringify({
+    platform: actor.account.platform,
+    id: actor.account.id,
+    installationId: actor.installationId,
+  })}`;
+}
+
+/** The community account a `community:` sender id names, whichever of its
+ *  two builders made it and in whatever key order. */
+function communityOfSenderId(senderId: string): CommunityActor | null {
+  try {
+    const said: unknown = JSON.parse(senderId.slice(COMMUNITY_SENDER.length));
+    if (!said || typeof said !== "object") return null;
+    const { platform, id, installationId } = said as Record<string, unknown>;
+    if (typeof platform !== "string" || typeof id !== "string") return null;
+    if (typeof installationId !== "string") return null;
+    return { kind: "community", account: { platform, id }, installationId, role: "member" };
+  } catch {
+    return null;
+  }
 }
 
 /** The agent's dashboard account where `standing` is, as the sender of its
@@ -1342,6 +1379,7 @@ function actorOf(senderId: string | null, senderName: string | null): SessionAct
       email: senderName ?? "",
     };
   }
+  if (senderId?.startsWith(COMMUNITY_SENDER)) return communityOfSenderId(senderId);
   return null;
 }
 
@@ -1443,7 +1481,14 @@ export function sessionLines(sessionIds: readonly string[]) {
       CASE WHEN r.role = 'trace' THEN '[]' ELSE r.content END AS content,
       r.created_at,
       CASE json_extract(r.actor, '$.kind') WHEN 'guardian' THEN 'guardian'
-        WHEN 'visitor' THEN 'visitor:' || json_extract(r.actor, '$.accountId') END AS sender_id,
+        WHEN 'visitor' THEN 'visitor:' || json_extract(r.actor, '$.accountId')
+        -- Read only through communityOfSenderId, which parses it: never
+        -- stored, and not byte-equal to communitySenderId's.
+        WHEN 'community' THEN 'community:' || json_object(
+          'platform', json_extract(r.actor, '$.account.platform'),
+          'id', json_extract(r.actor, '$.account.id'),
+          'installationId', json_extract(r.actor, '$.installationId'))
+        END AS sender_id,
       json_extract(r.actor, '$.email') AS sender_name, r.sender_id AS turn_sender_id, r.sender_id AS source_id,
       NULL AS chat_thread_id, NULL AS reaction,
       -- A session in no chat keeps its rows in the order they were written.

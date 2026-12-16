@@ -1,4 +1,4 @@
-import { BrowserWindow, session, shell } from "electron";
+import { BrowserWindow, nativeTheme, session, shell } from "electron";
 import path from "path";
 import type { DesktopLocaleSource } from "./locale";
 import { trayMessages } from "./tray-i18n";
@@ -15,6 +15,7 @@ import {
   shouldAutoOpenDashboard,
   shouldReturnToDashboard,
 } from "./startup-surface";
+import { isDarkColor, titleBarOverlay, windowChrome } from "./window-chrome";
 
 const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
 const AUDIT_HTML = path.join(__dirname, "..", "..", "src", "renderer", "audit.html");
@@ -129,9 +130,7 @@ export async function createMainWindow(
     minWidth: 800,
     minHeight: 600,
     title: "Rome",
-    frame: false,
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 18 },
+    ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload: PRELOAD_PATH,
       additionalArguments: macPermissionPreloadArguments,
@@ -174,6 +173,8 @@ export async function createMainWindow(
     win.hide();
   });
 
+  if (process.platform !== "darwin") followPageTheme(win);
+
   await loadStartupSurface(win, runtime, options.macSetupDue);
 
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, url, isMainFrame) => {
@@ -189,6 +190,27 @@ export async function createMainWindow(
   });
 
   return win;
+}
+
+/**
+ * Keeps the window buttons the system draws over the page readable. The
+ * dashboard keeps its `theme-color` at its own background; a page without one,
+ * such as the sign-in guide, follows the system's light or dark mode, and so
+ * does the overlay then.
+ */
+function followPageTheme(win: BrowserWindow): void {
+  let pageColor: string | null = null;
+  const apply = (): void => {
+    if (win.isDestroyed()) return;
+    const dark = (pageColor ? isDarkColor(pageColor) : null) ?? nativeTheme.shouldUseDarkColors;
+    win.setTitleBarOverlay(titleBarOverlay(dark));
+  };
+  win.webContents.on("did-change-theme-color", (_event, color) => {
+    pageColor = color;
+    apply();
+  });
+  nativeTheme.on("updated", apply);
+  win.once("closed", () => nativeTheme.off("updated", apply));
 }
 
 /** The local audit log viewer. A `file:` page, so only it gets the preload's `audit` channels. */

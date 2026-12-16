@@ -248,7 +248,9 @@ Both paths share the bind budgets. An empty list requests summaries alone.
 Both `get` and `act` require the binding and one `window` ID. They return
 that window's tree and the app's summaries. The public host maps
 a targeted `computer.refresh` to `get`. It requires `session` and `windowId` for single reads
-and actions and places the tree in `apps[0].windows[].axTree.lines`. Switching
+and actions. The host compares complete reads of selected windows and returns
+`apps[0].windows[].axTree` as full, diff or unchanged. Only the host handles
+`full: true` on refresh. The helper still reads the same targets. Switching
 targets stops the previous capture. Each window retains its own recent
 references while its Accessibility root matches. Losing a target returns
 `window_unavailable` while its app binding stays valid.

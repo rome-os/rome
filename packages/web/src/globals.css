@@ -1036,6 +1036,21 @@ html.is-electron
 html.is-electron [data-app-titlebar] {
   -webkit-app-region: drag;
 }
+/* The width of the window buttons the system draws over the title bar's right
+   end, as the Windows app does (the Window Controls Overlay), and 0 where it
+   draws none. The bar's last box ends clear of them: an empty trailing slot is
+   their width, and a panel's header keeps its own width and pads its content. */
+html.is-electron {
+  --rome-window-controls-width: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
+  );
+}
+html.is-electron [data-titlebar-end]:has(> :empty) {
+  padding-right: var(--rome-window-controls-width);
+}
+html.is-electron [data-titlebar-end] > * > * {
+  padding-right: max(0.5rem, var(--rome-window-controls-width));
+}
 /* A Concierge chat's mascot hangs from the title bar and drags the window like
    it, below the bar too. The layer it hangs in spans the page's bar and comes
    after its buttons, so it takes no part, or it would cover them; only the

@@ -110,6 +110,18 @@ class InstanceApi(
         RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/messages", query = mapOf("limit" to "$limit", "through" to through)))
 
     /**
+     * A window of the reply chain `anchor` is in: around it, or the page `before` or `after`
+     * one of the chain's messages. A server without chains answers 404.
+     */
+    suspend fun threadPage(sessionId: String, anchor: String, before: String? = null, after: String? = null, limit: Int = 10): ThreadPage =
+        RomeJson.decodeFromString(
+            call(
+                "/chat/sessions/${seg(sessionId)}/messages/${seg(anchor)}/thread",
+                query = mapOf("limit" to "$limit", "before" to before, "after" to after),
+            ),
+        )
+
+    /**
      * Sends a message. `inputId` becomes the stored message's id. `priority` is `now` in a
      * Chat (ending a running turn) and `next` in a task chat (joining it). Files go as a
      * multipart form, as the dashboard sends them.
@@ -216,6 +228,14 @@ class InstanceApi(
                 createdAt = millisOf(obj["createdAt"]),
             )
             else -> null
+        }
+    }
+
+    /** The task chats among `ids` of the chat's owner, from any of their Concierge chats; a row the app cannot read drops alone. */
+    suspend fun taskLinks(chatId: String, ids: Collection<String>): List<TaskLinkInfo> {
+        val body = RomeJson.parseToJsonElement(call("/chats/${seg(chatId)}/task-links", query = mapOf("ids" to ids.joinToString(","))))
+        return ((body as? JsonObject)?.get("tasks") as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull {
+            runCatching { RomeJson.decodeFromJsonElement(TaskLinkInfo.serializer(), it) }.getOrNull()
         }
     }
 

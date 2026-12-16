@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { ActionEngine } from "../../apps/actions/engine.js";
+import { guardianOwnGate } from "../../apps/actions/agent-tool-contract.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import type { DeviceRunResult } from "../../desktops/node-devices.js";
 import { createActionEngineRepos, createTestDb, type TestDb } from "../../test/db.js";
@@ -76,6 +77,7 @@ describe("device actions", () => {
         calls.push({ deviceId, action, args });
         return answer;
       },
+      guardianOwn: guardianOwnGate("chat-1"),
     });
     engine = new ActionEngine(registry, createActionEngineRepos(), {
       processRole: "main",
@@ -84,22 +86,30 @@ describe("device actions", () => {
   });
   afterEach(() => testDb.close());
 
-  // A turn in a chat on a connection unless the test names its chat.
+  // The guardian's turn in a chat on a connection unless the test names its chat.
   const run = (name: string, args: Record<string, unknown>, context: RunContext = {}) =>
     engine.run(name, args, {
+      actor: GUARDIAN,
       channelContext: { channel: "telegram", threadId: "tg-1" },
       ...context,
     });
 
-  it("answers by either name whoever the turn is for", async () => {
+  it("answers by either name for the guardian, and refuses anyone else", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
-    const member = { actor: { kind: "visitor", accountId: "a", email: "a@example.test" } } as const;
+    const member = { kind: "visitor", accountId: "a", email: "a@example.test" } as const;
     for (const [name, args] of [
       [DEVICE_DESCRIBE_ACTION, {}],
       [DEVICE_RUN_ACTION, { operation: "device.status" }],
     ] as const) {
-      expect((await run(name, args, member)).status).toBe("ok");
+      expect((await run(name, args, { actor: GUARDIAN })).status).toBe("ok");
+      for (const actor of [member, { kind: "anonymous" } as const]) {
+        expect(await run(name, args, { actor })).toEqual({
+          status: "error",
+          error: expect.stringMatching(/^guardian_only:/),
+        });
+      }
     }
+    expect(calls).toHaveLength(1);
   });
 
   it("lists each device's capabilities, operations and state from the last report", async () => {
@@ -220,7 +230,7 @@ describe("device actions", () => {
     devices.report(report("dev-1", "iPhone", [lights]), NOW);
     // A routine with no actor, the guardian, and the guardian through loopback.
     for (const turn of [
-      {},
+      { actor: undefined, channelContext: undefined },
       { actor: GUARDIAN },
       { actor: { ...GUARDIAN, via: "loopback" as const } },
     ]) {
