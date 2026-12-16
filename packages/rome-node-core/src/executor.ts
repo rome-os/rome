@@ -19,6 +19,7 @@ import {
   type Frame,
 } from "./frame.js";
 import { COMPUTER_USE_OFF, REMOTE_EXECUTION_OFF } from "./limited.js";
+import { outputText } from "./output-text.js";
 import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 import { parseTransferMessage, TRANSFER_VERSION, TransferHost } from "./transfer.js";
 
@@ -335,8 +336,8 @@ export function createExecutor(
       });
     });
   }
-  const redactText = (data: Buffer) =>
-    secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), data.toString("utf8"));
+  const redactText = async (data: Buffer) =>
+    secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), await outputText(data));
   const isOutput = (value: ProgramOutput | ActionResponse): value is ProgramOutput =>
     !("type" in value);
 
@@ -358,8 +359,8 @@ export function createExecutor(
           result: {
             exitCode: output.exitCode,
             signal: output.signal,
-            ...(body === undefined ? { stdout: redactText(output.stdout) } : {}),
-            stderr: redactText(output.stderr),
+            ...(body === undefined ? { stdout: await redactText(output.stdout) } : {}),
+            stderr: await redactText(output.stderr),
             truncated: { stdout: false, stderr: false },
           },
         },

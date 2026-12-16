@@ -977,7 +977,7 @@ as in text mode, and its body holds the output bytes. Failures have an empty bod
 In binary mode, `exec` writes the request body to the program's stdin and then
 closes stdin. An empty body gives the program end of file at once. The response
 body is the program's raw stdout. The result is `{ exitCode, signal, stderr, truncated }`,
-with no `stdout` field. stderr stays UTF-8 text in meta.
+with no `stdout` field. stderr stays text in meta, decoded as in text mode.
 
 The host replaces each occurrence of its communication token in stdout with the
 same number of `*` bytes, so byte offsets stay valid. Text-mode output replaces
@@ -1065,7 +1065,10 @@ version answers `unsupported_action`.
 
 A text-mode exec result has `exitCode`, `signal`, `stdout`, `stderr`, and
 `truncated: { stdout: false, stderr: false }`. Text mode decodes output as UTF-8,
-so it cannot carry arbitrary bytes. Output is collected in memory and
+so it cannot carry arbitrary bytes. On Windows, output that is not valid UTF-8 is
+decoded with the console code page that `chcp` reports, such as GBK on Chinese
+Windows, because console programs such as `cmd` write in that code page. A code
+page that Node cannot decode, such as 437, falls back to UTF-8. Output is collected in memory and
 returned in full after program exit. Action messages and output use WebSocket library defaults and platform
 limits. Local event observers have the send-buffer limit described above. Cloudflare limits received WebSocket messages to 32 MiB,
 including the envelope. WebSocket fragmentation does not bypass this limit.
