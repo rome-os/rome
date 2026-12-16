@@ -14,11 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -74,6 +69,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -118,6 +114,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     scope.launch { drawer.close() }
                 },
                 onSignOut = onSignOut,
+                onRefresh = workspace::refreshChats,
             )
         },
     ) {
@@ -145,7 +142,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                             workspace = workspace,
                             title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             navigation = {
-                                IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                             },
                         )
                     }
@@ -199,38 +196,41 @@ private fun ChatDrawer(
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
     onSignOut: () -> Unit,
+    onRefresh: () -> Job,
 ) {
     ModalDrawerSheet {
         Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp))
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            item {
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.new_chat)) },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    selected = false,
-                    onClick = onNewChat,
-                )
-            }
-            chats.firstOrNull { it.main }?.let { main ->
-                item { DrawerChat(main, selected = main.id == currentId, onOpen) }
-            }
-            val topics = chats.filter { !it.main }
-            if (topics.isNotEmpty()) {
+        Refreshable(onRefresh = onRefresh, modifier = Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 item {
-                    Text(
-                        stringResource(R.string.topic_chats),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(R.string.new_chat)) },
+                        icon = { Icon(RomeIcons.Add, contentDescription = null) },
+                        selected = false,
+                        onClick = onNewChat,
                     )
                 }
+                chats.firstOrNull { it.main }?.let { main ->
+                    item { DrawerChat(main, selected = main.id == currentId, onOpen) }
+                }
+                val topics = chats.filter { !it.main }
+                if (topics.isNotEmpty()) {
+                    item {
+                        Text(
+                            stringResource(R.string.topic_chats),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+                        )
+                    }
+                }
+                items(topics, key = { it.id }) { chat -> DrawerChat(chat, selected = chat.id == currentId, onOpen) }
             }
-            items(topics, key = { it.id }) { chat -> DrawerChat(chat, selected = chat.id == currentId, onOpen) }
         }
         HorizontalDivider(Modifier.padding(horizontal = 28.dp))
         NavigationDrawerItem(
             label = { Text(stringResource(R.string.sign_out)) },
-            icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
+            icon = { Icon(RomeIcons.Logout, contentDescription = null) },
             selected = false,
             onClick = onSignOut,
             modifier = Modifier.padding(12.dp).navigationBarsPadding(),

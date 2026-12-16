@@ -24,9 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -154,7 +151,7 @@ fun FloatingChatHeader(
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterStart) {
                 GlassCircleButton(onClick = onMenu, label = stringResource(R.string.open_menu)) {
-                    Icon(Icons.Filled.Menu, contentDescription = null)
+                    Icon(RomeIcons.Menu, contentDescription = null)
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
@@ -281,7 +278,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
+                    Icon(RomeIcons.MoreVert, contentDescription = stringResource(R.string.more_options))
                 }
                 RomeMenu(
                     expanded = menu,

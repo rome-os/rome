@@ -146,11 +146,11 @@ private fun Instances(phase: Phase.Choosing, onOpen: (cc.romeos.mobile.net.Cloud
         LazyColumn(Modifier.padding(padding)) {
             items(phase.instances, key = { it.id }) { instance ->
                 ListItem(
-                    headlineContent = { Text(instance.name) },
+                    onClick = { onOpen(instance) },
+                    enabled = instance.isRunning,
                     supportingContent = { Text(instance.origin.toHttpUrlOrNull()?.host ?: instance.origin) },
                     trailingContent = { if (!instance.isRunning) Text(stringResource(R.string.rome_stopped)) },
-                    modifier = Modifier.clickable(enabled = instance.isRunning) { onOpen(instance) },
-                )
+                ) { Text(instance.name) }
             }
         }
     }

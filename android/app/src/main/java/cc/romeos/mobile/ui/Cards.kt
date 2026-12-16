@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,7 +82,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
                         Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                     }
                 } else {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+                    Icon(RomeIcons.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.size(12.dp))
                 Column {
@@ -218,7 +215,7 @@ private fun fieldLabel(key: String): String = when (key) {
 private fun Resolved(title: String, outcome: String, ok: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
-            if (ok) Icons.Filled.CheckCircle else Icons.Filled.Close,
+            if (ok) RomeIcons.CheckCircle else RomeIcons.Close,
             contentDescription = null,
             tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
