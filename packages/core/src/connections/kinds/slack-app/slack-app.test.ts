@@ -1158,6 +1158,56 @@ describe("Slack app reads a direct message (R13)", () => {
     }
   });
 
+  it("keeps Slack's answer about an account for five minutes, then asks again", async () => {
+    rs.useFakeTimers({ now: 0 });
+    try {
+      const slack = fakeSlackHistory();
+      slack.say(1);
+      const userName = rs
+        .fn<SlackAppWebApi["userName"]>()
+        .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou", teamId: TEAM })
+        .mockResolvedValue({ displayName: "Ann", username: "ann", teamId: TEAM });
+      const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName });
+      await a.start();
+      const nameRead = async () =>
+        (await a.readHistory("D_GUARDIAN" as never, { limit: 1 }))[0]?.senderDisplayName;
+
+      expect(await nameRead()).toBe("Ouou");
+      rs.setSystemTime(5 * 60 * 1000 - 1);
+      expect(await nameRead()).toBe("Ouou");
+      rs.setSystemTime(5 * 60 * 1000);
+      expect(await nameRead()).toBe("Ann");
+      expect(userName).toHaveBeenCalledTimes(2);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("asks Slack once about an account that a read and a message need at the same time", async () => {
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    let answer: (member: { displayName: string; username: string; teamId: string }) => void =
+      () => {};
+    const userName = rs.fn<SlackAppWebApi["userName"]>(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
+    await a.start();
+
+    const read = a.readHistory("D_GUARDIAN" as never, { limit: 1 });
+    await rs.waitFor(() => expect(userName).toHaveBeenCalled());
+    const heard = mailbox.deposit(frame(dmEvent(2)));
+    await mailbox.settle();
+    answer({ displayName: "Ouou", username: "ouou", teamId: TEAM });
+    const [page] = await Promise.all([read, heard]);
+    expect([page[0]?.senderDisplayName, delivered[0]?.senderDisplayName]).toEqual(["Ouou", "Ouou"]);
+    expect(userName).toHaveBeenCalledTimes(1);
+  });
+
   it("says where to read on when a page holds only messages it does not read", async () => {
     const slack = fakeSlackHistory();
     const mailbox = fakeMailbox();
