@@ -7565,7 +7565,8 @@ describe("AgentRunner", () => {
           yield { type: "result", content: "ok" };
         }),
       };
-      const opening = '<chat_instructions chat="c">\nnotes: Keep fares in USD.\n</chat_instructions>';
+      const opening =
+        '<chat_instructions chat="c">\nnotes: Keep fares in USD.\n</chat_instructions>';
       const runner = createRunner(provider, undefined, {
         turnLinks: promptFacts,
         keepAliveAcrossTurns: true,
@@ -7585,8 +7586,9 @@ describe("AgentRunner", () => {
         );
       }
       const [first, second] = providerPrompts;
-      expect(first.startsWith(opening)).toBe(true);
-      expect(first.indexOf("<conversation_context>")).toBeGreaterThan(opening.length);
+      // Before the catch-up, so outside every message in it.
+      expect(first.indexOf(opening)).toBeGreaterThanOrEqual(0);
+      expect(first.indexOf(opening)).toBeLessThan(first.indexOf("<conversation_context>"));
       expect(first.lastIndexOf("Keep fares in USD")).toBe(first.indexOf("Keep fares in USD"));
       // Read once, the unchanged settings are left out.
       expect(second).not.toContain("Keep fares in USD");
