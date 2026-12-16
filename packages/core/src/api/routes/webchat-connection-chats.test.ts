@@ -94,9 +94,7 @@ describe("a chat on a connection on the chat routes", () => {
 
   it("lets only the owner who keeps it pin it or pick its model", async () => {
     expect((await request(ann, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(403);
-    expect((await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(
-      200,
-    );
+    expect((await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(200);
     expect(
       (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
     ).toBe(403);

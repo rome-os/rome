@@ -10,7 +10,11 @@ import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu"
 import { ReadOnlySessionChat, useLiveSessionTurn } from "@/components/chat/ReadOnlySessionChat";
 import { SlotContent, SlotOutlet } from "@/components/slot";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
-import { markConciergeChatReadInCache, useConciergeName, useRefreshTopicChats } from "@/hooks/use-concierge";
+import {
+  markConciergeChatReadInCache,
+  useConciergeName,
+  useRefreshTopicChats,
+} from "@/hooks/use-concierge";
 import {
   getSession,
   listRomeSessionMessages,
@@ -165,7 +169,9 @@ export function ConnectionChat({
           <span className="truncate text-aux text-subtle-foreground">
             {connection.reachable
               ? connectionPlace(connection)
-              : t("connectionChat.unreachable", { platform: platform || t("connectionChat.platform") })}
+              : t("connectionChat.unreachable", {
+                  platform: platform || t("connectionChat.platform"),
+                })}
           </span>
         ) : null}
       </div>

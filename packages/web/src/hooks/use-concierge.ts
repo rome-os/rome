@@ -191,9 +191,10 @@ export function useTopicChats(
       fetchJson<ConciergeChatsResponse>(
         `/api/concierge/chats?status=${status}&scope=${scope}&includeChannelChats=1`,
         {
-        signal,
-        fallback: "",
-      }),
+          signal,
+          fallback: "",
+        },
+      ),
     enabled: status !== "active",
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,

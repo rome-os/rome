@@ -1672,7 +1672,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (found.chat.owner !== (await currentChatOwner())) {
       return {
         response: c.json(
-          { error: "Only the person who keeps this chat's settings changes them", code: "forbidden" },
+          {
+            error: "Only the person who keeps this chat's settings changes them",
+            code: "forbidden",
+          },
           403,
         ) as Response,
       };
@@ -3396,7 +3399,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // model is its Concierge session's (docs/domains/chats.md#chat-on-a-connection).
     const onConnection = "response" in continuable ? await findConnectionChat(sessionId) : null;
     if ("response" in continuable && !onConnection) return continuable.response;
-    const session = onConnection?.session ?? (continuable as { session: StoredWebchatSession }).session;
+    const session =
+      onConnection?.session ?? (continuable as { session: StoredWebchatSession }).session;
     const [messageCount, stored] = await Promise.all([
       deps.webchatRepo.getMessageCount(sessionId),
       deps.webchatRepo.listedStateOf(sessionId),

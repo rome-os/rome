@@ -322,7 +322,10 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
   };
   /** The key and agent of a chat's own session. */
   const sessionOf = (chat: ChatKeyFields & { agentName?: string | null }) =>
-    deps.sessionOf?.(chat) ?? { key: webchatSessionKey(chat.id), agentName: chat.agentName ?? null };
+    deps.sessionOf?.(chat) ?? {
+      key: webchatSessionKey(chat.id),
+      agentName: chat.agentName ?? null,
+    };
 
   return {
     ready: () => loaded,

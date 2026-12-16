@@ -25,11 +25,7 @@ import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
 import { pinnedModelOf, type ChatProviders } from "../webchat/chat-providers.js";
-import {
-  channelSessionKey,
-  chatSessionKey,
-  webchatSessionKey,
-} from "../core/agent-session-key.js";
+import { channelSessionKey, chatSessionKey, webchatSessionKey } from "../core/agent-session-key.js";
 import {
   GUARDIAN_LANGUAGE_SETTING_KEY,
   type SettingsRepository,
@@ -238,7 +234,11 @@ function appFields(chat: {
 }
 
 /** Whether a chat's Settings keep its name: the main chat's, an app main chat's and a chat on a connection's. */
-export function fixedName(chat: { main: boolean; appMain: boolean; onConnection: boolean }): boolean {
+export function fixedName(chat: {
+  main: boolean;
+  appMain: boolean;
+  onConnection: boolean;
+}): boolean {
   return chat.main || chat.appMain || chat.onConnection;
 }
 
@@ -1979,7 +1979,8 @@ export class ConciergeService {
       );
     if (next === stored) return null;
     await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-    const agentName = chat.type === "channel" ? CONCIERGE_AGENT_ID : (chat.agentName ?? CONCIERGE_AGENT_ID);
+    const agentName =
+      chat.type === "channel" ? CONCIERGE_AGENT_ID : (chat.agentName ?? CONCIERGE_AGENT_ID);
     this.deps.agentSessionManager
       .find({ agentName, channelThreadKey: chatSessionKey(chat) })
       ?.selectModel(next);

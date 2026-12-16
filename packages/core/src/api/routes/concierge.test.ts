@@ -789,7 +789,11 @@ describe("chats on connections", () => {
       sessionRepository: { current: async () => null },
       // Discord answers with the Concierge, Slack with main; the old account is gone.
       channelAgentOf: (channel: string) =>
-        channel === "discord_app" ? "core:concierge" : channel === "slack_app" ? "core:main" : undefined,
+        channel === "discord_app"
+          ? "core:concierge"
+          : channel === "slack_app"
+            ? "core:main"
+            : undefined,
       channelAccountOf: (channel: string) =>
         channel === "old_app"
           ? null
@@ -923,7 +927,10 @@ describe("chats on connections", () => {
     expect((await patch({ notes: "Tell me less." }, ann)).status).toBe(403);
     const changed = await patch({ notes: "Tell me less." });
     expect(changed.status).toBe(200);
-    await expect(changed.json()).resolves.toMatchObject({ notes: "Tell me less.", fixedName: true });
+    await expect(changed.json()).resolves.toMatchObject({
+      notes: "Tell me less.",
+      fixedName: true,
+    });
     expect((await webchatRepo.getSession(thread))?.chatInstructions).toMatchObject({
       notes: "Tell me less.",
     });
