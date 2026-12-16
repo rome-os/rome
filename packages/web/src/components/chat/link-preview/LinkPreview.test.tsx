@@ -75,6 +75,32 @@ describe("LinkWithPreview", () => {
     expect(asked).toEqual([PULL]);
   });
 
+  it("reads a stale answer again when the card opens again", async () => {
+    const opened: LinkPreview = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "Join with the invited email",
+      status: "open",
+      author: null,
+      createdAt: "2026-12-16T02:30:25Z",
+    };
+    previews[PULL] = opened;
+    const link = renderLink(PULL, "rome#3444");
+    fireEvent.focus(link);
+    expect(await screen.findByText("Open")).toBeTruthy();
+    fireEvent.blur(link);
+    await waitFor(() => expect(screen.queryByText("Open")).toBeNull());
+
+    previews[PULL] = { ...opened, status: "merged" };
+    const now = Date.now();
+    const clock = rs.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    fireEvent.focus(link);
+    expect(await screen.findByText("Merged")).toBeTruthy();
+    expect(asked).toEqual([PULL, PULL]);
+    clock.mockRestore();
+  });
+
   it("shows nothing for a link core has no card for", async () => {
     const link = renderLink("https://example.com/page", "a page");
     fireEvent.focus(link);

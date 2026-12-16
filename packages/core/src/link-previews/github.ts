@@ -59,7 +59,8 @@ export function targetKey(target: GithubTarget): string {
 }
 
 /** GitHub's answer for one target. `gone`: GitHub answered that the token
- *  cannot read it or that it does not exist. `failed`: no answer to keep. */
+ *  cannot read it or that it does not exist. `failed`: GitHub refused, such as
+ *  for a rate limit, with its status, or never answered. */
 export type GithubRead =
   | { result: "found"; preview: LinkPreview }
   | { result: "gone" }

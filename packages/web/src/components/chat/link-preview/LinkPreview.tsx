@@ -87,14 +87,15 @@ export function LinkWithPreview(props: MarkdownLinkProps & { href: string }) {
           <MarkdownLink {...props} />
         </span>
       </HoverCardTrigger>
-      {asked && <PreviewContent href={props.href} />}
+      {asked && <PreviewContent href={props.href} open={open} />}
     </HoverCard>
   );
 }
 
 /** The card for `href`, drawn only when core has one. */
-function PreviewContent({ href }: { href: string }) {
-  const { data } = useQuery(linkPreviewQuery(href));
+function PreviewContent({ href, open }: { href: string; open: boolean }) {
+  // Enabled while open, so opening the card again reads a stale answer again.
+  const { data } = useQuery({ ...linkPreviewQuery(href), enabled: open });
   const preview = data?.preview ?? null;
   if (!preview) return null;
   return (
@@ -169,7 +170,7 @@ function RepoCard({ preview }: { preview: Extract<LinkPreview, { kind: "github_r
 
 function Title({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p className={cn("line-clamp-3 font-medium break-words text-foreground", className)}>
+    <p className={cn("line-clamp-3 text-section break-words text-foreground", className)}>
       {children}
     </p>
   );

@@ -88,17 +88,37 @@ describe("createLinkPreviews", () => {
     expect(asked.map((ask) => ask.token)).toEqual(["Bearer t1", "Bearer t2"]);
   });
 
-  it("keeps a link the token cannot read, but not one GitHub failed to answer", async () => {
+  it("keeps a link the token cannot read, and a refusal for a minute", async () => {
+    let at = 0;
     let status = 404;
     const { asked, fetchImpl } = github(() => Response.json({}, { status }));
-    const previews = createLinkPreviews({ readGithubToken: async () => "t", fetchImpl });
+    const previews = createLinkPreviews({
+      readGithubToken: async () => "t",
+      fetchImpl,
+      now: () => at,
+    });
     expect(await previews.read(ISSUE)).toBeNull();
     expect(await previews.read(ISSUE)).toBeNull();
     expect(asked).toHaveLength(1);
-    status = 502;
+    status = 429;
     const other = "https://github.com/rome-os/rome/issues/8";
     expect(await previews.read(other)).toBeNull();
     expect(await previews.read(other)).toBeNull();
+    expect(asked).toHaveLength(2);
+    at = 61_000;
+    await previews.read(other);
     expect(asked).toHaveLength(3);
+  });
+
+  it("does not keep a read GitHub never answered", async () => {
+    let asked = 0;
+    const fetchImpl = (async () => {
+      asked++;
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    const previews = createLinkPreviews({ readGithubToken: async () => "t", fetchImpl });
+    expect(await previews.read(ISSUE)).toBeNull();
+    expect(await previews.read(ISSUE)).toBeNull();
+    expect(asked).toBe(2);
   });
 });
