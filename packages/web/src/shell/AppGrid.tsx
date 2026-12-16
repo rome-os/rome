@@ -31,11 +31,15 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { useChatListModeForShell, useLastOrdinaryChatId } from "@/hooks/use-chat-list-mode";
+import {
+  useChatListModeForShell,
+  useLastConciergeChatPath,
+  useLastOrdinaryChatId,
+} from "@/hooks/use-chat-list-mode";
 import { useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useOpenAppChat } from "@/lib/app-chat";
-import { useRefreshTopicChats } from "@/hooks/use-concierge";
+import { useConciergeChat, useRefreshTopicChats } from "@/hooks/use-concierge";
 import { railChatHref } from "@/lib/chat-list-mode";
 import { addAppToDesktop } from "@/lib/add-to-desktop";
 import { desktopApps, isElectronShell } from "@/lib/electron-shell";
@@ -224,14 +228,23 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
     useState<(InstalledAppCard | CachedApp)[]>(readLocalApps);
   const labelled = useContext(RailLabelsContext);
   const tileClass = railLinkClass(labelled);
-  // Chat opens the main chat in Concierge mode, else the ordinary chat last
-  // opened here, which is a blank chat once it is gone from the loaded lists.
+  // Chat goes back to the chat last opened in the list's mode: in Concierge
+  // mode the Concierge chat, else the main chat; in Chat mode the ordinary
+  // chat, else a blank chat. A chat gone from the loaded lists counts as none.
   const chatListMode = useChatListModeForShell(true);
   const lastOrdinaryChatId = useLastOrdinaryChatId();
   const lastOrdinaryChatExists = useChatSessionMayExist(lastOrdinaryChatId);
+  // Read only: the shell asks for the main chat, and `/chat/<id>` still
+  // reaches it before the answer is in.
+  const lastConciergeChatPath = useLastConciergeChatPath(useConciergeChat(false).chatId);
   const entryHref = (entry: BuiltinNavEntry): string =>
     entry.id === "chat"
-      ? railChatHref(chatListMode, lastOrdinaryChatId, lastOrdinaryChatExists)
+      ? railChatHref(
+          chatListMode,
+          lastOrdinaryChatId,
+          lastOrdinaryChatExists,
+          lastConciergeChatPath,
+        )
       : entry.href;
   // A labelled row already names itself, so its tooltip would only repeat it.
   const tip = (text: string): React.ReactNode =>

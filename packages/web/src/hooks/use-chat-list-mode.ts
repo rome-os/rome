@@ -5,10 +5,10 @@ import {
   DEFAULT_CHAT_LIST_LAYOUT,
 } from "@rome/api-types/chat-list-layout";
 import type { ConciergeChatsResponse } from "@rome/api-types/concierge";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
-import { findCachedChatSession } from "@/hooks/use-chat-sessions";
+import { findCachedChatSession, useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
 import { useSettings } from "@/hooks/use-settings";
 import { getSession } from "@/lib/chat-api";
@@ -24,7 +24,14 @@ import {
   writeLastConciergeChatId,
   writeLastOrdinaryChatId,
 } from "@/lib/chat-list-mode";
-import { activeSessionFromPath, type ChatKind, chatKind, isChatPath } from "@/lib/chat-session";
+import {
+  activeSessionFromPath,
+  type ChatKind,
+  chatKind,
+  chatPath,
+  isChatPath,
+  MAIN_CHAT_PATH,
+} from "@/lib/chat-session";
 
 /** The stored mode, or null on a device that has not shown one. */
 export function useStoredChatListMode(): ChatListMode | null {
@@ -34,6 +41,38 @@ export function useStoredChatListMode(): ChatListMode | null {
 /** The Concierge chat last opened on this device (the main chat's id for the main chat), or null. */
 export function useLastConciergeChatId(): string | null {
   return useSyncExternalStore(subscribeChatListMode, readLastConciergeChatId, () => null);
+}
+
+/**
+ * Where Concierge mode returns to, for the rail's Chat entry and the list's
+ * Agent switch: the Concierge chat last opened on this device, else the main
+ * chat. The remembered chat is only a hint: one the lists this tab has loaded
+ * show is gone, such as one deleted elsewhere, opens the main chat. When no
+ * list is loaded to say, it opens the remembered chat. Never fetches.
+ */
+export function useLastConciergeChatPath(mainChatId: string | null): string {
+  const queryClient = useQueryClient();
+  const id = useLastConciergeChatId();
+  // A topic chat the chat list does not hold can still be in the Concierge's
+  // own list, such as one shown under another scope.
+  const subscribe = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient],
+  );
+  const inConciergeLists = useSyncExternalStore(
+    subscribe,
+    () => id !== null && conciergeListsHold(queryClient, id),
+    () => false,
+  );
+  const mayExist = useChatSessionMayExist(id);
+  if (id === null || !(inConciergeLists || mayExist)) return MAIN_CHAT_PATH;
+  return chatPath(id, mainChatId);
+}
+
+function conciergeListsHold(queryClient: QueryClient, id: string): boolean {
+  return queryClient
+    .getQueriesData<ConciergeChatsResponse>({ queryKey: CONCIERGE_CHATS_QUERY_KEY })
+    .some(([, data]) => data?.chats.some((chat) => chat.id === id) ?? false);
 }
 
 /** The ordinary chat last opened on this device, or null. */

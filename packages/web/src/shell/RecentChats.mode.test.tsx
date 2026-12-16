@@ -337,6 +337,9 @@ describe("the Chat / Concierge switch", () => {
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
         { id: "topic-1", name: "Calendar", main: false, unread: 0 },
       ];
+      // The remembered chat is looked up in the loaded lists, so the
+      // Concierge's list is read as the server answers it.
+      concierge.fromServer = true;
       serve([mainChat(), chat("mine", "My chat")]);
       const user = userEvent.setup();
       open("/chat/mine");
