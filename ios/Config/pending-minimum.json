@@ -11,6 +11,12 @@
       "reason": "The drawer draws topic chats in the order GET /api/concierge/chats lists them, groups Older by its older mark, and reads the Archived group from ?status=archived, which instances know only from #3407. Against an older instance the drawer lists topic chats oldest first, with no Older group and an empty Archived group",
       "pr": 3420,
       "server": "#3407"
+    },
+    {
+      "tier": "background",
+      "reason": "The app menu reads isInLauncher, canRemix and canPin from GET /api/apps (#3406), and pins apps through GET /api/sidebar and PUT/DELETE /api/sidebar/pins/app/:id (#3412); older instances get today's rules",
+      "pr": 3426,
+      "server": "#3412"
     }
   ]
 }

@@ -713,6 +713,11 @@ final class FakeBackend: RomeBackend {
     /// The sidebar's pins as stored; every save, in order.
     var storedPins: [JSONValue]?
     var savedPins: [[JSONValue]] = []
+    /// Each pin of one app, as "pin <id>" or "unpin <id>", and the pinned
+    /// apps it keeps. Set `pinsOneApp` false to be a server that predates them.
+    var pinWrites: [String] = []
+    var pinnedIds: [String] = []
+    var pinsOneApp = true
     /// Each app write, as "upgrade <id>", "enable <id>", "disable <id>",
     /// "uninstall <id>" or "erase <id>".
     var appWrites: [String] = []
@@ -751,6 +756,20 @@ final class FakeBackend: RomeBackend {
     func saveSidebarPins(_ pins: [JSONValue]) async throws {
         savedPins.append(pins)
         storedPins = pins
+    }
+
+    func appPins() async throws -> [String] {
+        // An older server answers GET /api/sidebar with the dashboard's page.
+        guard pinsOneApp else { throw APIError.decoding }
+        return pinnedIds
+    }
+
+    func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
+        guard pinsOneApp else { throw APIError.notFound }
+        pinWrites.append("\(pinned ? "pin" : "unpin") \(id)")
+        pinnedIds.removeAll { $0 == id }
+        if pinned { pinnedIds.append(id) }
+        return pinnedIds
     }
 }
 
