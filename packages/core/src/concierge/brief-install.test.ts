@@ -138,6 +138,7 @@ async function setup(existing = false) {
     pool,
     fire,
     prepared,
+    actions,
   };
 }
 
@@ -372,4 +373,31 @@ it("uses the actual pinned routine zone for calendar and preserves a held resume
     localTime: "18:00",
   });
   expect(pending?.args).toMatchObject({ resumeAt: held.pool.quietUntil });
+});
+
+it("keeps a late occurrence's intended slot/date but collects facts available at the real firing time", async () => {
+  const s = await setup();
+  rs.setSystemTime(new Date("2026-12-15T23:00:00Z"));
+  s.pool.calendar = [
+    {
+      id: "event:late",
+      owner: "guardian",
+      source: "calendar",
+      fingerprint: "v1",
+      firstObservedAt: Date.now() - 1000,
+      title: "Update",
+      facts: "Updated after nine",
+      allowed: true,
+    },
+  ];
+  s.pool.choice = [{ id: "event:late", fingerprint: "v1", text: "Updated after nine" }];
+  await s.actions
+    .find((action) => action.config.name === BRIEF_ACTION)!
+    .execute(
+      { owner: "guardian", __triggerPayload: { scheduledTime: "2026-12-15T17:00:00Z" } },
+      {} as never,
+    );
+  expect(s.messages.size).toBe(1);
+  expect(s.turns[0]?.inputLabel).toBe("Morning brief");
+  expect(JSON.parse(s.prompts[0]!.split("\n\n").at(-1)!).localDate).toBe("2026-12-15");
 });

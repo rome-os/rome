@@ -230,8 +230,10 @@ export async function prepareConciergeBriefs(
           owner,
           slot,
           timeZone,
-          intendedAt,
-          typeof args.localDate === "string" ? args.localDate : undefined,
+          Date.now(),
+          typeof args.localDate === "string"
+            ? args.localDate
+            : `${clock.year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`,
         );
         return await outsideAction(async () => {
           const quietUntil = await service.following.quietUntil(Date.now(), owner);
