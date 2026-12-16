@@ -1406,7 +1406,11 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
     const { dashboardAccessStore: store } = await buildTestDeps(testDb.db);
-    const invite = { ...newInvite("Ray", Date.now()), failedTo: "invitee@example.com" };
+    const invite = {
+      ...newInvite("Ray", Date.now()),
+      email: "invitee@example.com",
+      failedTo: "invitee@example.com",
+    };
     await store.addInvite(invite, Date.now());
     const stranger = await signIn(anyAccountRomeCloud({ sub: "C", email: "other@example.com" }));
     expect(stranger.headers.get("location")).toBe("/login?cloud=error&reason=not_owner");
@@ -2047,7 +2051,7 @@ describe("/api/auth/cloud/native — a member's sign-in", () => {
   it("admits the first member on the phone with a pending email invite", async () => {
     const email = "first@example.com";
     const { dashboardAccessStore: store } = await buildTestDeps(testDb.db);
-    await store.addInvite({ ...newInvite("Ray", Date.now()), failedTo: email }, Date.now());
+    await store.addInvite({ ...newInvite("Ray", Date.now()), email, failedTo: email }, Date.now());
     const { res, body } = await memberSignIn(memberRomeCloud({ sub: "M", email }));
     expect(res.status).toBe(200);
     expect(body.role).toBe("visitor");

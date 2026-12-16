@@ -60,7 +60,7 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
     const now = Date.now();
     const invite = {
       ...newInvite(await inviterName(enteredPerson(c), deps.guardianPerson), now),
-      failedTo: email ?? null,
+      email,
       sentAt: email ? now : null,
     };
     if (!(await deps.dashboardAccessStore.addInvite(invite, now))) {
@@ -79,7 +79,7 @@ export function teamInvitesRoutes(deps: ApiDeps): Hono {
         {
           ...invite,
           sentTo: outcome === "sent" ? email : null,
-          failedTo: outcome === "sent" ? null : email,
+          failedTo: outcome === "failed" ? email : null,
         },
         outcome,
       ),

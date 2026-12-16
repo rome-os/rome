@@ -17,7 +17,7 @@ import { logStepFailure, memberContext, memberSignedIn } from "../../access/appl
 import {
   invitePath,
   isInviteToken,
-  pendingEmailInvite,
+  hasPendingEmailInvite,
   redeemInvite,
   tokenMatches,
 } from "../../access/team-invites.js";
@@ -179,8 +179,7 @@ export async function admitVisitor(
 ): Promise<VisitorAdmission> {
   const { email } = who;
   if (entry.scope === "dashboard" && !deps.dashboardAccessState.isCloudEmailAllowed(email)) {
-    const invite = await pendingEmailInvite(deps.dashboardAccessStore, email);
-    if (!invite || !(await redeemInvite(deps, invite.token, email))) {
+    if (!(await redeemInvite(deps, { by: "email" }, email))) {
       return { ok: false, reason: "forbidden", email };
     }
   }
@@ -324,7 +323,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams): Hono 
     } else if (scope === "dashboard") {
       if (
         !deps.dashboardAccessState.hasSignInEmails() &&
-        !(await pendingEmailInvite(deps.dashboardAccessStore))
+        !(await hasPendingEmailInvite(deps.dashboardAccessStore))
       ) {
         return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
       }
@@ -382,7 +381,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams): Hono 
     c.header("Cache-Control", "no-store");
     if (
       !deps.dashboardAccessState.hasSignInEmails() &&
-      !(await pendingEmailInvite(deps.dashboardAccessStore))
+      !(await hasPendingEmailInvite(deps.dashboardAccessStore))
     ) {
       return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
     }

@@ -134,11 +134,24 @@ describe("Team invites API", () => {
     expect(listed.invites[0]).toMatchObject({ sentTo: "lin@example.com", undeliveredTo: null });
   });
 
+  it("keeps the invited email independent of the delivery record", async () => {
+    const store = deps.dashboardAccessStore;
+    await create(appFor(guardian), { email: "lin@example.com" });
+    const [invite] = await store.invites(Date.now());
+    await store.updateInvite(invite.id, Date.now(), (current) => ({
+      ...current,
+      sentTo: "other@example.com",
+    }));
+    expect(await store.redeemInvite({ by: "email" }, "other@example.com", Date.now())).toBeNull();
+    expect(await store.redeemInvite({ by: "email" }, "lin@example.com", Date.now())).not.toBeNull();
+  });
+
   it("does not email from a Rome with no public address", async () => {
     delete process.env.PANTHEON_INSTANCE_ORIGIN;
     const made = await create(appFor(guardian), { email: "lin@example.com" });
     expect(made.body.email).toBe("unavailable");
-    expect(made.body.invite.undeliveredTo).toBe("lin@example.com");
+    expect(made.body.invite.invitedEmail).toBe("lin@example.com");
+    expect(made.body.invite.undeliveredTo).toBeNull();
     expect(made.body.url).toBeNull();
     expect(sent).toEqual([]);
   });

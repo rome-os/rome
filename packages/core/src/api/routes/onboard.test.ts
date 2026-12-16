@@ -9,6 +9,7 @@ rs.mock("../../profile-memory.js", () => ({
   ensureProfileMemoryInitialized: rs.fn(() => mkdtempSync(join(tmpdir(), "onboard-"))),
 }));
 
+import { newInvite } from "../../access/team-invites.js";
 import { onboardRoutes } from "./onboard.js";
 import { AGENT_PRESETS } from "../../lib/agent-presets.js";
 import { getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
@@ -31,6 +32,22 @@ beforeEach(() => {
   testDb.db.delete(settings).run();
   testDb.db.delete(persons).run();
   testDb.db.delete(identities).run();
+});
+
+it("offers local login and member sign-in while the first email invite is pending", async () => {
+  const deps = { ...(await buildTestDeps(testDb.db)), isCloudAuthEnabled: async () => false };
+  const app = new Hono().route("/api", onboardRoutes(deps));
+  await app.request("/api/onboard/create-account", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userId: "alex", password: "hunter2hunter2" }),
+  });
+  const probe = async () => (await app.request("/api/bootstrap")).json();
+  const invite = { ...newInvite(null, Date.now()), email: "first@example.com" };
+  await deps.dashboardAccessStore.addInvite(invite, Date.now());
+  expect(await probe()).toMatchObject({ method: "local", dashboardVisitorAccess: true });
+  await deps.dashboardAccessStore.removeInvite(invite.id, Date.now());
+  expect(await probe()).not.toHaveProperty("dashboardVisitorAccess");
 });
 
 // Local-first setup is the account step alone: creating the seat also names the

@@ -279,7 +279,7 @@ export function TeamSection() {
               // shared by hand, or emailed again.
               const undelivered = invite.undeliveredTo ?? null;
               const address = undelivered ?? invite.sentTo;
-              const name = address ?? t("team.invite.rowLink");
+              const name = invite.invitedEmail ?? address ?? t("team.invite.rowLink");
               return (
                 <TeamRow
                   key={invite.id}

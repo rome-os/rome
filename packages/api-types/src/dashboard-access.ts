@@ -27,6 +27,8 @@ export function checkDashboardAccessLimits(
 
 /** An invite link that still works, as `GET /api/dashboard-access` lists it. */
 export interface TeamInvite {
+  /** The address that can join directly. Absent on older instances. */
+  invitedEmail?: string | null;
   id: string;
   /** The link's path on this Rome, `/join/<secret>`. */
   path: string;

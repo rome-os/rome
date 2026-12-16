@@ -46,7 +46,7 @@ import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
 import { createVisitorSessionEnvelope, issueVisitorSession } from "../../access/auth.js";
-import { pendingEmailInvite, redeemInvite } from "../../access/team-invites.js";
+import { hasPendingEmailInvite, redeemInvite } from "../../access/team-invites.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import {
@@ -336,7 +336,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   async function nativeMemberStart(c: Context) {
     if (
       !deps.dashboardAccessState.hasSignInEmails() &&
-      !(await pendingEmailInvite(deps.dashboardAccessStore))
+      !(await hasPendingEmailInvite(deps.dashboardAccessStore))
     ) {
       return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
     }
@@ -582,11 +582,13 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
         const email = normalizeVisitorEmail(accountEmail);
         const member = email !== null && deps.dashboardAccessState.isCloudEmailAllowed(email);
         const invite =
-          email && !member ? await pendingEmailInvite(deps.dashboardAccessStore, email) : undefined;
+          email !== null &&
+          !member &&
+          (await hasPendingEmailInvite(deps.dashboardAccessStore, email));
         if (refusal === "link_required" && !member && !invite) return fail("link_required");
         if (entry.anyAccount) {
           if (!member && !invite) return fail("not_owner");
-          const signedIn = await signInMember(c, identity, tokens, invite?.token);
+          const signedIn = await signInMember(c, identity, tokens, invite);
           if (signedIn) return signedIn;
         }
         return notOwnerRedirect(c);
@@ -797,12 +799,12 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     c: Context,
     identity: CloudIdentity,
     tokens: TokenResponse,
-    inviteToken?: string,
+    invited: boolean,
   ) {
     const email = normalizeVisitorEmail(identity.email);
     const favorViewerToken = favorViewerTokenOf(tokens);
     if (!email || !favorViewerToken) return null;
-    if (inviteToken && !(await redeemInvite(deps, inviteToken, email))) {
+    if (invited && !(await redeemInvite(deps, { by: "email" }, email))) {
       return c.redirect(errorRedirect("not_owner"));
     }
     const avatarUrl = identity.avatarUrl ?? null;
@@ -830,7 +832,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   async function notOwnerRedirect(c: Context) {
     if (
       deps.dashboardAccessState.hasCloudEmailAccess() ||
-      (await pendingEmailInvite(deps.dashboardAccessStore))
+      (await hasPendingEmailInvite(deps.dashboardAccessStore))
     ) {
       // Ends where the guardian's sign-in does, so the page the member was
       // sent to sign in from opens next (useCloudLoginReturn). The person chose

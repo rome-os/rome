@@ -464,7 +464,7 @@ describe("/api/auth/visitor/native", () => {
     const email = "phone-invite@example.com";
     const state = allowList();
     const deps = await buildTestDeps(testDb.db);
-    const invite = { ...newInvite("Ray", Date.now()), failedTo: email };
+    const invite = { ...newInvite("Ray", Date.now()), email, failedTo: email };
     await deps.dashboardAccessStore.addInvite(invite, Date.now());
     const app = await buildRoute(state, recordingAccountSession(email).fetchImpl, {
       dashboardAccessStore: deps.dashboardAccessStore,
@@ -479,7 +479,7 @@ describe("/api/auth/visitor/native", () => {
   it("keeps expired and link-only invites out of direct sign-in", async () => {
     const deps = await buildTestDeps(testDb.db);
     const now = Date.now();
-    const expired = { ...newInvite("Ray", now - 1000), expiresAt: now, sentTo: "late@example.com" };
+    const expired = { ...newInvite("Ray", now - 1000), expiresAt: now, email: "late@example.com" };
     await deps.dashboardAccessStore.addInvite(newInvite("Ray", now), now);
     await deps.dashboardAccessStore.addInvite(expired, now - 1000);
     const app = await buildRoute(
@@ -752,6 +752,7 @@ describe("/api/auth/visitor join through an invite link", () => {
     const { app, deps, invite, state, joined, pushed } = await joinSetup("direct@example.com");
     await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) => ({
       ...current,
+      email: "direct@example.com",
       sentTo: "direct@example.com",
     }));
     const res = await comeBack(app, await startDashboardLogin(app));
@@ -766,6 +767,7 @@ describe("/api/auth/visitor join through an invite link", () => {
     const { app, deps, invite, state } = await joinSetup("revoked@example.com");
     await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) => ({
       ...current,
+      email: "revoked@example.com",
       failedTo: "revoked@example.com",
     }));
     const attempt = await startDashboardLogin(app);

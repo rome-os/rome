@@ -84,3 +84,17 @@ describe("readInvites", () => {
     expect(readInvites(null, now)).toEqual([]);
   });
 });
+
+it("reads older recipients from delivery records only when the invite lacks an email field", () => {
+  const old = { ...newInvite(null, 1), email: undefined };
+  const invites = [
+    { ...old, sentTo: "a@example.com" },
+    { ...old, failedTo: "b@example.com" },
+    { ...old, email: null, failedTo: "c@example.com" },
+  ];
+  expect(readInvites({ invites }, 2).map((i) => i.email)).toEqual([
+    "a@example.com",
+    "b@example.com",
+    null,
+  ]);
+});

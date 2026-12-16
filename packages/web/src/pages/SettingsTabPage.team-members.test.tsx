@@ -87,6 +87,7 @@ function mockBackend(options: BackendOptions = {}) {
         path: `/join/${TOKEN}`,
         url: null,
         expiresAt: new Date(Date.now() + 7 * DAY).toISOString(),
+        invitedEmail: email ?? null,
         sentTo: sent ? (email ?? null) : null,
         undeliveredTo: email && options.emailOutcome === "failed" ? email : null,
       };
@@ -281,6 +282,15 @@ describe("SettingsPage Team tab", () => {
 
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByLabelText("Invite link")).toBeNull();
+  });
+
+  it("shows the invited address without a retry when email is unavailable", async () => {
+    mockBackend({ emailOutcome: "unavailable" });
+    renderSettings("/settings/team");
+    await userEvent.setup().type(await inviteField(), "lin@example.com{Enter}");
+    const pending = await screen.findByRole("list", { name: "Pending invites" });
+    expect(within(pending).getByText("lin@example.com")).toBeTruthy();
+    expect(within(pending).queryByRole("button", { name: /Retry email|Resend/ })).toBeNull();
   });
 
   it("sends once when Enter is pressed again while the invite is on its way", async () => {
