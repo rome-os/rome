@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { mkdtempSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CatalogEvent, ResolvedApp } from "../state.js";
@@ -27,16 +28,19 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
  */
 function watchWrites<T extends { write: (...args: never[]) => Promise<unknown> }>(store: T) {
   let written!: () => void;
-  const next = new Promise<void>((resolve) => {
-    written = resolve;
-  });
   const write = store.write.bind(store);
   store.write = (async (...args: Parameters<T["write"]>) => {
     const result = await write(...args);
-    written();
+    written?.();
     return result;
   }) as T["write"];
-  return { store, written: next };
+  return {
+    store,
+    nextWrite: () =>
+      new Promise<void>((resolve) => {
+        written = resolve;
+      }),
+  };
 }
 
 describe("cardDescription", () => {
@@ -63,7 +67,7 @@ describe("createAppOgImageSubscriber", () => {
   it("generates an image for an installed web app and passes the full-route link", async () => {
     // Store and subscriber share one host getter, as index.ts wires them.
     const host = () => "jessie.romeos.cc";
-    const { store, written } = watchWrites(createOgImageStore(root, host));
+    const { store, nextWrite } = watchWrites(createOgImageStore(root, host));
     const calls: Array<string | null> = [];
     const handler = createAppOgImageSubscriber({
       store,
@@ -75,6 +79,7 @@ describe("createAppOgImageSubscriber", () => {
         return Buffer.from("png");
       },
     });
+    const written = nextWrite();
     await handler({ appId: "reddit", change: "added", current: resolvedApp() });
     await written;
     expect(calls).toEqual(["jessie.romeos.cc/full/apps/reddit"]);
@@ -83,7 +88,7 @@ describe("createAppOgImageSubscriber", () => {
 
   it("regenerates a card drawn for another host once the instance host changes", async () => {
     let host: string | null = "pool-7.romeos.cc";
-    const store = createOgImageStore(root, () => host);
+    const { store, nextWrite } = watchWrites(createOgImageStore(root, () => host));
     const links: Array<string | null> = [];
     const handler = createAppOgImageSubscriber({
       store,
@@ -95,28 +100,37 @@ describe("createAppOgImageSubscriber", () => {
     });
     const event = { appId: "reddit", change: "changed", current: resolvedApp() } as const;
 
+    const poolWrite = nextWrite();
     await handler(event);
-    await tick();
+    await poolWrite;
     expect(links).toEqual(["pool-7.romeos.cc/full/apps/reddit"]);
 
     // Same host, newer card than the app: the replay is a no-op.
+    const stat = rs.spyOn(store, "stat");
     await handler(event);
-    await tick();
+    expect(stat).toHaveBeenCalledTimes(1);
+    await stat.mock.results[0]?.value;
+    stat.mockRestore();
     expect(links).toHaveLength(1);
 
     host = "acme.romeos.cc";
+    const tenantWrite = nextWrite();
     await handler(event);
-    await tick();
+    await tenantWrite;
     expect(links).toEqual(["pool-7.romeos.cc/full/apps/reddit", "acme.romeos.cc/full/apps/reddit"]);
     expect((await store.read("reddit"))?.toString()).toBe("acme.romeos.cc/full/apps/reddit");
   });
 
   it("files a card under the host it was drawn for when the host changes mid-render", async () => {
     let host: string | null = "pool-7.romeos.cc";
-    const store = createOgImageStore(root, () => host);
+    const { store, nextWrite } = watchWrites(createOgImageStore(root, () => host));
     let release!: () => void;
     const gate = new Promise<void>((r) => {
       release = r;
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
     });
     const links: Array<string | null> = [];
     let first = true;
@@ -127,6 +141,7 @@ describe("createAppOgImageSubscriber", () => {
         links.push(link);
         if (first) {
           first = false;
+          markStarted();
           await gate;
         }
         return Buffer.from(link ?? "none");
@@ -134,12 +149,13 @@ describe("createAppOgImageSubscriber", () => {
     });
     const event = { appId: "reddit", change: "changed", current: resolvedApp() } as const;
 
+    const poolWrite = nextWrite();
     await handler(event);
-    await tick();
+    await started;
     // Adoption lands while the pool-host card is still rendering.
     host = "acme.romeos.cc";
     release();
-    await tick();
+    await poolWrite;
 
     expect(links).toEqual(["pool-7.romeos.cc/full/apps/reddit"]);
     expect(readFileSync(store.path("reddit", "pool-7.romeos.cc")).toString()).toBe(
@@ -148,8 +164,9 @@ describe("createAppOgImageSubscriber", () => {
     // Nothing is filed under the tenant host's name, so the replay is not skipped.
     expect(await store.stat("reddit")).toBeNull();
 
+    const tenantWrite = nextWrite();
     await handler(event);
-    await tick();
+    await tenantWrite;
     expect(links).toEqual(["pool-7.romeos.cc/full/apps/reddit", "acme.romeos.cc/full/apps/reddit"]);
     expect((await store.read("reddit"))?.toString()).toBe("acme.romeos.cc/full/apps/reddit");
   });
@@ -239,7 +256,8 @@ describe("createAppOgImageSubscriber", () => {
   });
 
   it("keeps the newest render when an older one finishes last", async () => {
-    const store = createOgImageStore(root);
+    const { store, nextWrite } = watchWrites(createOgImageStore(root));
+    const write = rs.spyOn(store, "write");
     // Gates keyed by the app's updatedAt: the two renders reach `generate`
     // after independent fs stats, so arrival order is not event order.
     const gates = new Map<string, () => void>();
@@ -259,11 +277,14 @@ describe("createAppOgImageSubscriber", () => {
       change: "changed",
       current: resolvedApp({ updatedAt: newer }),
     });
-    while (gates.size < 2) await tick();
+    await rs.waitFor(() => expect(gates.size).toBe(2));
+    const newestWrite = nextWrite();
     gates.get(newer)?.(); // newest finishes first
-    await tick();
+    await newestWrite;
     gates.get(older)?.(); // stale one finishes last
-    await tick();
+    await setImmediate();
+    expect(write).toHaveBeenCalledTimes(1);
+    write.mockRestore();
     expect((await store.read("reddit"))?.toString()).toBe(newer);
   });
 
