@@ -26,7 +26,7 @@
 // → CredentialRejected{ grant: "session" }; any other terminal → Disconnected.
 
 import { z } from "zod";
-import type { TalkFeatures } from "../../types.js";
+import type { ChatId, TalkFeatures } from "../../types.js";
 import { WhatsAppAdapter, type WhatsAppAuthProvider } from "./whatsapp.js";
 import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -43,7 +43,6 @@ import type {
   Talker,
 } from "../../types.js";
 import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
-import { addressIsConversationFeature } from "../../talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
@@ -348,7 +347,12 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
             },
             // A WhatsApp direct chat is addressed by the contact's own JID,
             // so the address is already the conversation.
-            directMessaging: addressIsConversationFeature(),
+            directMessaging: {
+              async chatFor(address: string) {
+                const trimmed = address.trim();
+                return trimmed === "" ? null : (trimmed as ChatId);
+              },
+            },
           };
           return {
             start(deliver, fault): void {

@@ -15,13 +15,12 @@
 
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
-import type { TalkFeatures } from "../../types.js";
+import type { ChatId, TalkFeatures } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { tokenPaste } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
-import { addressIsConversationFeature } from "../../talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /**
@@ -256,7 +255,12 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
             },
             // A Telegram private chat carries the user's own id as its chat
             // id, so the address is already the conversation.
-            directMessaging: addressIsConversationFeature(),
+            directMessaging: {
+              async chatFor(address: string) {
+                const trimmed = address.trim();
+                return trimmed === "" ? null : (trimmed as ChatId);
+              },
+            },
           };
           return {
             start(deliver, fault): void {

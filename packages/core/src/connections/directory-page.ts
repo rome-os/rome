@@ -1,5 +1,3 @@
-import type { ChatId, ChannelDirectMessaging } from "@rome-os/app-runtime";
-
 const MAX_DIRECTORY_OFFSET = 10_000;
 
 /** The offset a directory cursor names. A cursor past `max`, the deepest
@@ -20,8 +18,8 @@ export function directoryCursorOffset(cursor?: string, max = MAX_DIRECTORY_OFFSE
   return offset;
 }
 
-/** Provider-local bounded pagination for integrations whose SDK exposes an
- * in-memory directory rather than a native cursor. The directory is already
+/** One page of a directory for a kind whose SDK keeps the directory in
+ * memory rather than offering a native cursor. The directory is already
  * in memory, so every cursor it hands out pages on, however deep. */
 export function directoryPage<T>(
   items: readonly T[],
@@ -35,24 +33,5 @@ export function directoryPage<T>(
     ...(offset + limit < items.length
       ? { nextCursor: Buffer.from(String(offset + limit), "utf8").toString("base64url") }
       : {}),
-  };
-}
-
-/**
- * Direct messaging for a channel whose direct chat is addressed by the contact
- * themselves — WhatsApp, Telegram — where the account's own address already
- * names the conversation.
- *
- * Costs nothing and cannot fail, so a caller may ask it per account across a
- * whole listing. A channel that keys threads separately writes its own
- * implementation instead, opening or looking up the thread; that one is a
- * provider call and should be priced as one.
- */
-export function addressIsConversationFeature(): Pick<ChannelDirectMessaging, "chatFor"> {
-  return {
-    async chatFor(channelUserId: string) {
-      const trimmed = channelUserId.trim();
-      return trimmed === "" ? null : (trimmed as ChatId);
-    },
   };
 }
