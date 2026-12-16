@@ -21,6 +21,7 @@ flowchart TD
 ## Output contract
 
 - A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief has at most six items. No useful items means no message, not a notification that nothing happened.
+- The guardian's routine exists from boot. Anyone else, a dashboard admin included, has no routine until they turn briefs on with `brief_configure`, which creates it. Following a mailbox creates none. Pausing keeps the routine and its times.
 - The evening brief considers facts first observed or changed since local 09:00, and excludes facts already published by either output.
 - Important-mail batches retain their forty-item input and twelve-turn hourly cap. The brief's six-item limit does not silently discard immediate mail.
 - The Concierge uses its conversation, saved preferences and normal tools to select, rank and write. It is not a new task chat or selector agent.
@@ -62,6 +63,8 @@ A daily legacy cadence maps to one routine containing its explicitly enabled occ
 
 The migration creates replacements paused, disables old routines, then activates only the choices in its saved plan. It removes an old routine only when it has no active runs. The snapshot remains available for diagnosis and rollback. Restart reconciliation never re-enables an owner-paused brief. The transition explanation reports the actual schedule, not a generic promise of two briefs.
 
+Earlier builds made a paused routine at boot for every owner with a chat, and one for each owner who followed a mailbox. The first boot after that removes each such routine of someone other than the guardian when it is paused, has no legacy digest behind it and keeps the default times, so turning briefs on later makes the same routine again.
+
 A durable run key identifies one owner, local date and slot. A lease fences obsolete workers. The publisher stages a draft and message id, sends under that id, then records its selected facts in `concierge_told`. Recovery checks whether that message already exists. A sent message gets its ledger entry without another model turn; an unsent draft rechecks consent and current facts. Both outputs share the owner publication queue. Source-queue cleanup cannot turn an already published message into a failed resend.
 
 ## Security and scope
@@ -85,7 +88,7 @@ Mail sampling is SQL bounded (oldest/newest 100 each). Stale ordinary or already
 Brief configuration requires a morning occurrence; an evening-only request is rejected rather than silently losing overnight items or changing the agreed daytime-only evening policy. Existing paused evening-only plans cannot be resumed without choosing a morning occurrence. Immediate runs never infer that non-mail facts have become inactive; scheduled pruning also skips ledger expiration when a source read fails. Postponement state has its own publication version, and a send attempt fences same-turn retries until owner-wide recovery. Owner-wide receipt reconciliation is the sole recovery policy; the journal stores no candidate-pool snapshot. Spent quiet-hours one-offs are swept on subsequent runs/startup, only when no run remains active.
 
 
-Brief keys use the shared synced-routine guard. Generic toggles validate the morning occurrence; schedule/action edits go through brief_configure. An explicitly requested configuration can recreate a deleted routine, paused before applying the requested choice. Evening eligibility starts at the actual morning clock time. Source-independent maintenance expires settled traces and mail ledger entries with no retained source, even when briefs are paused. Only complete scheduled reads can expire inactive non-mail ledger keys.
+Brief keys use the shared synced-routine guard. Generic toggles validate the morning occurrence; schedule/action edits go through brief_configure. Turning briefs on can recreate a deleted routine, paused before applying the requested choice; a pause or a time change alone creates none. Evening eligibility starts at the actual morning clock time. Source-independent maintenance expires settled traces and mail ledger entries with no retained source, even when briefs are paused. Only complete scheduled reads can expire inactive non-mail ledger keys.
 
 
 The 14-day expiry applies only to owners on the brief path. Owners whose custom schedule stays on the legacy digest path keep its pending backlog and delivered-item retention rules.

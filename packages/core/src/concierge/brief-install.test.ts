@@ -17,7 +17,7 @@ afterEach(() => {
   for (const close of closes.splice(0)) close();
   rs.useRealTimers();
 });
-async function setup(existing = false) {
+async function setup(existing = false, chats: { id: string; owner: string }[] = []) {
   rs.useFakeTimers();
   rs.setSystemTime(new Date("2026-12-15T17:00:00Z"));
   const test = createTestDb();
@@ -56,7 +56,7 @@ async function setup(existing = false) {
     deliverImportant: null,
     deps: {
       webchatRepo: {
-        listSessions: async () => [],
+        listSessions: async () => chats,
         getSession: async () => null,
         getReplyTarget: async (_chat: string, id: string) => messages.get(id) ?? null,
         addBackendMessage: async (
@@ -77,7 +77,8 @@ async function setup(existing = false) {
     },
     following: { quietUntil: async () => pool.quietUntil },
     ownerOfChat: async () => "guardian",
-    ownerOfLiveChat: async () => "guardian",
+    ownerOfLiveChat: async (id: string) =>
+      chats.find((chat) => chat.id === id)?.owner ?? "guardian",
     ensureChatId: async () => "main",
     findChatId: async () => "main",
     said: () => {},
@@ -157,6 +158,18 @@ describe("proactive brief installation and exits", () => {
     await fresh.fire();
     expect(fresh.turns).toHaveLength(0);
     expect(fresh.messages.size).toBe(0);
+  });
+  it("makes a brief routine at boot only for the guardian, not for other chat owners", async () => {
+    const s = await setup(true, [
+      { id: "main", owner: "guardian" },
+      { id: "ann-main", owner: "visitor:ann" },
+    ]);
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).not.toBeNull();
+    expect(await s.routines.findByKey(briefRoutineKey("visitor:ann"))).toBeNull();
+    // Mail follows stay seeded for every owner who had a chat.
+    expect(s.settings.get("mailAutoFollow:visitor:ann:legacy-gmail")).toMatchObject({
+      outcome: "legacy",
+    });
   });
   it("runs selected calendar facts in a passive Concierge turn with a code-bound publisher", async () => {
     const s = await setup();
