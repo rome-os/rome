@@ -145,4 +145,27 @@ class ChatStoreTest {
         waitFor { store.state.value.rows.none { it is Row.UserText && it.messageId == "u1" } }
         assertFalse(requests.any { it.url.encodedPath.startsWith("/api/apps/") })
     }
+
+    @Test fun aReplyAReadBringsCountsAsArrivedButTheFirstReadAndTheGuardiansOwnDoNot() {
+        val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
+        fun msg(id: String, role: String) = """{"id":"$id","sessionId":"c1","turnId":"t1","role":"$role","content":"$text","createdAt":"2026-12-15T10:00:00Z"}"""
+        fun page(vararg messages: String) = json("""{"messages":[${messages.joinToString(",")}]}""")
+        answer(
+            "/api/chat/sessions/c1/messages",
+            page(msg("a1", "assistant")),
+            page(msg("a1", "assistant"), msg("u2", "user"), msg("t2", "trace")),
+            page(msg("a1", "assistant"), msg("u2", "user"), msg("t2", "trace"), msg("a3", "assistant")),
+        )
+        val store = store()
+        fun reads() = requests.count { it.url.encodedPath == "/api/chat/sessions/c1/turns" && it.method == "GET" }
+        store.refresh()
+        waitFor { store.state.value.loaded }
+        assertEquals(0, store.state.value.arrivals)
+        store.refresh()
+        waitFor { reads() == 2 }
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == "u2" } }
+        assertEquals(0, store.state.value.arrivals)
+        store.refresh()
+        waitFor { store.state.value.arrivals == 1 }
+    }
 }

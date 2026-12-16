@@ -32,6 +32,8 @@ data class ChatState(
     val running: Boolean = false,
     /** The running turn is writing its reply. */
     val writing: Boolean = false,
+    /** Goes up when a reply or card arrives, live or by a read, so the list can count what came below. */
+    val arrivals: Int = 0,
 )
 
 /** A file picked for the next message, with its local address for the bubble while it uploads. */
@@ -111,11 +113,23 @@ class ChatStore(
                 refreshAgain = false
                 try {
                     val page = api.messages(sessionId)
+                    val known = messages.map { it.id }.toSet()
+                    // Replies a read brings count like live ones; the first read only shows the chat.
+                    val arrived = _state.value.loaded && page.messages.any { it.id !in known && !it.isUser && !it.isTrace }
                     val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null)
                     if (merged.restarted || !_state.value.loaded) cursor = page.nextCursor
                     messages = merged.messages
                     val running = api.activeTurns(sessionId).any { it.quiet != true }
-                    publish { it.copy(loaded = true, failed = false, hasOlder = cursor != null, running = running, writing = running && it.writing) }
+                    publish {
+                        it.copy(
+                            loaded = true,
+                            failed = false,
+                            hasOlder = cursor != null,
+                            running = running,
+                            writing = running && it.writing,
+                            arrivals = it.arrivals + if (arrived) 1 else 0,
+                        )
+                    }
                     markRead()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -284,7 +298,8 @@ class ChatStore(
                     status = event.message.status ?: held?.status,
                 )
                 messages = Transcript.mergeLive(messages, message)
-                publish { it }
+                val arrived = held == null && !message.isUser && !message.isTrace
+                publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
                 if (!message.isUser) markRead()
             }
             is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
