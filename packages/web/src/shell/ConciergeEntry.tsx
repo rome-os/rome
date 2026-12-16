@@ -128,14 +128,16 @@ export function ConciergeChats({
   mainChatId,
   activeSessionId,
   statusFilter,
+  scope = "mine",
 }: {
   mainChatId: string;
   activeSessionId: string | null | undefined;
   statusFilter: "all" | "active" | "archived";
+  scope?: "mine" | "all";
 }) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
-  const topics = useTopicChats(statusFilter);
+  const topics = useTopicChats(statusFilter, scope);
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
   const [olderLimit, setOlderLimit] = useState(TOPIC_CHATS_PAGE);
   const [olderOpen, setOlderOpen] = useState(() => readStored(OLDER_TOPICS_OPEN_KEY) === "true");

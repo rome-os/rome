@@ -147,11 +147,14 @@ export function useConciergeChats(): ConciergeChatDto[] {
  * The query behind {@link useConciergeChats}, for a reader that tells a list
  * still loading (`data` undefined) from an empty one.
  */
-export function useConciergeChatsQuery() {
+export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
   return useQuery({
-    queryKey: CONCIERGE_CHATS_QUERY_KEY,
+    queryKey: scope === "mine" ? CONCIERGE_CHATS_QUERY_KEY : [...CONCIERGE_CHATS_QUERY_KEY, scope],
     queryFn: ({ signal }) =>
-      fetchJson<ConciergeChatsResponse>("/api/concierge/chats", { signal, fallback: "" }),
+      fetchJson<ConciergeChatsResponse>(
+        scope === "mine" ? "/api/concierge/chats" : "/api/concierge/chats?scope=all",
+        { signal, fallback: "" },
+      ),
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,
   });
@@ -165,12 +168,15 @@ export function useConciergeChatsQuery() {
  * `active` reads the list {@link useConciergeChats} reads; `archived` and
  * `all` read one of their own, which the same invalidations refetch.
  */
-export function useTopicChats(status: "active" | "archived" | "all"): ConciergeChatDto[] {
-  const active = useConciergeChatsQuery();
+export function useTopicChats(
+  status: "active" | "archived" | "all",
+  scope: "mine" | "all" = "mine",
+): ConciergeChatDto[] {
+  const active = useConciergeChatsQuery(scope);
   const other = useQuery({
-    queryKey: [...CONCIERGE_CHATS_QUERY_KEY, status],
+    queryKey: [...CONCIERGE_CHATS_QUERY_KEY, status, scope],
     queryFn: ({ signal }) =>
-      fetchJson<ConciergeChatsResponse>(`/api/concierge/chats?status=${status}`, {
+      fetchJson<ConciergeChatsResponse>(`/api/concierge/chats?status=${status}&scope=${scope}`, {
         signal,
         fallback: "",
       }),

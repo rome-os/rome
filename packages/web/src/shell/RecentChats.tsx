@@ -1202,6 +1202,7 @@ export function RecentChats({
                   mainChatId={conciergeChatId}
                   activeSessionId={markedConciergeChatId}
                   statusFilter={statusFilter}
+                  scope={scope}
                 />
               ) : null
             ) : (

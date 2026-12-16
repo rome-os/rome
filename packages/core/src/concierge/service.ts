@@ -100,6 +100,7 @@ import {
   isConciergeAgent,
   isConciergeChat,
   isVisitorChat,
+  isTaskChat,
   privateOwnerOf,
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
@@ -1353,31 +1354,51 @@ export class ConciergeService {
     }));
   }
 
-  /** {@link listChats}, each chat with when it last moved and when it was pinned. */
-  async listChatRows(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRow[]> {
+  /** With allTopics, includes every owner's topic chats but only this owner's main chat. */
+  async listChatRows(
+    owner: ConciergeOwner = GUARDIAN_OWNER,
+    allTopics = false,
+  ): Promise<ConciergeChatRow[]> {
     const mainChat = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
     const main =
       mainChat && isConciergeChat(mainChat) && !mainChat.archivedAt
         ? [chatRow(mainChat, this.isMainChat(mainChat))]
         : [];
     // A member who was a visitor once keeps that visitor chat out of their list.
-    const topics = (await this.deps.webchatRepo.listSessions("active", owner))
-      .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
+    const topics = (
+      await this.deps.webchatRepo.listSessions("active", allTopics ? undefined : owner)
+    )
+      .filter(
+        (chat) =>
+          isConciergeChat(chat) &&
+          !this.isMainChat(chat) &&
+          !isVisitorChat(chat) &&
+          !isTaskChat(chat),
+      )
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((chat) => chatRow(chat, false));
     return [...main, ...topics];
   }
 
   /**
-   * The owner's archived topic chats, the latest archived first
+   * The owner's archived topic chats, or every owner's with allTopics, the latest archived first
    * (docs/domains/chats.md#topic-chat). None is listed pinned: its pin shows
    * again once it is unarchived.
    */
-  async listArchivedTopicChatRows(owner: ConciergeOwner): Promise<ConciergeChatRow[]> {
+  async listArchivedTopicChatRows(
+    owner: ConciergeOwner,
+    allTopics = false,
+  ): Promise<ConciergeChatRow[]> {
     const archivedAt = (chat: { archivedAt?: Date | number | null }) =>
       chat.archivedAt ? timestampToMillis(chat.archivedAt) : 0;
-    return (await this.deps.webchatRepo.listSessions("archived", owner))
-      .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
+    return (await this.deps.webchatRepo.listSessions("archived", allTopics ? undefined : owner))
+      .filter(
+        (chat) =>
+          isConciergeChat(chat) &&
+          !this.isMainChat(chat) &&
+          !isVisitorChat(chat) &&
+          !isTaskChat(chat),
+      )
       .sort((a, b) => archivedAt(b) - archivedAt(a))
       .map((chat) => ({ ...chatRow(chat, false), pinnedAt: null }));
   }

@@ -1338,6 +1338,7 @@ const chatSessions: ChatSession[] = [
   // Topic chats, which the Concierge section lists under the main chat.
   session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
+  session("mock-other-owner-topic", "Ada · Release notes", "default", CONCIERGE_AGENT_ID),
   // Kept on ChatGPT by a card's switch: it shows the pinned hint.
   {
     ...session(PROVIDER_CARDS_CHAT_ID, "Provider failure cards", "default", CONCIERGE_AGENT_ID),
@@ -1877,11 +1878,14 @@ export const handlers = [
   // As the server lists them: the main chat, then the topic chats, pinned
   // first, then latest activity first, each marked when it is in Older.
   http.get("/api/concierge/chats", ({ request }) => {
-    const status = new URL(request.url).searchParams.get("status") ?? "active";
+    const params = new URL(request.url).searchParams;
+    const status = params.get("status") ?? "active";
+    const allTopics = params.get("scope") === "all";
     const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
     const listed = chatSessions.filter(
       (s) =>
         s.agentName === CONCIERGE_AGENT_ID &&
+        (allTopics || s.id !== "mock-other-owner-topic") &&
         (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
     );
     const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);

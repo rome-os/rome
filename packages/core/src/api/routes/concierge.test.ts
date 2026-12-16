@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { type ConciergeService, ChatSettingsError } from "../../concierge/service.js";
+import {
+  ConciergeService,
+  type ConciergeDeps,
+  ChatSettingsError,
+} from "../../concierge/service.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { WebChatRepository } from "../../webchat/repository.js";
@@ -321,6 +325,65 @@ describe("/concierge/chats", () => {
       ["topic-archived-old", true, false],
     ]);
     expect((await app().request("/concierge/chats?status=gone", guardian)).status).toBe(400);
+  });
+
+  it("lists all owners' topic chats only for the guardian, with status independent of scope", async () => {
+    const { mainChatIdOf } = await import("../../concierge/main-chat.js");
+    const owners = ["guardian", "visitor:acct-ann", "visitor:acct-bob"];
+    for (const owner of owners) {
+      for (const [id, agent, archived] of [
+        [mainChatIdOf(owner), "core:concierge", false],
+        [owner + "-topic", "core:concierge", false],
+        [owner + "-archived", "core:concierge", true],
+        [owner + "-visitor", "core:app-visitor", false],
+        [owner + "-task", "core:main", false],
+        [owner + "-common", null, false],
+      ] as const) {
+        await webchatRepo.createSession(
+          id,
+          id,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          agent,
+          "webchat",
+          null,
+          { ownerKey: owner },
+        );
+        if (archived) await webchatRepo.archiveSession(id);
+      }
+    }
+    const service = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo,
+      tasks: { repo: { listForConciergeChat: async () => [] } },
+    } as unknown as ConciergeDeps);
+    const routes = mount(testDb, service, webchatRepo);
+    const ids = async (query: string, actor = guardian) => {
+      const response = await routes.request("/concierge/chats" + query, actor);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { chats: { id: string }[] };
+      return body.chats.map((chat) => chat.id);
+    };
+    expect(await ids("")).toEqual(["concierge", "guardian-topic"]);
+    expect(await ids("?scope=mine")).toEqual(["concierge", "guardian-topic"]);
+    expect((await ids("?scope=all")).sort()).toEqual(
+      ["concierge", ...owners.map((owner) => owner + "-topic")].sort(),
+    );
+    expect(await ids("?scope=all", ann)).toEqual([
+      mainChatIdOf("visitor:acct-ann"),
+      "visitor:acct-ann-topic",
+    ]);
+    expect(await ids("?scope=mine", ann)).toEqual(await ids("?scope=all", ann));
+    expect((await ids("?scope=all&status=archived")).sort()).toEqual(
+      owners.map((owner) => owner + "-archived").sort(),
+    );
+    expect(await ids("?scope=all&status=archived", ann)).toEqual(["visitor:acct-ann-archived"]);
+    expect((await ids("?scope=all&status=all")).sort()).toEqual(
+      ["concierge", ...owners.flatMap((owner) => [owner + "-topic", owner + "-archived"])].sort(),
+    );
+    expect((await routes.request("/concierge/chats?scope=invalid", guardian)).status).toBe(400);
   });
 
   it("starts a topic chat by name, and refuses one with no name", async () => {

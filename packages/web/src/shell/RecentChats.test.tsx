@@ -42,9 +42,9 @@ rs.mock("@/hooks/use-concierge", () => ({
     concierge.fromServer ? conciergeModule.useConciergeChats() : concierge.chats,
   // The topic chats as the server lists them under the status filter: in
   // `concierge.chats` order, an archived one only under archived and all.
-  useTopicChats: (status: "active" | "archived" | "all") =>
+  useTopicChats: (status: "active" | "archived" | "all", scope: "mine" | "all" = "mine") =>
     concierge.fromServer
-      ? conciergeModule.useTopicChats(status)
+      ? conciergeModule.useTopicChats(status, scope)
       : concierge.chats.filter(
           (chat) =>
             !chat.main && (status === "all" || (status === "archived") === Boolean(chat.archived)),
@@ -1178,6 +1178,38 @@ describe("RecentChats", () => {
       act(() => emitSessionsChanged());
       await waitFor(() => expect(document.querySelector("[data-concierge-unread]")).toBeNull());
     });
+  });
+
+  it("passes All chats to the Concierge list, then returns to My chats", async () => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/concierge/chats")) {
+        const all = new URL(url, "http://localhost").searchParams.get("scope") === "all";
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Main chat", main: true, unread: 0 },
+            { id: "own-topic", name: "Own topic", main: false, unread: 0 },
+            ...(all ? [{ id: "other-topic", name: "Other topic", main: false, unread: 0 }] : []),
+          ],
+        });
+      }
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      if (url.startsWith("/api/chat/sessions")) return Response.json([]);
+      return Response.json({});
+    }) as typeof fetch);
+    const user = userEvent.setup();
+    renderRecentChats();
+    expect(await screen.findByRole("link", { name: "Own topic" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Other topic" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "List settings" }));
+    await user.click(screen.getByRole("menuitem", { name: "All chats" }));
+    expect(await screen.findByRole("link", { name: "Other topic" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "List settings" }));
+    await user.click(screen.getByRole("menuitem", { name: "My chats" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Other topic" })).toBeNull());
+    expect(screen.getByRole("link", { name: "Own topic" })).toBeTruthy();
   });
 
   it("defaults to My chats and persists a scope toggle across remounts", async () => {

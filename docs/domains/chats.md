@@ -358,6 +358,10 @@ The list in a [Concierge chat](#concierge-chat)'s side panel that answers "what 
 
 ## Chat list
 
+- In Concierge mode, **My chats** lists the signed-in person's main chat and topic chats. **All chats** keeps that main chat and lists every owner's topic chats for the guardian. For a dashboard admin, both choices list only their own chats. The status filter applies within either scope. This changes only the list, not who can open a chat by its link.
+- `GET /concierge/chats` accepts `scope=mine|all`, with `mine` as the default. Only the guardian's `all` request includes other owners' topic chats. Other main chats, task chats and visitor chats stay out.
+
+
 The dashboard's list of a person's chats, beside the rail. Every dashboard person gets the same list, with their own main chat in it.
 
 - Its **layout** is one setting for everyone on the Rome, in Settings → General → Appearance → Chat list: Chat and Agent, or Agent only. A Rome that stores none has Agent only. A Rome someone used before the setting existed keeps Chat and Agent: the upgrade stores it on every Rome that holds a dashboard chat, since the main chat is made at the guardian's first sign-in.
