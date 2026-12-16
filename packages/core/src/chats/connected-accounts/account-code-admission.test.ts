@@ -104,9 +104,14 @@ describe("account code admission", () => {
     const heard: ChannelMessage[] = [];
     const ordered = new OrderedAdmission(admit);
     const deliver = (m: ChannelMessage) =>
-      ordered.deliver({ id: "conn", connectionKind: "slack_app" }, m, async (h) => {
-        heard.push(h);
-      });
+      ordered.deliver(
+        { id: "conn", connectionKind: "slack_app" },
+        m,
+        async (h) => {
+          heard.push(h);
+        },
+        undefined,
+      );
     const later = (ms: number) => {
       clock.now = new Date(clock.now.getTime() + ms);
     };
@@ -228,13 +233,18 @@ describe("account code admission", () => {
         }),
       );
 
-      await ordered.deliver({ id: "conn", connectionKind: "telegram" }, reply, async (h) => {
-        heard.push(h);
-        deadWhenHeard = await accountCodeRedeemed(ctx, code, ANN_SLACK).then(
-          () => false,
-          (error) => error instanceof AccountCodeUsedError,
-        );
-      });
+      await ordered.deliver(
+        { id: "conn", connectionKind: "telegram" },
+        reply,
+        async (h) => {
+          heard.push(h);
+          deadWhenHeard = await accountCodeRedeemed(ctx, code, ANN_SLACK).then(
+            () => false,
+            (error) => error instanceof AccountCodeUsedError,
+          );
+        },
+        undefined,
+      );
 
       expect(heard).toEqual([reply]);
       expect(deadWhenHeard).toBe(true);

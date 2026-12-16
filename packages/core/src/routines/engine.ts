@@ -215,7 +215,9 @@ export class RoutineEngine {
     // is kept apart, as what fired it, for usage attribution.
     const presser = await currentSessionActor();
     const byPerson =
-      presser?.kind === "visitor" || (presser?.kind === "guardian" && presser.via === "cookie");
+      presser?.kind === "visitor" ||
+      presser?.kind === "community" ||
+      (presser?.kind === "guardian" && presser.via === "cookie");
     try {
       return await this.dispatch(toRoutine(row), payload, {
         manual: byPerson ? "person" : "background",

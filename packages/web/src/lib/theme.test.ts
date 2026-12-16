@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { INHERITED_TOKENS } from "../../../ui/src/token-contract";
 import { describe, expect, it } from "@rstest/core";
 import {
+  cssColorToHex,
+  themeBackground,
   buildThemeCss,
   DEFAULT_THEME_NAME,
   getThemeDefinitions,
@@ -325,6 +327,31 @@ describe("no-flash bootstrap", () => {
         theme: theme.id,
         fits: true,
       });
+    }
+  });
+});
+
+describe("theme color", () => {
+  it("reads hex and oklch literals as #rrggbb", () => {
+    expect(cssColorToHex("#F4F3EF")).toBe("#f4f3ef");
+    // The dashboard's unread red, red-400.
+    expect(cssColorToHex("oklch(0.58 0.245 27)")).toBe("#e80010");
+    expect(cssColorToHex("oklch(0.985 0 0)")).toBe("#fafafa");
+    expect(cssColorToHex("oklch(14.5% 0 0)")).toBe(cssColorToHex("oklch(0.145 0 0)"));
+    expect(cssColorToHex("var(--neutral-50)")).toBeNull();
+    expect(cssColorToHex("rgb(0 0 0)")).toBeNull();
+  });
+
+  it("gives every built-in theme a light background in light mode and a dark one in dark mode", () => {
+    const luminance = (hex: string) =>
+      [1, 3, 5].reduce((sum, at) => sum + Number.parseInt(hex.slice(at, at + 2), 16), 0) / 3;
+    for (const theme of getThemeDefinitions()) {
+      const light = themeBackground(theme, "light");
+      const dark = themeBackground(theme, "dark");
+      expect(light, `${theme.id} light`).toMatch(/^#[0-9a-f]{6}$/);
+      expect(dark, `${theme.id} dark`).toMatch(/^#[0-9a-f]{6}$/);
+      expect(luminance(light!)).toBeGreaterThan(200);
+      expect(luminance(dark!)).toBeLessThan(60);
     }
   });
 });

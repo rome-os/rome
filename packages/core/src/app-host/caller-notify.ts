@@ -30,7 +30,9 @@ export function actionCaller(
   };
 }
 
-/** Whom a call's push goes to: `recipient` names a visitor, and none names the guardian. */
+/** Whom a call's push goes to: `recipient` names a visitor, and none names
+ *  the guardian. `"unknown"` sends nothing: a call in a shared chat that acts
+ *  for no one person, or any call a community account made. */
 export type NotifyTarget = { recipient?: string } | "unknown";
 
 /**
@@ -40,16 +42,42 @@ export type NotifyTarget = { recipient?: string } | "unknown";
  * one person (a Concierge chat, its task chats) rings that person, and a call
  * in a shared chat is `"unknown"` and sends nothing: it never falls back to
  * the chat's owner or the guardian. A call with no chat rings the guardian.
+ * A call a community account made is `"unknown"` wherever it is, even in a
+ * private chat: that account is no person, and no one's phone is its own.
  */
 export async function notifyRecipient(
   caller: ActionCaller,
   privateOwnerOf: (chatId: string) => Promise<ConciergeOwner | null>,
 ): Promise<NotifyTarget> {
   if (caller.actor?.kind === "visitor") return { recipient: caller.actor.accountId };
+  // A community account has no phone of Rome's to ring, and the guardian's is
+  // not theirs.
+  if (caller.actor?.kind === "community") return "unknown";
   if (caller.actor?.kind === "guardian") return { recipient: recipientOf(GUARDIAN_OWNER) };
   const owner = caller.chatId ? await privateOwnerOf(caller.chatId) : null;
   if (owner) return { recipient: recipientOf(owner) };
   return caller.chatId ? "unknown" : { recipient: recipientOf(GUARDIAN_OWNER) };
+}
+
+/**
+ * Whether work with `context` may reach what belongs to the guardian as a
+ * person, such as their personal data and their devices (product rule:
+ * docs/product/access/between-concepts.md, requirement 5). The guardian's own
+ * work may; a member, a session that names no one, and every other actor may
+ * not. Work with no actor is either work no person started or a turn that
+ * holds more than one person's input, which acts for no one. By the rule of
+ * {@link notifyRecipient}, it may only where no one but the guardian reads
+ * what it says: with no chat at all, or in a dashboard chat private to the
+ * guardian. A shared chat or a chat on a connection is refused.
+ */
+export async function reachesGuardianOwn(
+  context: Pick<ActionExecutionStore, "actor" | "channelContext">,
+  privateOwnerOf: (chatId: string) => Promise<ConciergeOwner | null>,
+): Promise<boolean> {
+  if (context.actor) return context.actor.kind === "guardian";
+  if (!context.channelContext) return true;
+  const { chatId } = actionCaller(context);
+  return !!chatId && (await privateOwnerOf(chatId)) === GUARDIAN_OWNER;
 }
 
 /** Sends `content` to the person `caller` stands for; sends nothing when that is unknown. */

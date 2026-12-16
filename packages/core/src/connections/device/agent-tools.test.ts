@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { DevicesStatus } from "@rome/api-types/devices";
-import { approvalOf, callTool, GUARDIAN_TURN } from "../../apps/actions/agent-tool-contract.js";
+import {
+  approvalOf,
+  callTool,
+  GUARDIAN_TURN,
+  guardianOwnGate,
+} from "../../apps/actions/agent-tool-contract.js";
 import type { DeviceManageResult, DeviceRunResult } from "../../desktops/node-devices.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import {
@@ -95,6 +100,8 @@ describe("the Devices page's tools", () => {
         runs.push({ deviceId, action, args });
         return answer;
       },
+      // Of the dashboard chats, only the guardian's own is private to them.
+      guardianOwn: guardianOwnGate(GUARDIAN_TURN.channelContext!.threadId!),
       now: () => NOW,
     };
   });
@@ -362,6 +369,45 @@ describe("the Devices page's tools", () => {
     expect(error).toMatch(/^outcome_unknown:/);
     expect(error).toContain("may or may not have happened");
     expect(error).not.toContain("nothing changed");
+  });
+
+  describe("a turn for anyone but the guardian", () => {
+    const MEMBER_TURN = {
+      actor: { kind: "visitor" as const, accountId: "lin", email: "lin@example.test" },
+      channelContext: { channel: "webchat", threadId: "lin-chat" },
+    };
+
+    it.each([
+      ["reading the devices", readDevices, {}],
+      ["running on a device", runOnDeviceTool, { operation: "device.status" }],
+      ["renaming a device", renameDevice, { deviceId: "dev-phone", name: "Lin's phone" }],
+      ["removing a device", removeDevice, { deviceId: "dev-phone" }],
+    ] as const)("is refused %s, and nothing changes", async (_, tool, args) => {
+      for (const actor of [MEMBER_TURN.actor, { kind: "anonymous" as const }]) {
+        const result = await callTool(tool, deps, args, { ...MEMBER_TURN, actor });
+
+        expect(result).toEqual({
+          status: "error",
+          error: expect.stringMatching(/^guardian_only:/),
+        });
+      }
+      expect(runs).toEqual([]);
+      expect(deps.devices.renameDevice).not.toHaveBeenCalled();
+      expect(deps.devices.removeDevice).not.toHaveBeenCalled();
+    });
+
+    it("asks no one to approve removing a device", async () => {
+      for (const actor of [MEMBER_TURN.actor, { kind: "anonymous" as const }]) {
+        const card = await approvalOf(
+          removeDevice,
+          deps,
+          { deviceId: "dev-phone" },
+          { ...MEMBER_TURN, actor },
+        );
+
+        expect(card).toBeUndefined();
+      }
+    });
   });
 
   describe("removing a device", () => {

@@ -27,6 +27,7 @@ import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import type { SessionActor } from "../access/session-actor.js";
 import type { SessionToolContext } from "../core/session-tools.js";
+import { AgentInputQueue, type AgentTurnHandle, type SendTurnOptions } from "../agent/index.js";
 import type { NotifyLevel, SendOutcome, SystemNotifyContent } from "../instance/notify-client.js";
 import type { ConciergeFollowing } from "./following.js";
 import { ChatRepository as StoredChats } from "../chats/storage/chat-repository.js";
@@ -97,8 +98,12 @@ const taskAnswer = (result: string, details = "Full details of the work.") =>
   result === NOTHING_TO_REPORT ? NOTHING_TO_REPORT : `${result}\n\n${details}`;
 
 const opened: TestDb[] = [];
-afterEach(() => {
+const stopEventHandlers: Array<() => void> = [];
+afterEach(async () => {
   rs.useRealTimers();
+  for (const stop of stopEventHandlers.splice(0)) stop();
+  // Let any in-flight event reads finish before disconnecting their databases.
+  if (opened.length > 0) await new Promise<void>((resolve) => setImmediate(resolve));
   for (const testDb of opened.splice(0)) testDb.close();
 });
 
@@ -598,8 +603,8 @@ function setup(
   });
   const listeners: Array<(event: AgentTurnFinishedEvent) => void> = [];
   const failedBeforeStartListeners: Array<(event: AgentTurnFailedBeforeStart) => void> = [];
-  const startEvents = () =>
-    startConciergeEvents(
+  const startEvents = () => {
+    const stop = startConciergeEvents(
       service,
       {
         listen: (listener: TurnLifecycleListener) => {
@@ -610,6 +615,9 @@ function setup(
       },
       { delay: options.delay, unrecovered: options.unrecovered },
     );
+    stopEventHandlers.push(stop);
+    return stop;
+  };
   if (options.startEvents !== false) startEvents();
   /** Lets the event handlers run: real time, or fake time moved a little. */
   const settle = async () => {
@@ -1004,6 +1012,65 @@ describe("Concierge tools", () => {
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
       await run(as(undefined), s, "chat_start", { title: "Trains", brief: "Find trains" });
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
+    });
+
+    it("starts no task for a community account, which is no person, and never the guardian's", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const result = await run(
+        {
+          ...there(s, chatId),
+          getTurnActor: () => ({
+            kind: "community",
+            account: { platform: "discord", id: "tao" },
+            installationId: "inst-1",
+            role: "member",
+          }),
+        },
+        s,
+        "chat_start",
+        { title: "Flights", brief: "Find flights" },
+      );
+      expect(result.isError).toBe(true);
+      expect(s.chats.startChat).not.toHaveBeenCalled();
+    });
+
+    it("starts no task from a turn that bundles two community accounts' messages", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const community = (id: string): SessionActor => ({
+        kind: "community",
+        account: { platform: "discord", id },
+        installationId: "inst-1",
+        role: "member",
+      });
+      const started: SendTurnOptions[] = [];
+      const queue = new AgentInputQueue(
+        (_input, options) => {
+          started.push(options);
+          const turn = { id: `turn-${started.length}`, stop: async () => "requested" };
+          return turn as unknown as AgentTurnHandle;
+        },
+        () => ({}),
+        rs.fn(),
+      );
+      const first = queue.submit({ inputId: "a", prompt: "a" }, { actor: community("tao") });
+      queue.submit({ inputId: "b", prompt: "b" }, { actor: community("tao"), priority: "now" });
+      queue.submit({ inputId: "c", prompt: "c" }, { actor: community("ana"), priority: "now" });
+      queue.finish(first.turnId);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const turnActor = started[1]?.actor as SessionActor | undefined;
+      const result = await run(
+        { ...there(s, chatId), getTurnActor: () => turnActor },
+        s,
+        "chat_start",
+        {
+          title: "Flights",
+          brief: "Find flights",
+        },
+      );
+      expect(result.isError).toBe(true);
+      expect(s.chats.startChat).not.toHaveBeenCalled();
     });
 
     it("reacts to the message of the turn through the chat's account", async () => {
@@ -2826,6 +2893,8 @@ describe("Concierge tools", () => {
 
   it("lets a failed turn-down reach the expiry, and a stop go ahead anyway", async () => {
     const s = setup();
+    // Discard the pending stop retry when the fixture closes its database.
+    s.fakeTimers();
     s.service.attachApprovalExpiry(async () => {
       throw new Error("database is locked");
     });

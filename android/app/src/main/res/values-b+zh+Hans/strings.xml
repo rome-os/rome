@@ -28,6 +28,8 @@
     <string name="new_chat">新聊天</string>
     <string name="open_menu">打开菜单</string>
     <string name="message">发消息</string>
+    <string name="message_in_thread">在回复串中发送消息</string>
+    <string name="close_reply_chain">关闭回复串</string>
     <string name="send">发送</string>
     <string name="stop">停止</string>
     <string name="working_on_it">正在处理</string>

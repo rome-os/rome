@@ -317,6 +317,16 @@ describe("UsageAttributionResolver.forActionRun", () => {
     expect((await run("my_tool.run", "app:my_tool", { actor: visitor }))?.trigger).toBe("user");
   });
 
+  it("counts a community account's run as a person's", async () => {
+    const community: SessionActor = {
+      kind: "community",
+      account: { platform: "slack", id: "T1/U1" },
+      installationId: "inst-1",
+      role: "member",
+    };
+    expect((await run("my_tool.run", "app:my_tool", { actor: community }))?.trigger).toBe("user");
+  });
+
   // A sessionless call may be a person on a public page or a machine posting
   // to an app's unauthenticated route, such as a connector webhook.
   it("does not count a sessionless call as a person", async () => {

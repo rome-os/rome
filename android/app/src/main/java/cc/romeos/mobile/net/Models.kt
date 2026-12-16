@@ -67,6 +67,8 @@ data class ChatMessage(
     val reaction: String? = null,
     /** Rome's status on a guardian message of its Chat: `working` or `failed`. It shows over the reaction. */
     val status: String? = null,
+    /** The first message of the reply chain this one is in (docs/domains/chats.md#chat-thread). */
+    val chatThreadId: String? = null,
 ) {
     val isUser: Boolean get() = role == "user"
     val isTrace: Boolean get() = role == "trace"
@@ -89,6 +91,10 @@ data class TraceSummary(
 /** `GET /chat/sessions/:id/messages?limit=&before=`: oldest first. */
 @Serializable
 data class MessagePage(val messages: List<ChatMessage> = emptyList(), val nextCursor: String? = null)
+
+/** `GET /chat/sessions/:id/messages/:messageId/thread`: a window of one reply chain, oldest first. */
+@Serializable
+data class ThreadPage(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val hasNewer: Boolean = false)
 
 /** `POST /chat/sessions/:id/turns`. */
 @Serializable
@@ -156,6 +162,17 @@ fun millisOf(value: kotlinx.serialization.json.JsonElement?): Long? {
 
 @Serializable
 data class TaskChatRef(val id: String, val name: String = "")
+
+/** One task chat as a task link draws it: its current name and its status (`GET /chats/:chatId/task-links`). */
+@Serializable
+data class TaskLinkInfo(
+    val id: String,
+    val name: String = "",
+    /** `needs_you`, `active`, `later` or `ended`; one this build does not know reads as active. */
+    val status: String = "active",
+    /** Why an ended task ended: `done`, `failed`, `stopped`, `no_response`. */
+    val endReason: String? = null,
+)
 
 /** A task's repeat: `HH:mm` on some days (null: every day). */
 @Serializable

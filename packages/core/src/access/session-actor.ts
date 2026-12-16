@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { Account } from "@rome-os/app-runtime";
 import type { IncomingMessage } from "node:http";
 import { getCookie } from "hono/cookie";
 import type { Context, MiddlewareHandler } from "hono";
@@ -13,6 +14,7 @@ import {
   type GuardianSession,
   type GuardianSessionMaterial,
 } from "./guardian-session.js";
+import type { TeamActor } from "./team.js";
 
 const log = createLogger("session-actor");
 
@@ -45,12 +47,32 @@ export type SessionActor =
       via: "cookie" | "loopback" | "account";
     }
   | { kind: "visitor"; accountId: string; email: string }
+  | CommunityActor
   /** An entry on a session-capable surface (/api routes, the app WS server)
    * whose session names no one, or could not be read. Distinct from an absent
    * actor, which means no accountable session could exist anywhere in the
    * chain — agent-autonomous work, routines, startup, and machine-credential
    * surfaces (/webhooks). */
   | { kind: "anonymous" };
+
+/**
+ * A community account: an account that belongs to nobody and that the
+ * platform says belongs to a trusted community (docs/design/access.md). It
+ * counts with the community's default role, and its work is never the
+ * guardian's own: it reaches what a member may reach, and nothing that takes a
+ * person.
+ */
+export interface CommunityActor {
+  kind: "community";
+  /** The account on its platform, by the platform's own id. Not a Rome Cloud
+   *  account, so it is not named `accountId` as a visitor's is. */
+  account: Account;
+  /** The installation of Rome's app that the platform says the account
+   *  belongs to, which is what someone trusted. */
+  installationId: string;
+  /** The community's default role. */
+  role: "member";
+}
 
 /** Raw request material actor resolution needs; extends the guardian material
  * with the visitor cookie so one capture covers both session kinds. */
@@ -135,8 +157,9 @@ export async function guardianActor(db: DrizzleDb): Promise<SessionActor | undef
   return seat ? { kind: "guardian", userId: seat.userId, via: "loopback" } : undefined;
 }
 
-/** NULL owners belong to the guardian for listing, but never match an anonymous viewer. */
-export function sessionOwnerKey(actor: Exclude<SessionActor, { kind: "anonymous" }>): string;
+/** NULL owners belong to the guardian for listing, but never match an
+ *  anonymous viewer or a community account, which owns nothing. */
+export function sessionOwnerKey(actor: TeamActor): string;
 export function sessionOwnerKey(actor: SessionActor | undefined): string | null;
 export function sessionOwnerKey(actor: SessionActor | undefined): string | null {
   if (actor?.kind === "guardian") return "guardian";
@@ -150,9 +173,7 @@ export function guardianSignedIn(actor: SessionActor | undefined): boolean {
 }
 
 /** Whether `actor` is a signed-in person: the guardian or a member. */
-export function isPerson(
-  actor: SessionActor | undefined,
-): actor is Exclude<SessionActor, { kind: "anonymous" }> {
+export function isPerson(actor: SessionActor | undefined): actor is TeamActor {
   return actor?.kind === "guardian" || actor?.kind === "visitor";
 }
 
