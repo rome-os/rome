@@ -103,6 +103,25 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     expect(thread.where.thread).toEqual({ parentChatId: "777777777777777777" });
   });
 
+  it("reports the server's installation for a person writing in a server chat, and none otherwise", () => {
+    const INSTALLATION = "0b9f4c1e-7d2a-4a55-9c3e-2f1b8d6a7e10";
+    const inServer = { serverId: "555555555555555555", installationId: INSTALLATION };
+    expect(messageOf(deposit(inServer), BOT, "Rome").sender.installation).toBe(INSTALLATION);
+    // A direct message belongs to no server, whatever the body says.
+    expect(
+      messageOf(deposit({ installationId: INSTALLATION }), BOT, "Rome").sender,
+    ).not.toHaveProperty("installation");
+    // A bot belongs to none.
+    expect(
+      messageOf(deposit({ ...inServer, sender: { id: BOT, username: "rome" } }), BOT, "Rome")
+        .sender,
+    ).not.toHaveProperty("installation");
+    // A Worker that names no binding reports none.
+    expect(
+      messageOf(deposit({ serverId: "555555555555555555" }), BOT, "Rome").sender,
+    ).not.toHaveProperty("installation");
+  });
+
   it("hands the original sender to Rome and acknowledges it", async () => {
     const bot = adapter();
     const { bytes, signature } = frame(deposit());
