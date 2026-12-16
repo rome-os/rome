@@ -130,9 +130,11 @@ describe("WaitExpiry", () => {
     const row = await repo.create("task-chat");
     waiting.set("task-chat", NOW - 30 * HOUR);
     const stop = expiry.start();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(told).toEqual([row!.id]);
-    stop();
+    try {
+      await rs.waitFor(() => expect(told).toEqual([row!.id]));
+    } finally {
+      stop();
+    }
   });
 
   it("stops reading a task once its wait is handled, though its card stays open", async () => {
