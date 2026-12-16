@@ -87,6 +87,8 @@ export interface ConciergeChatRef {
 
 /** A Concierge chat: the main chat, or a topic chat its owner started. */
 export interface ConciergeChatDto extends ConciergeChatRef {
+  /** The other owner's name or email on an All chats row. */
+  owner?: string;
   /** Agent messages since the guardian last read the chat, at most the server's cap. */
   unread: number;
   /**

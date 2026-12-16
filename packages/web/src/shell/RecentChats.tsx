@@ -76,8 +76,10 @@ import {
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
   CONCIERGE_CHATS_QUERY_KEY,
+  conciergeChatsQueryKey,
   useConciergeChat,
   useConciergeChats,
+  useTopicChats,
   useConciergeName,
   useRefreshTopicChats,
 } from "@/hooks/use-concierge";
@@ -520,6 +522,9 @@ export function RecentChats({
   // shows. In Chat mode it does not, and the switch's dot needs the same count
   // from the Concierge's chats alone.
   const queryClient = useQueryClient();
+  const topicStatus = mode === "concierge" ? statusFilter : "active";
+  const topicScope = mode === "concierge" ? scope : "mine";
+  const scopedTopics = useTopicChats(topicStatus, topicScope);
   const recountConciergeChats = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
   }, [queryClient]);
@@ -568,7 +573,10 @@ export function RecentChats({
   // after that, such as one on another filter or page, is remembered, so its
   // running state never asks again.
   const listedIds = useRef(new Set<string>());
-  listedIds.current = new Set((cachedSessions ?? []).map((s) => s.id));
+  listedIds.current = new Set([
+    ...(cachedSessions ?? []).map((s) => s.id),
+    ...scopedTopics.map((chat) => chat.id),
+  ]);
   const refetchedFor = useRef(new Set<string>());
   const absentAfterRefetch = useRef(new Set<string>());
   const refetchForUnknown = (sessionId: string) => {
@@ -580,9 +588,19 @@ export function RecentChats({
       return;
     }
     refetchedFor.current.add(sessionId);
-    void refetch()
-      .then((result) => {
-        if (!result.data?.some((s) => s.id === sessionId)) {
+    const scopedRefresh =
+      mode === "concierge" && scope === "all"
+        ? queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY })
+        : Promise.resolve();
+    void Promise.all([refetch(), scopedRefresh])
+      .then(([result]) => {
+        const scoped = queryClient.getQueryData<{ chats: Array<{ id: string }> }>(
+          conciergeChatsQueryKey(topicStatus, topicScope),
+        );
+        if (
+          !result.data?.some((s) => s.id === sessionId) &&
+          !scoped?.chats.some((chat) => chat.id === sessionId)
+        ) {
           absentAfterRefetch.current.add(sessionId);
         }
       })
@@ -598,7 +616,8 @@ export function RecentChats({
   // both lists, unless a refetch already showed this tab's lists do not hold it.
   const settleChat = (sessionId: string) => {
     const held = findCachedChatSession(queryClient, sessionId);
-    if (!held && absentAfterRefetch.current.has(sessionId)) return;
+    if (!held && !listedIds.current.has(sessionId) && absentAfterRefetch.current.has(sessionId))
+      return;
     const kind = held
       ? chatKind(held, conciergeChatId)
       : conciergeChats.some((chat) => chat.id === sessionId && chat.main)
@@ -1202,6 +1221,7 @@ export function RecentChats({
                   mainChatId={conciergeChatId}
                   activeSessionId={markedConciergeChatId}
                   statusFilter={statusFilter}
+                  scope={scope}
                 />
               ) : null
             ) : (

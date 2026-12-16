@@ -42,9 +42,9 @@ rs.mock("@/hooks/use-concierge", () => ({
     concierge.fromServer ? conciergeModule.useConciergeChats() : concierge.chats,
   // The topic chats as the server lists them under the status filter: in
   // `concierge.chats` order, an archived one only under archived and all.
-  useTopicChats: (status: "active" | "archived" | "all") =>
+  useTopicChats: (status: "active" | "archived" | "all", scope: "mine" | "all" = "mine") =>
     concierge.fromServer
-      ? conciergeModule.useTopicChats(status)
+      ? conciergeModule.useTopicChats(status, scope)
       : concierge.chats.filter(
           (chat) =>
             !chat.main && (status === "all" || (status === "archived") === Boolean(chat.archived)),
@@ -1178,6 +1178,102 @@ describe("RecentChats", () => {
       act(() => emitSessionsChanged());
       await waitFor(() => expect(document.querySelector("[data-concierge-unread]")).toBeNull());
     });
+  });
+
+  it.each([
+    false,
+    true,
+  ])("refreshes foreign topics on running and stop, initially listed %s", async (initiallyListed) => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    localStorage.setItem("rome-recent-chats-scope", "all");
+    let title = "Foreign topic";
+    let listed = initiallyListed;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/concierge/chats"))
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Main chat", main: true, unread: 0 },
+            ...(listed ? [{ id: "foreign", name: title, main: false, unread: 0 }] : []),
+          ],
+        });
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      if (url.startsWith("/api/chat/sessions?")) return Response.json([]);
+      if (url === "/api/chat/sessions/foreign")
+        return Response.json({
+          id: "foreign",
+          name: title,
+          agentName: "core:concierge",
+          createdAt: "2026-07-01T00:00:00.000Z",
+          activityAt: "2026-07-02T00:00:00.000Z",
+        });
+      return Response.json({});
+    }) as typeof fetch);
+    FakeWebSocket.instances = [];
+    renderRecentChats("/chat/concierge", fakeSocketLiveEventsClient());
+    if (initiallyListed) expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    else {
+      await screen.findByRole("link", { name: "Main chat" });
+      expect(screen.queryByRole("link", { name: title })).toBeNull();
+    }
+    listed = true;
+    let socket!: FakeWebSocket;
+    act(() => {
+      socket = acceptLatestSocket();
+    });
+    act(() =>
+      socket.receive({
+        type: "event",
+        topic: "chat.status",
+        event: "session_running",
+        data: { sessionId: "foreign", running: true },
+      }),
+    );
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    title = "Foreign renamed";
+    act(() =>
+      socket.receive({
+        type: "event",
+        topic: "chat.status",
+        event: "session_running",
+        data: { sessionId: "foreign", running: false },
+      }),
+    );
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+  });
+
+  it("passes All chats to the Concierge list, then returns to My chats", async () => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/concierge/chats")) {
+        const all = new URL(url, "http://localhost").searchParams.get("scope") === "all";
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Main chat", main: true, unread: 0 },
+            { id: "own-topic", name: "Own topic", main: false, unread: 0 },
+            ...(all ? [{ id: "other-topic", name: "Other topic", main: false, unread: 0 }] : []),
+          ],
+        });
+      }
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      if (url.startsWith("/api/chat/sessions")) return Response.json([]);
+      return Response.json({});
+    }) as typeof fetch);
+    const user = userEvent.setup();
+    renderRecentChats();
+    expect(await screen.findByRole("link", { name: "Own topic" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Other topic" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "List settings" }));
+    await user.click(screen.getByRole("menuitem", { name: "All chats" }));
+    expect(await screen.findByRole("link", { name: "Other topic" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "List settings" }));
+    await user.click(screen.getByRole("menuitem", { name: "My chats" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Other topic" })).toBeNull());
+    expect(screen.getByRole("link", { name: "Own topic" })).toBeTruthy();
   });
 
   it("defaults to My chats and persists a scope toggle across remounts", async () => {

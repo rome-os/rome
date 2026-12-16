@@ -128,14 +128,16 @@ export function ConciergeChats({
   mainChatId,
   activeSessionId,
   statusFilter,
+  scope = "mine",
 }: {
   mainChatId: string;
   activeSessionId: string | null | undefined;
   statusFilter: "all" | "active" | "archived";
+  scope?: "mine" | "all";
 }) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
-  const topics = useTopicChats(statusFilter);
+  const topics = useTopicChats(statusFilter, scope);
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
   const [olderLimit, setOlderLimit] = useState(TOPIC_CHATS_PAGE);
   const [olderOpen, setOlderOpen] = useState(() => readStored(OLDER_TOPICS_OPEN_KEY) === "true");
@@ -240,9 +242,10 @@ function ConciergeTopicEntry({
   const { apps } = useAppsList({ enabled: chat.appId !== undefined });
   const app = chat.appId ? apps?.find((candidate) => candidate.id === chat.appId) : undefined;
   // An untitled chat shows as a new chat until its first message names it.
-  const name =
+  const title =
     (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : chat.name) ||
     t("recentChats.newChat");
+  const name = chat.owner ? `${title} · ${chat.owner}` : title;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
@@ -351,7 +354,7 @@ function ConciergeTopicEntry({
               {t("recentChats.topicSettings")}
             </DropdownMenuItem>
           )}
-          {chat.archived ? null : (
+          {chat.archived || chat.owner ? null : (
             <DropdownMenuItem onSelect={() => void togglePin()}>
               {pinned ? (
                 <PinOff className="h-3.5 w-3.5 shrink-0" aria-hidden />

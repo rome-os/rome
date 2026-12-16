@@ -174,7 +174,7 @@ A dashboard chat where its owner talks with their Concierge: a [main chat](#main
 - A Concierge chat is a chat of its own, not a thread. What is said in one does not show in another, and each has its own agent session.
 - The Concierge reads another Concierge chat of the same owner when the question needs it, and not on every turn. What it keeps across chats is what it writes to memory, follows and tasks.
 - While the Concierge is on, the guardian and every dashboard admin each have their own Concierge. App users have none.
-- The guardian and every dashboard admin open any Concierge chat and send messages into it, like any other chat. The chat list and search show a person their own. A fork or a subagent session of it, or of a task chat it started, has its owner from the moment it is made.
+- The guardian and every dashboard admin open any Concierge chat and send messages into it, like any other chat. My chats and search show a person their own. All chats also shows other owners' topic chats. A fork or a subagent session of it, or of a task chat it started, has its owner from the moment it is made.
 - Its follows and unfinished tasks go to its owner's main chat when it is archived or deleted, and everything that reported to it stays its owner's. Archiving or deleting it can instead stop them, when the person who does it chooses so.
 - A dashboard admin dropped from the allow-list keeps their Concierge chats and follows, and what they follow [goes on being delivered there](../architecture/concierge.md), which they cannot open until they are back on the list.
 - Each follow sends its alerts to one Concierge chat: the one it was followed from, until its owner **moves** it to another. One owner follows one thing once, whatever chat asks for it. Two owners may follow the same thing, and each hears it.
@@ -358,7 +358,10 @@ The list in a [Concierge chat](#concierge-chat)'s side panel that answers "what 
 
 ## Chat list
 
-The dashboard's list of a person's chats, beside the rail. Every dashboard person gets the same list, with their own main chat in it.
+The dashboard's list of chats, beside the rail.
+
+- In Concierge mode, **My chats** lists the signed-in person's main chat and topic chats. **All chats** keeps that main chat and lists every owner's topic chats for the guardian and dashboard admins. The status filter applies within either scope. Other owners' topics show their owner's name or email, without unread badges or pins. Their row menu offers no Pin. This changes only the list, not who can open a chat by its link.
+- `GET /concierge/chats` accepts `scope=mine|all`, with `mine` as the default. An `all` request from the guardian or a dashboard admin includes other owners' topic chats. Other owners' main chats and app main chats, task chats and visitor chats stay out.
 
 - Its **layout** is one setting for everyone on the Rome, in Settings → General → Appearance → Chat list: Chat and Agent, or Agent only. A Rome that stores none has Agent only. A Rome someone used before the setting existed keeps Chat and Agent: the upgrade stores it on every Rome that holds a dashboard chat, since the main chat is made at the guardian's first sign-in.
 - With Chat and Agent and a Concierge, a card at the foot of the list offers Agent only: "Meet your proactive agent", with Upgrade. Upgrade asks to confirm, then stores Agent only and moves the list to Concierge mode, as the switch to Agent does. Not now, or closing the confirm, keeps Chat and Agent. Either answer stores the prompt's version, a number in the code, and the card shows only while the stored version is lower. So it goes for everyone on the Rome, and raising the version shows it once more to every Rome that still has Chat and Agent. The iOS app shows no card.

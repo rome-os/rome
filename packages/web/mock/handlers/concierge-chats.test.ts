@@ -14,6 +14,17 @@ async function call(method: string, path: string): Promise<Response> {
 }
 
 describe("mock Concierge chat list", () => {
+  it("keeps another owner's topic out of My chats and shows it in All chats", async () => {
+    const ids = async (query: string) => {
+      const { chats } = (await (await call("GET", "/api/concierge/chats" + query)).json()) as {
+        chats: { id: string }[];
+      };
+      return chats.map((chat) => chat.id);
+    };
+    expect(await ids("")).not.toContain("mock-other-owner-topic");
+    expect(await ids("?scope=all")).toContain("mock-other-owner-topic");
+  });
+
   it("lists a read topic chat with no unread messages", async () => {
     const unreadOf = async () => {
       const { chats } = (await (await call("GET", "/api/concierge/chats")).json()) as {

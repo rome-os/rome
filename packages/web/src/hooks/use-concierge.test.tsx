@@ -135,3 +135,52 @@ describe("useConciergeName", () => {
     expect(screen.getByRole("status").textContent).toBe("Rome");
   });
 });
+
+describe("topic list scope", () => {
+  it("keeps My chats and All chats caches separate across scope and status changes", async () => {
+    const requests: string[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      requests.push(url.search);
+      const scope = url.searchParams.get("scope") ?? "mine";
+      const status = url.searchParams.get("status") ?? "active";
+      return Response.json({ chats: [{ id: scope + "-" + status, main: false }] });
+    }) as typeof fetch);
+    function Topics({
+      scope,
+      status,
+    }: {
+      scope: "mine" | "all";
+      status: "active" | "archived" | "all";
+    }) {
+      return (
+        <output>
+          {useTopicChats(status, scope)
+            .map((chat) => chat.id)
+            .join(",")}
+        </output>
+      );
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (scope: "mine" | "all", status: "active" | "archived" | "all") => (
+      <QueryClientProvider client={client}>
+        <Topics scope={scope} status={status} />
+      </QueryClientProvider>
+    );
+    const rendered = render(view("mine", "active"));
+    expect(await screen.findByText("mine-active")).toBeTruthy();
+    rendered.rerender(view("all", "active"));
+    expect(screen.queryByText("mine-active")).toBeNull();
+    expect(await screen.findByText("all-active")).toBeTruthy();
+    rendered.rerender(view("all", "archived"));
+    expect(await screen.findByText("all-archived")).toBeTruthy();
+    rendered.rerender(view("mine", "archived"));
+    expect(screen.queryByText("all-archived")).toBeNull();
+    expect(await screen.findByText("mine-archived")).toBeTruthy();
+    rendered.rerender(view("mine", "active"));
+    expect(await screen.findByText("mine-active")).toBeTruthy();
+    expect(requests).toContain("?scope=all");
+    expect(requests).toContain("?status=archived&scope=all");
+    expect(requests).toContain("?status=archived&scope=mine");
+  });
+});

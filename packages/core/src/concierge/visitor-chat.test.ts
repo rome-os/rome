@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { CONCIERGE_AGENT_ID, APP_VISITOR_AGENT_ID, isConciergeChat } from "../webchat/privacy.js";
-import { mainChatIdOf } from "./main-chat.js";
+import { appMainChatIdOf, mainChatIdOf } from "./main-chat.js";
 import { ConciergeService, type ConciergeDeps } from "./service.js";
 
 const OWNER = "visitor:acct-ada";
@@ -17,13 +17,14 @@ const VISITOR_CHAT = {
 const TOPIC = { ...VISITOR_CHAT, id: "topic-1", agentName: CONCIERGE_AGENT_ID, appId: null };
 const MAIN = { ...TOPIC, id: mainChatIdOf(OWNER), largeModelSelection: "auto" };
 
-function service() {
-  const rows = new Map([VISITOR_CHAT, TOPIC, MAIN].map((chat) => [chat.id, chat]));
+function service(extra: Array<Omit<typeof TOPIC, "appId"> & { appId: string | null }> = []) {
+  const rows = new Map([VISITOR_CHAT, TOPIC, MAIN, ...extra].map((chat) => [chat.id, chat]));
   return new ConciergeService({
     settingsRepo: { get: async () => null },
     webchatRepo: {
       getSession: async (id: string) => rows.get(id) ?? null,
-      listSessions: async () => [VISITOR_CHAT, TOPIC],
+      listSessions: async (_status: string, owner?: string) =>
+        [...rows.values()].filter((chat) => !owner || chat.ownerKey === owner),
     },
     tasks: { repo: { listForConciergeChat: async () => [] } },
     describeApp: async () => ({
@@ -80,4 +81,29 @@ describe("a visitor chat, the Concierge chat of a visitor of a shared app", () =
     const ids = (await service().listChatRows(OWNER)).map((row) => row.id);
     expect(ids).toEqual([MAIN.id, TOPIC.id]);
   });
+});
+
+it("All topics keeps only the caller's main and app main chats", async () => {
+  const other = "visitor:other";
+  const ownApp = { ...TOPIC, id: appMainChatIdOf(OWNER, "notes"), appId: "notes" };
+  const otherMain = { ...TOPIC, id: mainChatIdOf(other), ownerKey: other };
+  const otherTopic = { ...TOPIC, id: "other-topic", ownerKey: other };
+  const otherApp = {
+    ...TOPIC,
+    id: appMainChatIdOf(other, "notes"),
+    ownerKey: other,
+    appId: "notes",
+  };
+  const s = service([ownApp, otherMain, otherTopic, otherApp]);
+  expect((await s.listChatRows(OWNER, true)).map((row) => row.id)).toEqual([
+    MAIN.id,
+    TOPIC.id,
+    ownApp.id,
+    otherTopic.id,
+  ]);
+  expect((await s.listChatRows(OWNER)).map((row) => row.id)).toEqual([
+    MAIN.id,
+    TOPIC.id,
+    ownApp.id,
+  ]);
 });
