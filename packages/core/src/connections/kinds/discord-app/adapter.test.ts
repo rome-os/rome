@@ -138,6 +138,19 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     expect(delivered[0]?.sender.accountId).toBe(GUARDIAN);
   });
 
+  it("carries the deposit's installation through read, in the current and the legacy shape", async () => {
+    const INSTALLATION = "0b9f4c1e-7d2a-4a55-9c3e-2f1b8d6a7e10";
+    const body = deposit({ serverId: "555555555555555555", installationId: INSTALLATION });
+    const current = frame(body);
+    const now = messagesOf(await adapter().read(current.bytes, current.signature));
+    expect(now[0]?.sender.installation).toBe(INSTALLATION);
+
+    const { sender, ...rest } = body;
+    const legacy = frame({ ...rest, author: sender });
+    const old = messagesOf(await adapter().read(legacy.bytes, legacy.signature));
+    expect(old[0]?.sender.installation).toBe(INSTALLATION);
+  });
+
   it("leaves a frame it did not sign to another connection, and rejects one that is no message", async () => {
     const bot = adapter();
     const { bytes } = frame(deposit());
