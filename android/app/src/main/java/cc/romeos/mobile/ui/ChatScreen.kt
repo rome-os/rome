@@ -300,7 +300,7 @@ fun ChatScreen(
                 store = store,
                 workspace = workspace,
                 running = state.running,
-                ready = state.loaded || state.failed,
+                loaded = state.loaded,
                 replyTo = replyTo,
                 onCancelReply = { replyTo = null },
                 onRestoreReply = { replyTo = it },

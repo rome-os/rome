@@ -306,7 +306,7 @@ class ChatStore(
             val files = pendingFiles.remove(failed.id).orEmpty()
             pending = pending.filter { it.id != failed.id }
             // The copy is kept in its place.
-            drafts?.delivered(sessionId, failed.id)
+            if (failed.keepsDraft) drafts?.delivered(sessionId, failed.id)
             go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files)
             return
         }
@@ -322,19 +322,19 @@ class ChatStore(
             }
             resent += messageId
             // The stored message stays in the chat whatever happens to the copy: no draft.
-            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote), files, keepsDraft = false)
+            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote, keepsDraft = false), files)
         }
     }
 
     /**
-     * Sends a message. `keepsDraft`: kept as the chat's draft until the server takes it, so a
-     * send that fails or is cut off by a kill comes back into the composer. `fromComposer`: it
-     * left the composer just now, whose draft goes at once.
+     * Sends a message. One that `keepsDraft` is kept as the chat's draft until the server takes
+     * it, so a send that fails or is cut off by a kill comes back into the composer.
+     * `fromComposer`: it left the composer just now, whose draft goes at once.
      */
-    private fun go(send: PendingSend, files: List<PickedFile>, keepsDraft: Boolean = true, fromComposer: Boolean = false) {
+    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
         pending = pending + send
         pendingFiles[send.id] = files
-        if (keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
+        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
         publish { it.copy(running = true) }
         scope.launch {
             try {

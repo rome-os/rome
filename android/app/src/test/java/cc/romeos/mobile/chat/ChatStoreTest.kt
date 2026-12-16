@@ -209,10 +209,10 @@ class ChatStoreTest {
         store.send("look", listOf(photo), Quote("m0", "agent", null, "Where?"))
         waitFor { store.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
         // Its bubble shows, with Retry: the composer does not take it back too.
-        assertNull(drafts.load("c1"))
+        assertNull(drafts.open("c1"))
 
         store.stop()
-        val draft = drafts.load("c1")!!
+        val draft = drafts.open("c1")!!
         assertEquals("look", draft.text)
         assertEquals(listOf("photo-1.jpg"), draft.files.map { it.file.name })
         assertEquals("m0", draft.replyTo?.messageId)
@@ -227,6 +227,28 @@ class ChatStoreTest {
         runBlocking { drafts.flush() }
         // The slot is removed once the server takes the message, and the composer's draft went at once.
         waitFor { !File(dir, "Drafts/rome/c1").exists() }
-        runBlocking { assertNull(drafts().load("c1")) }
+        runBlocking { assertNull(drafts().open("c1")) }
+    }
+
+    @Test fun aRetryOfAFailedResendKeepsNoDraft() = runBlocking {
+        val stored = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"text\",\"content\":\"here\"}]"}]}"""
+        answer("/api/chat/sessions/c1/messages", json(stored), json(stored), json(stored), json(stored))
+        val drafts = drafts()
+        val store = store(drafts)
+        store.refresh()
+        waitFor { store.state.value.loaded && store.state.value.rows.any { it is Row.UserText && it.messageId == "u1" } }
+        // GET and POST share the path: the sends fail only from here on.
+        answer("/api/chat/sessions/c1/turns", json("{}", 500), json("{}", 500))
+        // The stored message goes again as a copy, which fails; then its retry fails too.
+        store.retry(store.state.value.rows.first { it is Row.UserText }.key)
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == null && it.state == SendState.Failed } }
+        store.retry(store.state.value.rows.first { it is Row.UserText && it.messageId == null }.key)
+        waitFor { sends().size == 2 && store.state.value.rows.any { it is Row.UserText && it.messageId == null && it.state == SendState.Failed } }
+        store.stop()
+        drafts.flush()
+        // The stored message stays in the chat with its own retry: nothing comes back into the composer.
+        assertNull(drafts.open("c1"))
+        assertFalse(File(dir, "Drafts/rome/c1").exists())
     }
 }

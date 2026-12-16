@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,13 +56,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -100,12 +105,12 @@ fun Composer(
     store: ChatStore,
     workspace: Workspace,
     running: Boolean,
-    /** The chat's messages are read, or cannot be: its draft can come back. */
-    ready: Boolean,
+    /** The chat's messages are read: its unsent messages can come back. */
+    loaded: Boolean,
     replyTo: Quote?,
     onCancelReply: () -> Unit,
-    /** A restored draft was a reply: the reply bar comes back. */
-    onRestoreReply: (Quote) -> Unit,
+    /** A restored draft says what it replies to, if anything: the reply bar follows it. */
+    onRestoreReply: (Quote?) -> Unit,
     onSent: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -116,10 +121,10 @@ fun Composer(
     // The field as typed, with its cursor. Text put in from outside (a restored draft, dictation)
     // takes the cursor to its end.
     var field by remember(store.sessionId) { mutableStateOf(TextFieldValue()) }
-    ComposerDraft(workspace.drafts, store, ready, text, picked, replyTo) { draft ->
+    ComposerDraft(workspace.drafts, store, loaded, text, picked, replyTo) { draft ->
         text = draft.text
         picked = draft.files
-        draft.replyTo?.let(onRestoreReply)
+        onRestoreReply(draft.replyTo)
     }
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -161,7 +166,18 @@ fun Composer(
     DisposableEffect(store.sessionId) { onDispose { dictation?.cancel() } }
 
     var focused by remember { mutableStateOf(false) }
-    var multiline by remember(store.sessionId) { mutableStateOf(false) }
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+    // Whether the text wraps at the width it has on one line beside + and Send. Measured there
+    // whatever the shape, as on iOS: a line count taken at the current width would flip the
+    // shape that sets that width, back and forth.
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    var fieldWidth by remember { mutableIntStateOf(0) }
+    val compactInsets = 51.dp + 51.dp + if (workspace.voiceInput) 44.dp else 0.dp
+    val multiline = remember(text, fieldWidth, compactInsets, textStyle) {
+        val width = fieldWidth - with(density) { compactInsets.roundToPx() }
+        text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
+    }
     val hasDraft = text.isNotBlank() || picked.isNotEmpty()
     // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
@@ -193,7 +209,7 @@ fun Composer(
                 }
                 if (picked.isNotEmpty()) Thumbnails(picked) { file -> picked = picked - file }
                 // One field and one set of controls in every shape, so the field keeps its focus.
-                Box {
+                Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
                     val trailing = if (rows) 18.dp else 51.dp + if (workspace.voiceInput) 44.dp else 0.dp
                     BasicTextField(
                         value = field.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length)),
@@ -201,10 +217,9 @@ fun Composer(
                             field = it
                             text = it.text
                         },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface),
+                        textStyle = textStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         maxLines = 6,
-                        onTextLayout = { multiline = it.lineCount > 1 },
                         decorationBox = { inner ->
                             Box {
                                 if (text.isEmpty()) {
@@ -386,15 +401,18 @@ private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) 
 }
 
 /**
- * Restores a chat's draft into the composer once its messages are read (a send among them got
- * through and does not come back), and saves the composer as it changes. Saving waits until the
- * restore ran, so it never writes over the draft with an empty composer.
+ * Keeps the composer as the chat's draft. The live draft comes back the moment the chat opens:
+ * it never holds a sent message, so it needs nothing from the server. Unsent messages come
+ * back once the chat's messages are read, which shows the ones that got through, and join
+ * what the composer holds then (iOS reads its transcript from disk at once, so it can wait for
+ * both together; Android reads it from the network). Saving waits for the live draft, so an
+ * empty composer never writes over it.
  */
 @Composable
 private fun ComposerDraft(
     drafts: DraftStore?,
     store: ChatStore,
-    ready: Boolean,
+    loaded: Boolean,
     text: String,
     picked: List<PickedFile>,
     replyTo: Quote?,
@@ -403,15 +421,19 @@ private fun ComposerDraft(
     if (drafts == null) return
     val chat = store.sessionId
     var restored by remember(chat) { mutableStateOf(false) }
-    val composer by rememberUpdatedState(text to picked)
-    LaunchedEffect(chat, ready) {
-        if (!ready || restored) return@LaunchedEffect
-        if (composer.first.isEmpty() && composer.second.isEmpty()) {
-            val draft = drafts.load(chat, store.sentIds)
-            // Typed into while it loaded: what was typed wins.
-            if (draft != null && composer.first.isEmpty() && composer.second.isEmpty()) onRestore(draft)
-        }
+    var unsentTaken by remember(chat) { mutableStateOf(false) }
+    val composer by rememberUpdatedState(Draft(text, picked, replyTo))
+    LaunchedEffect(chat) {
+        val draft = drafts.live(chat)
+        // Typed into while it loaded: both are kept, the draft first.
+        if (draft != null) onRestore(if (composer.isEmpty) draft else DraftStore.combined(listOf(draft, composer)))
         restored = true
+    }
+    LaunchedEffect(chat, restored, loaded) {
+        if (!restored || !loaded || unsentTaken) return@LaunchedEffect
+        val unsent = drafts.unsent(chat, store.sentIds)
+        if (unsent != null) onRestore(drafts.adopt(chat, DraftStore.combined(listOf(composer, unsent.draft)), unsent.slots))
+        unsentTaken = true
     }
     LaunchedEffect(chat, restored, text, picked, replyTo) {
         if (restored) drafts.save(chat, Draft(text, picked, replyTo))

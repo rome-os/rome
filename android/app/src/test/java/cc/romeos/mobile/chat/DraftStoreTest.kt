@@ -13,6 +13,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * What an empty composer shows once the chat opens and its messages are read, as the composer
+ * asks for it: the live draft at once, then the unsent messages it takes in.
+ */
+internal suspend fun DraftStore.open(chat: String, sent: Set<String> = emptySet()): Draft? {
+    val live = live(chat) ?: Draft("", emptyList())
+    val unsent = unsent(chat, sent) ?: return live.takeIf { !it.isEmpty }
+    return adopt(chat, DraftStore.combined(listOf(live, unsent.draft)), unsent.slots).takeIf { !it.isEmpty }
+}
+
 class DraftStoreTest {
     private val dir: File = Files.createTempDirectory("drafts").toFile()
     private val root = File(dir, "Drafts")
@@ -35,7 +45,7 @@ class DraftStoreTest {
         first.save("chat-1", Draft("half a thought", listOf(photo(), file), quote))
         first.flush()
 
-        val draft = store().load("chat-1")!!
+        val draft = store().open("chat-1")!!
         assertEquals("half a thought", draft.text)
         assertEquals(listOf("a.jpg", "notes.pdf"), draft.files.map { it.file.name })
         assertArrayEquals(byteArrayOf(1, 2, 3), draft.files[0].file.bytes)
@@ -51,15 +61,15 @@ class DraftStoreTest {
         store.save("chat-1", Draft("one", emptyList()))
         store.save("chat-2", Draft("two", emptyList()))
         store.flush()
-        assertEquals("one", store().load("chat-1")?.text)
-        assertEquals("two", store().load("chat-2")?.text)
-        assertNull(store("other.example.com").load("chat-1"))
+        assertEquals("one", store().open("chat-1")?.text)
+        assertEquals("two", store().open("chat-2")?.text)
+        assertNull(store("other.example.com").open("chat-1"))
     }
 
     @Test fun anUnwrittenDraftComesFromMemory() = runBlocking {
         val store = store()
         store.save("chat-1", Draft("typing", emptyList()))
-        assertEquals("typing", store.load("chat-1")?.text)
+        assertEquals("typing", store.open("chat-1")?.text)
         store.flush()
     }
 
@@ -69,7 +79,7 @@ class DraftStoreTest {
         store.flush()
         store.save("chat-1", Draft("  ", emptyList()))
         store.flush()
-        assertNull(store().load("chat-1"))
+        assertNull(store().open("chat-1"))
         assertFalse(File(root, "rome%2Eexample%2Ecom/chat-1").exists())
     }
 
@@ -80,17 +90,17 @@ class DraftStoreTest {
         store.sending("chat-1", "in-1", "hello", emptyList(), null, fromComposer = true)
         store.delivered("chat-1", "in-1")
         store.flush()
-        assertNull(store().load("chat-1"))
+        assertNull(store().open("chat-1"))
     }
 
     @Test fun aSendStillOnScreenDoesNotComeBack() = runBlocking {
         val store = store()
         store.sending("chat-1", "in-1", "hello", emptyList(), null, fromComposer = true)
         store.flush()
-        assertNull(store.load("chat-1"))
+        assertNull(store.open("chat-1"))
         // Its failed bubble left the screen: the composer takes it back.
         store.release("in-1")
-        assertEquals("hello", store.load("chat-1")?.text)
+        assertEquals("hello", store.open("chat-1")?.text)
     }
 
     @Test fun aSendCutOffByAKillComesBackWithItsReply() = runBlocking {
@@ -98,7 +108,7 @@ class DraftStoreTest {
         first.sending("chat-1", "in-1", "hello", listOf(photo()), quote, fromComposer = true)
         first.flush()
 
-        val draft = store().load("chat-1")!!
+        val draft = store().open("chat-1")!!
         assertEquals("hello", draft.text)
         assertEquals(1, draft.files.size)
         assertEquals(quote, draft.replyTo)
@@ -108,9 +118,9 @@ class DraftStoreTest {
         val first = store()
         first.sending("chat-1", "in-1", "hello", emptyList(), null, fromComposer = true)
         first.flush()
-        assertNull(store().load("chat-1", sent = setOf("in-1")))
+        assertNull(store().open("chat-1", sent = setOf("in-1")))
         // The slot is gone for good.
-        assertNull(store().load("chat-1"))
+        assertNull(store().open("chat-1"))
     }
 
     @Test fun unsentMessagesMergeIntoTheDraftOldestFirst() = runBlocking {
@@ -124,12 +134,12 @@ class DraftStoreTest {
         first.save("chat-1", Draft("typed", emptyList()))
         first.flush()
 
-        val draft = store().load("chat-1")!!
+        val draft = store().open("chat-1")!!
         assertEquals("typed\n\nfirst\n\nsecond", draft.text)
         // The typed text replies to nothing: the merged draft goes back to no reply.
         assertNull(draft.replyTo)
         // From then on the live slot is the only draft.
-        assertEquals(draft.text, store().load("chat-1")?.text)
+        assertEquals(draft.text, store().open("chat-1")?.text)
     }
 
     @Test fun picturesPastFourWaitForTheNextDraft() = runBlocking {
@@ -140,23 +150,78 @@ class DraftStoreTest {
         first.sending("chat-1", "in-2", "b", (4..6).map { photo("p$it.jpg") }, null, fromComposer = true)
         first.flush()
 
-        val draft = store().load("chat-1")!!
+        val draft = store().open("chat-1")!!
         assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg", "p4.jpg"), draft.files.map { it.file.name })
         // Sent, then the next draft takes the rest.
         val next = store()
         next.sending("chat-1", "in-3", draft.text, draft.files, null, fromComposer = true)
         next.delivered("chat-1", "in-3")
         next.flush()
-        assertEquals(listOf("p5.jpg", "p6.jpg"), store().load("chat-1")?.files?.map { it.file.name })
+        assertEquals(listOf("p5.jpg", "p6.jpg"), store().open("chat-1")?.files?.map { it.file.name })
     }
 
-    @Test fun aClosedStoreWritesNothing() = runBlocking {
+    @Test fun closingWritesWhatTheComposerHeldAndNothingAfter() = runBlocking {
         val store = store()
-        store.save("chat-1", Draft("late", emptyList()))
+        store.save("chat-1", Draft("kept", emptyList()))
+        store.save("chat-2", Draft("queued", emptyList()))
+        store.writeNow()
         store.close()
+        store.save("chat-1", Draft("late", emptyList()))
         store.flush()
-        assertNull(store().load("chat-1"))
+        assertEquals("kept", store().open("chat-1")?.text)
+        assertEquals("queued", store().open("chat-2")?.text)
     }
+
+    @Test fun theLiveDraftNeedsNoMessagesAndLeavesUnsentOnesWaiting() = runBlocking {
+        val first = store()
+        first.save("chat-1", Draft("typed", emptyList()))
+        first.flush()
+        first.sending("chat-1", "in-1", "cut off", emptyList(), null, fromComposer = false)
+        first.flush()
+
+        val next = store()
+        assertEquals("typed", next.live("chat-1")?.text)
+        // Not adopted yet: the slot waits for the chat's messages.
+        assertTrue(File(folder("chat-1"), "sending-in-1").exists())
+        val unsent = next.unsent("chat-1", sent = emptySet())!!
+        assertEquals("cut off", unsent.draft.text)
+        assertTrue(File(folder("chat-1"), "sending-in-1").exists())
+    }
+
+    @Test fun textTypedBeforeTheDraftLoadedIsKeptBesideIt() {
+        val stored = Draft("saved", listOf(photo()), quote)
+        val typed = Draft("typed", emptyList(), quote)
+        val both = DraftStore.combined(listOf(stored, typed))
+        assertEquals("saved\n\ntyped", both.text)
+        assertEquals(1, both.files.size)
+        assertEquals(quote, both.replyTo)
+    }
+
+    @Test fun aSendThatCannotBeWrittenLeavesTheLiveDraft() = runBlocking {
+        val store = store()
+        store.save("chat-1", Draft("draft", listOf(photo())))
+        store.flush()
+        // A full disk, played by a file where the slot's folder goes.
+        File(folder("chat-1"), "sending-in-1").writeText("in the way")
+        store.sending("chat-1", "in-1", "draft", listOf(photo()), null, fromComposer = true)
+        store.flush()
+        assertEquals("draft", store().live("chat-1")?.text)
+    }
+
+    @Test fun unsentSlotsStayUntilTheMergedDraftIsWritten() = runBlocking {
+        val first = store()
+        first.sending("chat-1", "in-1", "cut off", emptyList(), null, fromComposer = true)
+        first.flush()
+        // The live slot cannot be written.
+        File(folder("chat-1"), "live").writeText("in the way")
+
+        val next = store()
+        assertEquals("cut off", next.open("chat-1")?.text)
+        next.flush()
+        assertTrue(File(folder("chat-1"), "sending-in-1").exists())
+    }
+
+    private fun folder(chat: String) = File(root, "rome%2Eexample%2Ecom/$chat")
 
     @Test fun signOutRemovesEveryDraft() = runBlocking {
         val store = store()
@@ -164,7 +229,7 @@ class DraftStoreTest {
         store.flush()
         store.close()
         DraftStore.removeAll(root, shown)
-        assertNull(store().load("chat-1"))
+        assertNull(store().open("chat-1"))
         assertFalse(root.exists())
     }
 
@@ -175,9 +240,9 @@ class DraftStoreTest {
             store.flush()
         }
         DraftStore.removeInstances(root, keeping = setOf("kept.example.com"))
-        assertEquals("x", store("kept.example.com").load("chat-1")?.text)
-        assertNull(store("gone.example.com").load("chat-1"))
-        assertEquals("x", store(DraftStore.localInstance("main.rome.localhost")).load("chat-1")?.text)
+        assertEquals("x", store("kept.example.com").open("chat-1")?.text)
+        assertNull(store("gone.example.com").open("chat-1"))
+        assertEquals("x", store(DraftStore.localInstance("main.rome.localhost")).open("chat-1")?.text)
     }
 
     @Test fun replyComesBackOnlyWhenEveryPartHadIt() {

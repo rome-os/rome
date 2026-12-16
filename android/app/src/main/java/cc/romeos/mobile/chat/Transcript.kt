@@ -14,6 +14,12 @@ data class PendingSend(
     /** The files it carries, by name and local `content://` address, drawn until the stored message replaces it. */
     val uploads: List<Upload> = emptyList(),
     val replyTo: Quote? = null,
+    /**
+     * Kept as the chat's draft until the server takes it (PendingSend.keepsDraft on iOS); a
+     * resend of a stored message is not, since the stored message stays in the chat, and its
+     * retries are not either.
+     */
+    val keepsDraft: Boolean = true,
 )
 
 enum class SendState { Sent, Sending, Failed, Unknown }

@@ -22,18 +22,24 @@ data class Draft(val text: String, val files: List<PickedFile>, val replyTo: Quo
     val isEmpty: Boolean get() = text.isBlank() && files.isEmpty()
 }
 
+/** A chat's unsent messages, merged oldest first, and the slots they came from (`slots` also names ones that got through). */
+class Unsent(val draft: Draft, val slots: List<String>)
+
 /**
  * One draft per chat of one Rome, kept on this phone only (DraftStore on iOS).
  *
  * Each chat has a live slot, saved a moment after each edit, and a slot per message being
- * sent, removed once the server takes it. A send that fails, or is cut off when the app is
- * killed, comes back into the composer the next time the chat opens: unsent slots merge
- * into the live one, oldest first, and from then on the live slot is the only draft. Files
- * are kept beside the text, in a folder Android never backs up.
+ * sent, removed once the server takes it. The live slot never holds a sent message, so it
+ * comes back the moment the chat opens (`live`). A send that fails, or is cut off when the
+ * app is killed, comes back once the chat's messages are read and show it did not get through
+ * (`unsent`): it merges into what the composer holds, and from then on the live slot is the
+ * only draft (`adopt`). Files are kept beside the text, in a folder Android never backs up.
  *
  * All disk work runs on one thread, in the order it was asked for, so a late save can never
- * bring back a draft that was sent or discarded. Once the store is closed its disk work does
- * nothing, so nothing comes back after the sign-out wipe either.
+ * bring back a draft that was sent or discarded. A slot changes hands by writing the new one
+ * first and removing the old one only once that worked: an app killed in between, or a full
+ * disk, leaves the text twice rather than nowhere. Once the store is closed it takes no more
+ * disk work, so nothing comes back after the sign-out wipe, which is queued behind the rest.
  *
  * `shown`: where a restored picture is copied for the composer and the pending bubble to
  * draw, as the picker's own address is gone after a restart.
@@ -58,16 +64,52 @@ class DraftStore(
 
     // Reading
 
-    /**
-     * The chat's draft. Unsent slots merge into it, oldest first, except ones whose message is
-     * already among `sent` (the ids of the guardian's messages the chat shows); pictures past
-     * four stay in a slot of their own for later.
-     */
-    suspend fun load(chat: String, sent: Set<String> = emptySet()): Draft? {
+    /** The chat's draft as the composer left it: the unwritten save, else the live slot. Needs nothing from the server. */
+    suspend fun live(chat: String): Draft? {
         pending[chat]?.let { return it }
-        val skip = unsettled.toSet()
         val folder = folder(chat)
-        return value(null) { restore(folder, skip, sent) }
+        return value(null) { read(File(folder, LIVE)) }
+    }
+
+    /**
+     * The chat's unsent messages, oldest first, for once its messages are read: a slot whose
+     * message is among `sent` (the ids of the guardian's messages the chat holds) got through
+     * and brings nothing back, and a send whose bubble still shows is left alone. Null when
+     * there are none. Nothing is removed until `adopt`.
+     */
+    suspend fun unsent(chat: String, sent: Set<String>): Unsent? {
+        val going = unsettled.map(::safe).toSet()
+        val stored = sent.map(::safe).toSet()
+        val folder = folder(chat)
+        return value(null) {
+            val slots = (folder.listFiles() ?: emptyArray())
+                .filter { it.name.startsWith(SENDING) && it.name.removePrefix(SENDING) !in going }
+                .sortedBy { File(it, MANIFEST).lastModified() }
+            if (slots.isEmpty()) return@value null
+            val drafts = slots.mapNotNull { slot -> read(slot)?.takeIf { slot.name.removePrefix(SENDING) !in stored } }
+            Unsent(merged(drafts).copy(replyTo = replyOf(drafts)), slots.map { it.name })
+        }
+    }
+
+    /**
+     * The composer took the unsent messages in: `draft` becomes the live slot, pictures past four
+     * wait in a slot of their own, and only once both are written do the `slots` go. Returns
+     * what the composer shows.
+     */
+    fun adopt(chat: String, draft: Draft, slots: List<String>): Draft {
+        debounce.remove(chat)?.cancel()
+        pending.remove(chat)
+        val (kept, rest) = fitting(draft.files)
+        val fitted = draft.copy(files = kept)
+        val folder = folder(chat)
+        onDisk {
+            val live = File(folder, LIVE)
+            val restKept = rest.isEmpty() || write(File(folder, SENDING + "kept-" + UUID.randomUUID()), Draft("", rest))
+            val liveKept = if (fitted.isEmpty) live.deleteRecursively() else write(live, fitted)
+            if (restKept && liveKept) for (slot in slots) File(folder, slot).deleteRecursively()
+            removeIfEmpty(folder)
+        }
+        return fitted
     }
 
     // Writing
@@ -105,9 +147,10 @@ class DraftStore(
             pending.remove(chat)
         }
         onDisk {
-            if (fromComposer) File(folder, LIVE).deleteRecursively()
-            // With the reply it was for, so a relaunch takes it back there.
-            write(File(folder, SENDING + safe(inputId)), Draft(text, files, replyTo))
+            // With the reply it was for, so a relaunch takes it back there. The live slot goes
+            // only once the message is safe in its own.
+            val kept = write(File(folder, SENDING + safe(inputId)), Draft(text, files, replyTo))
+            if (fromComposer && kept) File(folder, LIVE).deleteRecursively()
         }
     }
 
@@ -126,11 +169,13 @@ class DraftStore(
         unsettled -= inputId
     }
 
-    /** No more disk work: the account signed out or another Rome opened. */
+    /**
+     * No more disk work: the account signed out, another Rome opened, or the app closed. What
+     * the composer holds is written first; work already queued still runs, and a sign-out wipe
+     * queued after it removes it all.
+     */
     fun close() {
-        for (job in debounce.values) job.cancel()
-        debounce.clear()
-        pending.clear()
+        writeNow()
         closed.set(true)
     }
 
@@ -153,46 +198,20 @@ class DraftStore(
 
     private fun folder(chat: String) = File(File(root, safe(instance)), safe(chat))
 
+    /** Queues disk work, unless the store is closed. */
     private fun onDisk(work: () -> Unit) {
-        diskScope.launch { if (!closed.get()) work() }
+        if (closed.get()) return
+        diskScope.launch { work() }
     }
 
     private suspend fun <T> value(fallback: T, work: () -> T): T =
-        withContext(disk) { if (closed.get()) fallback else work() }
+        if (closed.get()) fallback else withContext(disk) { work() }
 
-    /** The live draft with every unsent slot merged in, oldest first. Runs on the disk thread. */
-    private fun restore(folder: File, skip: Set<String>, sent: Set<String>): Draft? {
-        val live = File(folder, LIVE)
-        val own = read(live)
-        val going = skip.map(::safe).toSet()
-        val stored = sent.map(::safe).toSet()
-        val slots = (folder.listFiles() ?: emptyArray())
-            .filter { it.name.startsWith(SENDING) && it.name.removePrefix(SENDING) !in going }
-            .sortedBy { File(it, MANIFEST).lastModified() }
-        if (slots.isEmpty()) return own
-        val drafts = listOfNotNull(own).toMutableList()
-        for (slot in slots) {
-            // The server has the message already (the answer to its POST was lost): it stores it under the slot's id.
-            val draft = read(slot)?.takeIf { slot.name.removePrefix(SENDING) !in stored }
-            slot.deleteRecursively()
-            if (draft != null) drafts += draft
-        }
-        val all = merged(drafts)
-        if (all.isEmpty) {
-            live.deleteRecursively()
-            removeIfEmpty(folder)
-            return null
-        }
-        // Pictures past four wait in their own slot for the next draft.
-        val (kept, rest) = fitting(all.files)
-        val draft = all.copy(files = kept, replyTo = replyOf(drafts))
-        write(live, draft)
-        if (rest.isNotEmpty()) write(File(folder, SENDING + "kept-" + UUID.randomUUID()), Draft("", rest))
-        return draft
-    }
-
-    /** Writes a slot: each file named by its id, written once; typing rewrites only the small manifest. */
-    private fun write(slot: File, draft: Draft) {
+    /**
+     * Writes a slot: each file named by its id, written once; typing rewrites only the small
+     * manifest. False when it could not be written (a full disk), so the slot it replaces stays.
+     */
+    private fun write(slot: File, draft: Draft): Boolean =
         try {
             slot.mkdirs()
             val wanted = draft.files.map { safe(it.id) }.toSet()
@@ -207,10 +226,10 @@ class DraftStore(
                 reply = draft.replyTo?.let { ReplyEntry(it.messageId, it.author, it.name, it.text) },
             )
             atomically(File(slot, MANIFEST)) { it.writeText(json.encodeToString(Manifest.serializer(), manifest)) }
+            true
         } catch (_: Exception) {
-            // A draft that cannot be written is lost, as it was before drafts.
+            false
         }
-    }
 
     /** A slot's draft; a restored picture is copied where the composer can draw it. */
     private fun read(slot: File): Draft? {
@@ -282,6 +301,9 @@ class DraftStore(
             files = drafts.flatMap { it.files },
         )
 
+        /** Drafts joined: texts by a blank line, files in order, and the reply only when all of them had it. */
+        fun combined(drafts: List<Draft>): Draft = merged(drafts).copy(replyTo = replyOf(drafts))
+
         /** The reply a merged draft goes back to: only when everything in it replied to that one message. */
         internal fun replyOf(drafts: List<Draft>): Quote? {
             val parts = drafts.filter { !it.isEmpty }
@@ -310,7 +332,7 @@ class DraftStore(
             write(temp)
             if (!temp.renameTo(file)) {
                 file.delete()
-                temp.renameTo(file)
+                if (!temp.renameTo(file)) throw java.io.IOException("cannot write ${file.name}")
             }
         }
     }
