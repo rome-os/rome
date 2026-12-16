@@ -460,6 +460,37 @@ describe("/api/auth/visitor/native", () => {
     expect(await res.json()).toEqual({ error: "dashboard_not_cloud_email_restricted" });
   });
 
+  it("lets the first member sign in on the phone with an undelivered invite", async () => {
+    const email = "phone-invite@example.com";
+    const state = allowList();
+    const deps = await buildTestDeps(testDb.db);
+    const invite = { ...newInvite("Ray", Date.now()), email, failedTo: email };
+    await deps.dashboardAccessStore.addInvite(invite, Date.now());
+    const app = await buildRoute(state, recordingAccountSession(email).fetchImpl, {
+      dashboardAccessStore: deps.dashboardAccessStore,
+    });
+    const { visitor_authorization_request: request } = await nativeStart(app);
+    const res = await nativeComplete(app, { state: request.state, code: "abc" });
+    expect(res.status).toBe(200);
+    expect(state.isCloudEmailAllowed(email)).toBe(true);
+    expect(await deps.dashboardAccessStore.invites(Date.now())).not.toContainEqual(invite);
+  });
+
+  it("keeps expired and link-only invites out of direct sign-in", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    const now = Date.now();
+    const expired = { ...newInvite("Ray", now - 1000), expiresAt: now, email: "late@example.com" };
+    await deps.dashboardAccessStore.addInvite(newInvite("Ray", now), now);
+    await deps.dashboardAccessStore.addInvite(expired, now - 1000);
+    const app = await buildRoute(
+      allowList(),
+      recordingAccountSession("late@example.com").fetchImpl,
+    );
+    expect((await app.request("/api/auth/visitor/native/start", { method: "POST" })).status).toBe(
+      404,
+    );
+  });
+
   it("returns a PKCE-bound visitor authorization request without the verifier", async () => {
     const app = await buildRoute(allowList("ada@example.com"));
 
@@ -716,6 +747,35 @@ describe("/api/auth/visitor join through an invite link", () => {
   async function signInThrough(app: Hono, token: string): Promise<Response> {
     return comeBack(app, await started(await startJoin(app, token)));
   }
+
+  it("accepts an emailed invite on dashboard sign-in and ends its link", async () => {
+    const { app, deps, invite, state, joined, pushed } = await joinSetup("direct@example.com");
+    await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) => ({
+      ...current,
+      email: "direct@example.com",
+      sentTo: "direct@example.com",
+    }));
+    const res = await comeBack(app, await startDashboardLogin(app));
+    expect(res.headers.get("location")).toBe("/settings/advanced");
+    expect(state.isCloudEmailAllowed("direct@example.com")).toBe(true);
+    expect(joined).toEqual(["direct@example.com"]);
+    expect(pushed).toHaveLength(1);
+    expect((await startJoin(app, invite.token)).status).toBe(404);
+  });
+
+  it("refuses a dashboard sign-in if the invite was revoked during login", async () => {
+    const { app, deps, invite, state } = await joinSetup("revoked@example.com");
+    await deps.dashboardAccessStore.updateInvite(invite.id, Date.now(), (current) => ({
+      ...current,
+      email: "revoked@example.com",
+      failedTo: "revoked@example.com",
+    }));
+    const attempt = await startDashboardLogin(app);
+    await deps.dashboardAccessStore.removeInvite(invite.id, Date.now());
+    const res = await comeBack(app, attempt);
+    expect(res.headers.get("location")).toContain("reason=forbidden");
+    expect(state.isCloudEmailAllowed("revoked@example.com")).toBe(false);
+  });
 
   it("says whether a link works, and who made it", async () => {
     const { app, invite } = await joinSetup("lin@example.com");

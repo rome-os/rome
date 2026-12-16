@@ -874,8 +874,8 @@
       "cooldown": "请等一分钟再重发这个邀请。",
       "notDelivered": "没能发邮件给 {{email}}",
       "noEmail": "这个 Rome 不能发邮件",
-      "handOverBody": "邀请已创建。复制下面的链接，自己发给对方。",
-      "undeliveredMeta": "邮件没有送达 · 请自己分享链接",
+      "handOverBody": "对方可以用受邀邮箱直接登录此 Rome，也可以使用下面的链接。",
+      "undeliveredMeta": "邮件未送达 · 可用受邀邮箱直接登录",
       "retryAction": "重发邮件"
     },
     "discord": {

@@ -25,6 +25,7 @@ import { checkDashboardAccessLimits } from "@rome/api-types/dashboard-access";
 import {
   MAX_PENDING_INVITES,
   readInvites,
+  type InviteClaim,
   type StoredInvite,
   tokenMatches,
 } from "./team-invites.js";
@@ -259,21 +260,17 @@ export class DashboardAccessStore {
     }).then((written) => written !== null);
   }
 
-  /**
-   * Makes `email` a member and ends the working link whose secret is `token`,
-   * in one transaction, and answers the list under its new revision, as a
-   * save does. Null, changing nothing, when no working link has that secret,
-   * the email is not one, or the team is full. A second sign-in through the
-   * same link finds it gone.
-   */
-  redeemInvite(token: string, email: string, now: number): Promise<VisitorAllowList | null> {
+  /** Matches a link secret or verified address and consumes the invite in the membership transaction. */
+  redeemInvite(claim: InviteClaim, email: string, now: number): Promise<VisitorAllowList | null> {
     const normalized = normalizeVisitorEmail(email);
     if (!normalized) return Promise.resolve(null);
     return this.serialize(async () =>
       this.db.transaction((tx) => {
         const stored = settingValue(tx, DASHBOARD_ACCESS_SETTING_KEY);
         const invites = readInvites(stored, now);
-        const used = invites.find((invite) => tokenMatches(invite, token));
+        const used = invites.find((invite) =>
+          typeof claim === "string" ? tokenMatches(invite, claim) : invite.email === normalized,
+        );
         if (!used) return null;
         const emails = [...memberEmailsWithinTx(memberContextWithinTx(tx)), normalized];
         if (checkDashboardAccessLimits(emails)) return null;

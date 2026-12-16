@@ -46,6 +46,7 @@ import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
 import { createVisitorSessionEnvelope, issueVisitorSession } from "../../access/auth.js";
+import { hasPendingEmailInvite, redeemInvite } from "../../access/team-invites.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import {
@@ -332,8 +333,11 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   // A member's sign-in on the phone. Like a member's in a browser, it does
   // not wait for the guardian's Rome Cloud sign-in to be on, and it may name
   // any account, because a member has no other way in.
-  function nativeMemberStart(c: Context) {
-    if (!deps.dashboardAccessState.hasSignInEmails()) {
+  async function nativeMemberStart(c: Context) {
+    if (
+      !deps.dashboardAccessState.hasSignInEmails() &&
+      !(await hasPendingEmailInvite(deps.dashboardAccessStore))
+    ) {
       return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
     }
     if (!getRomeCloudOrigin()) {
@@ -574,16 +578,19 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       const refusal = await seatRefuses(accountId, "browser", mayLink, !ownerOnly || owner);
       // A seat with no account is linked by its guardian signing in with the
       // password first. An invited member still goes on to the visitor flow.
-      const member = accountEmail && deps.dashboardAccessState.isCloudEmailAllowed(accountEmail);
-      if (refusal === "link_required" && !member) return fail("link_required");
       if (refusal) {
-        if (entry.anyAccount && member) {
-          const signedIn = await signInMember(c, identity, tokens);
+        const email = normalizeVisitorEmail(accountEmail);
+        const member = email !== null && deps.dashboardAccessState.isCloudEmailAllowed(email);
+        const invite =
+          email !== null &&
+          !member &&
+          (await hasPendingEmailInvite(deps.dashboardAccessStore, email));
+        if (refusal === "link_required" && !member && !invite) return fail("link_required");
+        if (entry.anyAccount) {
+          if (!member && !invite) return fail("not_owner");
+          const signedIn = await signInMember(c, identity, tokens, invite);
           if (signedIn) return signedIn;
         }
-        // Already known to be neither the guardian nor a member, so a second
-        // trip could only refuse them again.
-        if (entry.anyAccount && !member) return fail("not_owner");
         return notOwnerRedirect(c);
       }
 
@@ -788,10 +795,18 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   // to the browser that chose the account, so the member's session replaces a
   // guardian session that browser holds. Returns null when Rome Cloud sent
   // nothing to sign the member in with, and the second trip goes on.
-  async function signInMember(c: Context, identity: CloudIdentity, tokens: TokenResponse) {
+  async function signInMember(
+    c: Context,
+    identity: CloudIdentity,
+    tokens: TokenResponse,
+    invited: boolean,
+  ) {
     const email = normalizeVisitorEmail(identity.email);
     const favorViewerToken = favorViewerTokenOf(tokens);
     if (!email || !favorViewerToken) return null;
+    if (invited && !(await redeemInvite(deps, { by: "email" }, email))) {
+      return c.redirect(errorRedirect("not_owner"));
+    }
     const avatarUrl = identity.avatarUrl ?? null;
     await recordVisitorSignIn(deps, visitorProfiles, {
       accountId: identity.accountId,
@@ -814,8 +829,11 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   // the browser makes a second trip that may name any account, and this Rome's
   // own record decides at the end of it. With no member invited there is
   // nothing to send the browser on to.
-  function notOwnerRedirect(c: Context) {
-    if (deps.dashboardAccessState.hasCloudEmailAccess()) {
+  async function notOwnerRedirect(c: Context) {
+    if (
+      deps.dashboardAccessState.hasCloudEmailAccess() ||
+      (await hasPendingEmailInvite(deps.dashboardAccessStore))
+    ) {
       // Ends where the guardian's sign-in does, so the page the member was
       // sent to sign in from opens next (useCloudLoginReturn). The person chose
       // this account in this browser, so the member's session replaces a

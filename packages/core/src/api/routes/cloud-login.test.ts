@@ -1402,6 +1402,27 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
     expect((await start(app)).scope).toBe("openid instance:enroll");
   });
 
+  it("accepts an undelivered invite on normal sign-in and leaves the guardian in place", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const { dashboardAccessStore: store } = await buildTestDeps(testDb.db);
+    const invite = {
+      ...newInvite("Ray", Date.now()),
+      email: "invitee@example.com",
+      failedTo: "invitee@example.com",
+    };
+    await store.addInvite(invite, Date.now());
+    const stranger = await signIn(anyAccountRomeCloud({ sub: "C", email: "other@example.com" }));
+    expect(stranger.headers.get("location")).toBe("/login?cloud=error&reason=not_owner");
+    expect(await store.invites(Date.now())).toContainEqual(invite);
+    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "Invitee@Example.com" }));
+    expect(res.headers.get("location")).toBe("/?cloud=success");
+    expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(await store.invites(Date.now())).toEqual([]);
+    expect(await store.joinedEmails()).toContain("invitee@example.com");
+    expect(testDb.db.select().from(guardianAuth).all()[0].accountId).toBe("OWNER");
+  });
+
   it("signs an invited member in without a second trip, in place of the guardian", async () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
@@ -2026,6 +2047,17 @@ describe("/api/auth/cloud/native — a member's sign-in", () => {
     });
     return { res, body: (await res.json()) as NativeBody };
   }
+
+  it("admits the first member on the phone with a pending email invite", async () => {
+    const email = "first@example.com";
+    const { dashboardAccessStore: store } = await buildTestDeps(testDb.db);
+    await store.addInvite({ ...newInvite("Ray", Date.now()), email, failedTo: email }, Date.now());
+    const { res, body } = await memberSignIn(memberRomeCloud({ sub: "M", email }));
+    expect(res.status).toBe(200);
+    expect(body.role).toBe("visitor");
+    expect(await store.invites(Date.now())).toEqual([]);
+    expect(await store.joinedEmails()).toContain(email);
+  });
 
   it("asks for any account at the guardian's callback", async () => {
     const app = await memberApp(memberRomeCloud({ sub: "M", email: "lin@example.com" }), {

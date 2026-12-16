@@ -874,8 +874,8 @@
       "cooldown": "Wait a minute before sending this invite again.",
       "notDelivered": "Couldn't email {{email}}",
       "noEmail": "This Rome can't send email",
-      "handOverBody": "The invite was created. Copy the link below and send it to them yourself.",
-      "undeliveredMeta": "Email not delivered · share the link yourself",
+      "handOverBody": "They can sign in to this Rome with the invited email or use the link below.",
+      "undeliveredMeta": "Email not delivered · direct sign-in available",
       "retryAction": "Retry email"
     },
     "discord": {
