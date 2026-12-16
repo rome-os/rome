@@ -1,10 +1,7 @@
 package cc.romeos.mobile.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.text.format.DateUtils
-import android.webkit.MimeTypeMap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +62,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
@@ -659,40 +655,17 @@ private fun typeText(type: OutputType) = when (type) {
     OutputType.File -> R.string.type_file
 }
 
-/** Files this large are not opened on the phone. */
-private const val OUTPUT_LIMIT = 100L * 1024 * 1024
-
-/**
- * Downloads an output into the app's cache and hands it to an app that opens its type; a
- * page or a drawing goes to the share sheet. Returns a notice when it cannot.
- */
-private suspend fun openOutput(context: Context, workspace: Workspace, output: ChatOutput, link: String): Int? {
-    val dir = File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}").apply { mkdirs() }
-    val file = File(dir, output.name.replace(Regex("[/\\\\]"), "_").ifBlank { "file" })
-    val ok = try {
-        workspace.api.downloadTo(link, file, OUTPUT_LIMIT)
-    } catch (e: Exception) {
-        if (e is kotlinx.coroutines.CancellationException) throw e
-        return if ((e as? cc.romeos.mobile.net.ApiException)?.status == 404) R.string.moved_or_deleted else R.string.file_failed
-    }
-    if (!ok) {
-        file.delete()
-        return R.string.too_large_open
-    }
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-    val type = output.mimeType ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
-    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    val share = Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        null,
+/** Downloads an output into the app's cache and opens it, as a link in a chat opens. Returns a notice when it cannot. */
+private suspend fun openOutput(context: Context, workspace: Workspace, output: ChatOutput, link: String): Int? =
+    downloadAndOpen(
+        context,
+        workspace.api,
+        link,
+        File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}"),
+        output.name,
+        output.mimeType,
+        Outputs.shares(output),
     )
-    try {
-        context.startActivity(if (Outputs.shares(output)) share else view)
-    } catch (_: ActivityNotFoundException) {
-        context.startActivity(share)
-    }
-    return null
-}
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
