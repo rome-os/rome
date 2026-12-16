@@ -2,6 +2,7 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.agent.OutputsStore
+import cc.romeos.mobile.agent.TaskLinkStore
 import cc.romeos.mobile.agent.TaskListStore
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
@@ -65,6 +66,10 @@ class Workspace(
     private val _tasks = MutableStateFlow<TaskListStore?>(null)
     val tasks: StateFlow<TaskListStore?> = _tasks.asStateFlow()
 
+    /** What its task links show: each linked task chat's live name and status. */
+    private val _taskLinks = MutableStateFlow<TaskLinkStore?>(null)
+    val taskLinks: StateFlow<TaskLinkStore?> = _taskLinks.asStateFlow()
+
     /** Its outputs, read while the Agent page shows. */
     private val _outputs = MutableStateFlow<OutputsStore?>(null)
     val outputs: StateFlow<OutputsStore?> = _outputs.asStateFlow()
@@ -103,6 +108,8 @@ class Workspace(
         _current.value = ChatStore(chatId, api, live, scope, drafts = drafts).also { it.start() }
         _tasks.value?.stop()
         _tasks.value = TaskListStore(chatId, api, live, scope).also { it.start() }
+        _taskLinks.value?.stop()
+        _taskLinks.value = TaskLinkStore(chatId, api, live, scope).also { it.start() }
     }
 
     /** Opens the Agent page of the Concierge chat on screen, on `tab`. */
@@ -159,6 +166,7 @@ class Workspace(
         _current.value?.stop()
         _task.value?.stop()
         _tasks.value?.stop()
+        _taskLinks.value?.stop()
         _outputs.value?.stop()
         live.close()
         drafts?.close()

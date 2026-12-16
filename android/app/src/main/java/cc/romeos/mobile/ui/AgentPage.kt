@@ -21,7 +21,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -315,16 +314,8 @@ private fun RowMark(row: TaskRow) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         when (row) {
-            is TaskRow.Task -> when (row.task.status) {
-                "needs_you" -> Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape, modifier = Modifier.size(10.dp)) {}
-                "active" -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                "later" -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                else -> when (row.task.endReason) {
-                    "failed" -> Icon(RomeIcons.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                    "stopped", "no_response" -> Icon(RomeIcons.Close, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                    else -> Icon(RomeIcons.CheckCircle, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                }
-            }
+            // The same mark as the task's links in the chat.
+            is TaskRow.Task -> TaskMark(row.task.status, row.task.endReason, Modifier.fillMaxSize())
             is TaskRow.Check -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             is TaskRow.Follow -> Icon(RomeIcons.Feed, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             is TaskRow.Routine -> Icon(RomeIcons.Repeat, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))

@@ -90,8 +90,9 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
+    val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
-    val links = rememberChatLinks(workspace.api, notices)
+    val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
@@ -118,8 +119,9 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
             )
         },
     ) {
-        // A link in a reply opens here: a file of this Rome on the phone, anything else as the system opens it.
-        CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices) {
+        // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
+        // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
+        CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
             val current = store
             // A closing screen keeps drawing what it showed while it moves away.
             val openTask = rememberLast(task)

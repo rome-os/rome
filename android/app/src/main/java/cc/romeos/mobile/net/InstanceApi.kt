@@ -219,6 +219,14 @@ class InstanceApi(
         }
     }
 
+    /** The task chats among `ids` of the chat's owner, from any of their Concierge chats; a row the app cannot read drops alone. */
+    suspend fun taskLinks(chatId: String, ids: Collection<String>): List<TaskLinkInfo> {
+        val body = RomeJson.parseToJsonElement(call("/chats/${seg(chatId)}/task-links", query = mapOf("ids" to ids.joinToString(","))))
+        return ((body as? JsonObject)?.get("tasks") as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull {
+            runCatching { RomeJson.decodeFromJsonElement(TaskLinkInfo.serializer(), it) }.getOrNull()
+        }
+    }
+
     /**
      * A row's action on the task list: `tasks/<id>/stop`, `tasks/<id>/done`,
      * `tasks/checks/<id>/cancel`, `tasks/routines/<id>/pause|resume`, or DELETE
