@@ -319,11 +319,18 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
 
   it("reads the bindings, keeping only well-formed rows", async () => {
     const { cloud } = answering(200, {
-      servers: [{ serverId: "5", serverName: "Lab", createdAt: 10 }, { serverName: "no id" }],
+      servers: [
+        { serverId: "5", serverName: "Lab", createdAt: 10, installationId: "inst-5" },
+        { serverId: "6", serverName: "Old", createdAt: 9 },
+        { serverName: "no id" },
+      ],
       users: [{ userId: "7", createdAt: 11 }, {}],
     });
     expect(await cloud.bindings()).toEqual({
-      servers: [{ serverId: "5", serverName: "Lab", createdAt: 10 }],
+      servers: [
+        { serverId: "5", serverName: "Lab", createdAt: 10, installationId: "inst-5" },
+        { serverId: "6", serverName: "Old", createdAt: 9 },
+      ],
       users: [{ userId: "7", createdAt: 11 }],
     });
   });

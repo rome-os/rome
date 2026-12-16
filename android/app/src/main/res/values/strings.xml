@@ -29,6 +29,8 @@
     <string name="new_chat">New chat</string>
     <string name="open_menu">Open menu</string>
     <string name="message">Message</string>
+    <string name="message_in_thread">Message in thread</string>
+    <string name="close_reply_chain">Close reply chain</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="working_on_it">Working on it</string>
@@ -68,6 +70,10 @@
     <string name="task_working">Working</string>
     <string name="task_needs_you">Needs you</string>
     <string name="open_task_to_answer">Open the task chat to answer</string>
+    <string name="ask_unavailable">This question or approval can no longer be shown</string>
+    <string name="ask_expired">Expired: no answer within a day</string>
+    <string name="ask_closed">Closed: the task ended</string>
+    <string name="ask_waiting_below">Waiting: answer the card below</string>
     <string name="back">Back</string>
 
     <string name="approval">Approval</string>
@@ -94,6 +100,7 @@
     <string name="reply_to">Reply to %1$s</string>
     <string name="cancel_reply">Cancel reply</string>
     <string name="copy">Copy</string>
+    <string name="select_text">Select text</string>
     <string name="today_at">Today %1$s</string>
     <string name="yesterday_at">Yesterday %1$s</string>
 

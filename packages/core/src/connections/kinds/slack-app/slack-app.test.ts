@@ -144,6 +144,7 @@ function adapter(
     readGate?: SlackReadGate;
     bound?: () => Promise<boolean>;
     accountLinked?: ConstructorParameters<typeof SlackAppAdapter>[0]["accountLinked"];
+    now?: () => number;
   } = {},
 ) {
   const chats = options.chats ?? fakeChats();
@@ -159,6 +160,7 @@ function adapter(
       onFault: ({ kind }) => faults.push(kind),
       ...(options.readGate ? { readGate: options.readGate } : {}),
       ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
+      ...(options.now ? { now: options.now } : {}),
     }),
   );
   a.onInbound(chats.accept);
@@ -560,6 +562,106 @@ describe("Slack app mentions in a group (R5)", () => {
   });
 });
 
+const INSTALLATION = "6f1c2a9e-3b7d-4e21-9a0f-5c8d7e6b4a31";
+/** Slack's whole answer about an account of the workspace `TEAM`. */
+const OF_THE_WORKSPACE = {
+  displayName: "Tao",
+  username: "tao",
+  teamId: TEAM,
+  guest: false,
+  bot: false,
+  deleted: false,
+} as const;
+
+/** The installation reported for the sender of `payload`, deposited with
+ *  the Worker's installation id, when Slack answers `answer` about them. */
+async function reportedFor(
+  payload: Record<string, unknown>,
+  answer: Awaited<ReturnType<SlackAppWebApi["userName"]>> | Error,
+) {
+  const mailbox = fakeMailbox();
+  const userName = rs.fn<SlackAppWebApi["userName"]>(async () => {
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  const { adapter: a, chats } = adapter(mailbox, fakeApi({ userName }));
+  await a.start();
+  await mailbox.deposit(frame({ ...payload, rome_installation_id: INSTALLATION }));
+  expect(chats.senders).toHaveLength(1);
+  return chats.senders[0]?.installation;
+}
+
+describe("Slack app reports the installation its sender belongs to", () => {
+  it("reports it for an account of the workspace, in a direct message and in a group", async () => {
+    expect(await reportedFor(dmEvent(1), OF_THE_WORKSPACE)).toBe(INSTALLATION);
+    expect(await reportedFor(mentionEvent(1), OF_THE_WORKSPACE)).toBe(INSTALLATION);
+  });
+
+  it("reports it for an Enterprise Grid account that Slack says is of the workspace", async () => {
+    const grid = {
+      ...OF_THE_WORKSPACE,
+      teamId: "E_ORG",
+      teams: ["T_HOME", TEAM],
+    };
+    expect(await reportedFor(dmEvent(1), grid)).toBe(INSTALLATION);
+  });
+
+  it("reports none for an Enterprise Grid account whose teams leave out the workspace", async () => {
+    const grid = { ...OF_THE_WORKSPACE, teamId: "E_ORG", teams: ["T_OTHER"] };
+    expect(await reportedFor(dmEvent(1), grid)).toBeUndefined();
+  });
+
+  it("reports none for a guest, a bot or a deleted account of the workspace", async () => {
+    expect(await reportedFor(dmEvent(1), { ...OF_THE_WORKSPACE, guest: true })).toBeUndefined();
+    expect(await reportedFor(dmEvent(1), { ...OF_THE_WORKSPACE, bot: true })).toBeUndefined();
+    expect(await reportedFor(dmEvent(1), { ...OF_THE_WORKSPACE, deleted: true })).toBeUndefined();
+  });
+
+  it("reports none for an account of another workspace, in a shared chat or a direct message", async () => {
+    const other = { ...OF_THE_WORKSPACE, teamId: "T_EXTERNAL" };
+    const shared = mentionEvent(1, { user_team: "T_EXTERNAL", team: TEAM });
+    expect(await reportedFor(shared, other)).toBeUndefined();
+    expect(await reportedFor(dmEvent(1), other)).toBeUndefined();
+  });
+
+  it("reports none, and still hands the message over, while Slack has not answered", async () => {
+    expect(await reportedFor(dmEvent(1), new Error("users.info timed out"))).toBeUndefined();
+  });
+
+  it("reports none when Slack's answer leaves out a mark, never the app's own workspace", async () => {
+    const { guest: _guest, ...noGuestMark } = OF_THE_WORKSPACE;
+    expect(await reportedFor(dmEvent(1), noGuestMark)).toBeUndefined();
+    const { deleted: _deleted, ...noDeletedMark } = OF_THE_WORKSPACE;
+    expect(await reportedFor(dmEvent(1), noDeletedMark)).toBeUndefined();
+    // The message names the app's own workspace; Slack's answer names none.
+    const { teamId: _teamId, ...noWorkspace } = OF_THE_WORKSPACE;
+    const ownTeam = mentionEvent(1, { user_team: TEAM, team: TEAM });
+    expect(await reportedFor(ownTeam, noWorkspace)).toBeUndefined();
+  });
+
+  it("reports none for a post made through an app, even as an account of the workspace", async () => {
+    expect(
+      await reportedFor(mentionEvent(1, { bot_id: "B_WORKFLOW" }), OF_THE_WORKSPACE),
+    ).toBeUndefined();
+    const botMessage = mentionEvent(2, {
+      user: undefined,
+      bot_id: "B_WORKFLOW",
+      subtype: "bot_message",
+      team: TEAM,
+    });
+    expect(await reportedFor(botMessage, OF_THE_WORKSPACE)).toBeUndefined();
+  });
+
+  it("reports none when the Worker names no installation", async () => {
+    const mailbox = fakeMailbox();
+    const userName = rs.fn<SlackAppWebApi["userName"]>(async () => OF_THE_WORKSPACE);
+    const { adapter: a, chats } = adapter(mailbox, fakeApi({ userName }));
+    await a.start();
+    await mailbox.deposit(frame(dmEvent(1)), frame({ ...dmEvent(2), rome_installation_id: "" }));
+    expect(chats.senders.map((sender) => sender.installation)).toEqual([undefined, undefined]);
+  });
+});
+
 describe("Slack app events for its own posts", () => {
   it("hands over no event for its own post in a direct message, and sends nothing", async () => {
     const mailbox = fakeMailbox();
@@ -776,6 +878,64 @@ describe("Slack app Web API", () => {
     expect(calls[0]?.body).toEqual({ channel: "D1", markdown_text: "hi" });
   });
 
+  it("reads a member's workspace and the marks Slack gives them alongside their name", async () => {
+    const member = (user: Record<string, unknown>) =>
+      createSlackAppWebApi(
+        "http://slack-gateway.test",
+        (async () => Response.json({ ok: true, user })) as unknown as typeof fetch,
+        async () => "instance-jwt",
+      ).userName(TEAM, "U1");
+    expect(
+      await member({
+        name: "ann",
+        real_name: "Ann Lee",
+        team_id: "T_HOME",
+        enterprise_user: { teams: ["T_HOME", "T_OTHER"] },
+        is_restricted: false,
+        is_ultra_restricted: false,
+        is_bot: false,
+        deleted: false,
+      }),
+    ).toEqual({
+      displayName: "Ann Lee",
+      username: "ann",
+      teamId: "T_HOME",
+      teams: ["T_HOME", "T_OTHER"],
+      guest: false,
+      bot: false,
+      deleted: false,
+    });
+    expect(await member({ name: "g", is_restricted: true, is_ultra_restricted: false })).toEqual(
+      expect.objectContaining({ guest: true }),
+    );
+    expect(await member({ name: "g", is_ultra_restricted: true })).toEqual(
+      expect.objectContaining({ guest: true }),
+    );
+    expect(await member({ name: "x", is_bot: true, deleted: true })).toEqual(
+      expect.objectContaining({ bot: true, deleted: true }),
+    );
+    expect(await member({ name: "g", is_restricted: false, is_ultra_restricted: false })).toEqual(
+      expect.objectContaining({ guest: false }),
+    );
+    expect(await member({ name: "g", is_restricted: false })).not.toHaveProperty("guest");
+    expect(
+      await member({ name: "g", is_restricted: "yes", is_ultra_restricted: false }),
+    ).not.toHaveProperty("guest");
+  });
+
+  it("leaves a mark out when Slack's answer does not carry it", async () => {
+    const answer = await createSlackAppWebApi(
+      "http://slack-gateway.test",
+      (async () =>
+        Response.json({
+          ok: true,
+          user: { name: "ann", is_bot: "yes" },
+        })) as unknown as typeof fetch,
+      async () => "instance-jwt",
+    ).userName(TEAM, "U1");
+    expect(answer).toEqual({ username: "ann" });
+  });
+
   it("reads a workspace the Worker no longer holds for this Rome as a refused credential", async () => {
     const api = createSlackAppWebApi(
       "http://slack-gateway.test",
@@ -953,7 +1113,11 @@ function openGate(): SlackReadGate {
 function historyAdapter(
   mailbox: ReturnType<typeof fakeMailbox>,
   slack: ReturnType<typeof fakeSlackHistory>,
-  options: { gate?: SlackReadGate; userName?: SlackAppWebApi["userName"] } = {},
+  options: {
+    gate?: SlackReadGate;
+    userName?: SlackAppWebApi["userName"];
+    now?: () => number;
+  } = {},
 ) {
   const api = fakeApi({
     conversationHistory: slack.conversationHistory,
@@ -961,6 +1125,7 @@ function historyAdapter(
   });
   return adapter(mailbox, api, {
     readGate: options.gate ?? openGate(),
+    ...(options.now ? { now: options.now } : {}),
   });
 }
 
@@ -1098,6 +1263,77 @@ describe("Slack app reads a direct message (R13)", () => {
     } finally {
       rs.useRealTimers();
     }
+  });
+
+  it("keeps Slack's answer about an account for five minutes, then asks again", async () => {
+    let now = 0;
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    const userName = rs
+      .fn<SlackAppWebApi["userName"]>()
+      .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou", teamId: TEAM })
+      .mockResolvedValue({ displayName: "Ann", username: "ann", teamId: TEAM });
+    const { adapter: a } = historyAdapter(fakeMailbox(), slack, { userName, now: () => now });
+    await a.start();
+    const nameRead = async () =>
+      (await a.readHistory("D_GUARDIAN" as never, { limit: 1 }))[0]?.senderDisplayName;
+
+    expect(await nameRead()).toBe("Ouou");
+    now = 5 * 60 * 1000 - 1;
+    expect(await nameRead()).toBe("Ouou");
+    now = 5 * 60 * 1000;
+    expect(await nameRead()).toBe("Ann");
+    expect(userName).toHaveBeenCalledTimes(2);
+  });
+
+  it("hears an account that left the workspace as still in it for five minutes, then as gone", async () => {
+    let now = 0;
+    const userName = rs
+      .fn<SlackAppWebApi["userName"]>()
+      .mockResolvedValueOnce({ displayName: "Ouou", username: "ouou", teamId: TEAM })
+      .mockResolvedValue({ displayName: "Ouou", username: "ouou", teamId: "T_OTHER" });
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = adapter(mailbox, fakeApi({ userName }), {
+      now: () => now,
+    });
+    await a.start();
+
+    await mailbox.deposit(frame(dmEvent(1)));
+    now = 5 * 60 * 1000 - 1;
+    await mailbox.deposit(frame(dmEvent(2)));
+    now = 5 * 60 * 1000;
+    await mailbox.deposit(frame(dmEvent(3)));
+    expect(delivered.map((m) => m.senderId)).toEqual([
+      `${TEAM}/U_GUARDIAN`,
+      `${TEAM}/U_GUARDIAN`,
+      "T_OTHER/U_GUARDIAN",
+    ]);
+    expect(userName).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks Slack once about an account that a read and a message need at the same time", async () => {
+    const slack = fakeSlackHistory();
+    slack.say(1);
+    let answer: (member: { displayName: string; username: string; teamId: string }) => void =
+      () => {};
+    const userName = rs.fn<SlackAppWebApi["userName"]>(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const mailbox = fakeMailbox();
+    const { adapter: a, delivered } = historyAdapter(mailbox, slack, { userName });
+    await a.start();
+
+    const read = a.readHistory("D_GUARDIAN" as never, { limit: 1 });
+    await rs.waitFor(() => expect(userName).toHaveBeenCalled());
+    const heard = mailbox.deposit(frame(dmEvent(2)));
+    await mailbox.settle();
+    answer({ displayName: "Ouou", username: "ouou", teamId: TEAM });
+    const [page] = await Promise.all([read, heard]);
+    expect([page[0]?.senderDisplayName, delivered[0]?.senderDisplayName]).toEqual(["Ouou", "Ouou"]);
+    expect(userName).toHaveBeenCalledTimes(1);
   });
 
   it("says where to read on when a page holds only messages it does not read", async () => {

@@ -10,7 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,14 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,11 +43,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -97,8 +90,8 @@ private const val FILE_BYTES = 80 * 1024 * 1024
 
 /**
  * The message field, drawn as on iOS: the reply it answers in a capsule above, then one
- * rounded glass field with the picked files, the text, + and Send. Send shows once there is
- * something to send and turns into Stop while a turn runs and nothing is typed.
+ * rounded glass field with the picked files, the text, + and Send. Send is faded until there
+ * is something to send and turns into Stop while a turn runs and nothing is typed.
  */
 @Composable
 fun Composer(
@@ -108,6 +101,8 @@ fun Composer(
     /** The chat's messages are read: its unsent messages can come back. */
     loaded: Boolean,
     replyTo: Quote?,
+    /** A reply chain is in focus: a send with no reply picked goes to it. */
+    inThread: Boolean = false,
     onCancelReply: () -> Unit,
     /** A restored draft says what it replies to, if anything: the reply bar follows it. */
     onRestoreReply: (Quote?) -> Unit,
@@ -196,13 +191,8 @@ fun Composer(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (replyTo != null) QuoteBar(replyTo, onCancelReply)
-        Surface(
-            shape = RoundedCornerShape(25.dp),
-            color = composerFill(),
-            shadowElevation = 2.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        // Glass over the chat, which scrolls on under it (Backdrop.kt).
+        GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
                 notice?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
@@ -224,7 +214,13 @@ fun Composer(
                             Box {
                                 if (text.isEmpty()) {
                                     Text(
-                                        stringResource(if (dictation != null) R.string.listening else R.string.message),
+                                        stringResource(
+                                            when {
+                                                dictation != null -> R.string.listening
+                                                inThread -> R.string.message_in_thread
+                                                else -> R.string.message
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                                         color = MaterialTheme.colorScheme.outline,
                                         maxLines = 1,
@@ -241,26 +237,22 @@ fun Composer(
                     )
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
                         ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment)) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                            Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.add_photos)) },
-                                leadingIcon = { Icon(RomeIcons.Photo, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.files)) },
-                                leadingIcon = { Icon(RomeIcons.AttachFile, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    filePicker.launch(arrayOf("*/*"))
-                                },
-                            )
-                        }
+                        RomeMenu(
+                            expanded = menu,
+                            onDismiss = { menu = false },
+                            sections = listOf(
+                                MenuSection(
+                                    actions = listOf(
+                                        MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo) {
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
+                                    ),
+                                ),
+                            ),
+                        )
                     }
                     Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (workspace.voiceInput) {
@@ -285,16 +277,24 @@ fun Composer(
                                 }
                             }
                         }
-                        // Send's place: Send once there is something to send, Stop while a turn
-                        // runs, else empty, kept so the text does not reflow as Send comes and goes.
-                        when {
-                            hasDraft -> ComposerButton(onClick = send, label = stringResource(R.string.send), fill = MaterialTheme.colorScheme.primary) {
-                                Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-                            }
-                            running -> ComposerButton(onClick = store::stopTurn, label = stringResource(R.string.stop), fill = MaterialTheme.colorScheme.onSurface) {
+                        // Send's place: Stop while a turn runs and nothing is typed, else Send,
+                        // faded and off until there is something to send. iOS puts its voice
+                        // conversation there while the field is empty; Android has none, and an
+                        // empty place read as a missing Send.
+                        if (running && !hasDraft) {
+                            ComposerButton(onClick = store::stopTurn, label = stringResource(R.string.stop), fill = MaterialTheme.colorScheme.onSurface) {
                                 Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
                             }
-                            else -> Spacer(Modifier.size(36.dp))
+                        } else {
+                            ComposerButton(
+                                onClick = send,
+                                label = stringResource(R.string.send),
+                                fill = MaterialTheme.colorScheme.primary,
+                                enabled = hasDraft,
+                                modifier = Modifier.alpha(if (hasDraft) 1f else 0.35f),
+                            ) {
+                                Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
@@ -303,24 +303,23 @@ fun Composer(
     }
 }
 
-/**
- * The field's and the reply capsule's fill: iOS's frosted glass as it reads over the page, a
- * warm off-white. Opaque, since Android blurs nothing behind it, and a see-through surface shows
- * its own shadow through.
- */
-@Composable
-private fun composerFill() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.6f).compositeOver(MaterialTheme.colorScheme.background)
-
 /** A 36 dp round control of the composer, on `fill`. */
 @Composable
-private fun ComposerButton(onClick: () -> Unit, label: String, fill: Color = Color.Transparent, content: @Composable () -> Unit) {
+private fun ComposerButton(
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    fill: Color = Color.Transparent,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(36.dp)
             .clip(CircleShape)
             .background(fill)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = label },
     ) { content() }
 }
@@ -330,11 +329,9 @@ private fun ComposerButton(onClick: () -> Unit, label: String, fill: Color = Col
 private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
     val label = stringResource(R.string.reply_to, quote.line)
     val cancel = stringResource(R.string.cancel_reply)
-    Surface(
+    GlassSurface(
         shape = CircleShape,
-        color = composerFill(),
         shadowElevation = 1.dp,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).semantics { contentDescription = label },
     ) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -352,7 +349,7 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = cancel, onClick = onCancel).semantics { contentDescription = cancel },
             ) {
-                Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -392,7 +389,7 @@ private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) 
                         .semantics { contentDescription = remove },
                 ) {
                     Box(Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Icon(RomeIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
                     }
                 }
             }

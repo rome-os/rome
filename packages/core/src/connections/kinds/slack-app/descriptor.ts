@@ -28,7 +28,7 @@ import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
 import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
 import { romeCloudUnavailable, type SlackAppWebApi } from "./web-api.js";
 import type { SetupFn } from "../../setup/types.js";
-import { directoryPage } from "../../talk-features.js";
+import { directoryPage } from "../../directory-page.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,

@@ -2,6 +2,7 @@ package cc.romeos.mobile.ui
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,24 +14,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -38,13 +33,16 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -96,31 +95,53 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
     val name by workspace.agentName.collectAsStateWithLifecycle()
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
+    val notices = LocalNotices.current
     Scaffold(
+        snackbarHost = { SnackbarHost(notices) },
         topBar = {
             TopAppBar(
                 title = {},
                 navigationIcon = {
-                    IconButton(onClick = workspace::closeAgentPage) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close)) }
+                    IconButton(onClick = workspace::closeAgentPage) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
                 },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                MascotAvatar(88.dp, busy = false)
+                // A tap pokes it: the next reaction, as on iOS.
+                var pokes by remember { mutableIntStateOf(0) }
+                MascotAvatar(88.dp, busy = false, pokes = pokes, modifier = Modifier.pointerInput(Unit) { detectTapGestures { pokes += 1 } })
                 Spacer(Modifier.size(12.dp))
                 Text(agentDisplayName(name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             }
-            PrimaryTabRow(selectedTabIndex = tab.ordinal) {
-                val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                Tab(selected = tab == AgentTab.Tasks, onClick = { workspace.openAgentPage(AgentTab.Tasks) }, text = { Text(stringResource(R.string.tasks)) }, unselectedContentColor = muted)
-                Tab(selected = tab == AgentTab.Outputs, onClick = { workspace.openAgentPage(AgentTab.Outputs) }, text = { Text(stringResource(R.string.outputs)) }, unselectedContentColor = muted)
+            // The tabs swipe sideways as well as answer a tap; the page shown is the Agent page's tab.
+            val pager = rememberPagerState(initialPage = tab.ordinal) { AgentTab.entries.size }
+            val shown by rememberUpdatedState(tab)
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(tab) { if (pager.targetPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
+            LaunchedEffect(pager) {
+                snapshotFlow { pager.settledPage }.collect { page ->
+                    if (page != shown.ordinal) workspace.openAgentPage(AgentTab.entries[page])
+                }
             }
-            Box(Modifier.weight(1f)) {
-                when (tab) {
-                    AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) }
-                    AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) }
+            PrimaryTabRow(selectedTabIndex = pager.targetPage) {
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                for (page in AgentTab.entries) {
+                    Tab(
+                        selected = pager.targetPage == page.ordinal,
+                        onClick = { scope.launch { pager.animateScrollToPage(page.ordinal) } },
+                        text = { Text(stringResource(if (page == AgentTab.Tasks) R.string.tasks else R.string.outputs)) },
+                        unselectedContentColor = muted,
+                    )
+                }
+            }
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
+                Box(Modifier.fillMaxSize()) {
+                    when (AgentTab.entries[page]) {
+                        AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) }
+                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) }
+                    }
                 }
             }
         }
@@ -138,28 +159,30 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
         !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
         state.failed -> Centered { Text(stringResource(R.string.tasks_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         state.groups.isEmpty() -> Empty(R.string.no_tasks, R.string.no_tasks_hint)
-        else -> LazyColumn(Modifier.fillMaxSize()) {
-            for (group in state.groups) {
-                val ended = group.key == "ended"
-                item(key = "head-${group.key}") {
-                    GroupHeader(group, ended, endedOpen) { endedOpen = !endedOpen }
-                }
-                if (!ended || endedOpen) {
-                    items(group.items, key = { TaskListStore.key(it) }) { row ->
-                        TaskRowItem(
-                            row = row,
-                            pending = state.pending[TaskListStore.key(row)],
-                            onOpenChat = onOpenChat,
-                            onAction = { action ->
-                                if (action == TaskAction.Unfollow || action == TaskAction.Delete) confirm = row to action else store.act(row, action)
-                            },
-                        )
+        else -> Refreshable(onRefresh = store::read) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                for (group in state.groups) {
+                    val ended = group.key == "ended"
+                    item(key = "head-${group.key}") {
+                        GroupHeader(group, ended, endedOpen) { endedOpen = !endedOpen }
                     }
-                    val more = if (ended) store.moreEnded() else 0
-                    if (more > 0) {
-                        item(key = "more") {
-                            TextButton(onClick = store::loadMore, enabled = !state.loadingMore, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                Text(stringResource(R.string.show_more, more))
+                    if (!ended || endedOpen) {
+                        items(group.items, key = { TaskListStore.key(it) }) { row ->
+                            TaskRowItem(
+                                row = row,
+                                pending = state.pending[TaskListStore.key(row)],
+                                onOpenChat = onOpenChat,
+                                onAction = { action ->
+                                    if (action == TaskAction.Unfollow || action == TaskAction.Delete) confirm = row to action else store.act(row, action)
+                                },
+                            )
+                        }
+                        val more = if (ended) store.moreEnded() else 0
+                        if (more > 0) {
+                            item(key = "more") {
+                                TextButton(onClick = store::loadMore, enabled = !state.loadingMore, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(stringResource(R.string.show_more, more))
+                                }
                             }
                         }
                     }
@@ -167,13 +190,9 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
             }
         }
     }
-    state.notice?.let { failed ->
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
-            Surface(color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(8.dp)) {
-                Text(stringResource(failedText(failed)), color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-            }
-        }
-    }
+    val notices = LocalNotices.current
+    val failedNotice = state.notice?.let { stringResource(failedText(it)) }
+    LaunchedEffect(failedNotice) { failedNotice?.let { notices.showSnackbar(it) } }
     confirm?.let { (row, action) ->
         val (title, body) = when (row) {
             is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, row.target) to stringResource(R.string.confirm_unfollow_body)
@@ -216,7 +235,7 @@ private fun GroupHeader(group: TaskGroup, ended: Boolean, open: Boolean, onToggl
             color = if (group.key == "needs_you") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        if (ended) Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ended) Icon(if (open) RomeIcons.ChevronUp else RomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -235,48 +254,58 @@ private fun TaskRowItem(row: TaskRow, pending: TaskAction?, onOpenChat: (String)
         is TaskRow.Follow -> row.state != "active"
         else -> false
     }
-    Box {
-        ListItem(
-            headlineContent = { Text(rowTitle(row), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(if (dim) 0.6f else 1f)) },
-            supportingContent = {
-                val line = pending?.let { stringResource(pendingText(it)) } ?: rowLine(row)
-                if (line.isNotEmpty()) {
-                    Text(
-                        line,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = when {
-                            pending != null -> MaterialTheme.colorScheme.onSurfaceVariant
-                            row is TaskRow.Task && row.task.status == "needs_you" -> MaterialTheme.colorScheme.primary
-                            row is TaskRow.Routine && row.lastRun?.status == "error" -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-            },
-            leadingContent = { RowMark(row) },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.combinedClickable(
-                onClick = { chatId?.let(onOpenChat) },
-                onLongClick = { if (actions.isNotEmpty() && pending == null) menu = true },
-            ),
-        )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            row.createdAt?.let { created ->
-                DropdownMenuItem(text = { Text(stringResource(R.string.created_at, dateText(created)), style = MaterialTheme.typography.labelMedium) }, onClick = {}, enabled = false)
-                HorizontalDivider()
-            }
-            for (action in actions) {
-                val red = action == TaskAction.Stop || action == TaskAction.Delete
-                DropdownMenuItem(
-                    text = { Text(stringResource(actionText(action)), color = if (red) MaterialTheme.colorScheme.error else Color.Unspecified) },
-                    onClick = {
-                        menu = false
-                        onAction(action)
+    val more = stringResource(R.string.more_options)
+    val canAct = actions.isNotEmpty() && pending == null
+    // A tap opens the task's chat; a row with no chat opens its actions. Its actions are also
+    // behind ⋮ at its end and a long press.
+    ListItem(
+        onClick = { chatId?.let(onOpenChat) ?: run { if (canAct) menu = true } },
+        onLongClick = if (canAct) ({ menu = true }) else null,
+        onLongClickLabel = more,
+        supportingContent = {
+            val line = pending?.let { stringResource(pendingText(it)) } ?: rowLine(row)
+            if (line.isNotEmpty()) {
+                Text(
+                    line,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = when {
+                        pending != null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        row is TaskRow.Task && row.task.status == "needs_you" -> MaterialTheme.colorScheme.primary
+                        row is TaskRow.Routine && row.lastRun?.status == "error" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             }
-        }
+        },
+        leadingContent = { RowMark(row) },
+        trailingContent = if (actions.isEmpty()) null else {
+            {
+                Box {
+                    IconButton(onClick = { menu = true }, enabled = pending == null) {
+                        Icon(RomeIcons.MoreVert, contentDescription = more, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    RomeMenu(
+                        expanded = menu,
+                        onDismiss = { menu = false },
+                        sections = listOf(
+                            MenuSection(
+                                label = row.createdAt?.let { stringResource(R.string.created_at, dateText(it)) },
+                                actions = actions.map { action ->
+                                    MenuAction(
+                                        stringResource(actionText(action)),
+                                        destructive = action == TaskAction.Stop || action == TaskAction.Delete,
+                                    ) { onAction(action) }
+                                },
+                            ),
+                        ),
+                    )
+                }
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) {
+        Text(rowTitle(row), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(if (dim) 0.6f else 1f))
     }
 }
 
@@ -285,16 +314,8 @@ private fun RowMark(row: TaskRow) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         when (row) {
-            is TaskRow.Task -> when (row.task.status) {
-                "needs_you" -> Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape, modifier = Modifier.size(10.dp)) {}
-                "active" -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                "later" -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                else -> when (row.task.endReason) {
-                    "failed" -> Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                    "stopped", "no_response" -> Icon(Icons.Filled.Close, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                    else -> Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                }
-            }
+            // The same mark as the task's links in the chat.
+            is TaskRow.Task -> TaskMark(row.task.status, row.task.endReason, Modifier.fillMaxSize())
             is TaskRow.Check -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             is TaskRow.Follow -> Icon(RomeIcons.Feed, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             is TaskRow.Routine -> Icon(RomeIcons.Repeat, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
@@ -511,35 +532,38 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
             }
             val today = LocalDate.now()
             val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
-            LazyColumn(Modifier.fillMaxSize()) {
-                if (filtering) {
-                    item(key = "filters") {
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((value, label) in listOf(OutputsFilter.All to R.string.filter_all, OutputsFilter.Files to R.string.filter_files, OutputsFilter.Media to R.string.filter_media)) {
-                                FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(label)) })
+            Refreshable(onRefresh = store::read) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    if (filtering) {
+                        item(key = "filters") {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((value, label) in listOf(OutputsFilter.All to R.string.filter_all, OutputsFilter.Files to R.string.filter_files, OutputsFilter.Media to R.string.filter_media)) {
+                                    FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(label)) })
+                                }
                             }
                         }
                     }
-                }
-                if (shown.isEmpty()) {
-                    item(key = "none") {
-                        Text(
-                            stringResource(if (filter == OutputsFilter.Media) R.string.no_media else R.string.no_files),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
+                    if (shown.isEmpty()) {
+                        item(key = "none") {
+                            Text(
+                                stringResource(if (filter == OutputsFilter.Media) R.string.no_media else R.string.no_files),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
                     }
+                    outputSection("today", R.string.today, recent, opening, open, workspace::openTask)
+                    outputSection("earlier", R.string.earlier, earlier, opening, open, workspace::openTask)
                 }
-                outputSection("today", R.string.today, recent, opening, open, workspace::openTask)
-                outputSection("earlier", R.string.earlier, earlier, opening, open, workspace::openTask)
             }
         }
     }
-    notice?.let {
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
-            Surface(color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(8.dp)) {
-                Text(stringResource(it), color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-            }
+    val notices = LocalNotices.current
+    val noticeText = notice?.let { stringResource(it) }
+    LaunchedEffect(noticeText) {
+        noticeText?.let {
+            notices.showSnackbar(it)
+            notice = null
         }
     }
 }
@@ -575,33 +599,42 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
         output.kind == "shown" -> stringResource(R.string.output_shown)
         else -> stringResource(R.string.output_written)
     }
-    Box {
-        ListItem(
-            headlineContent = { Text(Outputs.title(output.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text(stringResource(typeText(type)) + " · " + source, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingContent = { OutputThumb(output, type) },
-            trailingContent = {
+    val more = stringResource(R.string.more_options)
+    val taskChat = output.from?.chatId
+    // An output from a task also offers its task chat, behind ⋮ at its end and a long press.
+    ListItem(
+        onClick = { if (!opening) open(output) },
+        onLongClick = if (taskChat != null) ({ menu = true }) else null,
+        onLongClickLabel = more,
+        supportingContent = { Text(stringResource(typeText(type)) + " · " + source, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingContent = { OutputThumb(output, type) },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (opening) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
                     Text(relative(isoMillis(output.at)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.alpha(if (output.missing) 0.6f else 1f).combinedClickable(
-                onClick = { if (!opening) open(output) },
-                onLongClick = { if (output.from != null) menu = true },
-            ),
-        )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.open_task_chat)) },
-                onClick = {
-                    menu = false
-                    output.from?.chatId?.let(openChat)
-                },
-            )
-        }
+                if (taskChat != null) {
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(RomeIcons.MoreVert, contentDescription = more, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        RomeMenu(
+                            expanded = menu,
+                            onDismiss = { menu = false },
+                            sections = listOf(
+                                MenuSection(actions = listOf(MenuAction(stringResource(R.string.open_task_chat)) { openChat(taskChat) })),
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.alpha(if (output.missing) 0.6f else 1f),
+    ) {
+        Text(Outputs.title(output.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

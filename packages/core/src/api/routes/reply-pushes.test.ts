@@ -34,4 +34,15 @@ describe("turnActor", () => {
     expect(turnActor({ kind: "anonymous" }, undefined)).toBeUndefined();
     expect(turnActor(undefined, undefined)).toBeUndefined();
   });
+
+  it("is a community account that wrote the message, whose reply pushes to no phone", () => {
+    const community = {
+      kind: "community" as const,
+      account: { platform: "discord", id: "tao" },
+      installationId: "inst-1",
+      role: "member" as const,
+    };
+    expect(turnActor(community, undefined)).toBe(community);
+    expect(replyPushes(community, undefined)).toBe(false);
+  });
 });

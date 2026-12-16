@@ -261,7 +261,8 @@ describe("CLI device connector", () => {
   });
 });
 
-describe("signer credential", () => {
+// The signer is a Unix socket beside a hosted Rome, which runs on Linux.
+describe.skipIf(process.platform === "win32")("signer credential", () => {
   it("sends a fresh JWT with every Cloud call", async () => {
     const directory = await mkdtemp(join(tmpdir(), "rome-connector-signer-"));
     const socketPath = join(directory, "signer.sock");

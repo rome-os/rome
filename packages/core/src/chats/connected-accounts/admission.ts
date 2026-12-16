@@ -77,8 +77,13 @@ export class AdmissionTimedOut extends DeliveryRefused {
   }
 }
 
-/** Whether a message from one Connection is let in, and as whom. */
-export type MessageEntry = (connectionId: string, message: ChannelMessage) => Promise<Entry>;
+/** Whether a message from one Connection is let in, and as whom. `installation`
+ *  is the sender's, as `MessageSender.installation` reports it. */
+export type MessageEntry = (
+  connectionId: string,
+  message: ChannelMessage,
+  installation: string | undefined,
+) => Promise<Entry>;
 
 export interface OrderedAdmissionOptions {
   admissionTimeoutMs?: number;
@@ -109,11 +114,13 @@ export class OrderedAdmission {
    *  asked once, after admission. Resolves when `hear` has
    *  finished, or at once for a message admission refuses; rejects with
    *  {@link AdmissionTimedOut} when admission runs past its time. The
-   *  conversation is released as soon as `hear` starts. */
+   *  conversation is released as soon as `hear` starts. `installation` is the
+   *  sender's, handed to the entry. */
   async deliver(
     connection: { id: string; connectionKind: string },
     message: ChannelMessage,
     hear: (message: ChannelMessage, entry: Entry | undefined) => Promise<unknown>,
+    installation: string | undefined,
   ): Promise<void> {
     if (!this.admit && !this.entry) {
       await hear(message, undefined);
@@ -123,7 +130,7 @@ export class OrderedAdmission {
     // The handlers' completion is returned inside an object so the
     // conversation is released once they start, not once they finish.
     const started = await this.admissions.runExclusive(key, async () => {
-      const admitted = await this.admitWithin(connection, message);
+      const admitted = await this.admitWithin(connection, message, installation);
       return admitted && { handled: hear(message, admitted.entry) };
     });
     if (started) await started.handled;
@@ -132,6 +139,7 @@ export class OrderedAdmission {
   private async admitWithin(
     connection: { id: string; connectionKind: string },
     message: ChannelMessage,
+    installation: string | undefined,
   ): Promise<{ entry: Entry | undefined } | null> {
     const timeoutMs = this.options.admissionTimeoutMs ?? ADMISSION_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -149,7 +157,7 @@ export class OrderedAdmission {
     const admitting = async () => {
       const admit = this.admit;
       if (admit && !(await admit(connection.id, connection.connectionKind, message))) return null;
-      return { entry: await this.entry?.(connection.id, message) };
+      return { entry: await this.entry?.(connection.id, message, installation) };
     };
     try {
       return await Promise.race([admitting(), timedOut]);

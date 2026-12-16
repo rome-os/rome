@@ -52,8 +52,6 @@ class DraftStore(
 ) {
     /** Sends of this chat screen still going or failed: their bubble shows, so they do not come back as a draft too. */
     private val unsettled = mutableSetOf<String>()
-    /** A retry's id and the failed send it took over, whose slot stays until the retry's is written. */
-    private val replaced = mutableMapOf<String, String>()
     /** The latest composer of each chat not yet written. */
     private val pending = mutableMapOf<String, Draft>()
     private val debounce = mutableMapOf<String, Job>()
@@ -140,36 +138,30 @@ class DraftStore(
     /**
      * A message is going out: kept until `delivered`. `fromComposer`: it came out of the
      * composer just now, so the live slot goes at once, with no wait a kill could cut off.
-     * `replaces`: a retry of the failed send with that id, whose slot it takes over.
+     * A retry goes under the same id and writes the same slot again, which keeps what it
+     * held when it cannot be written.
      */
-    fun sending(chat: String, inputId: String, text: String, files: List<PickedFile>, replyTo: Quote?, fromComposer: Boolean, replaces: String? = null) {
+    fun sending(chat: String, inputId: String, text: String, files: List<PickedFile>, replyTo: Quote?, fromComposer: Boolean) {
         unsettled += inputId
-        // The failed send stays held while its retry is: if the retry's slot cannot be
-        // written, the old slot is the message's only copy, and the retry's bubble shows it.
-        if (replaces != null) replaced[inputId] = replaces
         val folder = folder(chat)
         if (fromComposer) {
             debounce.remove(chat)?.cancel()
             pending.remove(chat)
         }
         onDisk {
-            // With the reply it was for, so a relaunch takes it back there. The live slot, or
-            // the failed send it retries, goes only once the message is safe in its own.
+            // With the reply it was for, so a relaunch takes it back there. The live slot goes
+            // only once the message is safe in its own.
             val kept = write(File(folder, SENDING + safe(inputId)), Draft(text, files, replyTo))
             if (kept && fromComposer) File(folder, LIVE).deleteRecursively()
-            if (kept && replaces != null) File(folder, SENDING + safe(replaces)).deleteRecursively()
         }
     }
 
-    /** The server took the message: its slot goes, and the failed send it retried, if any. */
+    /** The server took the message: its slot goes. */
     fun delivered(chat: String, inputId: String) {
         unsettled -= inputId
-        val old = replaced.remove(inputId)
-        old?.let { unsettled -= it }
         val folder = folder(chat)
         onDisk {
             File(folder, SENDING + safe(inputId)).deleteRecursively()
-            old?.let { File(folder, SENDING + safe(it)).deleteRecursively() }
             removeIfEmpty(folder)
         }
     }
@@ -177,7 +169,6 @@ class DraftStore(
     /** A failed send's bubble left the screen: the next time the chat opens, it comes back into the composer. */
     fun release(inputId: String) {
         unsettled -= inputId
-        replaced.remove(inputId)?.let { unsettled -= it }
     }
 
     /**

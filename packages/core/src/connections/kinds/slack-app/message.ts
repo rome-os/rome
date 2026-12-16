@@ -30,12 +30,17 @@ export interface SlackWireMessage {
   edited?: { ts?: string };
 }
 
-/** A member as Slack's directory names them. */
+/** A member as Slack's directory names them. Each mark is absent when
+ *  Slack's answer did not carry it. */
 export interface SlackMember extends SlackUserName {
   /** The member's home workspace. */
   teamId?: string;
   /** Every workspace of an Enterprise Grid org the member belongs to. */
   teams?: readonly string[];
+  /** A single- or multi-channel guest of the workspace. */
+  guest?: boolean;
+  bot?: boolean;
+  deleted?: boolean;
 }
 
 /** The text of a message that was only the app's mention. */
@@ -100,6 +105,18 @@ export function slackMessage(
       : {}),
     thread: { kind: isDm ? "dm" : "group" },
   };
+}
+
+/** Whether Slack's answer says `member` is an account of the workspace
+ *  `teamId`, as its home or as one of its Enterprise Grid org's, and not a
+ *  guest, a bot or deleted. An answer that leaves out any mark says no. */
+export function isOfWorkspace(member: SlackMember, teamId: string): boolean {
+  return (
+    (member.teamId === teamId || member.teams?.includes(teamId) === true) &&
+    member.guest === false &&
+    member.bot === false &&
+    member.deleted === false
+  );
 }
 
 /** A message whose author Slack placed only in an Enterprise Grid org, while
