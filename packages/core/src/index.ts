@@ -2221,15 +2221,6 @@ async function main() {
     repository: new ConciergeBriefsRepository(db),
     mail: new ConciergeFollowItemsRepository(db),
     timezone: ownerTimezone,
-    ownerJoinedAt: async (owner) => {
-      if (!owner.startsWith("visitor:")) return null;
-      const ctx = memberContext(db);
-      const person = await ctx.identity.personOf({
-        platform: "rome-cloud-email",
-        accountId: owner.slice(8),
-      });
-      return person ? ((await ctx.access.joinedAt(person.id))?.getTime() ?? null) : null;
-    },
     connections: () =>
       listConnectionViews({
         connectionRegistry,
