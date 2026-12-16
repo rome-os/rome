@@ -1198,6 +1198,13 @@
       "when": 1797401691816,
       "tag": "0171_smart_lilandra",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "6",
+      "when": 1797413660684,
+      "tag": "0172_icy_vector",
+      "breakpoints": true
     }
   ]
 }
