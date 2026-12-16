@@ -1540,15 +1540,14 @@ export async function buildConciergeTools(
             // default; an exact model is the guardian's and stays. Left out, the
             // effort is the dashboard's.
             const exactModel = isModelSelectionId(requestedModel) ? requestedModel : undefined;
-            const strength = exactModel ? undefined : requestedModel === "fast" ? "fast" : "strong";
+            // A Concierge chat pinned off the default keeps the task it starts
+            // on its provider, so the task runs where the chat runs. Its model
+            // is picked there, so the strength asked for holds.
+            const keptOn = exactModel ? null : await service.taskProvider(conciergeChatId);
             const model =
               exactModel ??
-              (strength
-                ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
-                : undefined);
-            // A Concierge chat pinned off the default keeps the task it starts
-            // on its provider, so the task runs where the chat runs.
-            const keptOn = exactModel ? null : await service.taskProvider(conciergeChatId);
+              service.taskModel(requestedModel === "fast" ? "fast" : "strong", keptOn) ??
+              undefined;
             // The chat exists before its first turn runs, so a start that fails
             // is a task chat whose first turn failed: its owner opens it to read
             // what went wrong, and writes in it to try again.

@@ -1676,14 +1676,21 @@ export class ConciergeService {
   }
 
   /**
-   * The model of `strength` for a task chat a Concierge chat starts: on the
-   * default provider, stored as Rome's choice, so the task follows the
-   * default like any chat. Null with no default.
+   * The model of `strength` for a task chat a Concierge chat starts: on
+   * `provider` when the task is kept there, else on the default provider,
+   * stored as Rome's choice. Null with no default, and on a Claude that is an
+   * Anthropic-compatible provider, which serves its own models through the
+   * tier mappings, as for the Concierge chat itself.
    */
-  async taskModel(_chatId: string, strength: ModelStrength): Promise<ModelSelectionId | null> {
-    const provider = this.defaultModelProvider();
-    if (!provider) return null;
-    return selectionOfStrength(provider, strength, this.deps.accounts.read().openai?.account);
+  taskModel(
+    strength: ModelStrength,
+    provider: AccountedProviderId | null = null,
+  ): ModelSelectionId | null {
+    const on = provider ?? this.defaultModelProvider();
+    if (!on) return null;
+    const { anthropic: claude, openai: codex } = this.deps.accounts.read();
+    if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") return null;
+    return selectionOfStrength(on, strength, codex?.account);
   }
 
   /**

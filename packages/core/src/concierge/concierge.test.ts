@@ -2027,6 +2027,48 @@ describe("Concierge tools", () => {
     expect(keep).toHaveBeenCalledTimes(2);
   });
 
+  it("chat_start picks a kept task's model on its Concierge chat's provider, at the strength asked", async () => {
+    const s = setup();
+    // ChatGPT is the default, on a plan that withholds Luna and Sol.
+    s.service.deps.defaults = { current: () => "openai" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("available"),
+      openai: reportOf("available", { modelsDenied: ["gpt-6-luna", "gpt-6.1-sol"] }),
+    });
+    const keep = rs.fn(async () => null);
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: () => undefined,
+      release: rs.fn(async () => {}),
+    };
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "owner",
+    });
+    // Not Terra, which reads as strong on this plan and would come back as Opus.
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }),
+      "guardian",
+    );
+    expect(keep).toHaveBeenLastCalledWith("task-1", "anthropic");
+  });
+
+  it("chat_start stores no model for a task on a Claude that is an Anthropic-compatible provider", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("available", { authMethod: "stored-compatible" }),
+      openai: reportOf("unauthorized"),
+    });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      { agentName: undefined, projectPath: undefined },
+      "guardian",
+    );
+  });
+
   it("chat_start keeps no task off the default when its Concierge chat follows it", async () => {
     const s = setup();
     s.service.deps.defaults = { current: () => "anthropic" };
