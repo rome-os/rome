@@ -292,9 +292,14 @@ export function createSlackAppWebApi(
             deleted?: unknown;
           }
         | undefined;
-      const restricted = [user?.is_restricted, user?.is_ultra_restricted].filter(
-        (mark): mark is boolean => typeof mark === "boolean",
-      );
+      // A guest when either mark says so, and not a guest only when both say
+      // not: a half-known answer is no proof of a full member.
+      const marks = [user?.is_restricted, user?.is_ultra_restricted];
+      const guest = marks.includes(true)
+        ? true
+        : marks.every((mark) => mark === false)
+          ? false
+          : undefined;
       return {
         displayName: stringField(user?.profile?.display_name) ?? stringField(user?.real_name),
         username: stringField(user?.name),
@@ -306,7 +311,7 @@ export function createSlackAppWebApi(
               ),
             }
           : {}),
-        ...(restricted.length > 0 ? { guest: restricted.includes(true) } : {}),
+        ...(guest === undefined ? {} : { guest }),
         ...booleanField("bot", user?.is_bot),
         ...booleanField("deleted", user?.deleted),
       };

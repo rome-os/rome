@@ -812,12 +812,13 @@ describe("Slack app Web API", () => {
     expect(await member({ name: "x", is_bot: true, deleted: true })).toEqual(
       expect.objectContaining({ bot: true, deleted: true }),
     );
-    expect(await member({ name: "g", is_restricted: false })).toEqual(
+    expect(await member({ name: "g", is_restricted: false, is_ultra_restricted: false })).toEqual(
       expect.objectContaining({ guest: false }),
     );
-    expect(await member({ name: "g", is_restricted: "yes", is_ultra_restricted: false })).toEqual(
-      expect.objectContaining({ guest: false }),
-    );
+    expect(await member({ name: "g", is_restricted: false })).not.toHaveProperty("guest");
+    expect(
+      await member({ name: "g", is_restricted: "yes", is_ultra_restricted: false }),
+    ).not.toHaveProperty("guest");
   });
 
   it("leaves a mark out when Slack's answer does not carry it", async () => {
