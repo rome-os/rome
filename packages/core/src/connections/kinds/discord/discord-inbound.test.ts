@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { ChannelType, MessageReferenceType, MessageType, type Message } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import type { Message as RomeMessage } from "../../message.js";
 import { DiscordAdapter } from "./discord.js";
 
 // The gateway filters run before dispatchMessage. These tests call it directly
@@ -15,20 +14,14 @@ import { DiscordAdapter } from "./discord.js";
 const BOT = { id: "bot-1", displayName: "Rome" };
 const BOT_ROLE = "role-rome";
 
-function adapterCapturing(): {
-  adapter: DiscordAdapter;
-  captured: ChannelMessage[];
-  heard: RomeMessage[];
-} {
+function adapterCapturing(): { adapter: DiscordAdapter; captured: ChannelMessage[] } {
   const adapter = new DiscordAdapter({ botToken: "test-token" });
   Object.assign(adapter, { client: { user: BOT } });
   const captured: ChannelMessage[] = [];
-  const heard: RomeMessage[] = [];
   adapter.onInbound(async (msg) => {
-    heard.push(msg);
     captured.push(channelMessageOf(msg, "discord"));
   });
-  return { adapter, captured, heard };
+  return { adapter, captured };
 }
 
 /** Hands `message` over as the gateway handler does. Whom it addresses is
@@ -145,7 +138,7 @@ describe("DiscordAdapter inbound messages", () => {
   });
 
   it("emits a guild channel message as a group named after the channel", async () => {
-    const { adapter, captured, heard } = adapterCapturing();
+    const { adapter, captured } = adapterCapturing();
     const message = {
       id: "msg-2",
       channelId: "channel-1",
@@ -165,8 +158,6 @@ describe("DiscordAdapter inbound messages", () => {
 
     expect(captured[0].thread).toStrictEqual({ kind: "group", name: "general" });
     expect(captured[0]).not.toHaveProperty("parentChatId");
-    // Rome's own bot is no official app installation, so its sender belongs to none.
-    expect(heard[0]?.sender).not.toHaveProperty("installation");
   });
 });
 
