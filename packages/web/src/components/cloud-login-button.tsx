@@ -88,7 +88,7 @@ export function CloudLoginButton({
             onClickStart?.();
             void start({ chooseAccount: true });
           }}
-          className="mx-auto mt-4 block text-ui text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline disabled:opacity-50"
+          className="mt-4 block text-ui text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline disabled:opacity-50"
         >
           {t("login.useAnotherAccount")}
         </button>

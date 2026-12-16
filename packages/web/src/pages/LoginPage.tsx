@@ -385,7 +385,7 @@ function WebLogin() {
   return (
     <AuthScreen title={quiet ? t("login.signingIn") : t("login.title")}>
       {/* Hidden, not unmounted: the cloud button inside owns the start. */}
-      <div hidden={quiet} className="flex w-full flex-col items-center">
+      <div hidden={quiet} className="flex w-full flex-col items-start">
         {body}
         {showGoogleOAuth && (
           <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
