@@ -33,6 +33,15 @@
     <string name="stop">Stop</string>
     <string name="working_on_it">Working on it</string>
     <string name="load_failed">Couldn\'t load this chat</string>
+    <string name="scroll_to_latest">Scroll to the latest message</string>
+    <string name="new_messages_scroll_to_latest">New messages. Scroll to the latest message</string>
+    <string name="new_messages">New messages</string>
+    <string name="new_messages_more">%d+ new messages</string>
+    <string name="cant_find_new_messages">Can\'t find where the new messages start</string>
+    <plurals name="new_messages_count">
+        <item quantity="one">%d new message</item>
+        <item quantity="other">%d new messages</item>
+    </plurals>
     <string name="not_sent">Not sent</string>
     <string name="send_again">Send again</string>
     <string name="not_sure_sent">Not sure Chat got this. You can send it again.</string>

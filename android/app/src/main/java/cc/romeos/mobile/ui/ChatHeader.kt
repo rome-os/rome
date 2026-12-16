@@ -185,7 +185,7 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
 }
 
 @Composable
-private fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f)
+internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f)
 
 /**
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a

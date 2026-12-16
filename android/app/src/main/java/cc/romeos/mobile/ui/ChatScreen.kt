@@ -68,6 +68,10 @@ import cc.romeos.mobile.net.ConciergeChat
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -233,12 +237,18 @@ fun ChatScreen(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
+    val scroll = rememberTranscriptScroll(list, store)
+    // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
+    LaunchedEffect(store) { store.state.map { it.arrivals }.distinctUntilChanged().drop(1).collect { scroll.arrived() } }
     val jump: (String) -> Unit = { messageId ->
         scope.launch {
             if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
         }
     }
+    var unreadNotFound by remember(store) { mutableStateOf(false) }
+    val density = LocalDensity.current
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
+        val headerPx = with(density) { top.roundToPx() }
         Column(modifier.imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -249,6 +259,7 @@ fun ChatScreen(
                         workspace = workspace,
                         onReply = { replyTo = it },
                         onJump = jump,
+                        scroll = scroll,
                         top = top,
                     )
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -257,6 +268,33 @@ fun ChatScreen(
                     }
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
+                if (state.loaded) {
+                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), headerPx)
+                    UnreadPillButton(
+                        store = store,
+                        unread = state.unread,
+                        notFound = unreadNotFound,
+                        onTap = {
+                            store.unreadPill.tapped()
+                            scope.launch {
+                                when (store.revealUnread()) {
+                                    true -> {
+                                        scroll.follow(false)
+                                        UnreadLine.reveal(list, UnreadLine.index(store.state.value), headerPx, with(density) { 8.dp.roundToPx() })
+                                    }
+                                    false -> {
+                                        unreadNotFound = true
+                                        delay(2_500)
+                                        unreadNotFound = false
+                                    }
+                                    null -> Unit
+                                }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = 16.dp),
+                    )
+                }
             }
             Composer(
                 store = store,
@@ -264,7 +302,12 @@ fun ChatScreen(
                 running = state.running,
                 replyTo = replyTo,
                 onCancelReply = { replyTo = null },
-                onSent = { replyTo = null },
+                onSent = {
+                    replyTo = null
+                    // The guardian's own message brings the list to it.
+                    scroll.follow(true)
+                    scope.launch { list.animateScrollToItem(0) }
+                },
             )
         }
     }
@@ -275,7 +318,6 @@ fun ChatScreen(
         return
     }
     // The transcript runs the full height, under the header, which it starts below.
-    val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(0.dp) }
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
@@ -307,6 +349,7 @@ private fun Transcript(
     workspace: Workspace,
     onReply: (Quote) -> Unit,
     onJump: (String) -> Unit,
+    scroll: TranscriptScroll,
     /** How far down the transcript starts: under a floating header, which it scrolls beneath. */
     top: Dp = 0.dp,
 ) {
@@ -315,16 +358,10 @@ private fun Transcript(
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
     LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
-    // New rows at the bottom scroll into view when the bottom was showing. The list keeps its
-    // place on the row it showed, so the rows that came in below it are counted.
-    val keys = remember(rows, state.running) { (if (state.running) listOf("working") else emptyList()) + rows.map { it.key } }
-    var shownBottom by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(keys.firstOrNull()) {
-        val before = shownBottom
-        shownBottom = keys.firstOrNull()
-        val added = before?.let { keys.indexOf(it) } ?: 0
-        if (added >= 0 && list.firstVisibleItemIndex <= added + 1) list.animateScrollToItem(0)
-    }
+    // New rows at the bottom come into view while the list follows the newest row. The list
+    // keeps its place on the row it showed, so a guardian reading above stays where they are.
+    val bottomKey = if (state.running) "working" else rows.firstOrNull()?.key
+    LaunchedEffect(bottomKey) { if (scroll.following) list.animateScrollToItem(0) }
 
     LazyColumn(
         state = list,
@@ -354,6 +391,7 @@ private fun Transcript(
                     is TranscriptRow.Approval -> ApprovalCard(row.part, store)
                     is TranscriptRow.Widget -> WidgetRow(row, store)
                     is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
+                    TranscriptRow.UnreadDivider -> UnreadDividerLine()
                 }
             }
         }
@@ -365,6 +403,7 @@ private fun Transcript(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 private fun rowGap(row: TranscriptRow) = when (row) {
+    TranscriptRow.UnreadDivider -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

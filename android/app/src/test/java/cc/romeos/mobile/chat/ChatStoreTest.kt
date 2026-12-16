@@ -145,4 +145,51 @@ class ChatStoreTest {
         waitFor { store.state.value.rows.none { it is Row.UserText && it.messageId == "u1" } }
         assertFalse(requests.any { it.url.encodedPath.startsWith("/api/apps/") })
     }
+
+    @Test fun aReplyAReadBringsCountsAsArrivedButTheFirstReadAndTheGuardiansOwnDoNot() {
+        val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
+        fun msg(id: String, role: String) = """{"id":"$id","sessionId":"c1","turnId":"t1","role":"$role","content":"$text","createdAt":"2026-12-15T10:00:00Z"}"""
+        fun page(vararg messages: String) = json("""{"messages":[${messages.joinToString(",")}]}""")
+        answer(
+            "/api/chat/sessions/c1/messages",
+            page(msg("a1", "assistant")),
+            page(msg("a1", "assistant"), msg("u2", "user"), msg("t2", "trace")),
+            page(msg("a1", "assistant"), msg("u2", "user"), msg("t2", "trace"), msg("a3", "assistant")),
+        )
+        val store = store()
+        fun reads() = requests.count { it.url.encodedPath == "/api/chat/sessions/c1/turns" && it.method == "GET" }
+        store.refresh()
+        waitFor { store.state.value.loaded }
+        assertEquals(0, store.state.value.arrivals)
+        store.refresh()
+        waitFor { reads() == 2 }
+        waitFor { store.state.value.rows.any { it is Row.UserText && it.messageId == "u2" } }
+        assertEquals(0, store.state.value.arrivals)
+        store.refresh()
+        waitFor { store.state.value.arrivals == 1 }
+    }
+
+    @Test fun anOpenReadsTheReadMarkBeforeItMarksTheChatReadAndDrawsTheLine() {
+        val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
+        fun msg(id: String, role: String, at: String) = """{"id":"$id","sessionId":"c1","turnId":"t1","role":"$role","content":"$text","createdAt":"$at"}"""
+        answer("/api/chat/sessions/c1", json("""{"id":"c1","lastSeenActivityAt":"2026-12-15T10:00:02.000Z"}"""))
+        answer(
+            "/api/chat/sessions/c1/messages",
+            json("""{"messages":[${msg("u1", "user", "2026-12-15T10:00:01Z")},${msg("a1", "assistant", "2026-12-15T10:00:02Z")},${msg("a2", "assistant", "2026-12-15T10:00:05Z")}]}"""),
+        )
+        val store = store()
+        store.start()
+        waitFor { store.state.value.unread != null }
+        assertEquals(UnreadSummary("a2", 1, false), store.state.value.unread)
+        assertTrue(store.state.value.rows.map { it.key }.let { it.indexOf("unread-divider") == it.indexOf("a2:0") - 1 })
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" } }
+        val paths = requests.map { it.method + " " + it.url.encodedPath }
+        assertTrue(paths.indexOf("GET /api/chat/sessions/c1") < paths.indexOf("POST /api/chat/sessions/c1/read"))
+
+        // Leaving the chat drops the line; the next open looks again.
+        store.endOpen()
+        assertEquals(null, store.state.value.unread)
+        assertFalse(store.state.value.rows.any { it is Row.UnreadDivider })
+        store.stop()
+    }
 }
