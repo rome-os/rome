@@ -122,5 +122,5 @@ object Outputs {
     }
 
     /** How a tap opens it: a page or a drawing goes to the share sheet, since a viewer would run its script. */
-    fun shares(output: ChatOutput): Boolean = output.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm", "svg", "xhtml")
+    fun shares(output: ChatOutput): Boolean = cc.romeos.mobile.chat.LinkedFile.sharedOnly(output.name)
 }

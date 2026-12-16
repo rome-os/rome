@@ -92,6 +92,10 @@
     <string name="files">文件</string>
     <string name="remove">移除</string>
     <string name="too_large">太大，无法发送</string>
+    <string name="image">图片</string>
+    <string name="share">分享</string>
+    <string name="view_original">查看原图（%1$s MB）</string>
+    <string name="page_of">第 %1$d 张，共 %2$d 张</string>
 
     <string name="start_voice_input">开始语音输入</string>
     <string name="stop_voice_input">停止语音输入</string>
@@ -193,6 +197,8 @@
     <string name="cannot_open">这个文件无法在这里打开。</string>
     <string name="too_large_open">文件太大，无法在手机上打开。</string>
     <string name="file_failed">无法加载文件</string>
+    <string name="loading_file">正在加载…</string>
+    <string name="cannot_open_link">这个链接无法在这里打开。</string>
     <string name="status_needs_you">等你回复</string>
     <string name="status_startingTask">正在开始任务</string>
     <string name="status_messagingTask">正在给任务对话发消息</string>

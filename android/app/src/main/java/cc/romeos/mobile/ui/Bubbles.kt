@@ -2,6 +2,7 @@ package cc.romeos.mobile.ui
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,13 +49,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.Picture
+import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.chat.Position
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.SendState
 import cc.romeos.mobile.chat.Upload
 import coil3.compose.AsyncImage
-import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import java.time.Instant
@@ -94,12 +96,15 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     var menu by remember { mutableStateOf(false) }
     val images = row.uploads.filter(Upload::isImage)
     val files = row.uploads.filterNot(Upload::isImage)
+    val openViewer = LocalPictureViewer.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Box {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (image in images) UploadImage(image, single = images.size == 1)
+                        for ((index, image) in images.withIndex()) {
+                            UploadImage(image, single = images.size == 1) { openViewer(uploadGallery(images), index) }
+                        }
                     }
                 }
                 if (row.text.isNotBlank() || row.quote != null || files.isNotEmpty()) {
@@ -161,6 +166,16 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
     val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
+    val content = ImageAuth.absolute(row.text)
+    val openViewer = LocalPictureViewer.current
+    val imageName = stringResource(R.string.image)
+    // A tap on a picture opens the viewer there, among the reply's pictures.
+    val images = remember(content, openViewer, imageName) {
+        ViewerImages { link ->
+            val gallery = Pictures.ofMarkdown(content, imageName).ifEmpty { listOf(Picture(link, link, imageName)) }
+            openViewer(gallery, Pictures.start(gallery, link))
+        }
+    }
     // As wide as its words, up to most of the row.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Surface(
@@ -171,9 +186,9 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
                 Markdown(
-                    content = ImageAuth.absolute(row.text),
+                    content = content,
                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
-                    imageTransformer = Coil3ImageTransformerImpl,
+                    imageTransformer = images,
                     modifier = Modifier,
                 )
             }
@@ -238,27 +253,27 @@ fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: (String) -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = combinedClickable(onClick = onClick)
 
-/** A stored picture: the instance's asset at the width it shows at; a pending one from the phone itself. */
+/** A stored picture: the instance's asset at the width it shows at; a pending one from the phone itself. A tap opens the viewer. */
 @Composable
-private fun UploadImage(upload: Upload, single: Boolean) {
+private fun UploadImage(upload: Upload, single: Boolean, onOpen: () -> Unit) {
     val size = if (single) Modifier.widthIn(max = 260.dp).height(200.dp) else Modifier.size(120.dp)
     AsyncImage(
-        model = imageAddress(upload.link, if (single) 900 else 320),
+        model = imageAddress(upload.link, uploadWidth(single)),
         contentDescription = upload.name,
         contentScale = ContentScale.Crop,
-        modifier = size.clip(RoundedCornerShape(16.dp)),
+        modifier = size.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
     )
 }
 
+/** The width a sent photo's tile loads at: one photo alone, or one of several. */
+private fun uploadWidth(single: Boolean) = if (single) 900 else 320
+
+/** A message's photos, for the viewer: each shows its tile while the original loads. */
+private fun uploadGallery(images: List<Upload>): List<Picture> =
+    images.map { Picture(it.link, imageAddress(it.link, uploadWidth(images.size == 1)), it.name) }
+
 /** Where a picture's bytes come from: the instance's `/api/assets/…`, the projects asset route for an older `/projects/…` link, or the phone. */
-fun imageAddress(link: String, width: Int): String {
-    val origin = ImageAuth.session?.origin?.trimEnd('/') ?: return link
-    return when {
-        link.startsWith("/api/assets/") -> "$origin$link?w=$width"
-        link.startsWith("/projects/") -> "$origin/api/projects/asset?path=${android.net.Uri.encode(link.removePrefix("/"))}&w=$width"
-        else -> link
-    }
-}
+fun imageAddress(link: String, width: Int): String = Pictures.address(link, ImageAuth.session?.origin, width)
 
 @Composable
 private fun FileChip(name: String, onPrimary: Boolean) {
