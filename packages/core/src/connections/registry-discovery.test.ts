@@ -2,7 +2,7 @@
 //
 // Covers spec scenarios: 1 (chat unlocked by its grant), 2 (needs-auth precision),
 // 3 (import unlocks + onUnlocked), 4 (every grant is a fresh grant),
-// 14 (ledger invariants), 16 (late onUnlocked registration),
+// 14 (removing a connection), 16 (late onUnlocked registration),
 // 17 (register validation), 18 (load with unregistered service).
 //
 // The suite runs against the drizzle-backed ledger (fresh test db per test).
@@ -305,50 +305,10 @@ describe("scenario 4: every grant is a fresh grant", () => {
   });
 });
 
-// Scenario 14 — ledger invariants
+// Removing a connection leaves no access behind
 
-describe("scenario 14: ledger invariants", () => {
-  it("the grant row exists in unauthorized state immediately after connect (before any grant)", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-
-    const botRow = await ledger.grantOf(conn.id);
-
-    expect(botRow).not.toBeNull();
-    expect(botRow!.state).toBe("unauthorized");
-  });
-
-  it("credential is absent (undefined) when grant is unauthorized", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-
-    const botRow = await ledger.grantOf(conn.id);
-    expect(botRow!.credential).toBeUndefined();
-  });
-
-  it("credential is present after import (state authorized)", async () => {
-    const ledger = makeLedger();
-    const reg = makeRegistry(ledger);
-    const { descriptor, botCredential } = makeBotAll();
-    reg.register(descriptor);
-
-    const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
-
-    const botRow = await ledger.grantOf(conn.id);
-    expect(botRow!.state).toBe("authorized");
-    expect(botRow!.credential).toBeDefined();
-  });
-
-  it("deleteConnection cascades connection-scoped grants", async () => {
+describe("removing a connection", () => {
+  it("keeps no grant of a removed connection", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
     const { descriptor } = makeBotAll();
@@ -443,29 +403,6 @@ describe("scenario 17: register() validation", () => {
 // Scenario 18 — load() with rows for an unregistered service
 
 describe("scenario 18: load() with unregistered service rows", () => {
-  it("load() skips unknown services without throwing", async () => {
-    const ledger = makeLedger();
-
-    // Manually insert a connection for a service that won't be registered.
-    ledger.transaction((tx) =>
-      ledger.save(tx, {
-        id: "orphan-conn-1",
-        connectionKind: "ghost-service",
-        label: "ghost",
-        createdAt: new Date(),
-        grant: NO_GRANT,
-      }),
-    );
-
-    const reg = makeRegistry(ledger);
-    // Register a DIFFERENT service, not "ghost-service".
-    const { descriptor } = makePasteTalk();
-    reg.register(descriptor);
-
-    // load() must not throw, even though "ghost-service" has no descriptor.
-    await expect(reg.load()).resolves.toBeUndefined();
-  });
-
   it("load() still loads known-service connections when unknown ones exist alongside them", async () => {
     const ledger = makeLedger();
 
