@@ -19,8 +19,11 @@ const MAILBOX = "https://relay.test/h/mailbox.signature";
 const ME = "mei@contoso.com";
 const MAILBOX_ID = "6f0e4a2b-8c1d-4e5f-9a0b-1c2d3e4f5a6b";
 const DELTA = `core:outlook_read ${INBOX_DELTA_PATH}`;
-const NOW = new Date("2026-12-15T20:00:00.000Z");
-const SINCE = "2026-12-15T19:59:00.000Z";
+// The watch began an hour ago, to the minute: a restart reaches back at most
+// a day from the real clock, so a fixed date fails once a day has passed.
+const NOW = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 60 * 60_000);
+const SINCE = new Date(NOW.getTime() - 60_000).toISOString();
+const AFTER_START = new Date(NOW.getTime() + 60_000).toISOString();
 const GRAPH = "https://graph.microsoft.com/v1.0/me/mailFolders('inbox')/messages/delta";
 
 type Result = { status: string; data?: unknown; error?: string };
@@ -58,7 +61,7 @@ const page = (
     },
     connectionId,
   );
-const message = (id: string, receivedDateTime = "2026-12-15T20:01:00Z") => ({
+const message = (id: string, receivedDateTime = AFTER_START) => ({
   id,
   receivedDateTime,
 });
