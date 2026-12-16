@@ -70,7 +70,6 @@ Mei trusts her family's Discord server. Her brother Tao is in the server and has
 - Never: a community account does what takes a person, such as signing in at the dashboard.
 - Always: what a community account starts is the work of that account, and of no person. It is never the guardian's own work, so it reaches nothing that a member may not reach (requirement 5).
 - Always: when the platform cannot tell whether an account belongs to the community, the account is a stranger's.
-- Whenever the person behind a community account becomes a member and the account belongs to them, what they send from it counts as theirs, with their role.
 
 Removing a member and trusting a community are two decisions, and each counts at once. Lin is removed and stays in a workspace that Mei trusts: Rome forgets him as a person, his account belongs to nobody, and his next message there comes from a community account like any other, with the default role of that community. To keep his account out, Mei stops trusting the community, or has him removed from it on the platform.
 
