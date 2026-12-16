@@ -9,8 +9,10 @@ export const COMPUTER_USE_USAGE = {
   "computer.bind":
     "{bundleId, instanceId?, windows?}. Reserve one running app. Read apps[0].session and apps[0].windows. Pass windows to select initial trees.",
   "computer.unbind": "{session}. Release the session when done.",
+  "computer.observe":
+    "{session, windows}. Replace the selected window IDs and read only additions. Pass [] for summaries only. No background updates.",
   "computer.refresh":
-    "{session, windowId, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
+    "{session} reads selected windows. With {session, windowId, element?, screenshot?} read the Accessibility tree, optionally rooted at an element ref. " +
     "Use numbers from the latest tree for that target. " +
     "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
   "computer.act":
@@ -24,17 +26,20 @@ export const COMPUTER_USE_USAGE = {
 
 export const COMPUTER_USE_GUIDE = `Call computer.getApps to choose a bundleId and windowId. If you know the bundleId, bind directly. Include instanceId if several instances match. Read apps[0].session from computer.bind and keep it for every call on that app. apps[0].windows lists windowId, title and observed. By default bind selects all listed windows. Use windows: [12] for just one tree or windows: [] for summaries only.
 Use computer.act or computer.refresh with session and windowId. Both read only that target and list sibling windows. A new window appears with observed: false. Reading it once leaves the selection unchanged. Focus never selects a target. Use the latest element numbers for that window. They expire after 15 seconds. Call computer.refresh for a new window or a fresh tree. A single perform action uses name for the AX action. For a batch use {type:"perform",element,action}.
-The observed flag records the bind selection. A one-time read can return axTree even with observed: false. Read axTree.lines for the numbered tree. A window without axTree has only a summary. For readError or truncated, use computer.refresh on the window or a subtree.
+The observed flag records the current selection. Replace it with computer.observe. Call computer.refresh with just session to read that selection and list windows. A one-time read can return axTree even with observed: false. Read axTree.lines for the numbered tree. A window without axTree has only a summary. For readError or truncated, use computer.refresh on the window or a subtree.
 An app_in_use refusal means the app is reserved. Reuse its session ID if you have it, or wait for release.
 Stopping a turn does not end its sessions, so a later turn can reuse a session ID. Call computer.unbind when done. Sessions also end after 3 minutes idle.
-For a screenshot, pass "screenshot":true to refresh or act and add --output <file>.png to the command. Read the PNG from that file.
+For a screenshot, pass "screenshot":true to a targeted refresh or act and add --output <file>.png to the command. Read the PNG from that file.
 For example, substitute the actual IDs and bundle:
   rome-node device run <device-id> computer.getApps
   rome-node device run <device-id> computer.bind --args '{"bundleId":"com.example.Editor","windows":[9]}'
   rome-node device run <device-id> computer.act --args '{"session":"s1","windowId":9,"action":"click","element":3}'
   rome-node device run <device-id> computer.refresh --args '{"session":"s1","windowId":12,"screenshot":true}' --output window.png
+  rome-node device run <device-id> computer.observe --args '{"session":"s1","windows":[9,12]}'
+  rome-node device run <device-id> computer.refresh --args '{"session":"s1"}'
   rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
-Here the click reports window 12. computer.refresh reads that window in the same session.
+
+Here the click reports window 12. The targeted refresh reads it once. Observe adds it to the selection. The last refresh reads both windows.
 Follow the refusal message and check details.code.
   interrupted  The helper exited or timed out during this call, and the turn goes on. The session is gone: decide whether to continue in chat or bind again. If input may have run, check the window before sending more.
   stale        Call computer.refresh again for a current element. If a window closed, target another in the same app session. Bind again if the session expired.

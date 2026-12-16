@@ -415,6 +415,8 @@ final class SelfTest {
             ("bind", ["bundleId": "org.example.app"] as [String: Any]),
             ("bind", ["bundleId": "org.example.app", "windows": [1, 2]]),
             ("bind", ["bundleId": "org.example.app", "windows": [] as [Int]]),
+            ("readWindows", ["binding": binding, "windows": [1, 2], "requireAll": true]),
+            ("readWindows", ["binding": binding, "windows": [] as [Int], "requireAll": false]),
             ("get", ["binding": binding, "window": 2]),
             ("act", ["binding": binding, "window": 1, "screenshot": true,
                      "steps": [["type": "key_press", "key": "cmd+s"]]])
@@ -427,6 +429,10 @@ final class SelfTest {
             ("bind", ["bundleId": "org.example.app", "windows": [1, 1]]),
             ("bind", ["bundleId": "org.example.app", "windows": [0]]),
             ("bind", ["bundleId": ""]),
+            ("readWindows", ["binding": binding, "requireAll": false]),
+            ("readWindows", ["binding": binding, "windows": [1, 1], "requireAll": true]),
+            ("readWindows", ["binding": binding, "windows": [0], "requireAll": true]),
+            ("readWindows", ["binding": binding, "windows": [1], "requireAll": true, "screenshot": true]),
             ("get", ["binding": binding]),
             ("act", ["binding": binding, "steps": [["type": "key_press", "key": "cmd+s"]]]),
             ("act", ["binding": binding, "window": 1, "observe": true,
@@ -1047,6 +1053,31 @@ final class SelfTest {
         try expect(newer.capture.isActive && (try registry.current(second).capture.isActive) &&
                    !(try registry.current(third).capture.isActive),
                    "a stale stopCaptures stops older captures without killing a capture started after the event")
+        var reads = 0
+        var selected: String? = third
+        func batchRead(_ window: CGWindowID, fails: Bool = false) throws -> [String: Any] {
+            try Windows.initialTree {
+                selected = try registry.batchCapture(selected) {
+                    if fails { throw Failure("capture_failed") }
+                    return try bind(window)
+                }
+                reads += 1
+                return ["tree": "read"]
+            }
+        }
+        let failed = try batchRead(3, fails: true)
+        try expect(failed["readError"] as? String == "capture_failed" && reads == 0,
+                   "session refresh never reads a tree if replacing a stopped capture fails")
+        _ = try batchRead(3)
+        let active = selected!
+        try expect(try registry.current(active).capture.isActive && reads == 1,
+                   "session refresh replaces a stopped capture before reading")
+        _ = try batchRead(4)
+        try expect(selected == active && reads == 2, "a sibling reuses the running batch capture")
+        registry.stopCaptures()
+        _ = try batchRead(4)
+        try expect(try registry.current(selected!).window == 4 && registry.current(selected!).capture.isActive,
+                   "observe can restart capture on an added window when the previous window disappeared")
         registry.stopAll()
     }
 

@@ -45,6 +45,7 @@ const params: RequestParams = {
   recheck_access: undefined,
   windows: { application: "Notes" },
   bind: { bundleId: window.bundleId, windows: [7] },
+  readWindows: { binding, windows: [7], requireAll: true },
   unbind: { binding },
   get: { binding, window: 7, element: 1, screenshot: false },
   act: { binding, window: 7, steps: [{ type: "click", element: 1 }] },
@@ -71,6 +72,7 @@ const results = {
     bundleId: window.bundleId,
     windows: [{ window: 7, title: "", tree: state.tree, truncated: false }],
   },
+  readWindows: { binding, windows: [{ window: 7, title: "", tree: state.tree, truncated: false }] },
   unbind: { binding, released: true },
   get: {
     ...state,
@@ -100,6 +102,11 @@ const invalidParams = {
     { bundleId: "" },
     { bundleId: "a b" },
     ...[[0], [2 ** 32], [1.5], [7, 7]].map((windows) => ({ bundleId: window.bundleId, windows })),
+  ],
+  readWindows: [
+    { binding },
+    { binding, windows: [] },
+    { binding, windows: [1, 1], requireAll: true },
   ],
   unbind: [{ binding: "wrong" }],
   get: [
@@ -155,6 +162,11 @@ const invalidResults = {
       ...results.bind,
       windows: [{ window: 7, title: "", tree, truncated: false, readError: "capture_failed" }],
     },
+  ],
+  readWindows: [
+    { binding },
+    { binding, windows: [window] },
+    { binding, windows: [], screenshot: true },
   ],
   unbind: [{ binding, released: false }],
   get: [

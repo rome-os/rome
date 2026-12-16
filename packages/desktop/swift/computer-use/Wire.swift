@@ -64,7 +64,9 @@ struct Request: Decodable {
             guard let bundle = params?.bundleId, !bundle.isEmpty, bundle.utf8.count <= 256,
                   !bundle.utf8.contains(0), bundle.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { throw Failure("invalid_request") }
             if let instance = params?.instanceId, instance.isEmpty || instance.utf8.count > 64 { throw Failure("invalid_request") }
-            if let windows = params?.windows, windows.count > 64 || windows.contains(0) || Set(windows).count != windows.count {
+        case "readWindows":
+            fields = ["binding", "windows", "requireAll"]
+            guard params?.binding != nil, params?.windows != nil, params?.requireAll != nil else {
                 throw Failure("invalid_request")
             }
         case "unbind": fields = ["binding"]
@@ -77,6 +79,9 @@ struct Request: Decodable {
                 guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
             }
         default: return
+        }
+        if let windows = params?.windows, windows.count > 64 || windows.contains(0) || Set(windows).count != windows.count {
+            throw Failure("invalid_request")
         }
         if budgetMs != nil, windowBudgetMs == nil { throw Failure("invalid_request") }
         guard parameterKeys.isSubset(of: fields) else { throw Failure("invalid_request") }
@@ -107,6 +112,7 @@ struct Request: Decodable {
         let bundleId: String?
         let instanceId: String?
         let windows: [CGWindowID]?
+        let requireAll: Bool?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?

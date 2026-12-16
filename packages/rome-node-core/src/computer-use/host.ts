@@ -18,6 +18,8 @@ import {
   PNG_LIMIT,
   requestParams,
   sessionParams,
+  selectionParams,
+  sessionId,
   type HelperAccess,
   type AppWindow,
   type Results,
@@ -147,6 +149,7 @@ type Bridge = Pick<
   | "windows"
   | "bind"
   | "unbind"
+  | "readWindows"
   | "get"
   | "act"
   | "close"
@@ -286,6 +289,32 @@ export class ComputerUseHost {
     return windows;
   }
 
+  private readWindows(
+    id: string,
+    selection: number[] | undefined,
+    deadline: number,
+    onTimeout: (error: ComputerUseError) => void,
+  ) {
+    this.session(id);
+    return this.call(false, deadline, (helper) =>
+      this.withSession(id, async (session) => {
+        const windows = selection?.filter((w) => !session.observed.has(w)) ?? [...session.observed];
+        const result = await helper.bridge.readWindows(
+          { binding: session.binding, windows, requireAll: selection !== undefined },
+          { timeoutMs: this.remaining(deadline), onTimeout },
+        );
+        this.check(helper);
+        this.remaining(deadline);
+        const observed = selection ? new Set(selection) : session.observed;
+        const reply = success(projection(id, { ...session, observed }, result.windows));
+        if (Buffer.byteLength(JSON.stringify(reply.response)) > JSON_LIMIT)
+          return failure("output_too_large");
+        session.observed = observed;
+        return reply;
+      }),
+    );
+  }
+
   private readonly operations = {
     "computer.getApps": {
       run: async (input, _binary, deadline, onTimeout) => {
@@ -365,8 +394,16 @@ export class ComputerUseHost {
         });
       },
     },
+    "computer.observe": {
+      run: async (input, _binary, deadline, onTimeout) => {
+        const { session, windows } = selectionParams(input);
+        return this.readWindows(session, windows, deadline, onTimeout);
+      },
+    },
     "computer.refresh": {
       run: async (input, binary, deadline, onTimeout) => {
+        if (isRecord(input) && !Object.hasOwn(input, "windowId"))
+          return this.readWindows(sessionId(input), undefined, deadline, onTimeout);
         const { session: id, window, element, screenshot } = sessionParams("get", input);
         this.session(id);
         if (screenshot && !binary) return failure("screenshot_requires_binary");

@@ -34,6 +34,24 @@ type StateResult<M extends "get" | "act"> = Omit<Results[M], "screenshot"> & {
   screenshot?: ScreenshotDescriptor & { png: Buffer };
 };
 
+function verifyReads(
+  windows: Results["bind"]["windows"],
+  requested: number[] | undefined,
+  requireAll: boolean,
+) {
+  const wanted = requested && new Set(requested);
+  const ids = new Set(windows.map((w) => w.window));
+  if (
+    ids.size !== windows.length ||
+    (requireAll && requested?.some((id) => !ids.has(id))) ||
+    windows.some(
+      (w) =>
+        (w.tree !== undefined || w.readError !== undefined) !== (wanted?.has(w.window) ?? true),
+    )
+  )
+    throw new ComputerUseError("invalid_frame");
+}
+
 function verifyTarget(params: GetParams, result: Results["get"]): void {
   if (
     result.binding !== params.binding ||
@@ -223,20 +241,24 @@ export class ComputerUseBridge {
 
   async bind(params: RequestParams["bind"], options?: RequestOptions): Promise<Results["bind"]> {
     const { result } = await this.#request("bind", params, options, (bound) => {
-      const wanted = params.windows && new Set(params.windows);
-      const ids = new Set(bound.windows.map((w) => w.window));
       if (
         bound.bundleId !== params.bundleId ||
-        (params.instanceId !== undefined && bound.instanceId !== params.instanceId) ||
-        !ids.size ||
-        ids.size !== bound.windows.length ||
-        params.windows?.some((id) => !ids.has(id)) ||
-        bound.windows.some(
-          (w) =>
-            (w.tree !== undefined || w.readError !== undefined) !== (wanted?.has(w.window) ?? true),
-        )
+        !bound.windows.length ||
+        (params.instanceId !== undefined && bound.instanceId !== params.instanceId)
       )
         throw new ComputerUseError("invalid_frame");
+      verifyReads(bound.windows, params.windows, true);
+    });
+    return result;
+  }
+
+  async readWindows(
+    params: RequestParams["readWindows"],
+    options?: RequestOptions,
+  ): Promise<Results["readWindows"]> {
+    const { result } = await this.#request("readWindows", params, options, (reply) => {
+      if (reply.binding !== params.binding) throw new ComputerUseError("invalid_frame");
+      verifyReads(reply.windows, params.windows, params.requireAll);
     });
     return result;
   }
@@ -324,7 +346,7 @@ export class ComputerUseBridge {
 
     const id = String(++this.#lastId);
     const request = makeRequest(id, method, params);
-    const queued = ["windows", "bind", "unbind", "get", "act"].includes(method);
+    const queued = ["windows", "bind", "unbind", "readWindows", "get", "act"].includes(method);
     const windowBudgetMs = Math.min(timeoutMs, MAX_WINDOW_BUDGET_MS);
     const frame = encodeFrame({
       ...request,

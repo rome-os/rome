@@ -48,13 +48,16 @@ it.each([
 ] as const)("explains and accepts window commands for every caller on %s", (platform) => {
   const help = run(["help", "device", "run"], platform, personal);
   expect(help.status).toBe(0);
-  for (const op of ["getApps", "bind", "refresh", "act", "unbind"])
+  for (const op of ["getApps", "bind", "observe", "refresh", "act", "unbind"])
     expect(help.stdout).toContain(`computer.${op}`);
   for (const term of [
     "when done",
     "3 minutes idle",
     "app_in_use",
     '"windows":[9]',
+    '"windows":[9,12]',
+    "{session, windows}. Replace the selected window IDs",
+    "No background updates",
     '"windowId":12',
     "Focus never selects a target",
     "interrupted  The helper exited or timed out during this call, and the turn goes on",
@@ -95,7 +98,7 @@ it.each([
     }
   }
   expect(help.stdout).not.toMatch(
-    /sessionScopes|scope|computer\.observe|actionId|binding|stopped|Resume|busy|30 minutes|ROME_CHAT_ID|Ownership|Rome instance/,
+    /sessionScopes|scope|actionId|binding|stopped|Resume|busy|30 minutes|ROME_CHAT_ID|Ownership|Rome instance/,
   );
 });
 
