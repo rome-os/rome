@@ -120,6 +120,8 @@ fun FloatingChatHeader(
     needsYou: Boolean,
     onMenu: () -> Unit,
     onAgent: (AgentTab) -> Unit,
+    /** A reply chain is in focus: a close button takes the place of Tasks and the menu. */
+    onCloseThread: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val page = MaterialTheme.colorScheme.background
@@ -149,7 +151,13 @@ fun FloatingChatHeader(
                 ChatIdentity(name, line, onOpen = { onAgent(AgentTab.Tasks) })
             }
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
-                ChatHeaderActions(topic, needsYou, onAgent)
+                if (onCloseThread != null) {
+                    GlassCircleButton(onClick = onCloseThread, label = stringResource(R.string.close_reply_chain)) {
+                        Icon(RomeIcons.Close, contentDescription = null)
+                    }
+                } else {
+                    ChatHeaderActions(topic, needsYou, onAgent)
+                }
             }
         }
     }

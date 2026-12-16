@@ -38,6 +38,8 @@ data class ChatState(
     val arrivals: Int = 0,
     /** What was unread when the chat opened; the rows put "New messages" above its first. Null when nothing was. */
     val unread: UnreadSummary? = null,
+    /** The reply chain in focus over the chat, while one is open. */
+    val thread: ThreadView? = null,
 )
 
 /**
@@ -101,6 +103,8 @@ class ChatStore(
     private var refreshing: Job? = null
     private var refreshAgain = false
     private var stopped = false
+    /** The reply chain in focus. A read for a chain closed since is dropped. */
+    private var thread: ThreadFocus? = null
 
     /** The ids of the guardian's messages held now: a kept send among them got through. */
     val sentIds: Set<String> get() = messages.filter { it.isUser }.map { it.id }.toSet()
@@ -130,6 +134,7 @@ class ChatStore(
         subscription?.let(live::unsubscribe)
         subscription = null
         endOpen()
+        closeThread()
         stopped = true
         // Their bubbles leave the screen: the chat's draft takes them back.
         for (send in pending) if (send.failed) drafts?.release(send.id)
@@ -225,6 +230,7 @@ class ChatStore(
                     val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null)
                     if (merged.restarted || !_state.value.loaded) cursor = page.nextCursor
                     messages = merged.messages
+                    if (thread?.catchUp(page.messages) == true) loadThread(ThreadFocus.Side.After, reconcile = true)
                     if (openRead != null && !openFetched) {
                         openFetched = true
                         openedThrough = UnreadAtOpen.newest(page.messages)
@@ -289,10 +295,122 @@ class ChatStore(
         return messages.any { it.id == messageId }
     }
 
+    /**
+     * Sends a message. With no reply picked, a send while a reply chain is in focus answers
+     * the chain's last message with words in it, so it joins the chain.
+     */
     fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && files.isEmpty()) return
-        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = replyTo), files, fromComposer = true)
+        val reply = replyTo ?: thread?.reply?.let(::quoteOf)
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = reply), files, fromComposer = true)
+    }
+
+    /** A message as a reply quotes it: its first words, by who said them. */
+    private fun quoteOf(message: ChatMessage): Quote {
+        val text = Part.parse(message.content).filterIsInstance<Part.Text>().joinToString("\n\n") { it.text }
+        val author = when {
+            message.isAutomated -> "automated"
+            message.isUser -> "guardian"
+            else -> "agent"
+        }
+        return Quote(message.id, author, message.sender?.name.takeIf { message.isAutomated }, Upload.split(text).first)
+    }
+
+    /**
+     * A quote's tap in `row`, the row of message `from`: the reply chain `from` is in opens over
+     * the chat, from the chain's messages the chat holds, and reads its window around `from`.
+     * Returns the quoted message when the server has no chains, so the chat goes to it instead.
+     */
+    suspend fun openThread(from: String, row: String, original: String): String? {
+        if (!concierge || thread != null) return null
+        val root = messages.firstOrNull { it.id == from }?.chatThreadId ?: from
+        val focus = ThreadFocus(from, original, root, row, ThreadFocus.memory(messages, root, from))
+        thread = focus
+        publish { it }
+        return readThread(focus)
+    }
+
+    private suspend fun readThread(focus: ThreadFocus): String? {
+        try {
+            val page = api.threadPage(sessionId, focus.anchor)
+            if (thread !== focus) return null
+            focus.hydrate(page)
+            publish { it }
+            if (focus.reconcilePending) {
+                focus.reconcilePending = false
+                if (!focus.hasNewer) loadThread(ThreadFocus.Side.After, reconcile = true)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (thread !== focus) return null
+            when ((e as? ApiException)?.status) {
+                // No chains on this server, or no right to read it: the quote goes to its original.
+                404, 401, 403 -> {
+                    closeThread()
+                    return focus.original.takeIf { (e as ApiException).status == 404 }
+                }
+                else -> {
+                    focus.failed()
+                    publish { it }
+                }
+            }
+        }
+        return null
+    }
+
+    /** The banner's Retry after the chain's first read failed. */
+    fun retryThread() {
+        val focus = thread ?: return
+        if (focus.read != ThreadRead.Failed) return
+        focus.retry()
+        publish { it }
+        scope.launch { readThread(focus) }
+    }
+
+    /** The chain closes: the chat under it shows again as it was. */
+    fun closeThread() {
+        if (thread == null) return
+        thread = null
+        publish { it }
+    }
+
+    /**
+     * Scrolling to an end of the chain reads 20 more there while the server has more.
+     * `reconcile` reads on from the last message a read confirmed.
+     */
+    fun loadThread(side: ThreadFocus.Side, reconcile: Boolean = false) {
+        val focus = thread ?: return
+        if (focus.read != null || focus.loading) {
+            if (reconcile) focus.reconcilePending = true
+            return
+        }
+        val cursor = focus.cursor(side, reconcile) ?: return
+        focus.loading = true
+        scope.launch {
+            val page = try {
+                api.threadPage(
+                    sessionId,
+                    focus.anchor,
+                    before = cursor.takeIf { side == ThreadFocus.Side.Before },
+                    after = cursor.takeIf { side == ThreadFocus.Side.After },
+                    limit = 20,
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+            focus.loading = false
+            if (thread !== focus) return@launch
+            if (page != null) {
+                focus.take(side, cursor, page)
+                publish { it }
+            }
+            if (focus.reconcilePending) {
+                focus.reconcilePending = false
+                if (!focus.hasNewer) loadThread(ThreadFocus.Side.After, reconcile = true)
+            }
+        }
     }
 
     /**
@@ -444,6 +562,7 @@ class ChatStore(
                     status = event.message.status ?: held?.status,
                 )
                 messages = Transcript.mergeLive(messages, message)
+                thread?.receive(message)
                 val arrived = held == null && !message.isUser && !message.isTrace
                 publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
                 if (!message.isUser) markRead()
@@ -456,10 +575,12 @@ class ChatStore(
             }
             is LiveEvent.Reaction -> if (event.sessionId == sessionId) {
                 messages = messages.map { if (it.id == event.messageId) it.copy(reaction = event.reaction) else it }
+                thread?.let { focus -> focus.messages.firstOrNull { it.id == event.messageId }?.let { focus.receive(it.copy(reaction = event.reaction)) } }
                 publish { it }
             }
             is LiveEvent.Status -> if (event.sessionId == sessionId) {
                 messages = messages.map { if (it.id == event.messageId) it.copy(status = event.status) else it }
+                thread?.let { focus -> focus.messages.firstOrNull { it.id == event.messageId }?.let { focus.receive(it.copy(status = event.status)) } }
                 publish { it }
             }
             // The server fills each task card's question or approval when it hands a page out.
@@ -473,6 +594,28 @@ class ChatStore(
         val stored = messages.map { it.id }.toSet()
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
-        _state.update { change(it).copy(rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId), unread = unread) }
+        val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
+        _state.update { change(it).copy(rows = rows, unread = unread, thread = threadView(rows)) }
+    }
+
+    /**
+     * The chain's rows: its messages, then the guardian's sends to it the server has not stored
+     * yet. A reply the chat shows keeps the quote it shows there, so it moves over unchanged, as on iOS.
+     */
+    private fun threadView(chat: List<Row>): ThreadView? {
+        val focus = thread ?: return null
+        val held = focus.messages.map { it.id }.toSet()
+        val sends = pending.filter { it.replyTo?.messageId in held }
+        val shown = chat.filterIsInstance<Row.AgentText>().associateBy { it.key }
+        return ThreadView(
+            anchor = focus.anchor,
+            row = focus.row,
+            rows = Transcript.rows(focus.messages.filter { it.id !in resent }, sends, concierge).map { row ->
+                if (row is Row.AgentText) shown[row.key]?.let { row.copy(quote = it.quote) } ?: row else row
+            },
+            read = focus.read,
+            hasOlder = focus.hasOlder,
+            hasNewer = focus.hasNewer,
+        )
     }
 }

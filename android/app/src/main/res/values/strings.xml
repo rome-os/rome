@@ -29,6 +29,8 @@
     <string name="new_chat">New chat</string>
     <string name="open_menu">Open menu</string>
     <string name="message">Message</string>
+    <string name="message_in_thread">Message in thread</string>
+    <string name="close_reply_chain">Close reply chain</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
     <string name="working_on_it">Working on it</string>
