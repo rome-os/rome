@@ -199,6 +199,8 @@ fun ThreadLayer(
     chatRows: List<TranscriptRow>,
     /** How far down the chat's rows start: under a floating header. */
     top: Dp,
+    /** How far up they end: over the composer, which floats over the chain too. */
+    bottom: Dp,
     onLoad: (ThreadFocus.Side) -> Unit,
     onRetry: () -> Unit,
     onClose: () -> Unit,
@@ -253,7 +255,7 @@ fun ThreadLayer(
         }
         // A message that joins the chain's end, such as the guardian's send and its answer,
         // comes into view above the composer.
-        val margin = with(density) { 12.dp.roundToPx() }
+        val margin = with(density) { (bottom + 12.dp).roundToPx() }
         LaunchedEffect(view.rows.lastOrNull()?.key) {
             if (!handoff.shown) return@LaunchedEffect
             repeat(3) {

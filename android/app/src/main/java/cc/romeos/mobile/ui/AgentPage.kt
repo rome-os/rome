@@ -2,6 +2,7 @@ package cc.romeos.mobile.ui
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +21,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +42,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -107,7 +109,9 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                MascotAvatar(88.dp, busy = false)
+                // A tap pokes it: the next reaction, as on iOS.
+                var pokes by remember { mutableIntStateOf(0) }
+                MascotAvatar(88.dp, busy = false, pokes = pokes, modifier = Modifier.pointerInput(Unit) { detectTapGestures { pokes += 1 } })
                 Spacer(Modifier.size(12.dp))
                 Text(agentDisplayName(name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             }
@@ -310,16 +314,8 @@ private fun RowMark(row: TaskRow) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         when (row) {
-            is TaskRow.Task -> when (row.task.status) {
-                "needs_you" -> Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape, modifier = Modifier.size(10.dp)) {}
-                "active" -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                "later" -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                else -> when (row.task.endReason) {
-                    "failed" -> Icon(RomeIcons.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                    "stopped", "no_response" -> Icon(RomeIcons.Close, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                    else -> Icon(RomeIcons.CheckCircle, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
-                }
-            }
+            // The same mark as the task's links in the chat.
+            is TaskRow.Task -> TaskMark(row.task.status, row.task.endReason, Modifier.fillMaxSize())
             is TaskRow.Check -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             is TaskRow.Follow -> Icon(RomeIcons.Feed, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             is TaskRow.Routine -> Icon(RomeIcons.Repeat, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))

@@ -96,8 +96,9 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
+    val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
-    val links = rememberChatLinks(workspace.api, notices)
+    val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
@@ -124,8 +125,9 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
             )
         },
     ) {
-        // A link in a reply opens here: a file of this Rome on the phone, anything else as the system opens it.
-        CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices) {
+        // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
+        // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
+        CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
             val current = store
             // A closing screen keeps drawing what it showed while it moves away.
             val openTask = rememberLast(task)
@@ -298,8 +300,12 @@ fun ChatScreen(
     val density = LocalDensity.current
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         val headerPx = with(density) { top.roundToPx() }
-        Column(modifier.imePadding()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+        // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
+        // it, seen blurred through its glass, and its last row rests above it.
+        val backdrop = rememberBackdrop()
+        var composerHeight by remember { mutableStateOf(0.dp) }
+        Box(modifier.imePadding()) {
+            Box(Modifier.fillMaxSize().backdropSource(backdrop, MaterialTheme.colorScheme.background)) {
                 when {
                     // The gliding rows draw over both lists, clipped to the transcript as the lists are.
                     state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
@@ -319,6 +325,7 @@ fun ChatScreen(
                             onQuote = onQuote,
                             scroll = scroll,
                             top = top,
+                            bottom = composerHeight,
                             handoff = handoff,
                             covered = layer != null,
                         )
@@ -329,6 +336,7 @@ fun ChatScreen(
                                 main = list,
                                 chatRows = state.rows,
                                 top = top,
+                                bottom = composerHeight,
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
@@ -342,7 +350,7 @@ fun ChatScreen(
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
                 if (state.loaded && layer == null) {
-                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + 8.dp))
                     TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), headerPx)
                     UnreadPillButton(
                         store = store,
@@ -369,27 +377,31 @@ fun ChatScreen(
                     )
                 }
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
-                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight))
             }
-            Composer(
-                store = store,
-                workspace = workspace,
-                running = state.running,
-                loaded = state.loaded,
-                replyTo = replyTo,
-                inThread = layer != null,
-                onCancelReply = { replyTo = null },
-                onRestoreReply = { replyTo = it },
-                onSent = {
-                    replyTo = null
-                    // The guardian's own message brings the list to it. Under a reply chain the
-                    // chat stays where it is; the chain shows the send at its end.
-                    if (layer == null) {
-                        scroll.follow(true)
-                        scope.launch { list.animateScrollToItem(0) }
-                    }
-                },
-            )
+            Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
+                CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                    Composer(
+                        store = store,
+                        workspace = workspace,
+                        running = state.running,
+                        loaded = state.loaded,
+                        replyTo = replyTo,
+                        inThread = layer != null,
+                        onCancelReply = { replyTo = null },
+                        onRestoreReply = { replyTo = it },
+                        onSent = {
+                            replyTo = null
+                            // The guardian's own message brings the list to it. Under a reply chain the
+                            // chat stays where it is; the chain shows the send at its end.
+                            if (layer == null) {
+                                scroll.follow(true)
+                                scope.launch { list.animateScrollToItem(0) }
+                            }
+                        },
+                    )
+                }
+            }
         }
     }
     if (header == null) {
@@ -437,6 +449,8 @@ private fun Transcript(
     handoff: ThreadHandoff? = null,
     /** A reply chain covers the list: it stays where it is, hidden and still, until the chain closes. */
     covered: Boolean = false,
+    /** How far up it ends: over the composer, which it scrolls beneath. */
+    bottom: Dp = 0.dp,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
@@ -452,7 +466,7 @@ private fun Transcript(
         reverseLayout = true,
         userScrollEnabled = !covered,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp + bottom),
     ) {
         // Under a reply chain each row fades on its own, so a row that glides stays whole.
         val fade = Modifier.graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) }

@@ -8,8 +8,10 @@ import androidx.annotation.StringRes
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.UriHandler
@@ -33,25 +35,27 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Files this large are not opened on the phone. */
 const val OPEN_LIMIT = 100L * 1024 * 1024
 
-/** The link opener of the chats of one Rome, for `LocalUriHandler`. */
+/** The link opener of the chats of one Rome, for `LocalUriHandler`; `openTask` opens a task chat a task link names. */
 @Composable
-fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState): UriHandler {
+fun rememberChatLinks(api: InstanceApi, notices: SnackbarHostState, openTask: (String) -> Unit): UriHandler {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices) }
+    val task by rememberUpdatedState(openTask)
+    return remember(api, context, notices) { ChatLinkOpener(context, api, scope, notices) { task(it) } }
 }
 
 /**
  * Opens a link tapped in a chat: a file of the instance downloads with the session, then a
  * picture or any other file opens in an app that shows its type, and a page or a drawing goes to
- * the share sheet. A folder or a file no route serves says it cannot be opened here. Any other
- * link opens as the system opens it.
+ * the share sheet. A folder or a file no route serves says it cannot be opened here. A task link
+ * opens its task chat over the chat. Any other link opens as the system opens it.
  */
 private class ChatLinkOpener(
     private val context: Context,
     private val api: InstanceApi,
     private val scope: CoroutineScope,
     private val notices: SnackbarHostState,
+    private val openTask: (String) -> Unit,
 ) : UriHandler {
     private val system = AndroidUriHandler(context)
     private var opening = false
@@ -63,6 +67,7 @@ private class ChatLinkOpener(
             is ChatLink.File -> open(link.file)
             ChatLink.UnopenableFile -> say(R.string.cannot_open)
             is ChatLink.Page -> openSystem(link.url)
+            is ChatLink.Task -> openTask(link.chatId)
             ChatLink.Other -> openSystem(uri)
         }
     }

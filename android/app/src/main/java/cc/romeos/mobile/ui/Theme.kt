@@ -16,6 +16,8 @@ private val Light = lightColorScheme(
     onPrimaryContainer = Color(0xFF5A2410),
     secondaryContainer = Color(0xFFE8E1D7),
     onSecondaryContainer = Color(0xFF1A130F),
+    // iOS `primaryText`: a link in a message.
+    tertiary = Color(0xFFB4532F),
     background = Color(0xFFF4F3EF),
     onBackground = Color(0xFF1A130F),
     surface = Color(0xFFF4F3EF),
@@ -39,6 +41,7 @@ private val Dark = darkColorScheme(
     onPrimaryContainer = Color(0xFFEE9A7C),
     secondaryContainer = Color(0xFF2A2523),
     onSecondaryContainer = Color(0xFFF4F3EF),
+    tertiary = Color(0xFFEE9A7C),
     background = Color(0xFF0B0907),
     onBackground = Color(0xFFF4F3EF),
     surface = Color(0xFF0B0907),

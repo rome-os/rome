@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -53,7 +52,9 @@ import cc.romeos.mobile.chat.SendState
 import cc.romeos.mobile.chat.Upload
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.markdownExtendedSpans
+import com.mikepenz.markdown.model.markdownInlineContent
 import com.mikepenz.markdown.model.rememberMarkdownState
 import java.time.Instant
 import java.time.LocalDate
@@ -62,7 +63,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val BubbleRadius = 20.dp
-private val BubbleTight = 6.dp
+private val BubbleTight = 4.dp
 
 /** The time line between messages an hour or more apart: "Today 09:12", "Yesterday 18:20", a weekday, or a date. */
 @Composable
@@ -94,7 +95,8 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     val images = row.uploads.filter(Upload::isImage)
     val files = row.uploads.filterNot(Upload::isImage)
     val openViewer = LocalPictureViewer.current
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    // 56 dp clear of the row's start, as on iOS.
+    Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
         Box(Modifier.notePress(press)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
@@ -109,12 +111,16 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(BubbleRadius),
-                        modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(BubbleRadius)).pressMenu { menu = true },
+                        modifier = Modifier.clip(RoundedCornerShape(BubbleRadius)).pressMenu { menu = true },
                     ) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             row.quote?.let { QuoteLine(it, onPrimary = true, onJump = onJump) }
                             if (row.text.isNotBlank()) {
-                                Text(row.text, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f))
+                                Text(
+                                    row.text,
+                                    style = ChatTextStyle,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f),
+                                )
                             }
                             for (file in files) FileChip(file.name, onPrimary = true)
                         }
@@ -179,19 +185,28 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             openViewer(gallery, Pictures.start(gallery, link))
         }
     }
-    // As wide as its words, up to most of the row.
-    BoxWithConstraints(Modifier.fillMaxWidth().notePress(press)) {
+    // As wide as its words, up to the whole row, as on iOS.
+    Box(Modifier.fillMaxWidth().notePress(press)) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = shape,
-            modifier = Modifier.widthIn(max = maxWidth * 0.92f).clip(shape).pressMenu { menu = true },
+            modifier = Modifier.clip(shape).pressMenu { menu = true },
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
+                val taskLinks = rememberTaskLinkMarkdown(content)
                 Markdown(
                     markdownState = rememberMarkdownState(content, immediate = parseNow),
-                    colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
+                    colors = chatMarkdownColors(),
+                    typography = chatMarkdownTypography(),
+                    padding = chatMarkdownPadding(),
+                    dimens = chatMarkdownDimens(),
+                    components = remember { chatMarkdownComponents() },
+                    success = ChatMarkdownBlocks,
                     imageTransformer = images,
+                    annotator = taskLinks?.annotator ?: markdownAnnotator(),
+                    inlineContent = taskLinks?.inlineContent ?: markdownInlineContent(),
+                    extendedSpans = taskLinks?.extendedSpans ?: markdownExtendedSpans(),
                     modifier = Modifier,
                 )
             }

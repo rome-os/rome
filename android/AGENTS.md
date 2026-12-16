@@ -13,6 +13,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 - When adding an icon, download its Material Symbols Rounded 24 dp vector (`symbols/android/<name>/materialsymbolsrounded/<name>_24px.xml` in google/material-design-icons) into `res/drawable/ic_<name>.xml` without its `android:tint`, and name it in `RomeIcons`.
 - When adding a list that the server can change, wrap it in `Refreshable` so a pull reads it again.
 - When adding a menu, use `RomeMenu` (`ui/RomeMenu.kt`), Material 3 Expressive's grouped menu; a long-press menu uses `PressMenu`, which opens where the finger went down.
+- When drawing Markdown in a message, hand `Markdown` the styles in `ui/ChatMarkdown.kt` (colors, typography, padding, dimens, components and `ChatMarkdownBlocks`), which follow iOS's chat type; the library's defaults draw `#` at display size.
 - When telling the guardian something short (a file that would not open, an action that failed), show it through `LocalNotices` as a Snackbar, never a `Toast`.
 
 ## Traps
@@ -32,5 +33,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 **The task list writes its times as epoch milliseconds, the outputs list as ISO strings.** Read a task row's times with `millisOf`, which takes either; a row that fails to read drops alone, so a wrong type empties the list quietly.
 
 **A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` unless a stored error part of the same turn already says it.
+
+**Android blurs nothing behind a view.** A see-through surface over the chat shows the chat sharp and, under it, its own shadow as a pale box. A control that floats over a page is a `GlassSurface` (`ui/Backdrop.kt`) inside `LocalBackdrop`, with the page a `backdropSource`: the page draws itself into a layer once more, and the control draws that layer blurred inside its shape. Android 11 and older cannot blur a layer, so there the control is opaque.
 
 **A send stays in the chat's draft until the server takes it.** `ChatStore` hands each send to `DraftStore` and removes it only when its POST returns. A failed send comes back into the composer once its bubble leaves the screen (the chat closes, or the app is killed), so never drop its slot on failure.
