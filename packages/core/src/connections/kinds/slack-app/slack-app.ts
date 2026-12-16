@@ -32,6 +32,7 @@ import { isDepositedFor } from "./deposit.js";
 import {
   authorOf,
   inTimeline,
+  isOfWorkspace,
   isSaid,
   type SlackMember,
   SlackWorkspaceUnknown,
@@ -104,6 +105,11 @@ export interface SlackAppAccountLink {
  *  docs/slack-gateway.md. */
 const ACCOUNT_LINK_TYPE = "rome_account_link";
 const SLACK_ID = /^[A-Z0-9]{1,32}$/;
+
+/** An event as the Worker deposits it: Slack's envelope, with the id of the
+ *  installation the Worker routed it by. Contract: rome-cloud
+ *  docs/slack-gateway.md. */
+type SlackAppDeposit = SlackEventCallback & { rome_installation_id?: unknown };
 
 /** The account link in a frame's payload: null when the payload is none,
  *  "invalid" when it is one this Rome cannot read. */
@@ -203,12 +209,18 @@ function withinRead(ts: string, read: TalkHistoryRead): boolean {
 
 /**
  * The connection's `Message` for `kept`, a message as the connection reads
- * it, said to the bot account `receivedBy`, through an app when `viaApp`. Platform facts only: Rome works out whom it
+ * it, said to the bot account `receivedBy`, through an app when `viaApp`, by
+ * a sender of `installation`. Platform facts only: Rome works out whom it
  * addresses (docs/design/connections.md). The app hears a group only
  * when it is mentioned, so a mention lists the bot's account; no other account
  * a message mentions is listed.
  */
-export function messageOf(kept: ChannelMessage, receivedBy: string, viaApp = false): Message {
+export function messageOf(
+  kept: ChannelMessage,
+  receivedBy: string,
+  viaApp = false,
+  installation?: string,
+): Message {
   const direct = kept.thread?.kind === "dm";
   return {
     id: kept.messageId,
@@ -224,6 +236,7 @@ export function messageOf(kept: ChannelMessage, receivedBy: string, viaApp = fal
       ...(kept.senderDisplayName !== undefined ? { name: kept.senderDisplayName } : {}),
       ...(kept.senderUsername !== undefined ? { handle: kept.senderUsername } : {}),
       ...(viaApp ? { viaApp } : {}),
+      ...(installation ? { installation } : {}),
     },
     content: { text: kept.text, attachments: kept.attachments },
     receivedBy,
@@ -298,9 +311,9 @@ export class SlackAppAdapter {
       log.warn("slack app frame not signed for this Rome");
       return "not_mine";
     }
-    let payload: SlackEventCallback;
+    let payload: SlackAppDeposit;
     try {
-      payload = JSON.parse(new TextDecoder().decode(body)) as SlackEventCallback;
+      payload = JSON.parse(new TextDecoder().decode(body)) as SlackAppDeposit;
     } catch {
       return "rejected";
     }
@@ -345,7 +358,7 @@ export class SlackAppAdapter {
     }
   }
 
-  private async readEvent(payload: SlackEventCallback, eventId: string): Promise<MailboxRead> {
+  private async readEvent(payload: SlackAppDeposit, eventId: string): Promise<MailboxRead> {
     const event = payload.event;
     // A direct message arrives as `message` in an `im`. In a group the app
     // hears only what mentions it, as `app_mention`; Slack sends no other
@@ -406,6 +419,18 @@ export class SlackAppAdapter {
         ? { inThread: `${event.channel}:${event.thread_ts}` as ChatId }
         : {}),
     };
+    // Only Slack's answer about the author tells that they are of the
+    // workspace: the workspace a message names, or the app's own when Slack
+    // has not answered, proves nothing. A post through an app is a bot's.
+    const installationId = payload.rome_installation_id;
+    const installation =
+      event.user &&
+      event.bot_id === undefined &&
+      isOfWorkspace(name, this.config.teamId) &&
+      typeof installationId === "string" &&
+      installationId
+        ? installationId
+        : undefined;
     // Connections tells the mailbox the message was received only once Chats
     // has it on record (docs/design/connections.md).
     // Read, not yet recorded: a refused message is read again on each resend.
@@ -416,6 +441,7 @@ export class SlackAppAdapter {
           message,
           slackSenderId(this.config.teamId, this.config.botUserId),
           event.bot_id !== undefined,
+          installation,
         ),
       ],
     };
