@@ -26,7 +26,7 @@ import {
 import type { ModelTier } from "./model-tier.js";
 import { providerAvailability } from "./provider-availability.js";
 import { providerOfDefault, signedInProviders, type DefaultProvider } from "./default-provider.js";
-import { followingSelection } from "./model-strength.js";
+import { firstStrongSelection, followingSelection } from "./model-strength.js";
 
 /**
  * What a run asks for. `providerId` on a tier restricts it to that provider's
@@ -132,7 +132,11 @@ function codexAllows(terms: CodexTerms, model: string): boolean {
   return terms.credits || !terms.report || accountAllowsModel(terms.report.account, model);
 }
 
+/** Large runs Codex's strong model; medium Sol and small Luna, each else Terra. */
 function codexTierModel(tier: ModelTier, terms: CodexTerms): string {
+  if (tier === "large") {
+    return MODEL_SELECTIONS[firstStrongSelection((model) => codexAllows(terms, model))].model;
+  }
   const preferred = tier === "small" ? CODEX_LUNA_MODEL : CODEX_SOL_MODEL;
   return codexAllows(terms, preferred) ? preferred : CODEX_TERRA_MODEL;
 }

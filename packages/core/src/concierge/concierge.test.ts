@@ -5710,7 +5710,7 @@ describe("Concierge chat", () => {
       "Main chat",
       undefined,
       undefined,
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.3-astra",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -5731,7 +5731,7 @@ describe("Concierge chat", () => {
       "Main chat",
       undefined,
       undefined,
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.3-astra",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -6036,13 +6036,13 @@ describe("Concierge chat", () => {
     expect(update).not.toHaveBeenCalled();
     service.deps.held = () => false;
     await service.ensureChatId();
-    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.1-sol", "auto");
+    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.3-astra", "auto");
   });
 
   it("gives a chat created before any default its model once a default is set", async () => {
     const { service, update } = serviceWith(codexOnly, true, null);
     await service.ensureChatId();
-    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.1-sol", "auto");
+    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.3-astra", "auto");
   });
 
   it("falls back to Terra without Sol access, and to Opus on a Claude login", async () => {
@@ -6721,7 +6721,7 @@ describe("Concierge chats", () => {
     });
     await s.service.runSystemTurn(CONCIERGE_CHAT, "<external_events/>");
     // The runtime opens on the default provider's model.
-    expect(openedOn).toEqual(["openai/gpt-6.1-sol"]);
+    expect(openedOn).toEqual(["openai/gpt-6.3-astra"]);
     expect(s.backendTurns.at(-1)).toMatchObject({ sessionId: `opened-${CONCIERGE_CHAT}` });
   });
 

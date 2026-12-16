@@ -12,6 +12,11 @@ import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import {
+  CODEX_STRONG_SELECTIONS,
+  MODEL_CATALOG,
+  type ModelSelectionId,
+} from "@rome/api-types/models";
 import type {
   FavorActionAuthorization,
   FavorActionRequestSyncPage,
@@ -975,12 +980,16 @@ function DeveloperSettingsSection({
   );
 }
 
+/** The provider's own ID of a model selection, as a tier mapping takes it. */
+const modelIdOf = (id: ModelSelectionId) =>
+  MODEL_CATALOG.find((entry) => entry.id === id)?.modelId ?? id;
+
 const TIER_MODEL_MAPPING_FIELDS: Array<{
   provider: ConfigurableProviderId;
   tier: ModelTier;
   placeholder: string;
 }> = [
-  { provider: "openai", tier: "large", placeholder: "gpt-6.1-sol" },
+  { provider: "openai", tier: "large", placeholder: modelIdOf(CODEX_STRONG_SELECTIONS[0]) },
   { provider: "openai", tier: "medium", placeholder: "gpt-6.1-sol" },
   { provider: "openai", tier: "small", placeholder: "gpt-6-luna" },
   { provider: "anthropic", tier: "large", placeholder: "claude-opus-5-5[1m]" },

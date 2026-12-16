@@ -169,6 +169,17 @@ describe("which provider a chat that follows the default runs on", () => {
     await providers.follow("fast");
     expect(await row("fast")).toEqual({ selection: "openai/gpt-6-luna", by: "auto" });
   });
+
+  it("names the model keeping a chat on another provider runs, and moves nothing", async () => {
+    const { providers, row, selected, settings } = await setup();
+    // The plain chat last ran Opus: Codex's strong model.
+    expect(await providers.keptOn("plain", "openai")).toBe("openai/gpt-6.3-astra");
+    expect(await providers.keptOn("fast", "openai")).toBe("openai/gpt-6-luna");
+    expect(await providers.keptOn("picked", "openai")).toBeNull();
+    expect(await row("plain")).toEqual({ selection: null, by: null });
+    expect(selected).toEqual([]);
+    expect(settings.size).toBe(0);
+  });
 });
 
 describe("the model a kept chat stays on", () => {

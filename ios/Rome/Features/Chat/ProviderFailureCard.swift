@@ -106,7 +106,7 @@ struct ProviderFailureCardView: View {
                     store.press(action, part: part, messageId: messageId)
                 }
             } label: {
-                Text(verbatim: action.title)
+                Text(verbatim: action.title(in: part))
                     .romeFont(CardScale.actionFont, primary ? .semibold : .medium)
                     .foregroundStyle(primary ? Color.white : Palette.fg)
                     .lineLimit(1)

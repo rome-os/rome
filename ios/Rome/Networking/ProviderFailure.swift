@@ -46,6 +46,9 @@ struct ProviderFailurePart: Hashable, Sendable {
     /// For a quota: Rome continues the stopped turn by itself once it ends.
     var continues = false
     var alternatives: [DefaultModelProvider] = []
+    /// The model each alternative runs this chat on, by its wire name, so its
+    /// button names it. Absent on older cards.
+    var alternativeModels: [String: String] = [:]
     let chatId: String
     /// Absent on cards written before it: read from the reason.
     var card: Kind? = nil
@@ -60,12 +63,13 @@ struct ProviderFailurePart: Hashable, Sendable {
     var retrying = false
     var resolved: Resolution? = nil
 
-    init(provider: DefaultModelProvider, reason: String, until: String? = nil, continues: Bool = false, alternatives: [DefaultModelProvider] = [], chatId: String, card: Kind? = nil, model: String? = nil, replacement: Replacement? = nil, credits: Bool = false, detail: String? = nil, retrying: Bool = false, resolved: Resolution? = nil) {
+    init(provider: DefaultModelProvider, reason: String, until: String? = nil, continues: Bool = false, alternatives: [DefaultModelProvider] = [], alternativeModels: [String: String] = [:], chatId: String, card: Kind? = nil, model: String? = nil, replacement: Replacement? = nil, credits: Bool = false, detail: String? = nil, retrying: Bool = false, resolved: Resolution? = nil) {
         self.provider = provider
         self.reason = reason
         self.until = until
         self.continues = continues
         self.alternatives = alternatives
+        self.alternativeModels = alternativeModels
         self.chatId = chatId
         self.card = card
         self.model = model
@@ -88,6 +92,7 @@ struct ProviderFailurePart: Hashable, Sendable {
             until: value["until"]?.string,
             continues: value["continues"]?.bool ?? false,
             alternatives: (value["alternatives"]?.array ?? []).compactMap(\.string).map(DefaultModelProvider.init(wire:)),
+            alternativeModels: (value["alternativeModels"]?.object ?? [:]).compactMapValues(\.string),
             chatId: value["chatId"]?.string ?? "",
             card: value["card"]?.string.flatMap(Kind.init(rawValue:)),
             model: value["model"]?.string,
@@ -192,6 +197,15 @@ enum ProviderFailureAction: Hashable, Sendable {
         case .switchTo, .useCredits: return true
         default: return false
         }
+    }
+
+    /// The title on a card's button: a switch to another account names the
+    /// model it runs this chat on, when the card says.
+    func title(in part: ProviderFailurePart) -> String {
+        if case .switchTo(let provider) = self, let model = part.alternativeModels[provider.wire] {
+            return String(localized: "Switch to \(provider.name) (\(ModelNames.display(model)))")
+        }
+        return title
     }
 
     var title: String {

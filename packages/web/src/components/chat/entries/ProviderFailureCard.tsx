@@ -70,6 +70,8 @@ export interface FailureFacts {
   card?: ProviderFailureCardKind;
   model?: string;
   alternatives: DefaultModelProvider[];
+  /** The model each alternative runs this chat on, for its button. */
+  alternativeModels?: Partial<Record<"anthropic" | "openai", string>>;
   credits?: boolean;
   replacement?: { selection: string; model: string };
   detail?: string;
@@ -260,6 +262,16 @@ export function FailureActions({
   const replacement = kind === "model" ? facts.replacement : undefined;
   // Rome credits used up leave no account logged in: logging in is the way on.
   const canLogIn = kind === "account";
+  const switchLabel = (provider: DefaultModelProvider) => {
+    if (provider === "rome_credits") return t("providerFailure.useCredits");
+    const model = facts.alternativeModels?.[provider];
+    return model
+      ? t("providerFailure.switchToModel", {
+          provider: providerName(provider),
+          model: modelDisplayName(model),
+        })
+      : t("providerFailure.switchTo", { target: providerName(provider) });
+  };
   return (
     <div>
       {
@@ -288,9 +300,7 @@ export function FailureActions({
               disabled={pending}
               onClick={() => setConfirming(provider)}
             >
-              {provider === "rome_credits"
-                ? t("providerFailure.useCredits")
-                : t("providerFailure.switchTo", { target: providerName(provider) })}
+              {switchLabel(provider)}
             </Button>
           ))}
           {replacement && (

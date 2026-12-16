@@ -206,7 +206,7 @@ Which provider and model a turn uses. An [exact selection](#exact-selection) or 
 
 ## Model strength
 
-How strong a model a chat runs on, per provider: **fast** is the provider's quick model (Sonnet on Claude, Luna on Codex), **strong** its best (Opus on Claude, Sol on Codex). On Codex each falls back to Terra when the account may not use it.
+How strong a model a chat runs on, per provider: **fast** is the provider's quick model (Sonnet on Claude, Luna on Codex), **strong** its best (Opus on Claude, GPT-6.3 Astra on Codex). On Codex, strong falls back to Sol and then Terra, and fast to Terra, when the account may not use the model. Codex's large [tier](../concepts/agents.md#model-selection) runs the same strong model. The list is `CODEX_STRONG_SELECTIONS` in [`packages/api-types/src/models.ts`](../../packages/api-types/src/models.ts).
 
 - A Concierge chat runs the strong model of the default provider. A topic chat starts on it as Rome's choice, whatever the main chat runs, and a Concierge chat on another model Rome chose moves to it before its next turn.
 - The Concierge picks fast or strong for each task chat it starts and stores it as the task chat's [selection](#model-selection), made by Rome, together with the task's reasoning effort. A selection Rome made follows the default provider at the same strength. A task started with neither runs as any chat does, by its agent's tier at the dashboard's effort.

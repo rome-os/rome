@@ -46,6 +46,15 @@ import Testing
         #expect(ProviderFailureAction.switchTo(.anthropic).switchBody == .object(["kind": .string("provider"), "provider": .string("anthropic"), "makeDefault": .bool(false)]))
     }
 
+    @Test func aSwitchNamesTheModelItRunsTheChatOn() {
+        let part = failure(["provider": "anthropic", "reason": "quota", "card": "wait", "alternatives": ["openai"], "alternativeModels": ["openai": "gpt-6.3-astra"]])
+        #expect(part.alternativeModels == ["openai": "gpt-6.3-astra"])
+        #expect(ProviderFailureAction.switchTo(.openai).title(in: part) == "Switch to ChatGPT (GPT-6.3 Astra)")
+        // A card written before the field names the account alone.
+        let older = failure(["provider": "anthropic", "reason": "quota", "card": "wait", "alternatives": ["openai"]])
+        #expect(ProviderFailureAction.switchTo(.openai).title(in: older) == "Switch to ChatGPT")
+    }
+
     @Test func aTemporaryWaitRetries() {
         let part = failure(["provider": "anthropic", "reason": "temporary"])
         // A card from before `card` reads its kind from the reason.

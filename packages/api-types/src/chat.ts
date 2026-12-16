@@ -364,6 +364,12 @@ export interface ProviderFailurePart {
   followsDefault: boolean;
   /** Other logged-in accounts that can run now: "Switch to {provider}". */
   alternatives: DefaultModelProvider[];
+  /**
+   * The model each of `alternatives` runs this chat on, by provider, so its
+   * button names it: "Switch to {provider} ({model})". A provider's own model
+   * ID. Absent on older cards, and for a provider whose model is not known.
+   */
+  alternativeModels?: Partial<Record<"anthropic" | "openai", string>>;
   /** The chat the card is in, so its actions act there. */
   chatId: string;
   /** What the guardian has to do. Absent on cards written before it existed. */
