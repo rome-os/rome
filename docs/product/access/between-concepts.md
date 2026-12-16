@@ -75,7 +75,7 @@ Removing a member and trusting a community are two decisions, and each counts at
 
 ## Undecided
 
-- Whose work it is when a community account starts something. Until it is decided, it counts as the guardian's.
+- Whose work it is when a community account starts something, since no person is behind it. It is never the guardian's own: what a member may not reach (requirement 5), a community account may not reach. Until it is decided, a community account starts nothing.
 - Whether the guardian is told when a member trusts a community or stops trusting it. Until it is decided, the guardian is not told.
 - Whether a Feishu tenant is a community. It waits for a test that Feishu tells an account of the tenant from one outside it. Until then it is not a community.
 - Whether a person can take any of their accounts off themselves. Today a person can do it for an account they added on the platform's page, and an account added with a code stays until the person is removed.
