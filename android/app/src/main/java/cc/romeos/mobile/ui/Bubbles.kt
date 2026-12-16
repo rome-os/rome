@@ -87,7 +87,7 @@ fun TimeLine(at: Instant) {
     }
 }
 
-/** The guardian's message: a bubble on the right, with the files it sent and the Concierge's mark on its corner. */
+/** The guardian's message: a bubble on the right, with the photos it sent above it and the Concierge's mark on the bubble's corner. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
@@ -98,18 +98,23 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
     val openViewer = LocalPictureViewer.current
     val selection = LocalTextSelection.current
     val selecting = selection.isSelecting(row.key, row.text)
+    val hasBubble = hasUserBubble(row.text, row.quote != null, files.isNotEmpty())
     // 56 dp clear of the row's start, as on iOS.
     Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
         Box(Modifier.notePress(press)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((index, image) in images.withIndex()) {
-                            UploadImage(image, single = images.size == 1) { openViewer(uploadGallery(images), index) }
+                    // Held to its widest line, so its start corner is the first photo's, where a mark of photos sent alone goes.
+                    Box {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((index, image) in images.withIndex()) {
+                                UploadImage(image, single = images.size == 1) { openViewer(uploadGallery(images), index) }
+                            }
                         }
+                        if (!hasBubble) row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
                     }
                 }
-                if (row.text.isNotBlank() || row.quote != null || files.isNotEmpty()) {
+                if (hasBubble) Box {
                     Surface(
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -133,16 +138,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                             for (file in files) FileChip(file.name, onPrimary = true)
                         }
                     }
-                }
-            }
-            row.mark?.let { mark ->
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.align(Alignment.TopStart).offset(x = (-12).dp, y = (-10).dp).size(28.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) { Text(mark, style = MaterialTheme.typography.bodyMedium) }
+                    row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
                 }
             }
             MessageMenu(
@@ -169,6 +165,25 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
             }
             else -> Unit
         }
+    }
+}
+
+/**
+ * The message draws a bubble under its photos: words, a quote or files go in it. Its mark goes
+ * on the bubble's corner, as on iOS and the web; only photos sent alone carry it on theirs.
+ */
+internal fun hasUserBubble(text: String, quoted: Boolean, files: Boolean): Boolean = text.isNotBlank() || quoted || files
+
+/** The Concierge's mark (its status or reaction) over the top start corner of what it marks. */
+@Composable
+private fun MarkBadge(mark: String, modifier: Modifier) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+        shadowElevation = 2.dp,
+        modifier = modifier.offset(x = (-12).dp, y = (-10).dp).size(28.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Text(mark, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
