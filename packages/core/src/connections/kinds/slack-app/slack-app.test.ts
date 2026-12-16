@@ -776,6 +776,64 @@ describe("Slack app Web API", () => {
     expect(calls[0]?.body).toEqual({ channel: "D1", markdown_text: "hi" });
   });
 
+  it("reads a member's workspace and the marks Slack gives them alongside their name", async () => {
+    const member = (user: Record<string, unknown>) =>
+      createSlackAppWebApi(
+        "http://slack-gateway.test",
+        (async () => Response.json({ ok: true, user })) as unknown as typeof fetch,
+        async () => "instance-jwt",
+      ).userName(TEAM, "U1");
+    expect(
+      await member({
+        name: "ann",
+        real_name: "Ann Lee",
+        team_id: "T_HOME",
+        enterprise_user: { teams: ["T_HOME", "T_OTHER"] },
+        is_restricted: false,
+        is_ultra_restricted: false,
+        is_bot: false,
+        deleted: false,
+      }),
+    ).toEqual({
+      displayName: "Ann Lee",
+      username: "ann",
+      teamId: "T_HOME",
+      teams: ["T_HOME", "T_OTHER"],
+      guest: false,
+      bot: false,
+      deleted: false,
+    });
+    expect(await member({ name: "g", is_restricted: true, is_ultra_restricted: false })).toEqual(
+      expect.objectContaining({ guest: true }),
+    );
+    expect(await member({ name: "g", is_ultra_restricted: true })).toEqual(
+      expect.objectContaining({ guest: true }),
+    );
+    expect(await member({ name: "x", is_bot: true, deleted: true })).toEqual(
+      expect.objectContaining({ bot: true, deleted: true }),
+    );
+    expect(await member({ name: "g", is_restricted: false, is_ultra_restricted: false })).toEqual(
+      expect.objectContaining({ guest: false }),
+    );
+    expect(await member({ name: "g", is_restricted: false })).not.toHaveProperty("guest");
+    expect(
+      await member({ name: "g", is_restricted: "yes", is_ultra_restricted: false }),
+    ).not.toHaveProperty("guest");
+  });
+
+  it("leaves a mark out when Slack's answer does not carry it", async () => {
+    const answer = await createSlackAppWebApi(
+      "http://slack-gateway.test",
+      (async () =>
+        Response.json({
+          ok: true,
+          user: { name: "ann", is_bot: "yes" },
+        })) as unknown as typeof fetch,
+      async () => "instance-jwt",
+    ).userName(TEAM, "U1");
+    expect(answer).toEqual({ username: "ann" });
+  });
+
   it("reads a workspace the Worker no longer holds for this Rome as a refused credential", async () => {
     const api = createSlackAppWebApi(
       "http://slack-gateway.test",
