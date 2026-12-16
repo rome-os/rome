@@ -107,6 +107,18 @@ export function slackMessage(
   };
 }
 
+/** Whether Slack's answer says `member` is an account of the workspace
+ *  `teamId`, as its home or as one of its Enterprise Grid org's, and not a
+ *  guest, a bot or deleted. An answer that leaves out any mark says no. */
+export function isOfWorkspace(member: SlackMember, teamId: string): boolean {
+  return (
+    (member.teamId === teamId || member.teams?.includes(teamId) === true) &&
+    member.guest === false &&
+    member.bot === false &&
+    member.deleted === false
+  );
+}
+
 /** A message whose author Slack placed only in an Enterprise Grid org, while
  *  Slack's directory has not named their workspace. The author has no
  *  account id yet, so the message is not handed over until it does. */
