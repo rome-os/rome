@@ -365,7 +365,8 @@ function NextUpBlock({ routine }: { routine: Routine | undefined }) {
 function StatsBar({ routines }: { routines: Routine[] }) {
   const { t } = useTranslation("routines");
   const active = routines.filter((r) => r.enabled).length;
-  const paused = routines.filter((r) => !r.enabled).length;
+  // The same paused routines the list hides and the menu counts.
+  const paused = routines.filter(isPaused).length;
   const nextRoutine = routines
     .filter((r) => r.enabled && r.nextRunAt && !isPast(r.nextRunAt))
     .sort((a, b) => new Date(a.nextRunAt!).getTime() - new Date(b.nextRunAt!).getTime())[0];

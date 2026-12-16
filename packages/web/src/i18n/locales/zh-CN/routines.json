@@ -26,6 +26,7 @@
     "stateGroup": "状态",
     "triggerGroup": "触发方式",
     "showPaused": "显示已暂停",
+    "pausedCount_one": "{{count}} 个已暂停",
     "pausedCount_other": "{{count}} 个已暂停",
     "withPaused": "+ 已暂停"
   },
@@ -280,6 +281,7 @@
     "action": "动作"
   },
   "paused": {
+    "hidden_one": "已隐藏 {{count}} 个已暂停的例程",
     "hidden_other": "已隐藏 {{count}} 个已暂停的例程",
     "show": "显示"
   }

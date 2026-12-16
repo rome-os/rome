@@ -26,6 +26,7 @@
     "stateGroup": "狀態",
     "triggerGroup": "觸發方式",
     "showPaused": "顯示已暫停",
+    "pausedCount_one": "{{count}} 個已暫停",
     "pausedCount_other": "{{count}} 個已暫停",
     "withPaused": "+ 已暫停"
   },
@@ -280,6 +281,7 @@
     "action": "動作"
   },
   "paused": {
+    "hidden_one": "已隱藏 {{count}} 個已暫停的例行工作",
     "hidden_other": "已隱藏 {{count}} 個已暫停的例行工作",
     "show": "顯示"
   }

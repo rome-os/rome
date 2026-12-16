@@ -884,7 +884,7 @@ describe("RoutinesPage", () => {
     expect(await screen.findByRole("radio", { name: "List" })).toBeTruthy();
     expect(screen.queryByRole("radio", { name: "Table" })).toBeNull();
 
-    // The stat cell and the card's mark use one word for `!enabled`.
+    // The stat cell and the card's mark use one word for a paused routine.
     expect(screen.getByText("Paused")).toBeTruthy();
     await showPaused(user);
     const card = await screen.findByRole("link", { name: "Morning tidy" });
@@ -962,8 +962,9 @@ describe("RoutinesPage", () => {
       expect(await screen.findByRole("link", { name: "Morning tidy" })).toBeTruthy();
       expect(screen.queryByRole("link", { name: "Old report" })).toBeNull();
       expect(screen.queryByRole("link", { name: /Old orders/ })).toBeNull();
-      // The Done section stays as it was.
+      // The Done section stays as it was, and the stat counts the same two.
       expect(screen.getByRole("button", { name: /Done/ })).toBeTruthy();
+      expect(screen.getByText("Paused").parentElement?.textContent).toBe("Paused2");
 
       await user.click(screen.getByRole("button", { name: "All routines" }));
       const toggle = await screen.findByRole("menuitemcheckbox", { name: /Show paused/ });
