@@ -52,6 +52,71 @@ describe("ScheduleTriggerProvider", () => {
     testDb.close();
   });
 
+  it("runs one daily task at both 09 and 18 through DST, and stops both when deactivated", async () => {
+    rs.useFakeTimers();
+    try {
+      rs.setSystemTime(new Date("2026-03-08T15:59:00Z"));
+      const id = await repo.create({
+        name: "Brief",
+        trigger: {
+          type: "schedule",
+          tzMode: "fixed",
+          tzid: "America/Los_Angeles",
+          localTime: "09:00",
+          rrule: "FREQ=DAILY;BYHOUR=9,18",
+        },
+        actionName: "noop",
+        args: {},
+      });
+      const row = (await repo.findById(id))!;
+      const fire = rs.fn(async () => {});
+      await provider.activate(buildRoutine({ id, trigger: row.trigger as Trigger }), fire);
+      expect((await repo.findById(id))?.nextRunAt?.toISOString()).toBe("2026-03-08T16:00:00.000Z");
+      rs.setSystemTime(new Date("2026-03-08T16:00:00Z"));
+      await jobFor(provider, id).trigger();
+      expect((await repo.findById(id))?.nextRunAt?.toISOString()).toBe("2026-03-09T01:00:00.000Z");
+      rs.setSystemTime(new Date("2026-03-09T01:00:00Z"));
+      await jobFor(provider, id).trigger();
+      expect(fire).toHaveBeenCalledTimes(2);
+      await provider.deactivate(id);
+      expect(provider.isActive(id)).toBe(false);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+  it("preserves different-minute pairs without firing the hour/minute cross product", async () => {
+    rs.useFakeTimers();
+    try {
+      rs.setSystemTime(new Date("2026-12-15T07:00:00Z"));
+      const id = await repo.create({
+        name: "Custom brief",
+        trigger: {
+          type: "schedule",
+          tzMode: "fixed",
+          tzid: "UTC",
+          localTime: "08:15",
+          rrule: "FREQ=DAILY;BYHOUR=8,19;BYMINUTE=15,30;BYSETPOS=1,4",
+        },
+        actionName: "noop",
+        args: {},
+      });
+      const row = (await repo.findById(id))!;
+      const fire = rs.fn(async () => {});
+      await provider.activate(buildRoutine({ id, trigger: row.trigger as Trigger }), fire);
+      for (const [time, count] of [
+        ["08:15", 1],
+        ["08:30", 1],
+        ["19:15", 1],
+        ["19:30", 2],
+      ] as const) {
+        rs.setSystemTime(new Date(`2026-12-15T${time}:00Z`));
+        await jobFor(provider, id).trigger();
+        expect(fire).toHaveBeenCalledTimes(count);
+      }
+    } finally {
+      rs.useRealTimers();
+    }
+  });
   it("sets nextRunAt on activate for a recurring routine", async () => {
     const id = await repo.create({
       name: "recurring",

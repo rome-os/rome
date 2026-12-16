@@ -2190,6 +2190,15 @@ async function main() {
     repository: new ConciergeBriefsRepository(db),
     mail: new ConciergeFollowItemsRepository(db),
     timezone: ownerTimezone,
+    ownerJoinedAt: async (owner) => {
+      if (!owner.startsWith("visitor:")) return null;
+      const ctx = memberContext(db);
+      const person = await ctx.identity.personOf({
+        platform: "rome-cloud-email",
+        accountId: owner.slice(8),
+      });
+      return person ? ((await ctx.access.joinedAt(person.id))?.getTime() ?? null) : null;
+    },
     connections: () =>
       listConnectionViews({
         connectionRegistry,
@@ -2200,11 +2209,14 @@ async function main() {
     calendar: async (context) =>
       collectBriefCalendar(personalDataRepo, {
         ...context,
-        timeZone: await ownerTimezone(context.owner),
+        timeZone: context.timeZone ?? (await ownerTimezone(context.owner)),
       }),
   });
   startConciergeFollowing(concierge, {
-    timezoneMoved: (owner, timezone) => taskSchedules.rezone(owner, timezone),
+    timezoneMoved: async (owner, timezone) => {
+      await taskSchedules.rezone(owner, timezone);
+      await briefs.rezone(owner, timezone);
+    },
     routines: routinesRepo,
     routineEngine,
     actions: actionRegistry,

@@ -39,10 +39,14 @@ async function setup(existing = false) {
   const actions: Action[] = [];
   const messages = new Map<string, { content: string; role: "assistant" }>();
   const turns: SystemTurnOptions[] = [];
+  const prompts: string[] = [];
   const pool = {
     calendar: [] as BriefCandidate[],
     choice: [] as { id: string; fingerprint: string; text: string }[],
     quietUntil: null as number | null,
+    tasks: [] as unknown[],
+    statuses: new Map(),
+    calendarZones: [] as (string | undefined)[],
   };
   const service = {
     briefPublisher: null,
@@ -63,7 +67,10 @@ async function setup(existing = false) {
           return { id: options.id };
         },
       },
-      tasks: { repo: { listForAgent: async () => [] }, statusOf: async () => new Map() },
+      tasks: {
+        repo: { listForAgent: async () => pool.tasks },
+        statusOf: async () => pool.statuses,
+      },
       messages: { recent: async () => ({ messages: [], older: null }) },
     },
     following: { quietUntil: async () => pool.quietUntil },
@@ -74,6 +81,7 @@ async function setup(existing = false) {
     said: () => {},
     runSystemTurn: async (_chat: string, _prompt: string, options: SystemTurnOptions) => {
       turns.push(options);
+      prompts.push(_prompt);
       await (service as unknown as ConciergeService).briefPublisher!.publish(
         String(options.sharedContext?.conciergeBriefRun),
         "main",
@@ -108,14 +116,29 @@ async function setup(existing = false) {
       existing
         ? [{ id: "legacy-gmail", state: "working", kindLabel: "Gmail", connectionKind: "google" }]
         : [],
-    calendar: async () => pool.calendar,
+    calendar: async (context) => {
+      pool.calendarZones.push(context.timeZone);
+      return pool.calendar;
+    },
   });
   await prepared.apply();
   const fire = (slot = "morning") =>
     actions
       .find((action) => action.config.name === BRIEF_ACTION)!
       .execute({ owner: "guardian", slot }, {} as never);
-  return { service, settings, routines, mail, repository, messages, turns, pool, fire };
+  return {
+    service,
+    settings,
+    routines,
+    mail,
+    repository,
+    messages,
+    turns,
+    prompts,
+    pool,
+    fire,
+    prepared,
+  };
 }
 
 describe("proactive brief installation and exits", () => {
@@ -164,7 +187,7 @@ describe("proactive brief installation and exits", () => {
       date: "2026-12-15",
       localTime: "10:00",
     });
-    await s.service.briefSchedules!.configure("guardian", "all", false);
+    await s.service.briefSchedules!.configure("guardian", false);
     expect(await s.fire()).toMatchObject({ status: "ok", data: { skipped: "paused" } });
     expect(s.turns).toHaveLength(0);
   });
@@ -266,4 +289,87 @@ it("delivers a retired source's queued items only with its saved delivery permis
   await off.fire();
   expect(off.messages.size).toBe(0);
   expect(off.turns).toHaveLength(0);
+});
+
+it("keeps actual now-published follow_items as later putOff evidence without resending the mail", async () => {
+  const s = await setup();
+  const line = "Launch deadline 2026-12-16T18:00:00-08:00";
+  const [row] = await s.mail.add(
+    [
+      {
+        eventId: "deadline",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "important",
+        triageStatus: "ok",
+        reason: "deadline",
+        line,
+      },
+    ],
+    new Date(),
+  );
+  const { briefFingerprint } = await import("./brief.js");
+  s.pool.choice = [
+    {
+      id: "mail:deadline",
+      fingerprint: briefFingerprint({ title: "new_mail", facts: line, url: undefined }),
+      text: line,
+    },
+  ];
+  await s.service.deliverImportant!([row!], "guardian", "main");
+  expect(await s.mail.owedToDigest("guardian")).toHaveLength(0);
+  const waitingSince = Date.now() - 7200000;
+  s.pool.tasks = [
+    {
+      owner: "guardian",
+      conciergeChat: { id: "main", onConnection: false },
+      row: {
+        id: "launch",
+        title: "Launch decision",
+        createdAt: new Date(waitingSince),
+        updatedAt: new Date(waitingSince),
+        putOffAt: new Date(waitingSince + 1000),
+        putOffWaitSince: waitingSince,
+      },
+    },
+  ];
+  s.pool.statuses.set("launch", { status: "needs_you", waitingSince, openWait: "Approve launch?" });
+  s.pool.choice = [];
+  await s.fire();
+  expect(s.prompts).toHaveLength(2);
+  const input = JSON.parse(s.prompts[1]!.split("\n\n").at(-1)!);
+  expect(input.candidates.map((item: { id: string }) => item.id)).toEqual([
+    `task:launch:wait:${waitingSince}`,
+  ]);
+  expect(input.evidence).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: "mail:deadline", evidenceOnly: true })]),
+  );
+  expect(s.messages.size).toBe(1);
+});
+it("uses the actual pinned routine zone for calendar and preserves a held resume instant when rezoning", async () => {
+  const s = await setup();
+  const row = await s.routines.findByKey(briefRoutineKey("guardian"));
+  await s.routines.update(row!.id, {
+    trigger: {
+      ...(row!.trigger as import("../routines/types.js").ScheduleTrigger),
+      tzMode: "fixed",
+      tzid: "Asia/Tokyo",
+    },
+  });
+  await s.fire();
+  expect(s.pool.calendarZones).toContain("Asia/Tokyo");
+  const held = await setup();
+  held.pool.quietUntil = Date.now() + 3600000;
+  await held.fire();
+  await held.prepared.rezone("guardian", "Europe/London");
+  const pending = (await held.routines.findAll()).find((row) =>
+    row.key?.startsWith("concierge-brief-held:"),
+  );
+  expect(pending?.trigger).toMatchObject({
+    tzid: "Europe/London",
+    date: "2026-12-15",
+    localTime: "18:00",
+  });
+  expect(pending?.args).toMatchObject({ resumeAt: held.pool.quietUntil });
 });

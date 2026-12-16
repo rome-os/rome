@@ -997,6 +997,7 @@ export const conciergeFollowItems = sqliteTable(
   (table) => [
     uniqueIndex("idx_concierge_follow_items_owner_event").on(table.ownerKey, table.eventId),
     index("idx_concierge_follow_items_digest").on(table.digestedAt),
+    index("idx_concierge_follow_items_owner_clock").on(table.ownerKey, table.createdAt),
   ],
 );
 
@@ -1805,7 +1806,7 @@ export const conciergeTold = sqliteTable(
     ownerKey: text("owner_key").notNull(),
     topicKey: text("topic_key").notNull(),
     fingerprint: text("fingerprint").notNull(),
-    via: text("via", { enum: ["now", "brief", "follow_up", "task_result", "reminder"] }).notNull(),
+    via: text("via", { enum: ["now", "brief"] }).notNull(),
     chatId: text("chat_id").notNull(),
     messageId: text("message_id").notNull(),
     toldAt: integer("told_at", { mode: "timestamp_ms" }).notNull(),
@@ -1851,5 +1852,8 @@ export const conciergeBriefRuns = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (table) => [index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt)],
+  (table) => [
+    index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt),
+    index("idx_concierge_brief_runs_pending").on(table.ownerKey, table.phase, table.createdAt),
+  ],
 );

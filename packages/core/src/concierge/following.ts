@@ -901,7 +901,7 @@ export function startConciergeFollowing(
       const kindLabel = kindLabelsOf(await readSources().catch(() => [] as WatchSource[]));
       const ran =
         chatId !== null &&
-        (service.deliverImportant
+        (service.deliverImportant && !(await service.connectionChat(chatId))
           ? await service.deliverImportant(items, owner, chatId)
           : await service.runSystemTurn(chatId, renderImportantTurn(items, held, at, kindLabel), {
               quiet: true,
@@ -1765,6 +1765,7 @@ export function startConciergeFollowing(
       // Check first, so a refusal (no admin rights for a webhook) leaves nothing behind.
       await ensure(source.provider, next, true);
       await ensure(source.provider, next, false);
+      await service.briefSchedules?.ensure(owner);
       armCached(source, next.kinds);
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({

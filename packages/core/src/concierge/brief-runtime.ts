@@ -50,14 +50,7 @@ export class ConciergeBriefRuntime {
   }
 
   private async collect(context: BriefContext): Promise<BriefCandidate[]> {
-    const observations = await this.deps.repository.observations(
-      context.owner,
-      new Date(context.now - 14 * 86_400_000),
-    );
-    return (await this.deps.collect(context)).map((item) => ({
-      ...item,
-      firstObservedAt: observations.get(briefFactKey(item)) ?? item.firstObservedAt,
-    }));
+    return this.deps.collect(context);
   }
 
   async run(
@@ -71,6 +64,13 @@ export class ConciergeBriefRuntime {
     context: BriefContext,
     options: { chatId?: string; runKey?: string; candidateIds?: ReadonlySet<string> },
   ): Promise<{ items: number; ran: boolean }> {
+    if (options.candidateIds)
+      context = {
+        ...context,
+        mailEventIds: [...options.candidateIds]
+          .filter((id) => id.startsWith("mail:"))
+          .map((id) => id.slice(5)),
+      };
     await this.reconcile(context);
     const at = new Date(this.now());
     const runKey =
@@ -107,12 +107,15 @@ export class ConciergeBriefRuntime {
           if (this.deps.canPublish && !(await this.deps.canPublish(context)))
             throw new Error("Proactive publication paused or quiet");
           const fresh = await this.collect(context);
-          const told = await this.deps.repository.told(context.owner, new Date(0));
+          const told = await this.deps.repository.toldFor(
+            context.owner,
+            fresh.map((item) => item.id),
+          );
           const eligible = briefCandidates(fresh, context, told, true);
           const keys = new Set(eligible.map(briefFactKey));
           const items = validateDeadlineRisks(
             draft.filter((item) => keys.has(briefFactKey(item))),
-            briefCandidates(fresh, context, new Set(), true),
+            briefCandidates(fresh, context, new Set(), true, true),
             context,
             told,
           );
@@ -129,12 +132,10 @@ export class ConciergeBriefRuntime {
         });
       }
       const pool = await this.collect(context);
-      await this.deps.repository.seen(
-        lease,
-        pool.map(({ id, fingerprint, firstObservedAt }) => ({ id, fingerprint, firstObservedAt })),
-        at,
+      const told = await this.deps.repository.toldFor(
+        context.owner,
+        pool.map((item) => item.id),
       );
-      const told = await this.deps.repository.told(context.owner, new Date(0));
       const candidates = briefCandidates(pool, context, told, true).filter(
         (item) => !options.candidateIds || options.candidateIds.has(item.id),
       );
@@ -152,10 +153,22 @@ export class ConciergeBriefRuntime {
         }
       }
       const chatId = options.chatId ?? (await this.deps.mainChat(context.owner));
-      const evidence = briefCandidates(pool, context, new Set(), true)
+      const evidence = briefCandidates(pool, context, new Set(), true, true)
         .filter((item) => ["calendar", "spoken_date", "important_mail"].includes(item.source))
         .sort((a, b) => b.firstObservedAt - a.firstObservedAt)
         .slice(0, 60);
+      await this.deps.repository.prune(
+        context.owner,
+        new Date(context.now - 30 * 86_400_000),
+        pool.map((item) => item.id),
+      );
+      await this.deps.repository.seen(
+        lease,
+        [...new Map([...bounded, ...evidence].map((item) => [item.id, item])).values()].map(
+          ({ id, fingerprint, firstObservedAt }) => ({ id, fingerprint, firstObservedAt }),
+        ),
+        at,
+      );
       const hasGroundedRiskContext = bounded.some(
         (item) =>
           item.source === "put_off" &&
@@ -266,7 +279,10 @@ export class ConciergeBriefRuntime {
       if (this.deps.canPublish && !(await this.deps.canPublish(context)))
         throw new Error("Proactive publication paused or quiet");
       const fresh = await this.collect(context);
-      const told = await this.deps.repository.told(context.owner, new Date(0));
+      const told = await this.deps.repository.toldFor(
+        context.owner,
+        fresh.map((item) => item.id),
+      );
       const allowed = briefCandidates(fresh, context, told, true);
       if (
         scope.candidates.some((old) =>
@@ -281,7 +297,7 @@ export class ConciergeBriefRuntime {
       const keys = new Set(allowed.map(briefFactKey));
       const items = validateDeadlineRisks(
         selected.filter((item) => keys.has(briefFactKey(item))),
-        briefCandidates(fresh, context, new Set(), true),
+        briefCandidates(fresh, context, new Set(), true, true),
         context,
         told,
       );

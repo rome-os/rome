@@ -1,7 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gte, inArray, isNotNull, lt, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  not,
+  exists,
+  sql,
+  notInArray,
+} from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
-import { conciergeBriefRuns, conciergeTold } from "../schema.js";
+import { conciergeBriefRuns, conciergeTold, conciergeFollowItems } from "../schema.js";
 import {
   briefFactKey,
   publicationFingerprint,
@@ -183,17 +197,63 @@ export class ConciergeBriefsRepository {
     );
   }
 
-  async observations(owner: string, since: Date): Promise<Map<string, number>> {
-    const rows = await this.db
-      .select({ seen: conciergeBriefRuns.seen })
-      .from(conciergeBriefRuns)
-      .where(and(eq(conciergeBriefRuns.ownerKey, owner), gte(conciergeBriefRuns.createdAt, since)));
-    const seen = new Map<string, number>();
-    for (const run of rows)
-      for (const item of run.seen) {
-        const key = briefFactKey(item);
-        seen.set(key, Math.min(seen.get(key) ?? Infinity, item.firstObservedAt));
-      }
-    return seen;
+  /** Topic-indexed lookup, independent of the size of the historical ledger. */
+  async toldFor(owner: string, topics: readonly string[]): Promise<Set<string>> {
+    const result = new Set<string>();
+    const unique = [...new Set(topics)];
+    for (let offset = 0; offset < unique.length; offset += 200) {
+      const rows = await this.db
+        .select({ topicKey: conciergeTold.topicKey, fingerprint: conciergeTold.fingerprint })
+        .from(conciergeTold)
+        .where(
+          and(
+            eq(conciergeTold.ownerKey, owner),
+            inArray(conciergeTold.topicKey, unique.slice(offset, offset + 200)),
+          ),
+        );
+      for (const row of rows)
+        result.add(briefFactKey({ id: row.topicKey, fingerprint: row.fingerprint }));
+    }
+    return result;
+  }
+
+  /** Retains active source keys and uncertain outbox drafts, but not obsolete run traces. */
+  async prune(owner: string, before: Date, activeTopics: readonly string[]): Promise<void> {
+    await this.db
+      .delete(conciergeBriefRuns)
+      .where(
+        and(
+          eq(conciergeBriefRuns.ownerKey, owner),
+          lt(conciergeBriefRuns.updatedAt, before),
+          or(
+            inArray(conciergeBriefRuns.phase, ["published", "empty"]),
+            and(
+              inArray(conciergeBriefRuns.phase, ["collecting", "failed"]),
+              isNull(conciergeBriefRuns.draft),
+            ),
+          ),
+        ),
+      );
+    const activeMail = this.db
+      .select({ id: conciergeFollowItems.id })
+      .from(conciergeFollowItems)
+      .where(
+        and(
+          eq(conciergeFollowItems.ownerKey, owner),
+          eq(conciergeTold.topicKey, sql`'mail:' || ${conciergeFollowItems.eventId}`),
+        ),
+      );
+    await this.db
+      .delete(conciergeTold)
+      .where(
+        and(
+          eq(conciergeTold.ownerKey, owner),
+          lt(conciergeTold.toldAt, before),
+          activeTopics.length
+            ? notInArray(conciergeTold.topicKey, [...new Set(activeTopics)])
+            : undefined,
+          not(exists(activeMail)),
+        ),
+      );
   }
 }

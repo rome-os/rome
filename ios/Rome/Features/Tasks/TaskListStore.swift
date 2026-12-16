@@ -422,7 +422,11 @@ enum TaskListWords {
                 if pair.count == 2 { rule[pair[0]] = pair[1] }
             }
             let interval = rule["INTERVAL"].flatMap(Int.init) ?? 1
-            if rule["FREQ"] == "DAILY", interval == 1 { return String(localized: "Daily at \(at)") }
+            if rule["FREQ"] == "DAILY", interval == 1 {
+                let times = dailyClockTimes(rule, fallback: trigger.localTime ?? "")
+                let dailyAt = times.isEmpty ? at : times.map(clock).formatted(.list(type: .and))
+                return String(localized: "Daily at \(dailyAt)")
+            }
             if rule["FREQ"] == "WEEKLY", interval == 1, let byDay = rule["BYDAY"] {
                 let codes = ["MO": "mon", "TU": "tue", "WE": "wed", "TH": "thu", "FR": "fri", "SA": "sat", "SU": "sun"]
                 let days = byDay.split(separator: ",").compactMap { codes[String($0)] }
@@ -433,6 +437,27 @@ enum TaskListWords {
         default:
             return String(localized: "On a schedule")
         }
+    }
+
+    /// Selects exact clock pairs before formatting a multi-occurrence daily rule.
+    static func dailyClockTimes(_ rule: [String: String], fallback: String) -> [String] {
+        let parts = fallback.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return [] }
+        func values(_ field: String?, fallback: Int, maximum: Int) -> [Int]? {
+            let raw = field?.split(separator: ",").map(String.init) ?? [String(fallback)]
+            let parsed = raw.compactMap(Int.init)
+            guard !raw.isEmpty, parsed.count == raw.count, parsed.allSatisfy({ (0...maximum).contains($0) }) else { return nil }
+            return Set(parsed).sorted()
+        }
+        guard let hours = values(rule["BYHOUR"], fallback: parts[0], maximum: 23),
+              let minutes = values(rule["BYMINUTE"], fallback: parts[1], maximum: 59) else { return [] }
+        let grid = hours.flatMap { hour in minutes.map { minute in String(format: "%02d:%02d", hour, minute) } }
+        guard let positions = rule["BYSETPOS"] else { return grid }
+        let raw = positions.split(separator: ",")
+        let parsed = raw.compactMap { Int($0) }
+        guard parsed.count == raw.count, parsed.allSatisfy({ $0 != 0 }) else { return [] }
+        let indices = Set(parsed.map { $0 > 0 ? $0 - 1 : grid.count + $0 })
+        return grid.enumerated().compactMap { indices.contains($0.offset) ? $0.element : nil }
     }
 
     /// "today", "yesterday", "3 days ago": a not-started task's age, by calendar day.

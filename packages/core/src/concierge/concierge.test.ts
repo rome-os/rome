@@ -894,8 +894,9 @@ describe("Concierge tools", () => {
     on.service.briefSchedules = {
       configure: async () => {
         consentChanges++;
-        return [];
+        return { enabled: false, times: [] };
       },
+      ensure: async () => {},
     };
     expect((await call("brief_configure", { slot: "all", enabled: false })).isError).toBe(true);
     expect(consentChanges).toBe(0);

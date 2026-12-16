@@ -55,6 +55,11 @@ export class Access {
     return this.sync.members();
   }
 
+  /** When this person gained their current membership, without reading sign-in state. */
+  async joinedAt(personId: string): Promise<Date | null> {
+    return this.sync.joinedAt(personId);
+  }
+
   /**
    * Gives the person `role`. Granting a role the person has changes nothing,
    * and so does granting the guardian `member`: the guardian is never
@@ -90,6 +95,16 @@ export class SyncAccess {
         .from(members)
         .where(eq(members.identityId, personId))
         .get()?.role ?? null
+    );
+  }
+
+  joinedAt(personId: string): Date | null {
+    return (
+      this.db
+        .select({ createdAt: members.createdAt })
+        .from(members)
+        .where(eq(members.identityId, personId))
+        .get()?.createdAt ?? null
     );
   }
 

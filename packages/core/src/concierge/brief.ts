@@ -29,6 +29,7 @@ export interface BriefCandidate {
   allowed: boolean;
   preference?: string | null;
   resolved?: boolean;
+  evidenceOnly?: boolean;
   eligibleAfter?: number;
   putOffDueAt?: number;
   putOffAt?: number;
@@ -36,6 +37,8 @@ export interface BriefCandidate {
 }
 
 export interface BriefContext {
+  timeZone?: string;
+  mailEventIds?: string[];
   owner: string;
   slot: BriefSlot | "now";
   localDate: string;
@@ -69,9 +72,11 @@ export function briefCandidates(
   context: BriefContext,
   told: ReadonlySet<string>,
   considerDeadlineRisk = false,
+  includeEvidence = false,
 ): BriefCandidate[] {
   const unique = new Map<string, BriefCandidate>();
   for (const item of candidates) {
+    if (item.evidenceOnly && !includeEvidence) continue;
     if (item.owner !== context.owner || !item.allowed || item.resolved) continue;
     if ((item.eligibleAfter ?? 0) > context.now) continue;
     if (told.has(briefFactKey(item))) continue;
@@ -258,41 +263,4 @@ export function briefPrompt(
     "Supporting evidence may already have been told. Do not select it as a new item; it may ground a material new risk for a postponed question. Re-read owner context for cancellation, completion, or a real scheduled reminder before mentioning a date.",
     JSON.stringify({ slot: context.slot, localDate: context.localDate, candidates, evidence }),
   ].join("\n\n");
-}
-
-export interface LegacyBriefSchedule {
-  time: string;
-  enabled: boolean;
-}
-export type BriefMigrationPlan =
-  | { status: "ready"; morning: LegacyBriefSchedule; evening: LegacyBriefSchedule }
-  | { status: "keep_legacy" };
-
-/** Missing legacy evidence never grants new notification consent. */
-export function planBriefMigration(
-  existingAccount: boolean,
-  schedules: readonly LegacyBriefSchedule[],
-): BriefMigrationPlan {
-  const off = (time: string): LegacyBriefSchedule => ({ time, enabled: false });
-  if (!schedules.length) {
-    return {
-      status: "ready",
-      morning: { time: "09:00", enabled: !existingAccount },
-      evening: { time: "18:00", enabled: !existingAccount },
-    };
-  }
-  if (
-    schedules.length > 2 ||
-    schedules.some((slot) => !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.time))
-  ) {
-    return { status: "keep_legacy" };
-  }
-  const morning = schedules.filter((slot) => slot.time < "12:00");
-  const evening = schedules.filter((slot) => slot.time >= "12:00");
-  if (morning.length > 1 || evening.length > 1) return { status: "keep_legacy" };
-  return {
-    status: "ready",
-    morning: morning[0] ?? off("09:00"),
-    evening: evening[0] ?? off("18:00"),
-  };
 }

@@ -1322,16 +1322,19 @@ export async function buildConciergeTools(
     {
       name: "brief_configure",
       description:
-        "Change this owner's morning/evening briefs when they ask. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
       inputSchema: {
         type: "object",
-        required: ["slot"],
+
         properties: {
-          slot: { type: "string", enum: ["morning", "evening", "all"] },
           enabled: { type: "boolean" },
-          time: {
-            type: "string",
-            description: "HH:mm in their local time. Change each slot separately.",
+          times: {
+            type: "array",
+            minItems: 1,
+            maxItems: 2,
+            items: { type: "string" },
+            description:
+              "Exact local HH:mm times, at most one before noon and one after. One pause control covers both.",
           },
         },
       },
@@ -1344,17 +1347,20 @@ export async function buildConciergeTools(
           if (onConnection || chat?.appId || !service.briefSchedules)
             throw new Error("Change private briefs in the owner's private main or topic chat");
           const owner = await service.ownerOfChat(chatId);
-          if (!owner || !["morning", "evening", "all"].includes(String(args.slot)))
-            throw new Error("No owner or invalid brief slot");
+          if (!owner) throw new Error("No owner");
           if (args.enabled !== undefined && typeof args.enabled !== "boolean")
             throw new Error("enabled must be true or false");
-          if (args.enabled === undefined && args.time === undefined)
+          if (args.enabled === undefined && args.times === undefined)
             throw new Error("Name whether to enable, pause, or change the time");
+          if (
+            args.times !== undefined &&
+            (!Array.isArray(args.times) || args.times.some((time) => typeof time !== "string"))
+          )
+            throw new Error("times must be an array of local HH:mm values");
           return service.briefSchedules.configure(
             owner,
-            args.slot as "morning" | "evening" | "all",
             args.enabled as boolean | undefined,
-            optionalString(args, "time"),
+            args.times as string[] | undefined,
           );
         }),
     },

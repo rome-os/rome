@@ -4,7 +4,6 @@ import {
   briefFactKey,
   briefFingerprint,
   briefPrompt,
-  planBriefMigration,
   renderBrief,
   validateBriefDraft,
   type BriefCandidate,
@@ -159,43 +158,6 @@ describe("brief publication validation", () => {
   it("fingerprints facts deterministically and notices a change", () => {
     expect(briefFingerprint({ at: 1 })).toBe(briefFingerprint({ at: 1 }));
     expect(briefFingerprint({ at: 1 })).not.toBe(briefFingerprint({ at: 2 }));
-  });
-});
-
-describe("brief schedule migration", () => {
-  it("defaults new accounts to two briefs, but never reenables ambiguous legacy accounts", () => {
-    const fresh = planBriefMigration(false, []);
-    const old = planBriefMigration(true, []);
-    expect(fresh).toMatchObject({
-      morning: { time: "09:00", enabled: true },
-      evening: { time: "18:00", enabled: true },
-    });
-    expect(old).toMatchObject({ morning: { enabled: false }, evening: { enabled: false } });
-  });
-  it("preserves custom times, pauses and a user who wanted only one brief", () => {
-    expect(
-      planBriefMigration(true, [
-        { time: "08:15", enabled: false },
-        { time: "19:30", enabled: true },
-      ]),
-    ).toMatchObject({
-      morning: { time: "08:15", enabled: false },
-      evening: { time: "19:30", enabled: true },
-    });
-    expect(planBriefMigration(true, [{ time: "09:30", enabled: true }])).toMatchObject({
-      morning: { time: "09:30", enabled: true },
-      evening: { enabled: false },
-    });
-  });
-  it("does not silently fold unsupported schedules or reset them to defaults", () => {
-    for (const times of [["08:00", "10:00"], ["08:00", "12:00", "18:00"], ["99:00"]]) {
-      expect(
-        planBriefMigration(
-          true,
-          times.map((time) => ({ time, enabled: true })),
-        ),
-      ).toEqual({ status: "keep_legacy" });
-    }
   });
 });
 

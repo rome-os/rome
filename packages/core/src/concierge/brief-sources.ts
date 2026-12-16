@@ -2,7 +2,7 @@ import type { SaidMessage } from "../chats/message.js";
 import type { ConciergeService } from "./service.js";
 import { taskChatPlace } from "./task-chat.js";
 import { isAppMainChat } from "./main-chat.js";
-import { type BriefCandidate, type BriefContext, briefFingerprint } from "./brief.js";
+import { type BriefCandidate, type BriefContext, briefFingerprint, briefFactKey } from "./brief.js";
 import type { ConciergeFollowItemsRepository } from "../db/repositories/concierge-follow-items.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
@@ -14,7 +14,10 @@ const log = createLogger("concierge-brief");
 const DAY = 86_400_000;
 export interface BriefSourceDeps {
   service: ConciergeService;
-  mail: Pick<ConciergeFollowItemsRepository, "owedToDigest">;
+  mail: Pick<
+    ConciergeFollowItemsRepository,
+    "briefItems" | "expireBriefItems" | "deliveredEvidence"
+  >;
   routines: Pick<RoutinesRepository, "findAll">;
   routineRuns: Pick<RoutineRunsRepository, "findByRoutineId">;
   connections(): Promise<
@@ -62,7 +65,15 @@ export async function collectBriefSources(
     }
   };
   await read("mail", async () => {
-    const rows = await deps.mail.owedToDigest(context.owner);
+    if (context.slot !== "now")
+      await deps.mail.expireBriefItems(context.owner, new Date(context.now - 14 * DAY));
+    const pending = await deps.mail.briefItems(context.owner, context.mailEventIds);
+    const evidence =
+      context.slot === "now"
+        ? []
+        : await deps.mail.deliveredEvidence(context.owner, new Date(context.now - 14 * DAY));
+    const rows = [...pending, ...evidence];
+    const evidenceIds = new Set(evidence.map((row) => row.id));
     for (const row of rows) {
       if (
         row.createdAt.getTime() < context.now - 14 * DAY &&
@@ -84,6 +95,7 @@ export async function collectBriefSources(
         context.slot,
       );
       if (
+        !evidenceIds.has(row.id) &&
         row.offeredAt &&
         row.createdAt.getTime() < deps.legacyCutoff &&
         policy.nowAllowed !== false
@@ -91,6 +103,7 @@ export async function collectBriefSources(
         continue;
       add({
         id: `mail:${row.eventId}`,
+        evidenceOnly: evidenceIds.has(row.id),
         source: uncertain
           ? "uncertain_mail"
           : row.decision === "important"
@@ -206,7 +219,7 @@ export async function collectBriefSources(
         string,
         { broken: boolean; since: number }
       > | null;
-      const state: Record<string, { broken: boolean; since: number }> = { ...previous };
+      const state: Record<string, { broken: boolean; since: number }> = {};
       for (const view of await deps.connections()) {
         if (!view.id) continue;
         const broken = view.state === "broken";
@@ -229,7 +242,22 @@ export async function collectBriefSources(
     });
   if (context.owner === "guardian")
     await read("calendar", async () => {
-      candidates.push(...(await deps.calendar(context)));
+      const key = `conciergeBriefCalendarObservations:${context.owner}`;
+      const previous = (await deps.settings.get(key)) as Record<
+        string,
+        { first: number; last: number }
+      > | null;
+      const observations = Object.fromEntries(
+        Object.entries(previous ?? {}).filter(([, seen]) => seen.last >= context.now - 3 * DAY),
+      );
+      for (const item of await deps.calendar(context)) {
+        const fact = briefFactKey(item);
+        const prior = previous?.[fact];
+        const first = prior?.first ?? item.firstObservedAt;
+        observations[fact] = { first, last: context.now };
+        candidates.push({ ...item, firstObservedAt: first });
+      }
+      await deps.settings.set(key, observations);
     });
   await read("spoken_dates", async () => {
     const main = await deps.service.findChatId(context.owner);

@@ -1,3 +1,4 @@
+import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Action } from "../apps/actions/types.js";
 import type { ConciergeService } from "./service.js";
@@ -26,6 +27,7 @@ export interface BriefInstallDeps {
   repository: ConciergeBriefsRepository;
   mail: ConciergeFollowItemsRepository;
   timezone(owner: string): Promise<string>;
+  ownerJoinedAt?(owner: string): Promise<number | null>;
   connections(): Promise<
     { id: string | null; state: string | null; kindLabel: string; connectionKind: string }[]
   >;
@@ -36,7 +38,7 @@ export interface BriefInstallDeps {
 export async function prepareConciergeBriefs(
   service: ConciergeService,
   deps: BriefInstallDeps,
-): Promise<{ apply(): Promise<void> }> {
+): Promise<{ apply(): Promise<void>; rezone(owner: string, zone: string): Promise<void> }> {
   const outsideAction = AsyncLocalStorage.snapshot();
   const schedules = new ConciergeBriefSchedules({
     settings: deps.settings,
@@ -44,6 +46,7 @@ export async function prepareConciergeBriefs(
     engine: deps.engine,
     ownerOfChat: (id) => service.ownerOfChat(id),
     timezone: deps.timezone,
+    ownerJoinedAt: deps.ownerJoinedAt,
   });
   const chats = await service.deps.webchatRepo.listSessions("all");
   const existingOwners = new Set<string>();
@@ -165,16 +168,9 @@ export async function prepareConciergeBriefs(
         if (match)
           await service.deps.tasks.repo.markNoResponseVersionListed(match[1]!, Number(match[2]));
       }
-      const rows = (await deps.mail.owedToDigest(_context.owner)).filter((row) =>
-        ids.has(`mail:${row.eventId}`),
-      );
-      if (!rows.length) return;
-      await deps.mail.markDigested(
-        rows.map((row) => row.id),
-        new Date(),
-      );
-      await deps.mail.markOffered(
-        rows.map((row) => row.id),
+      await deps.mail.publishedEvents(
+        _context.owner,
+        [...ids].filter((id) => id.startsWith("mail:")).map((id) => id.slice(5)),
         new Date(),
       );
     },
@@ -210,21 +206,31 @@ export async function prepareConciergeBriefs(
     execute: async (args) => {
       try {
         const owner = typeof args.owner === "string" ? args.owner : "guardian";
-        const slot = args.slot;
-        if (slot !== "morning" && slot !== "evening") throw new Error("Invalid brief slot");
         const actor = await currentSessionActor();
         const actorOwner = sessionOwnerKey(actor);
         if (actor?.kind === "anonymous" || (actorOwner && actorOwner !== owner))
           throw new Error("The brief belongs to another owner");
-        const row = await deps.routines.findByKey(briefRoutineKey(owner, slot));
+        const row = await deps.routines.findByKey(briefRoutineKey(owner));
         if (!row?.enabled || row.actionName !== BRIEF_ACTION)
           return { status: "ok", data: { skipped: "paused" } };
-        const timeZone = await deps.timezone(owner);
+        const trigger = row.trigger as { tzMode?: string; tzid: string; localTime: string };
+        const timeZone = trigger.tzMode === "fixed" ? trigger.tzid : await deps.timezone(owner);
+        const payload = args.__triggerPayload as { scheduledTime?: string } | undefined;
+        const intendedAt = payload?.scheduledTime ? Date.parse(payload.scheduledTime) : Date.now();
+        if (!Number.isFinite(intendedAt)) throw new Error("Invalid intended occurrence");
+        const clock = wallClock(intendedAt, timeZone);
+        const intendedTime = `${String(clock.hour).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}`;
+        const slot =
+          args.slot === "morning" || args.slot === "evening"
+            ? args.slot
+            : intendedTime < "12:00"
+              ? "morning"
+              : "evening";
         const context = localBriefContext(
           owner,
           slot,
           timeZone,
-          Date.now(),
+          intendedAt,
           typeof args.localDate === "string" ? args.localDate : undefined,
         );
         return await outsideAction(async () => {
@@ -239,7 +245,7 @@ export async function prepareConciergeBriefs(
                 key,
                 name: "Brief after quiet hours",
                 actionName: BRIEF_ACTION,
-                args: { owner, slot, localDate: context.localDate },
+                args: { owner, slot, localDate: context.localDate, resumeAt: quietUntil },
                 chatId: null,
                 createdBy: { owner },
                 trigger: { type: "schedule", date, localTime, tzid: timeZone, tzMode: "fixed" },
@@ -252,7 +258,7 @@ export async function prepareConciergeBriefs(
                   key,
                   enabled: true,
                   actionName: BRIEF_ACTION,
-                  args: { owner, slot, localDate: context.localDate },
+                  args: { owner, slot, localDate: context.localDate, resumeAt: quietUntil },
                   trigger: held.trigger as {
                     type: "schedule";
                     date: string;
@@ -277,22 +283,24 @@ export async function prepareConciergeBriefs(
     },
   });
   return {
+    rezone: (owner, zone) => schedules.rezone(owner, zone),
     apply: async () => {
       await schedules.apply();
       const state = await schedules.state();
       if (!state) return;
+      for (const owner of Object.keys(state.owners)) {
+        await runtime.reconcile(
+          localBriefContext(owner, "morning", await deps.timezone(owner), Date.now()),
+        );
+      }
       for (const [owner, migration] of Object.entries(state.owners)) {
         if (migration.phase !== "active" || migration.old.length === 0) continue;
         const key = `conciergeBriefMigrationIntro:${owner}`;
         if (await deps.settings.get(key)) continue;
-        const rows = await Promise.all(
-          (["morning", "evening"] as const).map((slot) =>
-            deps.routines.findByKey(briefRoutineKey(owner, slot)),
-          ),
-        );
-        const times = rows
-          .filter((row) => row?.enabled)
-          .map((row) => (row!.trigger as { localTime: string }).localTime);
+        const row = await deps.routines.findByKey(briefRoutineKey(owner));
+        const trigger = row?.trigger as { rrule: string; localTime: string } | undefined;
+        const times =
+          row?.enabled && trigger ? (dailyClockTimes(trigger.rrule, trigger.localTime) ?? []) : [];
         const language = await service.language().catch(() => null);
         const text = language?.startsWith("zh")
           ? `邮件汇总已换成跨来源简报。${times.length ? `仍按你的设置在 ${times.join("、")} 运行，每份最多 6 件，无事不发。` : "简报保持暂停。"}邮件的即时提醒和汇总偏好不变。你可以随时说暂停简报。`

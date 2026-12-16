@@ -13,6 +13,7 @@ afterEach(() => {
   for (const close of closes.splice(0)) close();
 });
 function setup() {
+  const joined = new Map<string, number>();
   const test = createTestDb();
   closes.push(test.close);
   const routines = new RoutinesRepository(test.db);
@@ -37,6 +38,7 @@ function setup() {
     timezone: async () => "America/Los_Angeles",
     ownerOfChat: async () => "guardian",
     now: () => 100,
+    ownerJoinedAt: async (owner) => joined.get(owner) ?? null,
   });
   const legacy = (time: string, enabled = true, extra: Record<string, unknown> = {}) =>
     routines.create({
@@ -56,26 +58,20 @@ function setup() {
         ...extra,
       },
     });
-  return { schedules, routines, values, active, legacy };
+  return { schedules, routines, values, active, legacy, joined };
 }
 
 describe("brief schedule migration", () => {
-  it("saves paused digest choices before disabling their old synchronization", async () => {
+  it("retains evening-only legacy cadence without reopening a disabled morning", async () => {
     const s = setup();
-    const old = await s.legacy("09:00", false);
-    await s.legacy("18:00");
+    const first = await s.legacy("09:00", false);
+    const second = await s.legacy("18:00", true);
     const state = await s.schedules.prepare([{ owner: "guardian", existing: true }]);
-    expect(state.owners.guardian?.phase).toBe("planned");
-    expect(managedBriefOwners(state).oldKeys.has("concierge-digest:09:00")).toBe(true);
-    expect((await s.routines.findById(old))?.enabled).toBe(false);
     await s.schedules.apply();
-    expect((await s.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
-      false,
-    );
-    expect((await s.routines.findByKey(briefRoutineKey("guardian", "evening")))?.enabled).toBe(
-      true,
-    );
-    expect(await s.routines.findById(old)).toBeNull();
+    expect(state.owners.guardian?.phase).toBe("legacy");
+    expect((await s.routines.findById(first))?.enabled).toBe(false);
+    expect((await s.routines.findById(second))?.enabled).toBe(true);
+    expect(await s.routines.findByKey(briefRoutineKey("guardian"))).toBeNull();
   });
   it("does not reenable a brief paused after migration on restart or reconcile", async () => {
     const s = setup();
@@ -96,9 +92,9 @@ describe("brief schedule migration", () => {
     expect(
       (await s.routines.findByKey(briefRoutineKey("guardian", "morning")))?.trigger,
     ).toMatchObject({ localTime: "08:15" });
-    expect((await s.routines.findByKey(briefRoutineKey("guardian", "evening")))?.enabled).toBe(
-      false,
-    );
+    expect(
+      (await s.routines.findAll()).filter((row) => row.actionName === "core:concierge_brief"),
+    ).toHaveLength(1);
   });
   it("preserves an explicitly pinned legacy timezone", async () => {
     const s = setup();
@@ -140,7 +136,7 @@ describe("brief schedule migration", () => {
     const s = setup();
     await s.schedules.prepare([{ owner: "guardian", existing: false }]);
     await s.schedules.apply();
-    await s.schedules.configure("guardian", "all", false);
+    await s.schedules.configure("guardian", false);
     await s.schedules.apply();
     expect((await s.routines.findByKey(briefRoutineKey("guardian", "morning")))?.enabled).toBe(
       false,
@@ -148,10 +144,10 @@ describe("brief schedule migration", () => {
     expect((await s.routines.findByKey(briefRoutineKey("guardian", "evening")))?.enabled).toBe(
       false,
     );
-    await s.schedules.configure("guardian", "evening", true, "19:00");
+    await s.schedules.configure("guardian", true, ["09:00", "19:00"]);
     expect(
       (await s.routines.findByKey(briefRoutineKey("guardian", "evening")))?.trigger,
-    ).toMatchObject({ localTime: "19:00" });
+    ).toMatchObject({ localTime: "09:00", rrule: "FREQ=DAILY;BYHOUR=9,19" });
   });
 });
 
@@ -165,7 +161,96 @@ it("preserves every unsupported custom pause and lets an owner pause them all wi
   expect(state.owners.guardian?.phase).toBe("legacy");
   expect(managedBriefOwners(state).oldKeys.size).toBe(3);
   expect((await s.routines.findById(first))?.enabled).toBe(false);
-  await s.schedules.configure("guardian", "all", false);
+  await s.schedules.configure("guardian", false);
   for (const id of [first, second, third])
     expect((await s.routines.findById(id))?.enabled).toBe(false);
+});
+
+it("combines exact custom pairs in one enabled routine and preserves a later unified pause", async () => {
+  const s = setup();
+  await s.legacy("08:15");
+  await s.legacy("19:30");
+  await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+  await s.schedules.apply();
+  expect(await s.schedules.configure("guardian", undefined)).toEqual({
+    enabled: true,
+    times: ["08:15", "19:30"],
+  });
+  expect(
+    (await s.routines.findAll()).filter((row) => row.actionName === "core:concierge_brief"),
+  ).toHaveLength(1);
+  await s.schedules.configure("guardian", false);
+  await s.schedules.apply();
+  expect((await s.routines.findByKey(briefRoutineKey("guardian")))?.enabled).toBe(false);
+});
+it("migrates actual v1 pauses rather than saved original flags", async () => {
+  const s = setup();
+  s.values.set(BRIEF_SETTINGS_KEY, {
+    version: 1,
+    cutoff: 90,
+    owners: { guardian: { phase: "active", old: [] } },
+  });
+  for (const [slot, time] of [
+    ["morning", "09:00"],
+    ["evening", "18:00"],
+  ]) {
+    await s.routines.create({
+      name: slot!,
+      key: `concierge-brief:${slot}`,
+      actionName: "core:concierge_brief",
+      args: { owner: "guardian", slot },
+      enabled: false,
+      trigger: {
+        type: "schedule",
+        localTime: time,
+        rrule: "FREQ=DAILY",
+        tzid: "America/Los_Angeles",
+        tzMode: "floating",
+      },
+    });
+  }
+  await s.schedules.prepare([{ owner: "guardian", existing: false }]);
+  await s.schedules.apply();
+  expect(await s.schedules.configure("guardian", undefined)).toEqual({
+    enabled: false,
+    times: ["09:00", "18:00"],
+  });
+  expect(
+    (await s.routines.findAll()).filter((row) => row.actionName === "core:concierge_brief"),
+  ).toHaveLength(1);
+});
+it("appends proven new members on first follow or reboot, leaving unknown older owners closed", async () => {
+  const s = setup();
+  await s.schedules.prepare([{ owner: "guardian", existing: true }]);
+  await s.schedules.apply();
+  s.joined.set("visitor:new", 101);
+  s.joined.set("visitor:old", 50);
+  await s.schedules.ensure("visitor:new");
+  await s.schedules.ensure("visitor:old");
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:new")))?.enabled).toBe(true);
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:old")))?.enabled).toBe(false);
+  await s.schedules.configure("visitor:new", false);
+  await s.schedules.ensure("visitor:new");
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:new")))?.enabled).toBe(false);
+  s.joined.set("visitor:boot", 102);
+  await s.schedules.prepare([{ owner: "visitor:boot", existing: true }]);
+  await s.schedules.apply();
+  expect((await s.routines.findByKey(briefRoutineKey("visitor:boot")))?.enabled).toBe(true);
+});
+it("rezones owner-bound fixed schedules without enabling them or moving explicit pinned zones", async () => {
+  const s = setup();
+  await s.schedules.prepare([{ owner: "visitor:new", existing: false }]);
+  await s.schedules.apply();
+  await s.schedules.configure("visitor:new", false);
+  await s.schedules.rezone("visitor:new", "Europe/London");
+  const row = await s.routines.findByKey(briefRoutineKey("visitor:new"));
+  expect(row).toMatchObject({ enabled: false, trigger: { tzid: "Europe/London" } });
+  await s.routines.update(row!.id, {
+    trigger: {
+      ...(row!.trigger as import("../routines/types.js").ScheduleTrigger),
+      tzid: "Asia/Tokyo",
+    },
+  });
+  await s.schedules.rezone("visitor:new", "Europe/Paris");
+  expect((await s.routines.findById(row!.id))?.trigger).toMatchObject({ tzid: "Asia/Tokyo" });
 });

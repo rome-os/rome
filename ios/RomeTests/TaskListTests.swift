@@ -27,6 +27,12 @@ private let listJSON = #"""
         try JSONDecoder().decode(TaskListResponse.self, from: Data(listJSON.utf8))
     }
 
+    @Test func dailyBriefClockPairs() {
+        #expect(TaskListWords.dailyClockTimes(["BYHOUR": "9,18"], fallback: "09:00") == ["09:00", "18:00"])
+        #expect(TaskListWords.dailyClockTimes(["BYHOUR": "8,19", "BYMINUTE": "15,30", "BYSETPOS": "1,4"], fallback: "08:15") == ["08:15", "19:30"])
+        #expect(TaskListWords.dailyClockTimes(["BYHOUR": "25"], fallback: "09:00").isEmpty)
+    }
+
     @Test func theListDecodesEveryKindAndDropsUnknownOnes() throws {
         let list = try decoded()
         #expect(list.groups.map(\.key) == [.needsYou, .later, .scheduled, .ended])

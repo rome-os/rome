@@ -1,3 +1,4 @@
+import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 import { Cron } from "croner";
 import type { TriggerProvider } from "./trigger-provider.js";
 import type { Routine, ScheduleTrigger, Trigger } from "./types.js";
@@ -90,6 +91,19 @@ export class ScheduleTriggerProvider implements TriggerProvider {
         if (!trigger.rrule) throw new Error("schedule trigger has neither date nor rrule");
         const cronPattern = this.rruleToCron(trigger.rrule, trigger.localTime);
         const rule = parseRrule(trigger.rrule);
+        const times = dailyClockTimes(trigger.rrule, trigger.localTime);
+        const allowedTimes = times ? new Set(times) : null;
+        const hasGridHoles =
+          times !== null &&
+          new Set(times.map((time) => time.slice(0, 2))).size *
+            new Set(times.map((time) => time.slice(3))).size >
+            times.length;
+        const clock = new Intl.DateTimeFormat("en-GB", {
+          timeZone: tzid,
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+        });
         const everyDays = rule.freq === "DAILY" && rule.interval > 1 ? rule.interval : 1;
         // Every N days counts from the creation date's calendar day in the
         // resolved zone, because createdAt is the one instant a routine keeps
@@ -97,16 +111,20 @@ export class ScheduleTriggerProvider implements TriggerProvider {
         // other days.
         const anchorDay = localDayNumber(routine.createdAt, tzid);
         const nextOccurrence = (): Date | null => {
-          if (everyDays === 1) return job.nextRun();
+          if (everyDays === 1 && !hasGridHoles) return job.nextRun();
           // Each pass jumps to a few hours before the next occurrence day, or
           // steps one wake when that day is tomorrow. A jump can land on the
           // day before, and the next step fixes it. Croner returns null past
           // its year cap, and so does this.
           let candidate = job.nextRun();
-          for (let i = 0; candidate && i < 6; i++) {
+          for (let i = 0; candidate && i < 2000; i++) {
             const day = wakeDay(candidate, trigger.localTime, tzid);
             const ahead = daysToOccurrence(day, anchorDay, everyDays);
-            if (ahead === 0) return candidate;
+            if (ahead === 0) {
+              if (!hasGridHoles || allowedTimes!.has(clock.format(candidate))) return candidate;
+              candidate = job.nextRun(candidate);
+              continue;
+            }
             candidate = job.nextRun(ahead === 1 ? candidate : beforeLocalDay(day + ahead, tzid));
           }
           return null;
@@ -121,13 +139,15 @@ export class ScheduleTriggerProvider implements TriggerProvider {
             new Cron(cronPattern, { timezone: tzid }, async () => {
               try {
                 const due =
-                  everyDays === 1 || (expected !== null && Date.now() >= expected.getTime());
+                  (everyDays === 1 && !hasGridHoles) ||
+                  (expected !== null && Date.now() >= expected.getTime());
+                const scheduledTime = times && times.length > 1 && expected ? expected : new Date();
                 // Advanced before the fire, so a fire that throws or is still
                 // running at the next wake cannot leave the gate on a past
                 // occurrence.
-                expected = nextOccurrence();
+                if (due) expected = nextOccurrence();
                 try {
-                  if (due) await fire({ scheduledTime: new Date().toISOString() });
+                  if (due) await fire({ scheduledTime: scheduledTime.toISOString() });
                 } finally {
                   await this.routinesRepo.updateNextRun(routine.id, expected);
                   settled();
@@ -203,10 +223,13 @@ export class ScheduleTriggerProvider implements TriggerProvider {
         return interval === 1 ? "* * * * *" : `*/${interval} * * * *`;
       case "HOURLY":
         return interval === 1 ? `${minute} * * * *` : `${minute} */${interval} * * *`;
-      case "DAILY":
-        // A day-of-month step restarts each month, so activate() applies
-        // INTERVAL by skipping days instead.
-        return `${minute} ${hour} * * *`;
+      case "DAILY": {
+        // The interval gate selects days; cron supplies their clock times.
+        const times = dailyClockTimes(rrule, localTime)!;
+        const hours = [...new Set(times.map((time) => Number(time.slice(0, 2))))].join(",");
+        const minutes = [...new Set(times.map((time) => Number(time.slice(3))))].join(",");
+        return `${minutes} ${hours} * * *`;
+      }
       case "WEEKLY": {
         const dayMap: Record<string, number> = {
           SU: 0,

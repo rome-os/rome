@@ -68,29 +68,21 @@ describe("brief publication journal", () => {
     expect(await repo.published(retry!, "brief", at)).toBe(true);
     expect(await repo.reserve(input, new Date(at.getTime() + 60 * 60_000))).toBeNull();
   });
-  it("keeps first observation per fact version, isolated by owner", async () => {
+  it("looks up only requested owner topics, pruning inactive history but retaining drafts and active facts", async () => {
     const repo = setup();
     const first = await repo.reserve(input, at);
-    await repo.seen(
-      first!,
-      [{ id: "connection:1", fingerprint: "broken-v1", firstObservedAt: 100 }],
-      at,
-    );
-    const next = await repo.reserve({ ...input, runKey: "evening", slot: "evening" }, at);
-    await repo.seen(
-      next!,
-      [
-        { id: "connection:1", fingerprint: "broken-v1", firstObservedAt: 200 },
-        { id: "connection:1", fingerprint: "broken-v2", firstObservedAt: 210 },
-      ],
-      at,
-    );
-    expect(await repo.observations("guardian", new Date(0))).toEqual(
-      new Map([
-        ['["connection:1","broken-v1"]', 100],
-        ['["connection:1","broken-v2"]', 210],
-      ]),
-    );
-    expect(await repo.observations("visitor", new Date(0))).toEqual(new Map());
+    await repo.stage(first!, draft, "main", "sent", at);
+    await repo.published(first!, "brief", at);
+    const pending = await repo.reserve({ ...input, runKey: "pending" }, at);
+    await repo.stage(pending!, draft, "main", "uncertain", at);
+    expect(await repo.toldFor("guardian", ["mail:123"])).toEqual(new Set(['["mail:123","v1"]']));
+    expect(await repo.toldFor("guardian", ["elsewhere"])).toEqual(new Set());
+    expect(await repo.toldFor("visitor", ["mail:123"])).toEqual(new Set());
+    await repo.prune("guardian", new Date(at.getTime() + 31 * 86400000), ["mail:123"]);
+    expect(await repo.toldFor("guardian", ["mail:123"])).toHaveProperty("size", 1);
+    expect(await repo.settled(input.runKey, "guardian")).toBe(false);
+    expect((await repo.pending("guardian")).map((row) => row.id)).toEqual([pending!.id]);
+    await repo.prune("guardian", new Date(at.getTime() + 31 * 86400000), []);
+    expect(await repo.toldFor("guardian", ["mail:123"])).toHaveProperty("size", 0);
   });
 });

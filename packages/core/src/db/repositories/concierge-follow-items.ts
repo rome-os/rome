@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
 import { conciergeFollowItems } from "../schema.js";
 
@@ -91,6 +91,74 @@ export class ConciergeFollowItemsRepository {
       .from(conciergeFollowItems)
       .where(and(isNull(conciergeFollowItems.digestedAt), eq(conciergeFollowItems.ownerKey, owner)))
       .orderBy(asc(conciergeFollowItems.createdAt));
+  }
+
+  /** Bounded oldest/newest sampling keeps unoffered important mail reachable without loading the backlog. */
+  async briefItems(owner: string, eventIds?: string[]): Promise<ConciergeFollowItemRow[]> {
+    const condition = and(
+      eq(conciergeFollowItems.ownerKey, owner),
+      isNull(conciergeFollowItems.digestedAt),
+      eventIds ? inArray(conciergeFollowItems.eventId, eventIds) : undefined,
+    );
+    if (eventIds?.length === 0) return [];
+    const oldest = await this.db
+      .select()
+      .from(conciergeFollowItems)
+      .where(condition)
+      .orderBy(asc(conciergeFollowItems.createdAt), asc(conciergeFollowItems.id))
+      .limit(100);
+    const newest = await this.db
+      .select()
+      .from(conciergeFollowItems)
+      .where(condition)
+      .orderBy(desc(conciergeFollowItems.createdAt), desc(conciergeFollowItems.id))
+      .limit(100);
+    return [...new Map([...oldest, ...newest].map((row) => [row.id, row])).values()];
+  }
+
+  /** Delivered facts remain evidence, never a newly selectable mail item. */
+  async deliveredEvidence(owner: string, since: Date): Promise<ConciergeFollowItemRow[]> {
+    return this.db
+      .select()
+      .from(conciergeFollowItems)
+      .where(
+        and(
+          eq(conciergeFollowItems.ownerKey, owner),
+          isNotNull(conciergeFollowItems.digestedAt),
+          gte(conciergeFollowItems.createdAt, since),
+        ),
+      )
+      .orderBy(desc(conciergeFollowItems.createdAt))
+      .limit(60);
+  }
+
+  /** Stale ordinary/previously offered items expire; unoffered important items never age out. */
+  async expireBriefItems(owner: string, before: Date): Promise<void> {
+    await this.db
+      .delete(conciergeFollowItems)
+      .where(
+        and(
+          eq(conciergeFollowItems.ownerKey, owner),
+          lt(conciergeFollowItems.createdAt, before),
+          or(
+            ne(conciergeFollowItems.decision, "important"),
+            isNotNull(conciergeFollowItems.offeredAt),
+          ),
+        ),
+      );
+  }
+
+  async publishedEvents(owner: string, eventIds: string[], at: Date): Promise<void> {
+    if (!eventIds.length) return;
+    await this.db
+      .update(conciergeFollowItems)
+      .set({ digestedAt: at, offeredAt: at })
+      .where(
+        and(
+          eq(conciergeFollowItems.ownerKey, owner),
+          inArray(conciergeFollowItems.eventId, eventIds),
+        ),
+      );
   }
 
   /** The owners with an item no digest has included yet. */

@@ -260,7 +260,7 @@ describe("feature-local proactive sources", () => {
   });
   it("skips an unavailable source without suppressing other sources", async () => {
     const s = setup();
-    s.deps.mail.owedToDigest = async () => {
+    s.deps.mail.briefItems = async () => {
       throw new Error("unavailable");
     };
     s.fixture.connections = [
@@ -349,4 +349,108 @@ it("stops spoken-date paging at the seven-day boundary even with fewer than thir
   };
   expect(await s.collect()).toEqual([]);
   expect(olderReads).toBe(0);
+});
+
+it("keeps actually published mail as permission-gated evidence only, never selectable again", async () => {
+  const s = setup();
+  await s.mail.add(
+    [
+      {
+        eventId: "deadline",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "important",
+        triageStatus: "ok",
+        reason: "deadline",
+        line: "Launch deadline 2026-12-16",
+      },
+    ],
+    new Date(NOW),
+  );
+  await s.mail.publishedEvents("guardian", ["deadline"], new Date(NOW));
+  const rows = await s.collect();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ id: "mail:deadline", evidenceOnly: true, allowed: true });
+  const { briefCandidates } = await import("./brief.js");
+  expect(briefCandidates(rows, context, new Set())).toEqual([]);
+  expect(briefCandidates(rows, context, new Set(), true, true)).toHaveLength(1);
+  s.fixture.policy.allowed = false;
+  expect(briefCandidates(await s.collect(), context, new Set(), true, true)).toEqual([]);
+});
+it("expires stale skipped mail without losing unoffered important items and bounds SQL samples", async () => {
+  const s = setup();
+  const old = new Date(NOW - 15 * 86400000);
+  await s.mail.add(
+    [
+      {
+        eventId: "ordinary-old",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "digest",
+        reason: "ordinary",
+        line: "old",
+      },
+      {
+        eventId: "important-old",
+        source: "google",
+        target: "me",
+        kind: "new_mail",
+        decision: "important",
+        reason: "urgent",
+        line: "old important",
+      },
+    ],
+    old,
+  );
+  await s.mail.add(
+    Array.from({ length: 250 }, (_, index) => ({
+      eventId: `new-${index}`,
+      source: "google",
+      target: "me",
+      kind: "new_mail",
+      decision: "digest" as const,
+      reason: "ordinary",
+      line: `line ${index}`,
+    })),
+    new Date(NOW),
+  );
+  await s.collect();
+  const pending = await s.mail.owedToDigest("guardian");
+  expect(pending.some((row) => row.eventId === "ordinary-old")).toBe(false);
+  expect(pending.some((row) => row.eventId === "important-old")).toBe(true);
+  expect((await s.mail.briefItems("guardian")).length).toBeLessThanOrEqual(200);
+  expect((await s.mail.briefItems("guardian", ["new-120"])).map((row) => row.eventId)).toEqual([
+    "new-120",
+  ]);
+});
+it("persists calendar first-seen per active version without scanning prior run snapshots", async () => {
+  const s = setup();
+  s.deps.calendar = async () => [
+    {
+      id: "event:1",
+      owner: "guardian",
+      source: "calendar",
+      fingerprint: "v1",
+      title: "Trip",
+      facts: "Trip",
+      allowed: true,
+      firstObservedAt: NOW,
+    },
+  ];
+  await s.collect();
+  s.deps.calendar = async () => [
+    {
+      id: "event:1",
+      owner: "guardian",
+      source: "calendar",
+      fingerprint: "v1",
+      title: "Trip",
+      facts: "Trip",
+      allowed: true,
+      firstObservedAt: NOW + 3600000,
+    },
+  ];
+  expect((await s.collect({ ...context, now: NOW + 3600000 }))[0]?.firstObservedAt).toBe(NOW);
 });

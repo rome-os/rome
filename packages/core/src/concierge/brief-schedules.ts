@@ -1,24 +1,31 @@
+import { dailyClockTimes, dailyRuleForTimes } from "@rome/api-types/daily-clock-times";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import type { ScheduleTrigger } from "../routines/types.js";
 import type { RoutineEngine } from "../routines/engine.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
+import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { mainChatIdOf } from "./main-chat.js";
-import { planBriefMigration, type BriefMigrationPlan, type BriefSlot } from "./brief.js";
 
 export const BRIEF_SETTINGS_KEY = "conciergeBriefs";
 export const BRIEF_ACTION = "core:concierge_brief";
-export const briefRoutineKey = (owner: string, slot: BriefSlot): string =>
-  `concierge-brief:${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}${slot}`;
+const prefix = (owner: string) =>
+  `concierge-brief:${owner === "guardian" ? "" : `${mainChatIdOf(owner)}:`}`;
+export const briefRoutineKey = (owner: string, _oldSlot?: "morning" | "evening"): string =>
+  `${prefix(owner)}daily`;
 
 type RoutineRow = NonNullable<Awaited<ReturnType<RoutinesRepository["findById"]>>>;
+type OldRoutine = { id: string; key: string; enabled: boolean; trigger: unknown };
 interface OwnerMigration {
   phase: "planned" | "active" | "legacy";
-  plan: BriefMigrationPlan;
-  old: { id: string; key: string; enabled: boolean; trigger: unknown }[];
+  times: string[];
+  enabled: boolean;
+  ownerZone: string;
+  trigger?: ScheduleTrigger;
+  old: OldRoutine[];
 }
 export interface BriefScheduleState {
-  version: 1;
+  version: 2;
   cutoff: number;
   owners: Record<string, OwnerMigration>;
   mailLifecycleSeeded?: boolean;
@@ -34,223 +41,297 @@ export interface BriefScheduleDeps {
   engine: Pick<RoutineEngine, "activate" | "deactivate">;
   ownerOfChat(chatId: string): Promise<string | null>;
   timezone(owner: string): Promise<string>;
+  ownerJoinedAt?(owner: string): Promise<number | null>;
   now?: () => number;
 }
 
-/** The durable migration plan is saved before Following may synchronize old digests. */
+/** Saves consent before Following can synchronize legacy digests. One routine owns both fires. */
 export class ConciergeBriefSchedules {
+  private tail: Promise<unknown> = Promise.resolve();
   constructor(private deps: BriefScheduleDeps) {}
-
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(fn);
+    this.tail = result.catch(() => {});
+    return result;
+  }
   async state(): Promise<BriefScheduleState | null> {
     const value = (await this.deps.settings.get(BRIEF_SETTINGS_KEY)) as BriefScheduleState | null;
-    return value?.version === 1 ? value : null;
+    return value?.version === 2 ? value : null;
   }
-
   private async ownerOf(row: RoutineRow): Promise<string | null> {
     if (row.createdBy) return sessionOwnerKey(row.createdBy as SessionActor);
     if (row.chatId) return this.deps.ownerOfChat(row.chatId);
     return /^concierge-digest:\d{2}:\d{2}$/.test(row.key ?? "") ? "guardian" : null;
   }
-
+  private async plan(
+    owner: string,
+    existing: boolean,
+    rows: RoutineRow[],
+  ): Promise<OwnerMigration> {
+    const zone = await this.deps.timezone(owner);
+    const old = rows.map((row) => ({
+      id: row.id,
+      key: row.key!,
+      enabled: row.enabled ?? true,
+      trigger: row.trigger,
+    }));
+    const base: OwnerMigration = {
+      phase: "planned",
+      times: ["09:00", "18:00"],
+      enabled: !existing,
+      ownerZone: zone,
+      old,
+    };
+    if (!rows.length) return base;
+    const triggers = rows.map((row) => row.trigger as ScheduleTrigger);
+    if (
+      triggers.some((t) => t.type !== "schedule" || t.date || t.rrule !== "FREQ=DAILY") ||
+      triggers.some((t) => t.tzid !== triggers[0]!.tzid || t.tzMode !== triggers[0]!.tzMode)
+    )
+      return { ...base, phase: "legacy" };
+    const enabled = rows.filter((row) => row.enabled);
+    // A previously disabled occurrence is not reopened by merging its pause switch.
+    const selected = enabled.length ? enabled : rows;
+    if (
+      rows.length > 2 ||
+      selected.length > 2 ||
+      new Set(selected.map((row) => (row.trigger as ScheduleTrigger).localTime < "12:00")).size !==
+        selected.length ||
+      (enabled.length &&
+        rows.some((row) => row.actionName !== BRIEF_ACTION) &&
+        selected.every((row) => (row.trigger as ScheduleTrigger).localTime >= "12:00"))
+    )
+      return { ...base, phase: "legacy" };
+    return {
+      ...base,
+      times: [...new Set(selected.map((row) => (row.trigger as ScheduleTrigger).localTime))].sort(),
+      enabled: enabled.length > 0,
+      trigger: triggers[0],
+    };
+  }
   async prepare(
     owners: readonly { owner: string; existing: boolean }[],
   ): Promise<BriefScheduleState> {
-    const saved = await this.state();
-    if (saved) return saved;
-    const grouped = new Map<string, RoutineRow[]>();
-    for (const row of await this.deps.routines.findAll()) {
-      if (!row.key?.startsWith("concierge-digest:")) continue;
-      const owner = await this.ownerOf(row);
-      if (owner) grouped.set(owner, [...(grouped.get(owner) ?? []), row]);
-    }
-    const known = new Map(owners.map((item) => [item.owner, item.existing]));
-    for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
-    const state: BriefScheduleState = {
-      version: 1,
-      cutoff: this.deps.now?.() ?? Date.now(),
-      owners: {},
-      legacyFollowing: await this.deps.settings.get("conciergeFollowing"),
-      legacySuggestions: await this.deps.settings.get("connectionSuggestions"),
-    };
-    for (const [owner, existing] of known) {
-      const rows = grouped.get(owner) ?? [];
-      const unsupported = rows.some((row) => {
-        const trigger = row.trigger as {
-          type?: string;
-          localTime?: string;
-          rrule?: string;
-          date?: string;
+    return this.serial(async () => {
+      let state = await this.state();
+      const raw = (await this.deps.settings.get(BRIEF_SETTINGS_KEY)) as {
+        version?: number;
+        cutoff?: number;
+        owners?: Record<string, { old: OldRoutine[] }>;
+        mailLifecycleSeeded?: boolean;
+        legacyFollowing?: unknown;
+        legacySuggestions?: unknown;
+      } | null;
+      const rows = await this.deps.routines.findAll();
+      if (!state) {
+        state = {
+          version: 2,
+          cutoff: raw?.cutoff ?? this.deps.now?.() ?? Date.now(),
+          owners: {},
+          mailLifecycleSeeded: raw?.mailLifecycleSeeded,
+          legacyFollowing:
+            raw?.legacyFollowing ?? (await this.deps.settings.get("conciergeFollowing")),
+          legacySuggestions:
+            raw?.legacySuggestions ?? (await this.deps.settings.get("connectionSuggestions")),
         };
-        return (
-          trigger.type !== "schedule" ||
-          !trigger.localTime ||
-          trigger.date !== undefined ||
-          trigger.rrule !== "FREQ=DAILY"
-        );
-      });
-      const plan = unsupported
-        ? { status: "keep_legacy" as const }
-        : planBriefMigration(
-            existing,
-            rows.map((row) => ({
-              time: (row.trigger as { localTime: string }).localTime,
-              enabled: row.enabled ?? true,
-            })),
-          );
-      state.owners[owner] = {
-        phase: plan.status === "ready" ? "planned" : "legacy",
-        plan,
-        old: rows.map((row) => ({
-          id: row.id,
-          key: row.key as string,
-          enabled: row.enabled ?? true,
-          trigger: row.trigger,
-        })),
-      };
-    }
-    await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
-    return state;
-  }
-
-  async apply(): Promise<void> {
-    const state = await this.state();
-    if (!state) throw new Error("Brief migration must be prepared first");
-    for (const [owner, migration] of Object.entries(state.owners)) {
-      if (migration.phase === "active") {
-        for (const old of migration.old) await this.deps.routines.deleteIfNoActiveRuns(old.id);
-        continue;
+        // Unreleased v1 plans may already exist in a dev profile. Read their ACTUAL pause/time state.
+        if (raw?.version === 1) {
+          for (const [owner, migration] of Object.entries(raw.owners ?? {})) {
+            const live = rows.filter(
+              (row) =>
+                row.key === `${prefix(owner)}morning` || row.key === `${prefix(owner)}evening`,
+            );
+            const legacy = rows.filter((row) => migration.old.some((old) => old.id === row.id));
+            state.owners[owner] = await this.plan(owner, true, live.length ? live : legacy);
+            state.owners[owner]!.old = [...migration.old, ...state.owners[owner]!.old].filter(
+              (row, index, all) => all.findIndex((other) => other.id === row.id) === index,
+            );
+          }
+        }
       }
-      if (migration.phase !== "planned" || migration.plan.status !== "ready") continue;
-      const plan = migration.plan;
-      const zone = await this.deps.timezone(owner);
-      const ids = new Map<BriefSlot, string>();
-      for (const slot of ["morning", "evening"] as const) {
-        const key = briefRoutineKey(owner, slot);
-        const existing = await this.deps.routines.findByKey(key);
-        if (existing && existing.actionName !== BRIEF_ACTION)
+      const grouped = new Map<string, RoutineRow[]>();
+      for (const row of rows) {
+        if (!row.key?.startsWith("concierge-digest:")) continue;
+        const owner = await this.ownerOf(row);
+        if (owner) grouped.set(owner, [...(grouped.get(owner) ?? []), row]);
+      }
+      const known = new Map(owners.map((item) => [item.owner, item.existing]));
+      for (const owner of grouped.keys()) if (!known.has(owner)) known.set(owner, true);
+      for (const [owner, existing] of known) {
+        if (!state.owners[owner])
+          state.owners[owner] = await this.plan(
+            owner,
+            existing && !(((await this.deps.ownerJoinedAt?.(owner)) ?? 0) > state.cutoff),
+            grouped.get(owner) ?? [],
+          );
+      }
+      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+      return state;
+    });
+  }
+  async ensure(owner: string): Promise<void> {
+    const state = await this.state();
+    const joined = await this.deps.ownerJoinedAt?.(owner);
+    await this.prepare([{ owner, existing: !(state && joined && joined > state.cutoff) }]);
+    await this.apply();
+  }
+  private async applyState(state: BriefScheduleState): Promise<void> {
+    for (const [owner, migration] of Object.entries(state.owners)) {
+      if (migration.phase === "legacy") continue;
+      if (migration.phase === "planned") {
+        const rule = dailyRuleForTimes(migration.times);
+        const key = briefRoutineKey(owner);
+        let row = await this.deps.routines.findByKey(key);
+        if (row && row.actionName !== BRIEF_ACTION)
           throw new Error("Brief routine key belongs to another action");
-        const previousTrigger = migration.old
-          .map((old) => old.trigger as ScheduleTrigger)
-          .find((trigger) => trigger.localTime === plan[slot].time);
-        const id =
-          existing?.id ??
-          (await this.deps.routines.create({
+        if (!row) {
+          const id = await this.deps.routines.create({
             key,
-            name: slot === "morning" ? "Morning brief" : "Evening brief",
+            name: "Daily briefs",
             enabled: false,
             actionName: BRIEF_ACTION,
-            args: { owner, slot },
+            args: { owner },
             chatId: null,
             createdBy: { owner },
-            trigger: previousTrigger ?? {
-              type: "schedule",
-              localTime: plan[slot].time,
-              rrule: "FREQ=DAILY",
-              tzid: zone,
-              tzMode: owner === "guardian" ? "floating" : "fixed",
+            trigger: {
+              ...(migration.trigger ?? {
+                type: "schedule",
+                tzid: migration.ownerZone,
+                tzMode: owner === "guardian" ? "floating" : "fixed",
+              }),
+              ...rule,
             },
-          }));
-        ids.set(slot, id);
+          });
+          const created = await this.deps.routines.findById(id);
+          row = created ? toRoutine(created) : null;
+        }
+        for (const old of migration.old) {
+          await this.deps.engine.deactivate(old.id);
+          await this.deps.routines.update(old.id, { enabled: false });
+        }
+        await this.deps.routines.update(row!.id, { enabled: migration.enabled });
+        const updated = await this.deps.routines.findById(row!.id);
+        if (updated?.enabled) await this.deps.engine.activate(toRoutine(updated));
+        migration.phase = "active";
+        await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       }
-      for (const old of migration.old) {
-        await this.deps.engine.deactivate(old.id);
-        await this.deps.routines.update(old.id, { enabled: false });
-      }
-      for (const slot of ["morning", "evening"] as const) {
-        const id = ids.get(slot) as string;
-        await this.deps.routines.update(id, { enabled: plan[slot].enabled });
-        const row = await this.deps.routines.findById(id);
-        if (row?.enabled) await this.deps.engine.activate(toRoutine(row));
-      }
-      migration.phase = "active";
-      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
       for (const old of migration.old) await this.deps.routines.deleteIfNoActiveRuns(old.id);
     }
   }
-
+  async apply(): Promise<void> {
+    return this.serial(async () => {
+      const state = await this.state();
+      if (!state) throw new Error("Brief migration must be prepared first");
+      await this.applyState(state);
+    });
+  }
   async configure(
     owner: string,
-    slot: BriefSlot | "all",
     enabled: boolean | undefined,
-    time?: string,
-  ): Promise<{ slot: BriefSlot; enabled: boolean; time: string }[]> {
-    if (time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
-      throw new Error("Brief time must be HH:mm");
-    if (time && slot === "all") throw new Error("Change each brief's time separately");
-    let state = await this.state();
-    if (state && !state.owners[owner]) {
-      state.owners[owner] = {
-        phase: "planned",
-        plan: {
-          status: "ready",
-          morning: { time: "09:00", enabled: false },
-          evening: { time: "18:00", enabled: false },
-        },
-        old: [],
-      };
-      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
-      await this.apply();
-      state = await this.state();
+    times?: string[],
+  ): Promise<{ enabled: boolean; times: string[] }> {
+    if (times) {
+      dailyRuleForTimes(times);
+      if (times.length > 2 || new Set(times.map((time) => time < "12:00")).size !== times.length)
+        throw new Error("Choose at most one morning and one evening time");
     }
-    if (state?.owners[owner]?.phase === "legacy" && enabled === false && slot === "all" && !time) {
-      const changed = [];
-      for (const old of state.owners[owner]!.old) {
-        await this.deps.engine.deactivate(old.id);
-        await this.deps.routines.update(old.id, { enabled: false });
-        old.enabled = false;
-        const localTime = (old.trigger as { localTime: string }).localTime;
-        changed.push({
-          slot: localTime < "12:00" ? ("morning" as const) : ("evening" as const),
-          enabled: false,
-          time: localTime,
-        });
+    await this.ensure(owner);
+    return this.serial(async () => {
+      const state = (await this.state())!;
+      const migration = state.owners[owner]!;
+      if (migration.phase === "legacy") {
+        if (enabled !== false || times)
+          throw new Error("This legacy frequency or timezone needs an explicit migration choice");
+        for (const old of migration.old) {
+          await this.deps.engine.deactivate(old.id);
+          await this.deps.routines.update(old.id, { enabled: false });
+          old.enabled = false;
+        }
+        await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+        return { enabled: false, times: [] };
       }
-      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
-      return changed;
-    }
-    if (!state || state.owners[owner]?.phase !== "active")
-      throw new Error("This owner's legacy schedule needs an explicit migration choice");
-    const changed = [];
-    for (const selected of slot === "all" ? (["morning", "evening"] as const) : [slot]) {
-      const row = await this.deps.routines.findByKey(briefRoutineKey(owner, selected));
+      const row = await this.deps.routines.findByKey(briefRoutineKey(owner));
       if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
-      const trigger = row.trigger as {
-        type: "schedule";
-        localTime: string;
-        rrule: string;
-        tzid: string;
-        tzMode: "floating" | "fixed";
-      };
+      const trigger = row.trigger as ScheduleTrigger;
       const nextEnabled = enabled ?? row.enabled ?? false;
       await this.deps.engine.deactivate(row.id);
       await this.deps.routines.update(row.id, {
         enabled: nextEnabled,
-        ...(time ? { trigger: { ...trigger, localTime: time } } : {}),
+        ...(times ? { trigger: { ...trigger, ...dailyRuleForTimes(times) } } : {}),
       });
-      const updated = await this.deps.routines.findById(row.id);
-      if (updated?.enabled) await this.deps.engine.activate(toRoutine(updated));
-      changed.push({ slot: selected, enabled: nextEnabled, time: time ?? trigger.localTime });
-    }
-    return changed;
+      const updated = (await this.deps.routines.findById(row.id))!;
+      if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
+      return {
+        enabled: nextEnabled,
+        times: dailyClockTimes(
+          (updated.trigger as ScheduleTrigger).rrule!,
+          (updated.trigger as ScheduleTrigger).localTime,
+        )!,
+      };
+    });
+  }
+  async rezone(owner: string, zone: string): Promise<void> {
+    return this.serial(async () => {
+      const state = await this.state();
+      const migration = state?.owners[owner];
+      if (!state || !migration) return;
+      for (const row of await this.deps.routines.findAll()) {
+        if (
+          row.key !== briefRoutineKey(owner) &&
+          !(
+            row.key?.startsWith("concierge-brief-held:") &&
+            (row.args as { owner?: string }).owner === owner
+          )
+        )
+          continue;
+        const trigger = row.trigger as ScheduleTrigger;
+        if (trigger.tzMode !== "fixed" || trigger.tzid !== migration.ownerZone) continue;
+        // Legacy explicitly pinned schedules never follow the owner's travelling timezone.
+        if (row.key === briefRoutineKey(owner) && migration.trigger?.tzMode === "fixed") continue;
+        const resumeAt = (row.args as { resumeAt?: number }).resumeAt;
+        const clock = resumeAt ? wallClock(resumeAt, zone) : null;
+        const next = {
+          ...trigger,
+          tzid: zone,
+          ...(clock
+            ? {
+                date: `${clock.year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`,
+                localTime: `${String(clock.hour).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}`,
+              }
+            : {}),
+        };
+        await this.deps.engine.deactivate(row.id);
+        await this.deps.routines.update(row.id, { trigger: next });
+        const updated = await this.deps.routines.findById(row.id);
+        if (updated?.enabled) await this.deps.engine.activate(toRoutine(updated));
+      }
+      migration.ownerZone = zone;
+      await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+    });
   }
 }
 
-/** Old digest synchronization leaves migrated owners' snapshot keys untouched. */
+/** Legacy synchronization cannot replace the saved consent snapshots. */
 export function managedBriefOwners(state: unknown): {
   installed: boolean;
   owners: Set<string>;
   legacyOwners: Set<string>;
   oldKeys: Set<string>;
 } {
-  const parsed = state as BriefScheduleState | null;
+  const parsed = state as (Omit<BriefScheduleState, "version"> & { version: number }) | null;
   const owners = new Set<string>();
-  const oldKeys = new Set<string>();
   const legacyOwners = new Set<string>();
-  if (parsed?.version === 1)
+  const oldKeys = new Set<string>();
+  if (parsed?.version === 1 || parsed?.version === 2)
     for (const [owner, migration] of Object.entries(parsed.owners)) {
       if (migration.phase === "legacy") legacyOwners.add(owner);
       else owners.add(owner);
       for (const old of migration.old) oldKeys.add(old.key);
     }
-  return { installed: parsed?.version === 1, owners, legacyOwners, oldKeys };
+  return {
+    installed: parsed?.version === 1 || parsed?.version === 2,
+    owners,
+    legacyOwners,
+    oldKeys,
+  };
 }

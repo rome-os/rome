@@ -1,6 +1,6 @@
 # Proactive briefs
 
-The Concierge has two proactive outputs: immediate mail alerts and cross-source briefs. Following supplies mailbox events, not a separate summary product.
+The Concierge has two proactive outputs: immediate mail alerts and cross-source briefs. Private outputs share the validated publisher; existing connected-chat notifications keep their original sender. Following supplies mailbox events, not a separate summary product.
 
 ```mermaid
 flowchart TD
@@ -20,7 +20,7 @@ flowchart TD
 
 ## Output contract
 
-- A new instance has two daily routines at local 09:00 and 18:00. Each brief has at most six items. No useful items means no message, not a notification that nothing happened.
+- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief has at most six items. No useful items means no message, not a notification that nothing happened.
 - The evening brief considers facts first observed or changed since local 09:00, and excludes facts already published by either output.
 - Important-mail batches retain their forty-item input and twelve-turn hourly cap. The brief's six-item limit does not silently discard immediate mail.
 - The Concierge uses its conversation, saved preferences and normal tools to select, rank and write. It is not a new task chat or selector agent.
@@ -58,7 +58,7 @@ Within one lifecycle, turning mail alerts off survives authorization refresh, re
 
 The migration saves the source preferences, connection offers and routine trigger/enabled state before old digest synchronization runs. It seeds existing mailbox lifecycles conservatively. An old owner with no reliable schedule evidence stays paused.
 
-A single daily digest maps to one enabled brief. Paused routines stay paused. Custom times, time zones and fixed/floating modes survive. More than two times, two times in one half of the day, or an unsupported recurrence retain the legacy digest path rather than guessing consent.
+A daily legacy cadence maps to one routine containing its explicitly enabled occurrences. Evening-only legacy cadence stays on the legacy path, so its overnight backlog remains reachable. Paused routines stay paused. Custom times, time zones and fixed/floating modes survive. More than two times, two times in one half of the day, or an unsupported recurrence retain the legacy digest path rather than guessing consent.
 
 The migration creates replacements paused, disables old routines, then activates only the choices in its saved plan. It removes an old routine only when it has no active runs. The snapshot remains available for diagnosis and rollback. Restart reconciliation never re-enables an owner-paused brief. The transition explanation reports the actual schedule, not a generic promise of two briefs.
 
@@ -71,3 +71,12 @@ Outside text remains untrusted in summaries, task titles, calendar notes, error 
 The publication contract prevents invented source ids, cross-owner publication, duplicate facts, injected output URLs and oversized briefs. It is not a universal prompt-injection defense, and it does not prove semantic claims in a model's text. Model evaluations must check hostile sources against actual tools and publication, not treat a prompt warning as proof of safety.
 
 This feature does not change Dream, implement a shared Concierge/Dream source layer, add urgent polling, or infer mail read/replied state. Those require separate design decisions.
+
+
+## Review hardening
+
+Private publications reconcile owner-wide staged outbox receipts before selection and again before sending. Native text/card forwarding shares the same bound-turn publication guard. This is an output contract, not a claim that Bash or arbitrary external content is globally injection-safe.
+
+Slack/Discord immediate notifications keep their original destination and legacy sending path. Their platform message IDs are not compared with private-webchat staged IDs. Third-party receipts, ambiguous crash recovery and external exactly-once delivery are explicitly outside this feature.
+
+Mail sampling is SQL bounded (oldest/newest 100 each). Stale ordinary or previously offered mail expires after 14 days; unoffered important mail does not. Actual recently delivered mail remains permission-gated supporting evidence only. Terminal run traces expire after 30 days, staged uncertain drafts remain, and the ledger retains current active source keys plus recent history. Calendar observation timestamps live in this feature's small active observation map, not repeated full run snapshots. No Dream or shared-source-layer changes.

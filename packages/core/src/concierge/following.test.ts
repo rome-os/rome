@@ -441,6 +441,7 @@ function setup(
   const stop = startConciergeFollowing(service, deps);
   const action = (name: string) => actions.find((a) => a.config.name === name)!;
   return {
+    service,
     movedZones,
     routines,
     creators,
@@ -1476,6 +1477,31 @@ describe("follows in several Concierge chats", () => {
       .execute({ source: "github", target: "acme/widgets", chatId: "task-1" }, {} as never);
     expect(refused).toMatchObject({ status: "error" });
     expect(await chatOf(s, "acme/widgets")).toMatchObject({ id: "calendar" });
+    s.stop();
+  });
+
+  it("keeps connection notifications on the legacy sender rather than comparing a platform id to a staged Rome id", async () => {
+    rs.useFakeTimers();
+    const s = setup();
+    s.connectionChats.set("discord-900", {
+      id: "discord-900",
+      channel: "discord_app",
+      threadId: "900",
+      name: "#team",
+    });
+    s.calling.chat = "discord-900";
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    let durableCalls = 0;
+    s.service.deliverImportant = async () => {
+      durableCalls++;
+      throw new Error("must not call durable local publisher");
+    };
+    await fire(s, "external", "acme/widgets");
+    await rs.advanceTimersByTimeAsync(5 * 60000);
+    expect(durableCalls).toBe(0);
+    expect(s.turnChats).toEqual(["discord-900"]);
+    await rs.advanceTimersByTimeAsync(5 * 60000);
+    expect(s.turnChats).toHaveLength(1);
     s.stop();
   });
 
