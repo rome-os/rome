@@ -277,7 +277,7 @@ A chat on one of Rome's connected accounts where the Concierge answers, such as 
 - Its settings are kept by its owner, the guardian for a chat that names none, by the same rules as a topic chat's: any member changes its working folders, and only its owner its notes, its decisions, its model and its pin. A platform thread has its own settings, as its own chat, and takes none from its channel's.
 - Its owner picks its model from its header, as in any Concierge chat. The pick reaches the chat's own Concierge session, never a new one.
 - `GET /concierge/chats` lists it only when the request asks with `includeChannelChats=1`, with `connection` saying where it is, so an older client never gets a row it cannot open. It follows the topic chats' scope: My chats lists the chats on connections its owner keeps, All chats every owner's.
-- Once its account is no longer connected, it stays listed and can be read, its row in the muted text color and its header saying it is not connected.
+- While its account is disconnected, it stays listed and can be read, its row in the muted text color and its header saying it is not connected.
 
 ## Visitor chat
 
