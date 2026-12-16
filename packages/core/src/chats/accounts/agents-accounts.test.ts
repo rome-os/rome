@@ -2,7 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import type {
   ExternalAgent,
   AgentMessagingClient,
-} from "../../connections/integrations/rome-cloud-agents.js";
+} from "../../connections/kinds/agents/rome-cloud-agents.js";
 import { agentsAccounts, externalAgents } from "./agents-accounts.js";
 
 const HOME = { agentId: "0d9e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70", name: "home-rome" };

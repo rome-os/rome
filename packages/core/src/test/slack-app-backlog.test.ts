@@ -24,8 +24,8 @@ import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import { createTestDb, type TestDb } from "./db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import { makeSlackAppDescriptor } from "../connections/integrations/slack-app.js";
-import { SLACK_APP_KIND } from "../connections/integrations/slack-app.js";
+import { makeSlackAppDescriptor } from "../connections/kinds/slack-app/descriptor.js";
+import { SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
 import {
   depositSignature,
   SLACK_DEPOSIT_HEADER,

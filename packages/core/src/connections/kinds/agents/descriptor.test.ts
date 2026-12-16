@@ -2,18 +2,18 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
+import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
   type AgentMessageEnvelope,
   type AgentMessagingClient,
   AgentMessagingError,
 } from "./rome-cloud-agents.js";
-import { createTestDb } from "../../test/db.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { ConnectionRegistry } from "../registry.js";
-import type { StreamFault } from "../types.js";
+import { createTestDb } from "../../../test/db.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { DrizzleConnectionsRepository } from "../../repository-db.js";
+import { ConnectionRegistry } from "../../registry.js";
+import type { StreamFault } from "../../types.js";
 import {
   createAgentsTalker,
   makeAgentsDescriptor,
@@ -21,7 +21,7 @@ import {
   ownAccountAgentOf,
   reviveAgentsProfile,
   toAgentInboundMessage,
-} from "./agents.js";
+} from "./descriptor.js";
 
 const ATLAS = "6f1c2d9e-0a4b-4c1d-9e2f-3a4b5c6d7e8f";
 const HOME = { agentId: "0d9e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70", name: "home-rome" };

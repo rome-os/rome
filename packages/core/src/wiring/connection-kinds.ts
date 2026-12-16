@@ -1,42 +1,36 @@
-// Built-in connection integrations. `registerBuiltinConnections` is the boot-time entry point.
+// Registers every built-in kind of connection at boot through `registerBuiltinConnections`.
 
-import type { EmailAdapter } from "../kinds/email/email.js";
-import type { DrizzleDb } from "../../db/index.js";
-import type { SettingsRepository } from "../../db/repositories/settings.js";
-import type { WhatsAppSyncSink } from "../kinds/whatsapp/whatsapp-sync.js";
-import type { MailProvider } from "../kinds/email/rome-cloud-mail.js";
+import type { EmailAdapter } from "../connections/kinds/email/email.js";
+import type { DrizzleDb } from "../db/index.js";
+import type { SettingsRepository } from "../db/repositories/settings.js";
+import type { WhatsAppSyncSink } from "../connections/kinds/whatsapp/whatsapp-sync.js";
+import type { MailProvider } from "../connections/kinds/email/rome-cloud-mail.js";
 import {
   GITHUB_PROVIDERS,
   OAUTH_PROVIDERS,
   ROME_CLOUD_REFRESHABLE_PROVIDERS,
   type OAuthProvider,
-} from "../oauth/oauth-providers.js";
+} from "../connections/oauth/oauth-providers.js";
 import {
   createRomeCloudOAuthStartRedirect,
   redeemRomeCloudOAuthHandoff,
   refreshRomeCloudOAuthGrant,
-} from "../oauth/rome-cloud-oauth.js";
-import { credentialFromBundle, grantProfileFromBundle } from "../providers-import.js";
-import type { ConnectionRegistry } from "../registry.js";
-import type { Commands } from "../command.js";
-import { makeAgentsDescriptor } from "./agents.js";
-import { makeDiscordDescriptor } from "../kinds/discord/descriptor.js";
-import { makeEmailDescriptor } from "../kinds/email/descriptor.js";
-import { makeTelegramDescriptor } from "../kinds/telegram/descriptor.js";
-import { makeTelegramUserDescriptor } from "../kinds/telegram-user/descriptor.js";
-import { makeOAuthProviderDescriptor } from "./oauth-providers.js";
-import { makeSlackAppDescriptor, type SlackAppDescriptorDeps } from "./slack-app.js";
-import { createWhatsAppDescriptor } from "../kinds/whatsapp/descriptor.js";
-import type { ChatSettingsPort } from "../types.js";
-
-export { makeTelegramDescriptor, isTelegramAuthError } from "../kinds/telegram/descriptor.js";
-export { makeDiscordDescriptor, isDiscordAuthError } from "../kinds/discord/descriptor.js";
-export { makeTelegramUserDescriptor } from "../kinds/telegram-user/descriptor.js";
-export { makeEmailDescriptor } from "../kinds/email/descriptor.js";
-export { makeAgentsDescriptor } from "./agents.js";
-export { createWhatsAppDescriptor } from "../kinds/whatsapp/descriptor.js";
-export { makeOAuthProviderDescriptor, OAUTH_PROVIDER_GRANTS } from "./oauth-providers.js";
-export { makeSlackAppDescriptor, SLACK_APP_KIND } from "./slack-app.js";
+} from "../connections/oauth/rome-cloud-oauth.js";
+import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
+import type { ConnectionRegistry } from "../connections/registry.js";
+import type { Commands } from "../connections/command.js";
+import { makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
+import { makeDiscordDescriptor } from "../connections/kinds/discord/descriptor.js";
+import { makeEmailDescriptor } from "../connections/kinds/email/descriptor.js";
+import { makeTelegramDescriptor } from "../connections/kinds/telegram/descriptor.js";
+import { makeTelegramUserDescriptor } from "../connections/kinds/telegram-user/descriptor.js";
+import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
+import {
+  makeSlackAppDescriptor,
+  type SlackAppDescriptorDeps,
+} from "../connections/kinds/slack-app/descriptor.js";
+import { createWhatsAppDescriptor } from "../connections/kinds/whatsapp/descriptor.js";
+import type { ChatSettingsPort } from "../connections/types.js";
 
 /**
  * The runtime dependencies the descriptor factories need, threaded from index.ts

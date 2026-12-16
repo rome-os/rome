@@ -25,12 +25,12 @@ rs.mock("./github-shell-integration.js", () => ({
   syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
   clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
 }));
-rs.mock("../oauth/provider-token-files.js", () => ({
+rs.mock("./provider-token-files.js", () => ({
   syncProviderTokenFile: rs.fn(async () => {}),
   clearProviderTokenFile: rs.fn(async () => {}),
 }));
 
-import type { OAuthProvider } from "../oauth/oauth-providers.js";
+import type { OAuthProvider } from "./oauth-providers.js";
 import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { ConnectionsRepository } from "../repository.js";
@@ -38,7 +38,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { RenewalUnavailable } from "../errors.js";
 import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
-import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./oauth-providers.js";
+import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
 
 function credential(material: Record<string, string>): Credential {
   return { material, expiresAt: "never" };

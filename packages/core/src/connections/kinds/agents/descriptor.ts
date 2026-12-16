@@ -15,9 +15,9 @@
 // conversation or an account. Cloud refuses a send to an agent no link allows as `not_reachable`.
 
 import { type ChannelInboundMedia, type ChatId, SendRefused } from "@rome-os/app-runtime";
-import { saveIncomingAttachmentPayloads } from "../inbound/attachment-files.js";
-import type * as connections from "../message.js";
-import { messageAsText, refuseUnshownParts } from "../outbound/send-refusals.js";
+import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
+import type * as connections from "../../message.js";
+import { messageAsText, refuseUnshownParts } from "../../outbound/send-refusals.js";
 import { z } from "zod";
 import {
   type AgentMessageEnvelope,
@@ -28,9 +28,9 @@ import {
   isAgentId,
   isNotReachable,
 } from "./rome-cloud-agents.js";
-import { createLogger } from "../../logger.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import type { SetupFn } from "../setup/types.js";
+import { createLogger } from "../../../logger.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -40,7 +40,7 @@ import type {
   StreamFault,
   TalkFeatures,
   Talker,
-} from "../types.js";
+} from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const log = createLogger("agents-channel");
@@ -325,7 +325,7 @@ export function makeAgentsDescriptor(
     // Not offered in the Connections list for now, connected or not.
     unlisted: true,
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         { en: "Tell my Dot …", "zh-CN": "跟我的 Dot 说……" },

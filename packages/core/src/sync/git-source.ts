@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import {
   githubGrantProfileSchema,
   type GithubGrantProfile,
-} from "../connections/integrations/oauth-providers.js";
+} from "../connections/oauth/descriptor.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { readGithubAccessTokenFile } from "../connections/oauth/provider-token-files.js";
 import { createLogger } from "../logger.js";

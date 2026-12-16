@@ -1,9 +1,6 @@
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type {
-  OAuthProviderGrantProfile,
-  ShopifyGrantProfile,
-} from "../integrations/oauth-providers.js";
+import type { OAuthProviderGrantProfile, ShopifyGrantProfile } from "./descriptor.js";
 import type { SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import type { OAuthProvider } from "./oauth-providers.js";

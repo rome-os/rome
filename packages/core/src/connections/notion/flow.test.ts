@@ -21,7 +21,7 @@ import { credentialFromBundle } from "../providers-import.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
-import { makeOAuthProviderDescriptor } from "../integrations/oauth-providers.js";
+import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
 import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, registerNotionActions } from "./actions.js";
 
 const CLOUD = "https://rome-cloud.example";

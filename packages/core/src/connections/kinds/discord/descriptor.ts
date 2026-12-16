@@ -24,7 +24,7 @@ import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { tokenPaste } from "../../schemes.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
-import { directoryPage } from "../../integrations/talk-features.js";
+import { directoryPage } from "../../talk-features.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 import type { ChatSettingsPort } from "../../types.js";
 import { DISCORD_CHAT_RULES } from "@rome/api-types/chat-rules";

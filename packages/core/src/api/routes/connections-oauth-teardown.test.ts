@@ -30,7 +30,7 @@ rs.mock("../../connections/oauth/provider-token-files.js", () => ({
   syncProviderTokenFile,
   clearProviderTokenFile,
 }));
-rs.mock("../../connections/integrations/github-shell-integration.js", () => ({
+rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
   syncGithubShellIntegrationForProvider,
   clearGithubShellIntegrationForProvider,
 }));
@@ -49,7 +49,7 @@ import { createTestDb, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { importProviderBundle } from "../../connections/providers-import.js";
-import { makeOAuthProviderDescriptor } from "../../connections/integrations/oauth-providers.js";
+import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 

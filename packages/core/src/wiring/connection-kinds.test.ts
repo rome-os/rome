@@ -7,17 +7,17 @@ import {
 import {
   ACCOUNT_KINDS,
   GUARDIAN_OWN_KINDS,
-} from "../../../../../rome_apps/dream/src/lib/chat-activity.js";
-import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
-import { BUILTIN_ACCOUNT_LINKS } from "../../test/db.js";
-import { feishu, type FeishuDescriptorDeps } from "../kinds/feishu/index.js";
-import { linkedin, type LinkedInDescriptorDeps } from "../kinds/linkedin/index.js";
-import { discordApp } from "../kinds/discord-app/index.js";
-import { ConnectionRegistry } from "../registry.js";
-import type { ConnectionsRepository, StoredConnection } from "../repository.js";
-import type { Logger } from "../../logger.js";
-import type { ConnectionDescriptor, RuntimeKit } from "../types.js";
-import { type BuiltinConnectionDeps, registerBuiltinConnections } from "./index.js";
+} from "../../../../rome_apps/dream/src/lib/chat-activity.js";
+import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
+import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
+import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
+import { discordApp } from "../connections/kinds/discord-app/index.js";
+import { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
+import type { Logger } from "../logger.js";
+import type { ConnectionDescriptor, RuntimeKit } from "../connections/types.js";
+import { type BuiltinConnectionDeps, registerBuiltinConnections } from "./connection-kinds.js";
 import type {
   ChatSettingField,
   ChatSettingsOverrides,
@@ -31,12 +31,8 @@ import {
   chatRuleDefaults,
   chatRulesOf,
   effectiveChatRules,
-} from "../../chat-settings/rules.js";
-import {
-  chatRules,
-  chatSettingsWake,
-  type WakeMessage,
-} from "../../participation/wake-gate/index.js";
+} from "../chat-settings/rules.js";
+import { chatRules, chatSettingsWake, type WakeMessage } from "../participation/wake-gate/index.js";
 
 /**
  * Registers what boot registers: the built-in kinds, then each kind the wiring

@@ -43,7 +43,7 @@ import type {
   Talker,
 } from "../../types.js";
 import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
-import { addressIsConversationFeature } from "../../integrations/talk-features.js";
+import { addressIsConversationFeature } from "../../talk-features.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
@@ -301,7 +301,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     connectionKind: "whatsapp",
     label: "WhatsApp",
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         { en: "Who messaged me on WhatsApp today?", "zh-CN": "WhatsApp 里今天谁找过我？" },

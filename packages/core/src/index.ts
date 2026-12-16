@@ -66,7 +66,7 @@ import { getGuardianAuthState, recordResolvedAccount } from "./access/guardian-a
 import { guardianAuth } from "./db/schema.js";
 import { systemClock } from "./lib/clock.js";
 import { provisionRelayMailboxAtBoot } from "./relay/mailbox.js";
-import { createRomeCloudAgentsClient } from "./connections/integrations/rome-cloud-agents.js";
+import { createRomeCloudAgentsClient } from "./connections/kinds/agents/rome-cloud-agents.js";
 import { createNodeCallerProvisioner } from "./desktops/rome-node-provisioning.js";
 import { getConfiguredInstanceOrigin, getRomeCloudOrigin } from "./instance/rome-cloud-origin.js";
 import { resolveInstanceSlug } from "./instance/runtime.js";
@@ -307,7 +307,7 @@ import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-fi
 import { createLinkPreviews } from "./link-previews/index.js";
 import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
 import { composioRestApi } from "./connections/composio/rest.js";
-import { readComposioApiKey, readComposioOrgId } from "./connections/integrations/composio-cli.js";
+import { readComposioApiKey, readComposioOrgId } from "./connections/composio/composio-cli.js";
 import { NOTION_WRITE_ACTION, registerNotionActions } from "./connections/notion/actions.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
@@ -472,9 +472,9 @@ import {
 import { ConnectionRegistry, DrizzleConnectionsRepository } from "./connections/index.js";
 import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
 import { SetupManager } from "./connections/setup/manager.js";
-import { AGENTS_KIND, ownAccountAgentOf } from "./connections/integrations/agents.js";
+import { AGENTS_KIND, ownAccountAgentOf } from "./connections/kinds/agents/descriptor.js";
 import { autoConnectEmail } from "./connections/kinds/email/descriptor.js";
-import { registerBuiltinConnections } from "./connections/integrations/index.js";
+import { registerBuiltinConnections } from "./wiring/connection-kinds.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
 import { LINE_KIND, line } from "./connections/kinds/line/index.js";
@@ -525,7 +525,7 @@ import {
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
-import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
+import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
 import { kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";

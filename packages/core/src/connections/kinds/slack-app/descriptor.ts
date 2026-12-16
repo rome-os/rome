@@ -15,20 +15,20 @@
 
 import type { ChatId } from "@rome-os/app-runtime";
 import { z } from "zod";
-import { createLogger } from "../../logger.js";
-import { CredentialRejected, Disconnected } from "../errors.js";
-import { isSlackCredentialError, SlackApiError } from "../kinds/slack/slack.js";
+import { createLogger } from "../../../logger.js";
+import { CredentialRejected, Disconnected } from "../../errors.js";
+import { isSlackCredentialError, SlackApiError } from "../slack/slack.js";
 import {
   isSlackAppCredentialError,
   type SlackAppCloud,
   SlackAppRefused,
   type SlackAppWorkspace,
-} from "../kinds/slack-app/rome-cloud.js";
-import { legacyBotToken, revokeLegacyBotToken } from "../kinds/slack-app/legacy-token.js";
-import { SlackAppAdapter, type SlackAppAdapterConfig } from "../kinds/slack-app/slack-app.js";
-import { romeCloudUnavailable, type SlackAppWebApi } from "../kinds/slack-app/web-api.js";
-import type { SetupFn } from "../setup/types.js";
-import { directoryPage } from "./talk-features.js";
+} from "./rome-cloud.js";
+import { legacyBotToken, revokeLegacyBotToken } from "./legacy-token.js";
+import { SlackAppAdapter, type SlackAppAdapterConfig } from "./slack-app.js";
+import { romeCloudUnavailable, type SlackAppWebApi } from "./web-api.js";
+import type { SetupFn } from "../../setup/types.js";
+import { directoryPage } from "../../talk-features.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -37,7 +37,7 @@ import type {
   ProfileRecord,
   SecretRecord,
   Talker,
-} from "../types.js";
+} from "../../types.js";
 
 const log = createLogger("slack-app");
 
@@ -290,7 +290,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     needsRomeCloud: true,
     label: "Slack",
     // What the guardian can say once connected. Every example rests on
-    // something Rome does today (integrations/index.test.ts names it).
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
       examples: [
         { en: "@Rome or DM it in Slack", "zh-CN": "在 Slack 里 @Rome 或私聊它" },
