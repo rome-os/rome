@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { execFileSync } from "node:child_process";
+import * as childProcessModule from "node:child_process" with { rstest: "importActual" };
 import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
@@ -13,12 +14,28 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
+import * as osModule from "node:os" with { rstest: "importActual" };
 import { join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AuditStore } from "./audit.js";
 import { createExecutor, FS_LIST_LIMIT, redactBytes } from "./executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, MAX_FRAME_BYTES, type Frame } from "./frame.js";
 import type { OutboundEnvelope } from "./protocol.js";
+
+// One test plays Chinese Windows: `platform()` answers win32 and `chcp` answers code page 936.
+const windows = rs.hoisted(() => ({ on: false }));
+rs.mock("node:os", () => ({
+  ...osModule,
+  platform: () => (windows.on ? "win32" : osModule.platform()),
+}));
+rs.mock("node:child_process", () => ({
+  ...childProcessModule,
+  execFile: (...args: Parameters<typeof childProcessModule.execFile>) => {
+    if (!windows.on || args[0] !== "chcp.com") return childProcessModule.execFile(...args);
+    const done = args.at(-1) as (error: Error | null, stdout: string, stderr: string) => void;
+    queueMicrotask(() => done(null, "活动代码页: 936\r\n", ""));
+  },
+}));
 
 /** Records nothing. Tests of the audit log itself use a real AuditStore. */
 const noAudit = {
@@ -163,6 +180,45 @@ describe("computer actions over binary frames", () => {
     );
     expect(response).toMatchObject({ ok: true, result: { stderr: "[redacted]" } });
     expect(redactBytes(Buffer.from("aaa"), ["aa", ""]).toString()).toBe("**a");
+  });
+
+  it("redacts a secret right after a double-byte lead byte in console code page output", async () => {
+    const secret = `romedev_${"s".repeat(43)}`;
+    windows.on = true;
+    cleanups.push(async () => {
+      windows.on = false;
+    });
+    // A fresh output-text module, so no code page an earlier test looked up is reused.
+    rs.resetModules();
+    const fresh = await import("./executor.js");
+    const replies: OutboundEnvelope[] = [];
+    const executor = fresh.createExecutor(
+      "Test computer",
+      noAudit,
+      (reply) => {
+        replies.push(reply);
+        return true;
+      },
+      [secret],
+    );
+    cleanups.push(async () => executor.disconnect());
+    // 0x81 is a GBK lead byte, so GBK would read it and the secret's "r" as one character.
+    // b3ac b4f3 is "超大" in GBK.
+    const write =
+      "const out=Buffer.concat([Buffer.from([0x81]),Buffer.from(process.argv[1]),Buffer.from('b3acb4f30d0a','hex')]);process.stdout.write(out);process.stderr.write(out)";
+    await executor.receive({
+      id: "request",
+      from: "caller",
+      payload: {
+        type: "request",
+        action: "exec",
+        args: { command: process.execPath, args: ["-e", write, secret] },
+      },
+    });
+    expect(replies[0].payload).toMatchObject({
+      ok: true,
+      result: { stdout: "\uFFFD[redacted]超大\r\n", stderr: "\uFFFD[redacted]超大\r\n" },
+    });
   });
 
   it("reports system.info, unsupported actions, and invalid arguments with empty bodies", async () => {
