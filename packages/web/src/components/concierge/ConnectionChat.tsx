@@ -17,7 +17,7 @@ import {
 } from "@/hooks/use-concierge";
 import {
   getSession,
-  listRomeSessionMessages,
+  listSessionMessages,
   markSessionRead,
   pinSession,
   updateSessionModel,
@@ -80,7 +80,7 @@ export function ConnectionChat({
   const taskList = useTaskList(chatId);
 
   const reloadMessages = useCallback(async () => {
-    const read = await listRomeSessionMessages(chatId);
+    const read = await listSessionMessages(chatId);
     if (read) setMessages(read);
   }, [chatId]);
 

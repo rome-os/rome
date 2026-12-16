@@ -3033,6 +3033,18 @@ export class WebChatRepository {
     return new Map(rows.flatMap((row) => (row.actor ? [[row.id, row.actor] as const] : [])));
   }
 
+  /**
+   * Who said each of `ids` that a person said on the platform of chat on a
+   * connection `sessionId`: their account there and the name the platform
+   * gave. None for a dashboard chat, and for a session kept outside Chats.
+   */
+  async getConnectionSpeakers(
+    _sessionId: string,
+    _ids: readonly string[],
+  ): Promise<Map<string, { accountId: string; name: string | null }>> {
+    return new Map();
+  }
+
   /** The account that said each message of a session, or each of `ids`, in a
    * chat on a connection: none of Rome's own. A session kept outside Chats
    * records no account. */
