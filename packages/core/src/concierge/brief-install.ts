@@ -63,7 +63,7 @@ export async function prepareConciergeBriefs(
   if (!migration.mailLifecycleSeeded) {
     if (!newInstance) {
       for (const view of await deps.connections()) {
-        if (!view.id || !["google", "microsoft"].includes(view.connectionKind)) continue;
+        if (!view.id) continue;
         for (const owner of existingOwners) {
           const key = `mailAutoFollow:${owner}:${view.id}`;
           if (!(await deps.settings.get(key))) await deps.settings.set(key, { outcome: "legacy" });
