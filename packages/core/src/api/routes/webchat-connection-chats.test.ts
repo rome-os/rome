@@ -82,7 +82,8 @@ describe("a chat on a connection on the chat routes", () => {
     await expect((await request(ann, at())).json()).resolves.toMatchObject({
       canChangeSettings: false,
     });
-    expect((await request(guardian, at("/messages"))).status).toBe(200);
+    const messages = await request(guardian, at("/messages"));
+    expect(await messages.text()).toBe("");
   });
 
   it("refuses a message from the dashboard", async () => {
