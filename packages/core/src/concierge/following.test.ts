@@ -203,6 +203,7 @@ function setup(
     /** The guardian's language setting. */
     language?: string;
     collectMail?: ConciergeFollowingDeps["collectMail"];
+    firstParty?: boolean;
   } = {},
 ) {
   /** The Concierge chats that exist and are not archived; "calendar" is a topic chat. */
@@ -309,7 +310,7 @@ function setup(
     providers: () => [
       {
         appId: "connector",
-        firstParty: true,
+        firstParty: options.firstParty ?? true,
         actions: {
           sources: "connector:connector_watch_sources",
           ensure: "connector:connector_watch_ensure",
@@ -2762,5 +2763,16 @@ describe("always-on mail collector", () => {
     expect(s.triaged.flat()).toContain("alert-despite-write-error");
     s.stop();
     rs.useRealTimers();
+  });
+  it("does not let third-party collection claims arm unsolicited watches", async () => {
+    const catalog = mailCatalog();
+    const account = catalog.watch[0]!.account!;
+    const s = setup({ catalog, firstParty: false, collectMail: () => "record" });
+    await s.following().reconcile();
+    expect(keys(s)).not.toContain("source-collector:google");
+    expect(s.calls.some(([name]) => name === "connector_watch_ensure")).toBe(false);
+    await s.following().follow({ source: "google", target: account });
+    expect(keys(s).some((key) => key?.startsWith("concierge-follow:google:"))).toBe(true);
+    s.stop();
   });
 });

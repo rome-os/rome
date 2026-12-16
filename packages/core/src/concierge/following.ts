@@ -1312,7 +1312,9 @@ export function startConciergeFollowing(
   };
 
   const mailSource = (source: WatchSource) =>
-    deps.collectMail !== undefined && source.collection === "mail";
+    deps.collectMail !== undefined &&
+    source.provider.firstParty === true &&
+    source.collection === "mail";
 
   const syncMailCollector = async (source: WatchSource) => {
     if (!source.account) return;

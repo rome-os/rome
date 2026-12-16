@@ -680,3 +680,10 @@ it("does not treat the collected inbox store as complete mailbox history", () =>
   expect(prompt).toContain("An empty result never proves");
   expect(prompt).toContain("start a task to search provider metadata");
 });
+
+it("keeps unified mail guidance on main rather than on every app agent", () => {
+  const main = readFileSync(resolve(here, "../../agents/main.yaml"), "utf8");
+  const shared = readFileSync(resolve(here, "../agent/domain/system-prompt.ts"), "utf8");
+  expect(main).toContain("core:source_records_query");
+  expect(shared).not.toContain("- For collected mail, read lists");
+});
