@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.widget.Toast
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -40,6 +39,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,6 +75,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -170,6 +172,9 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
         val wantsOriginal = remember { mutableStateListOf<Int>() }
         val originals = remember { mutableMapOf<Int, Pair<File, String>>() }
         var sharing by remember { mutableStateOf<Int?>(null) }
+        val notices = remember { SnackbarHostState() }
+        val resources = LocalResources.current
+        val say: (Int) -> Unit = { text -> scope.launch { notices.showSnackbar(resources.getString(text)) } }
         val closeAt = with(density) { 120.dp.toPx() }
         val fadeOver = with(density) { 400.dp.toPx() }
         // Each page starts unzoomed; the one left behind zooms back out.
@@ -184,14 +189,14 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                 try {
                     val original = originals[index] ?: PictureFiles.original(context, pictures[index], origin)?.also { originals[index] = it }
                     if (original == null) {
-                        Toast.makeText(context, R.string.too_large_open, Toast.LENGTH_SHORT).show()
+                        say(R.string.too_large_open)
                     } else {
                         PictureFiles.share(context, original.first, original.second)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    Toast.makeText(context, R.string.file_failed, Toast.LENGTH_SHORT).show()
+                    say(R.string.file_failed)
                 } finally {
                     sharing = null
                 }
@@ -257,6 +262,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 16.dp),
                 ) {
+                    SnackbarHost(notices)
                     val large = page?.largeSize
                     if (large != null && current !in wantsOriginal) {
                         Pill(stringResource(R.string.view_original, Pictures.megabytes(large))) { wantsOriginal += current }

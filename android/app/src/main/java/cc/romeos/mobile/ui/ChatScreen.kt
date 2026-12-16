@@ -31,6 +31,8 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,7 +94,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
-    val links = rememberChatLinks(workspace.api)
+    val notices = remember { SnackbarHostState() }
+    val links = rememberChatLinks(workspace.api, notices)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
@@ -119,7 +122,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
         },
     ) {
         // A link in a reply opens here: a file of this Rome on the phone, anything else as the system opens it.
-        CompositionLocalProvider(LocalUriHandler provides links) {
+        CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices) {
             val current = store
             // A closing screen keeps drawing what it showed while it moves away.
             val openTask = rememberLast(task)
@@ -317,6 +320,8 @@ fun ChatScreen(
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = 16.dp),
                     )
                 }
+                // Notices sit over the composer, over the back-to-bottom button while one shows.
+                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter))
             }
             Composer(
                 store = store,

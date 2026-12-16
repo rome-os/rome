@@ -32,8 +32,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -243,24 +241,20 @@ fun Composer(
                         ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment)) {
                             Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.add_photos)) },
-                                leadingIcon = { Icon(RomeIcons.Photo, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.files)) },
-                                leadingIcon = { Icon(RomeIcons.AttachFile, contentDescription = null) },
-                                onClick = {
-                                    menu = false
-                                    filePicker.launch(arrayOf("*/*"))
-                                },
-                            )
-                        }
+                        RomeMenu(
+                            expanded = menu,
+                            onDismiss = { menu = false },
+                            sections = listOf(
+                                MenuSection(
+                                    actions = listOf(
+                                        MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo) {
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
+                                    ),
+                                ),
+                            ),
+                        )
                     }
                     Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (workspace.voiceInput) {
