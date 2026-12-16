@@ -242,9 +242,10 @@ function ConciergeTopicEntry({
   const { apps } = useAppsList({ enabled: chat.appId !== undefined });
   const app = chat.appId ? apps?.find((candidate) => candidate.id === chat.appId) : undefined;
   // An untitled chat shows as a new chat until its first message names it.
-  const name =
+  const title =
     (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : chat.name) ||
     t("recentChats.newChat");
+  const name = chat.owner ? `${title} · ${chat.owner}` : title;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
@@ -353,7 +354,7 @@ function ConciergeTopicEntry({
               {t("recentChats.topicSettings")}
             </DropdownMenuItem>
           )}
-          {chat.archived ? null : (
+          {chat.archived || chat.owner ? null : (
             <DropdownMenuItem onSelect={() => void togglePin()}>
               {pinned ? (
                 <PinOff className="h-3.5 w-3.5 shrink-0" aria-hidden />

@@ -182,6 +182,7 @@ export type RetiredHow = "archived" | "deleted";
 
 /** A Concierge chat as a list shows it, with when it last moved and when it was pinned. */
 export interface ConciergeChatRow extends ConciergeChatRef {
+  ownerKey?: ConciergeOwner;
   activityAt: Date | number;
   pinnedAt: Date | null;
 }
@@ -1375,8 +1376,12 @@ export class ConciergeService {
           !isVisitorChat(chat) &&
           !isTaskChat(chat),
       )
+      .filter((chat) => !allTopics || !isAppMainChat(chat) || ownerOf(chat) === owner)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((chat) => chatRow(chat, false));
+      .map((chat) => ({
+        ...chatRow(chat, false),
+        ...(allTopics ? { ownerKey: ownerOf(chat) } : {}),
+      }));
     return [...main, ...topics];
   }
 
@@ -1400,7 +1405,11 @@ export class ConciergeService {
           !isTaskChat(chat),
       )
       .sort((a, b) => archivedAt(b) - archivedAt(a))
-      .map((chat) => ({ ...chatRow(chat, false), pinnedAt: null }));
+      .map((chat) => ({
+        ...chatRow(chat, false),
+        pinnedAt: null,
+        ...(allTopics ? { ownerKey: ownerOf(chat) } : {}),
+      }));
   }
 
   /**

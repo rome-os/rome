@@ -1180,6 +1180,60 @@ describe("RecentChats", () => {
     });
   });
 
+  it("refreshes another owner's listed topic after its running and stop events", async () => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    localStorage.setItem("rome-recent-chats-scope", "all");
+    let title = "Foreign topic";
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/concierge/chats"))
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Main chat", main: true, unread: 0 },
+            { id: "foreign", name: title, main: false, unread: 0 },
+          ],
+        });
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      if (url.startsWith("/api/chat/sessions?")) return Response.json([]);
+      if (url === "/api/chat/sessions/foreign")
+        return Response.json({
+          id: "foreign",
+          name: title,
+          agentName: "core:concierge",
+          createdAt: "2026-07-01T00:00:00.000Z",
+          activityAt: "2026-07-02T00:00:00.000Z",
+        });
+      return Response.json({});
+    }) as typeof fetch);
+    FakeWebSocket.instances = [];
+    renderRecentChats("/chat/concierge", fakeSocketLiveEventsClient());
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    let socket!: FakeWebSocket;
+    act(() => {
+      socket = acceptLatestSocket();
+    });
+    act(() =>
+      socket.receive({
+        type: "event",
+        topic: "chat.status",
+        event: "session_running",
+        data: { sessionId: "foreign", running: true },
+      }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    title = "Foreign renamed";
+    act(() =>
+      socket.receive({
+        type: "event",
+        topic: "chat.status",
+        event: "session_running",
+        data: { sessionId: "foreign", running: false },
+      }),
+    );
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+  });
+
   it("passes All chats to the Concierge list, then returns to My chats", async () => {
     concierge.chatId = "concierge";
     concierge.fromServer = true;

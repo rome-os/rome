@@ -290,3 +290,12 @@ describe("App chats", () => {
     expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });
+
+it("labels another owner's topic and offers no Pin in its menu", async () => {
+  topic("Release notes", { owner: "ada@example.com" });
+  mount();
+  expect(screen.getByRole("link", { name: "Release notes · ada@example.com" })).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: /Release notes/ }));
+  expect(screen.queryByRole("menuitem", { name: "Pin", exact: true })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Archive", exact: true })).toBeTruthy();
+});

@@ -359,6 +359,15 @@ describe("/concierge/chats", () => {
       webchatRepo,
       tasks: { repo: { listForConciergeChat: async () => [] } },
     } as unknown as ConciergeDeps);
+    rs.useFakeTimers();
+    rs.setSystemTime(Date.now() + 2_000);
+    for (const owner of owners) {
+      await webchatRepo.pinSession(owner + "-topic");
+      await webchatRepo.addBackendMessage(owner + "-topic", "turn-" + owner, [
+        { type: "text", content: "Hello" },
+      ]);
+    }
+    rs.useRealTimers();
     const routes = mount(testDb, service, webchatRepo);
     const ids = async (query: string, actor = guardian) => {
       const response = await routes.request("/concierge/chats" + query, actor);
@@ -383,6 +392,23 @@ describe("/concierge/chats", () => {
     expect((await ids("?scope=all&status=all")).sort()).toEqual(
       ["concierge", ...owners.flatMap((owner) => [owner + "-topic", owner + "-archived"])].sort(),
     );
+    const listed = (await (
+      await routes.request("/concierge/chats?scope=all", guardian)
+    ).json()) as {
+      chats: { id: string; unread: number; pinnedAt: string | null; owner?: string }[];
+      unreadTotal: number;
+    };
+    expect(listed.unreadTotal).toBe(1);
+    expect(listed.chats.find((chat) => chat.id === "guardian-topic")).toMatchObject({
+      unread: 1,
+      pinnedAt: expect.any(String),
+    });
+    expect(listed.chats.find((chat) => chat.id === "visitor:acct-ann-topic")).toMatchObject({
+      unread: 0,
+      pinnedAt: null,
+      owner: "visitor:acct-ann",
+    });
+    expect(listed.chats.find((chat) => chat.id === "guardian-topic")?.owner).toBeUndefined();
     expect((await routes.request("/concierge/chats?scope=invalid", guardian)).status).toBe(400);
   });
 

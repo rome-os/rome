@@ -1338,7 +1338,7 @@ const chatSessions: ChatSession[] = [
   // Topic chats, which the Concierge section lists under the main chat.
   session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
-  session("mock-other-owner-topic", "Ada · Release notes", "default", CONCIERGE_AGENT_ID),
+  session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
   // Kept on ChatGPT by a card's switch: it shows the pinned hint.
   {
     ...session(PROVIDER_CARDS_CHAT_ID, "Provider failure cards", "default", CONCIERGE_AGENT_ID),
@@ -1910,6 +1910,7 @@ export const handlers = [
         return {
           id: s.id,
           name: s.name,
+          ...(s.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
           main,
           unread,
           // Mock mode runs no turns, so every chat is idle.
