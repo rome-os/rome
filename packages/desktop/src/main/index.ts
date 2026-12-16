@@ -52,7 +52,12 @@ import { createComputerUseSettings } from "./computer-use-settings";
 import { removeLegacyComputerUse } from "./computer-use-legacy";
 import { adoptLoginShellPath } from "./cloud/login-path";
 import { KeepAwake } from "./keep-awake";
-import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
+import {
+  consumeProtocolFromArgv,
+  registerProtocolClient,
+  setupProtocolHandler,
+  waitForOpenRome,
+} from "./protocol";
 import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
 import {
@@ -387,19 +392,7 @@ async function bootstrap() {
       },
       getDashboardUrl: () => runtime.getDashboardUrl(),
       deferNavigation: macOnboarding.deferNavigation,
-      // A deep link only needs the Rome reachable right now. isReady() would
-      // trust a cached phase and navigate into an error page if the instance
-      // went down since; isServing() checks for real. On a miss, recover — then check
-      // again, because ensureReady() swallows its own failures (it sets a
-      // "failed" phase and resolves), so returning after it would let the
-      // caller navigate into the very dead end this guards against.
-      waitForRuntime: async () => {
-        if (await runtime.isServing()) return;
-        await runtime.ensureReady();
-        if (!(await runtime.isServing())) {
-          throw new Error("Your Rome did not become reachable.");
-        }
-      },
+      waitForRuntime: () => waitForOpenRome(runtime),
     });
 
     // Windows/Linux cold-start: when the user clicks rome://… while Rome
@@ -442,7 +435,11 @@ async function bootstrap() {
           !macOnboarding.isDue() &&
           shouldNavigateToDashboard(currentUrl, runtime.getDashboardUrl())
         ) {
-          void loadDashboard(mainWindow, runtime.getDashboardUrl());
+          // A rome:// link that launched the app navigates right after this
+          // and cuts this load short, which is expected.
+          loadDashboard(mainWindow, runtime.getDashboardUrl()).catch((error) => {
+            log.info(`Dashboard load did not finish (${String(error)})`);
+          });
         }
       }
     });
