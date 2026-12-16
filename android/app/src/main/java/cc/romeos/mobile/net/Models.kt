@@ -2,6 +2,9 @@ package cc.romeos.mobile.net
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 // Wire types of the instance API the app reads, as ios/Rome/Networking/Models.swift
 // reads them. Every field a server may leave out is optional, and unknown fields are
@@ -417,3 +420,60 @@ data class AppList(val apps: List<InstalledApp> = emptyList())
  * visitor's email.
  */
 data class AccountIdentity(val guardian: Boolean, val name: String?)
+
+/** A decision the Concierge recorded in a chat: an authorization or a lasting correction, with the guardian's words it rests on. */
+@Serializable
+data class ChatDecision(
+    val id: String,
+    /** What was decided, in one line. */
+    val text: String = "",
+    /** The guardian's words it rests on. */
+    val source: String = "",
+    val scope: String? = null,
+    val taskId: String? = null,
+    /** When it was recorded, as an ISO 8601 time. */
+    val at: String = "",
+)
+
+/**
+ * `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's settings, the main
+ * chat's or a topic chat's. The main chat's name is always "Main chat".
+ */
+@Serializable
+data class ChatSettings(
+    val name: String = "",
+    val workingFolders: List<WorkingFolder> = emptyList(),
+    /** The guardian's own notes for the chat's work; empty for none. */
+    val notes: String? = null,
+    /** What the Concierge recorded in the chat, oldest first. */
+    val decisions: List<ChatDecision>? = null,
+    /** The caller is the chat's own person, the only one who changes its instructions. */
+    val canChangeInstructions: Boolean? = null,
+)
+
+/** What a settings save sends: a null field stays as it is. */
+data class ChatSettingsUpdate(
+    /** A topic chat's new name; the main chat keeps its own. */
+    val name: String? = null,
+    val workingFolders: List<WorkingFolder>? = null,
+    /** The folders as last read: the server answers 409 when they changed. */
+    val expectedWorkingFolders: List<WorkingFolder>? = null,
+    val notes: String? = null,
+    /** The notes as last read: the server answers 409 when they changed. */
+    val expectedNotes: String? = null,
+    val removeDecisions: List<String>? = null,
+) {
+    val isEmpty: Boolean get() = this == ChatSettingsUpdate()
+
+    val body: JsonObject
+        get() = JsonObject(
+            buildMap {
+                name?.let { put("name", JsonPrimitive(it)) }
+                workingFolders?.let { put("workingFolders", JsonArray(it.map(WorkingFolder::input))) }
+                expectedWorkingFolders?.let { put("expectedWorkingFolders", JsonArray(it.map(WorkingFolder::input))) }
+                notes?.let { put("notes", JsonPrimitive(it)) }
+                expectedNotes?.let { put("expectedNotes", JsonPrimitive(it)) }
+                removeDecisions?.let { put("removeDecisions", JsonArray(it.map(::JsonPrimitive))) }
+            },
+        )
+}

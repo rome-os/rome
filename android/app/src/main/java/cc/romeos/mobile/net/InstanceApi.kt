@@ -350,6 +350,14 @@ class InstanceApi(
         }
     }
 
+    /** A Concierge chat's settings: its name, working folders and instructions. */
+    suspend fun chatSettings(chatId: String): ChatSettings =
+        RomeJson.decodeFromString(call("/concierge/chats/${seg(chatId)}/settings"))
+
+    /** Changes a Concierge chat's settings: a null field stays. When what was read changed meanwhile the server answers 409. */
+    suspend fun updateChatSettings(chatId: String, update: ChatSettingsUpdate): ChatSettings =
+        RomeJson.decodeFromString(call("/concierge/chats/${seg(chatId)}/settings", "PATCH", update.body))
+
     /** The places a working folder can be picked from. */
     suspend fun chatLocations(): ChatLocations = RomeJson.decodeFromString(call("/chat/locations"))
 
@@ -390,3 +398,9 @@ class InstanceApi(
         fun seg(value: String): String = HttpUrl.Builder().scheme("https").host("x").addPathSegment(value).build().encodedPathSegments.first()
     }
 }
+
+/** The `error` the instance answered with: a sentence for the guardian, or a code such as `offline`. */
+val ApiException.serverError: String?
+    get() = runCatching { ((RomeJson.parseToJsonElement(body) as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }

@@ -100,6 +100,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // A chat's Settings, over everything while open.
+    var settings by remember { mutableStateOf<ChatSettingsRequest?>(null) }
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
@@ -123,6 +125,10 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     scope.launch { drawer.close() }
                 },
                 onSignOut = onSignOut,
+                onSettings = { chat ->
+                    settings = ChatSettingsRequest(chat.id, appMain = chat.appMain)
+                    scope.launch { drawer.close() }
+                },
             )
         },
     ) {
@@ -173,6 +179,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                                     onCloseThread = onCloseThread,
                                     modifier = modifier,
                                     menuDot = !drawer.isOpen && TopicList.hasUnread(chats, besides = current.sessionId),
+                                    onSettings = if (current.blank || chat?.archived == true) null else { { settings = ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true) } },
                                 )
                             },
                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -185,6 +192,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     }
                 }
             }
+            settings?.let { asked -> ChatSettingsPage(workspace, asked, onClose = { settings = null }) }
         }
     }
 }
