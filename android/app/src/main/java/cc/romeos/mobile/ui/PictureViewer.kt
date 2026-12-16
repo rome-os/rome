@@ -316,17 +316,22 @@ private fun Pill(text: String, onClick: () -> Unit) {
     }
 }
 
-/** Which page shows: a dot each, or "3 / 12" past ten. */
+/**
+ * Which page shows: a dot each, or "3 / 12" past ten, on a capsule of the pills'
+ * fill so a light picture under them cannot wash them out.
+ */
 @Composable
 private fun PageDots(current: Int, count: Int) {
     val label = stringResource(R.string.page_of, current + 1, count)
-    if (count > 10) {
-        Text("${current + 1} / $count", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.semantics { contentDescription = label })
-        return
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label }) {
-        repeat(count) { index ->
-            Box(Modifier.size(7.dp).background(Color.White.copy(alpha = if (index == current) 1f else 0.35f), CircleShape))
+    Surface(shape = CircleShape, color = PillFill, modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label }) {
+        if (count > 10) {
+            Text("${current + 1} / $count", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                repeat(count) { index ->
+                    Box(Modifier.size(7.dp).background(Color.White.copy(alpha = if (index == current) 1f else 0.35f), CircleShape))
+                }
+            }
         }
     }
 }
