@@ -363,6 +363,30 @@ describe("Computer Use Unix socket bridge", () => {
     await expect(binding).rejects.toMatchObject({ code: "invalid_frame" });
   });
 
+  it("allows missing windows on refresh but rejects mismatched selections and bindings", async () => {
+    const listed = { window: 2, title: "B" };
+    for (const reply of [
+      { binding, windows: [] },
+      { binding, windows: [listed] },
+      { binding, windows: [...initial(1).windows, listed] },
+      { binding, windows: [listed, listed] },
+      { binding: "BD23D45F-177B-40E8-B9EA-23FD4931A9A2", windows: initial(2).windows },
+    ]) {
+      const helper = mockHelper();
+      const bridge = await helper.start();
+      const next = helper.next("readWindows");
+      const read = bridge.readWindows({ binding, windows: [2], requireAll: true });
+      helper.reply(await next, reply);
+      await expect(read).rejects.toMatchObject({ code: "invalid_frame" });
+    }
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const next = helper.next("readWindows");
+    const read = bridge.readWindows({ binding, windows: [2], requireAll: false });
+    helper.reply(await next, { binding, windows: [] });
+    await expect(read).resolves.toEqual({ binding, windows: [] });
+  });
+
   it("requests occluder metadata and retains it on an action failure", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();

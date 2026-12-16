@@ -222,7 +222,7 @@ final class HelperHub: @unchecked Sendable {
                     var status = admission.status()
                     status["instance"] = instance
                     try connection.send(Wire.reply(request.id, result: status))
-                case "windows", "bind", "unbind", "get", "act":
+                case "windows", "bind", "unbind", "readWindows", "get", "act":
                     let runDeadline = request.windowBudgetMs.map { receivedAt + .milliseconds($0) }
                     let waitDeadline = request.queueWaitMs.map { receivedAt + .milliseconds($0) }
                     let deadline = min(waitDeadline ?? .distantFuture, runDeadline ?? .distantFuture)

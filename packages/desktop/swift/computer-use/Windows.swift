@@ -733,7 +733,7 @@ final class Windows: @unchecked Sendable {
         case "bind":
             guard let bundle = args?.bundleId else { throw Failure("invalid_request") }
             result = try bind(bundle, instance: args?.instanceId, windows: args?.windows, owner: request.owner)
-        case "unbind", "get", "act":
+        case "unbind", "readWindows", "get", "act":
             guard let args, let id = args.binding else { throw Failure("invalid_request") }
             guard let app = apps[id], app.owner == request.owner else { throw Failure("binding_not_found") }
             if request.method == "unbind" {
@@ -742,8 +742,13 @@ final class Windows: @unchecked Sendable {
                 result = ["binding": id, "released": true]
                 break
             }
-            guard let window = args.window else { throw Failure("invalid_request") }
             do {
+                if request.method == "readWindows", let requested = args.windows, let requireAll = args.requireAll {
+                    let windows = try readWindows(app, requested: requested, requireAll: requireAll)
+                    result = ["binding": id, "windows": windows]
+                    break
+                }
+                guard let window = args.window else { throw Failure("invalid_request") }
                 let target = try select(window, in: app)
                 if let steps = args.steps {
                     (result, image) = try batch(target, steps: steps, element: args.element, screenshot: args.screenshot ?? false)
@@ -984,23 +989,14 @@ final class Windows: @unchecked Sendable {
         guard !apps.values.contains(where: { $0.identity == identity }) else { throw Failure("app_in_use") }
         guard bindingCount < 32 else { throw Failure("busy") }
         let session = AppSession(identity, owner: owner)
-        var matches: [Match] = []
-        var windows = try inventory(session) { matches.append($0) }
-        let ids = matches.map { $0.row.id }
-        guard !ids.isEmpty, ids.count == windows.count else { throw Failure("window_unavailable") }
-        let selected = Set(requested ?? ids)
-        guard selected.isSubset(of: ids) else { throw Failure("window_unavailable") }
         let key = UUID().uuidString
         let monitor = DispatchSource.makeProcessSource(identifier: identity.pid, eventMask: .exit, queue: worker)
         monitor.setEventHandler { [weak self] in self?.release(binding: key, owner: owner) }
         monitor.resume()
         session.exit = monitor
         do {
-            try initialTrees(session, matches: matches, selected: selected, windows: &windows)
-            try requireRecording()
-            try requireAccessibility()
-            try live()
-            try identity.verify()
+            let windows = try readWindows(session, requested: requested, requireAll: true)
+            guard !windows.isEmpty else { throw Failure("window_unavailable") }
             var result: [String: Any] = ["binding": key, "bundleId": bundle, "windows": windows]
             if running.count > 1 || instance != nil { result["instanceId"] = Self.instanceId(identity) }
             guard try JSONSerialization.data(withJSONObject: result).count < Wire.metadataLimit - 4096 else {
@@ -1014,20 +1010,37 @@ final class Windows: @unchecked Sendable {
         }
     }
 
+    private func readWindows(_ session: AppSession, requested: [CGWindowID]?, requireAll: Bool) throws -> [[String: Any]] {
+        var matches: [Match] = []
+        var windows = try inventory(session) { matches.append($0) }
+        let ids = matches.map { $0.row.id }
+        let selected = Set(requested ?? ids)
+        guard ids.count == windows.count, !requireAll || selected.isSubset(of: ids) else {
+            throw Failure("window_unavailable")
+        }
+        try readTrees(session, matches: matches, selected: selected, windows: &windows)
+        try requireRecording()
+        try requireAccessibility()
+        try live()
+        try session.identity.verify()
+        return windows
+    }
+
     // Leave time to return the session and keep the first window's element numbers usable.
-    private func initialTrees(_ session: AppSession, matches: [Match], selected: Set<CGWindowID>,
-                              windows: inout [[String: Any]]) throws {
+    private func readTrees(_ session: AppSession, matches: [Match], selected: Set<CGWindowID>,
+                           windows: inout [[String: Any]]) throws {
         let outer = requestDeadline
         requestDeadline = min(outer - 0.5, ProcessInfo.processInfo.systemUptime + 10)
         defer { requestDeadline = outer }
         let budget = (Wire.metadataLimit - 72 * 1024) / max(1, selected.count)
+        if let current = session.selected, (try? bindings.current(current)) == nil { session.selected = nil }
         for (index, match) in matches.enumerated() where selected.contains(match.row.id) {
             let window = match.row.id
             let fields = try Self.initialTree {
                 try live()
                 try requireRecording()
                 let current = try checkedMatch(match)
-                let elements = WindowElements(current.root)
+                let elements = elementsForWindow(current, in: session)
                 // The stream shows the indicator. Reading AX for a sibling needs no new stream.
                 if session.selected == nil {
                     session.selected = try start(current, owner: session.owner, numbers: session.numbers, elements: elements)
@@ -1055,6 +1068,17 @@ final class Windows: @unchecked Sendable {
         }
     }
 
+    private func elementsForWindow(_ match: Match, in session: AppSession) -> WindowElements {
+        let now = ProcessInfo.processInfo.systemUptime
+        session.elements = session.elements.filter { $0.value.expires > now }
+        if let current = session.selected, let binding = try? bindings.current(current),
+           binding.window == match.row.id, CFEqual(binding.context.match.root, match.root) {
+            return binding.context.elements
+        }
+        let saved = session.elements[match.row.id]
+        return saved.flatMap { CFEqual($0.root, match.root) ? $0 : nil } ?? WindowElements(match.root)
+    }
+
     private func select(_ window: CGWindowID, in session: AppSession) throws -> String {
         try session.identity.verify()
         if let id = session.selected, let binding = try? bindings.current(id), binding.window == window { return id }
@@ -1062,10 +1086,7 @@ final class Windows: @unchecked Sendable {
         guard match.identity == session.identity else { throw Failure("window_unavailable") }
         if let old = session.selected { bindings.remove(old) }
         session.selected = nil
-        let now = ProcessInfo.processInfo.systemUptime
-        session.elements = session.elements.filter { $0.value.expires > now }
-        let saved = session.elements[window]
-        let elements = saved.flatMap { CFEqual($0.root, match.root) ? $0 : nil } ?? WindowElements(match.root)
+        let elements = elementsForWindow(match, in: session)
         let id = try start(match, owner: session.owner, numbers: session.numbers, elements: elements)
         session.elements[window] = elements
         session.selected = id

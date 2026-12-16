@@ -126,6 +126,19 @@ function fakeHelper() {
       }),
     ),
     bind: rs.fn(async (params: RequestParams["bind"]) => boundApp(params)),
+    readWindows: rs.fn(
+      async ({
+        binding,
+        windows,
+      }: RequestParams["readWindows"]): Promise<Results["readWindows"]> => ({
+        binding,
+        windows: [1, 2].map((window) => ({
+          window,
+          title,
+          ...(windows.includes(window) ? { tree, truncated: false } : {}),
+        })),
+      }),
+    ),
     unbind: rs.fn(async (): Promise<Results["unbind"]> => ({ binding: nativeId, released: true })),
     get: rs.fn(async (_id: string, options: { window: number; screenshot?: boolean }) => ({
       ...state,
@@ -813,6 +826,85 @@ it.each([
   expect(helper.unbind).not.toHaveBeenCalled();
 });
 
+it("replaces a selection, reads additions once and refreshes only the selected windows", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  const observe = (windows: number[]) => f.json("computer.observe", { session, windows });
+  const refresh = () => f.json("computer.refresh", { session });
+  const summary = (windowId: number, observed: boolean) => ({ windowId, title, observed });
+  const read = (id: number) => ({
+    ...summary(id, true),
+    axTree: { type: "full", lines: [tree] },
+    truncated: false,
+  });
+  const result = (...windows: unknown[]) => ({
+    apps: [{ session, bundleId: window.bundleId, windows }],
+  });
+  expect((await observe([1, 2]))?.result).toEqual(result(summary(1, true), read(2)));
+  expect((await observe([2]))?.result).toEqual(result(summary(1, false), summary(2, true)));
+  expect((await refresh())?.result).toEqual(result(summary(1, false), read(2)));
+  expect((await observe([]))?.result).toEqual(result(summary(1, false), summary(2, false)));
+  expect(await f.json("computer.refresh", { session, windowId: 1 })).toMatchObject({
+    result: { windowId: 1, apps: [{ windows: [{ observed: false, axTree: { type: "full" } }] }] },
+  });
+  expect((await refresh())?.result).toEqual(result(summary(1, false), summary(2, false)));
+  const requests = helper.readWindows.mock.calls.map(([params]) => params.windows);
+  expect(requests).toEqual([[2], [], [2], [], []]);
+  expect(helper.bind).toHaveBeenCalledTimes(1);
+  expect(helper.unbind).not.toHaveBeenCalled();
+});
+
+it("rejects legacy and invalid selections without clearing the current selection", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  for (const args of [
+    { session },
+    { session, element: 3 },
+    { session, windows: [0] },
+    { session, windows: [1, 1] },
+    { session, windows: [], screenshot: false },
+    { windows: [1] },
+  ]) {
+    expect(await f.json("computer.observe", args)).toMatchObject(error("invalid_request"));
+  }
+  for (const args of [
+    { session, windows: [] },
+    { session, screenshot: true },
+    { session, element: 1 },
+    { session, windowId: null },
+    {},
+  ]) {
+    expect(await f.json("computer.refresh", args)).toMatchObject(error("invalid_request"));
+  }
+  expect(helper.readWindows).not.toHaveBeenCalled();
+  helper.readWindows.mockRejectedValueOnce(new ComputerUseError("window_unavailable"));
+  expect(await f.json("computer.observe", { session, windows: [7] })).toMatchObject(
+    error("window_unavailable"),
+  );
+  helper.readWindows.mockResolvedValueOnce({ binding: nativeId, windows: [] });
+  expect(await f.json("computer.refresh", { session })).toMatchObject({
+    result: { apps: [{ session, windows: [] }] },
+  });
+  expect(await f.json("computer.refresh", { session })).toMatchObject({
+    result: {
+      apps: [
+        {
+          session,
+          windows: [
+            { windowId: 1, observed: true, axTree: { type: "full" } },
+            { windowId: 2, observed: false },
+          ],
+        },
+      ],
+    },
+  });
+  expect(helper.readWindows.mock.calls.map(([params]) => params.windows)).toEqual([[7], [1], [1]]);
+});
+
 it("advertises only the window operations, with their usage and the guide", async () => {
   const info = await makeHost().info();
   expect(info.actions.sort()).toEqual(
@@ -820,6 +912,7 @@ it("advertises only the window operations, with their usage and the guide", asyn
       "computer.act",
       "computer.bind",
       "computer.refresh",
+      "computer.observe",
       "computer.unbind",
       "computer.getApps",
     ].sort(),

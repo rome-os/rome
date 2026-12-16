@@ -42,7 +42,7 @@ Return only the newly bound session or the session the caller names. Keep device
 
 ## Consequences
 
-The [device API](../rome-node.md#screen-control-on-macos) returns `apps` with one entry on bind, refresh and act. Unbind returns an empty list. A caller can combine its Notes and Finder results locally. Calendar can appear in discovery with its window titles. Neither the session ID nor the selection appears there.
+The [device API](../rome-node.md#screen-control-on-macos) returns `apps` with one entry on bind, observe, refresh and act. Unbind returns an empty list. A caller can combine its Notes and Finder results locally. Calendar can appear in discovery with its window titles. Neither the session ID nor the selection appears there.
 
 This separation prevents accidental sharing through the API. Anyone who receives a valid session ID can use or release that session. A session ID proves nothing about the caller's identity. The [limits on local access](../design/computer-use.md#accepted-limits) still apply.
 
@@ -51,5 +51,9 @@ This separation prevents accidental sharing through the API. Anyone who receives
 Suppose the agent selects documents A and B. Both say “Draft”. It clicks Save in A. The helper reads A again and sees “Saved”. It has not checked B. Repeating “Draft” for B as a current value would mislead the agent.
 
 Both entries keep `observed: true`. Only A has `axTree`. A new document C appears with `observed: false`. A refresh of C returns its tree without changing the selection. The agent can distinguish the selection, a successful read, a truncated tree and a failed read. There is no background subscription.
+
+The caller can replace the selection with `computer.observe({session, windows: [A, C]})`. The host reads only C. It rejects an unavailable addition before changing the selection. A per-window read failure leaves that window selected for a retry. Repeating the same selection reads no trees. Requiring the array keeps a legacy one-time observe call from clearing the selection.
+
+A call to `computer.refresh({session})` reads A and C together when both are listed. An empty selection still returns the window list. A partial list cannot prove closure, so the host keeps the selection until the caller changes it or the session ends.
 
 Skipping the read of B saves work on the Mac. Omitting B's tree saves tokens. Neither extends the [15-second lifetime of element numbers](../design/computer-use.md#constraints). A caller that retains a tree could also accept a description of changes like the Codex example. This API sends the numbered lines of each tree it reads.

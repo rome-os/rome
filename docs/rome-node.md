@@ -1179,7 +1179,7 @@ browser profiles separately.
 1. Run `rome-node device` to find the Mac.
 2. Run `rome-node device describe <id>` to check its Window Control capability. The reply's `usage` gives each `computer.*` action's arguments, and the capability's `guide` gives the workflow and how to handle refusals.
 3. On a Mac with `sessionApi: 8`, call `computer.bind` with the app's `bundleId`. If you need to find an app or choose a document first, call `computer.getApps`. When several instances match, include the chosen entry's `instanceId` in the bind.
-4. Keep the `session` from `apps[0]`. Pass it with `windowId` for each read and action. Use numbers from that window's latest tree. They expire after 15 seconds.
+4. Keep the `session` from `apps[0]`. Include `windowId` for a single read or action. On a device that lists `computer.observe` with a `windows` parameter, omit `windowId` on refresh to read the selection. Use numbers from that window's latest tree. They expire after 15 seconds.
 5. Unbind when done. The session also ends after three minutes idle, app exit or helper shutdown.
 
 For example, discovery shows document A as window 9. Substitute the session ID from bind for `s1`. The agent requests just its tree. Clicking element 3 reports document B as window 12 alongside the updated tree for A. The agent reads B, then returns to A in the same session.
@@ -1197,11 +1197,12 @@ rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 | --- | --- |
 | `computer.getApps` | Optional `application` filters by name or bundle ID. Returns an array of apps with `appName`, `bundleId`, `instanceId` when needed and window summaries. Discovery omits sessions, selections and trees. |
 | `computer.bind` | `{bundleId, instanceId?, windows?}` reserves a running instance. Multiple matches give `ambiguous_app`. A second bind gives `app_in_use`. |
-| `computer.refresh` | `{session, windowId, element?, screenshot?}` reads one window. Pass an element number to read its subtree. |
+| `computer.observe` | `{session, windows}` replaces the selection with up to 64 distinct IDs. It reads only the additions. Pass `[]` to clear the selection and keep the session. |
+| `computer.refresh` | `{session}` reads all listed windows in the selection. `{session, windowId, element?, screenshot?}` reads one window. Pass an element number to read its subtree. |
 | `computer.act` | Pass `session`, `windowId` and either `action` with its fields or `steps` with 1–32 steps. The reply includes `dispatched`, `completedSteps` and `settled`. The helper waits up to five seconds for stability. |
 | `computer.unbind` | `{session}` releases the reservation and returns `{apps: [], released: true}`. |
 
-Bind, refresh and act return one entry in `apps`. It holds `session`, `bundleId`, an optional `instanceId` and `windows`. Each window has `windowId`, `title`, `observed` and focus when known. For example, an act on window 9 reports a new document in window 12.
+Bind, observe, refresh and act return one entry in `apps`. It holds `session`, `bundleId`, an optional `instanceId` and `windows`. Each window has `windowId`, `title`, `observed` and focus when known. For example, an act on window 9 reports a new document in window 12.
 
 ```json
 {
@@ -1222,11 +1223,13 @@ Bind, refresh and act return one entry in `apps`. It holds `session`, `bundleId`
 
 Bind selects all listed windows by default, up to 64. Pass `windows: [9, 12]` to select just those windows or `windows: []` for summaries alone. All three forms reserve the whole instance. A missing requested ID fails the bind. A slow or unavailable window can return `readError` instead of a tree. Retry that window with `computer.refresh`.
 
-`observed` records the selection at bind. `axTree` holds only what the helper read on this call. The `full` format lists numbered lines. Check `truncated` before assuming the tree covers the whole window. Refresh and act return a tree for the target even when `observed` is false. Neither changes the selection. Both accept `screenshot: true` with `--output FILE`.
+Suppose window 9 is selected and a click opens 12. Call `computer.observe` with `{"session":"s1","windows":[9,12]}` to read 12 and keep 9 selected. Repeating the call returns summaries. A missing or invalid array or an unavailable addition leaves the previous selection intact. With no selection, `computer.refresh` on the session returns just summaries. Use it to find a sibling after closing the target. No call starts polling or sends notifications.
+
+`observed` records the current selection. `axTree` holds only what the helper read on this call. The `full` format lists numbered lines. Check `truncated` before assuming the tree covers the whole window. A targeted refresh and act return a tree for the target even when `observed` is false. Neither changes the selection. Both accept `screenshot: true` with `--output FILE`.
 
 Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
 
-For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
+For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"session":"s1","windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
 
 Each step has a `type` and the fields for that type.
 

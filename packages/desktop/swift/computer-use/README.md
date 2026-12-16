@@ -64,7 +64,7 @@ those IDs report `stale`.
 
 Stopping a turn does not end its sessions. A later turn can reuse a session.
 Unbind it when done. The Rome Mac app
-releases a session after three minutes without a get or act on it.
+releases a session after three minutes without a session call.
 If the idle unbind fails, the host retries it once in the same queue before
 waiting another idle period. Background permission updates leave the idle
 deadline alone unless they end the last session.
@@ -207,6 +207,7 @@ known. Window titles stay private.
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
 | `bind` | `bundleId`, optional `instanceId` and `windows` array of IDs | `binding` UUID, `bundleId`, optional `instanceId` and `windows` with trees or `readError` for selected windows |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
+| `readWindows` | `binding`, `windows` and `requireAll` | `binding` and summaries with a tree or `readError` for each requested window in the list |
 | `get` | `binding`, `window`, optional `element` and `screenshot` | `binding`, `window` record, `tree`, `truncated`, `windows` and any requested screenshot |
 | `act` | `binding`, `window`, `steps` array (1–32), optional `element` and `screenshot` | Same state as get, plus `dispatched:true`, `completedSteps` and `settled` |
 
@@ -238,9 +239,15 @@ Reading sibling trees does not switch the stream. A selected window carries
 `tree` and `truncated` or a `readError` of `window_unavailable`,
 `capture_failed` or `budget_exhausted`. Losing permissions fails the call.
 
+The host keeps the selection. For `computer.observe` it sends only additions to
+`readWindows` with `requireAll: true`. An absent addition fails the request
+before tree reads begin. For `computer.refresh` with just a session, it sends
+the selection with `requireAll: false`. The helper reads only listed matches.
+Both paths share the bind budgets. An empty list requests summaries alone.
+
 Both `get` and `act` require the binding and one `window` ID. They return
 that window's tree and the app's summaries. The public host maps
-`computer.refresh` to `get`. It requires `session` and `windowId` for reads
+a targeted `computer.refresh` to `get`. It requires `session` and `windowId` for single reads
 and actions and places the tree in `apps[0].windows[].axTree.lines`. Switching
 targets stops the previous capture. Each window retains its own recent
 references while its Accessibility root matches. Losing a target returns
@@ -419,7 +426,7 @@ binding's window.
 
 ## Stop and failures
 
-One serial window worker serves `windows`, `bind`, `unbind`, `get` and
+One serial window worker serves `windows`, `bind`, `unbind`, `readWindows`, `get` and
 `act` for every connection, in arrival order. A request waits for the one
 before it instead of failing. The connection that reserves an app holds its
 native binding. Another bind on the same instance gets `app_in_use`. A connection that closes ends
