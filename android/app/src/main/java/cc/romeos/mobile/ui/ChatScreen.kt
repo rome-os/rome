@@ -271,7 +271,7 @@ fun ChatScreen(
                             .padding(top = top, bottom = composerHeight),
                     ) {
                         // A new topic chat starts in the working folders, and with the app, picked here.
-                        if (store.blank) NewTopicRow(workspace)
+                        if (store.blank) NewTopicRow(workspace, state.startFailure)
                     }
                     // The gliding rows draw over both lists, clipped to the transcript as the lists are.
                     state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {

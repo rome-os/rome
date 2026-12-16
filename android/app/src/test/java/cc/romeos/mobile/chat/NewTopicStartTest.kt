@@ -45,7 +45,7 @@ class NewTopicStartTest {
                     // No live socket: its retries run on the test's one thread, and nothing stays open.
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" ->
-                        if (startFails) json("""{"error":"nope"}""", 500) else json("""{"id":"topic-1","name":""}""")
+                        if (startFails) json("""{"error":"Device is offline"}""", 400) else json("""{"id":"topic-1","name":""}""")
                     path == "/api/concierge/chats" -> json("""{"chats":[{"id":"main","main":true}]}""")
                     path == "/api/auth/me" -> json(me)
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
@@ -104,18 +104,42 @@ class NewTopicStartTest {
         space.close()
     }
 
-    @Test fun aFailedStartKeepsThePicks() = runBlocking {
+    @Test fun aRefusedStartGivesTheMessageBackAndKeepsThePicksToChange() = runBlocking {
         startFails = true
-        val space = workspace()
+        val drafts = drafts()
+        val space = workspace(drafts)
         space.load()
-        space.pickNewFolders(listOf(website))
+        space.pickNewFolders(listOf(website, mac))
         space.pickNewApp(InstalledApp("notes", "Notes", fullHref = "/full/apps/notes"))
         space.newChat()
-        space.current.value!!.send("Fix the build")
-        waitFor { starts().isNotEmpty() }
-        delay(200)
-        assertEquals(listOf(website), space.newFolders.value)
+        val page = space.current.value!!
+        page.send("Fix the build")
+        waitFor { page.state.value.startFailure != null }
+        // The blank page again: no bubble, the server's reason, the message back for the composer.
+        assertEquals("Device is offline", page.state.value.startFailure)
+        assertTrue(page.state.value.rows.isEmpty())
+        assertTrue(BlankChat.shows(page.state.value, page.concierge))
+        assertEquals("Fix the build", page.state.value.takenBack?.text)
+        assertEquals(listOf(website, mac), space.newFolders.value)
         assertEquals("notes", space.newApp.value?.id)
+
+        // New chat still works: a fresh page, without the reason, the message still in its draft.
+        space.newChat()
+        val fresh = space.current.value!!
+        assertTrue(fresh !== page && fresh.blank)
+        assertNull(fresh.state.value.startFailure)
+        drafts.flush()
+        assertEquals("Fix the build", drafts.live(Workspace.NEW_CHAT)?.text)
+
+        // A computer folder dropped, the next send starts the chat with what is left.
+        startFails = false
+        space.pickNewFolders(listOf(website))
+        fresh.send("Fix the build")
+        waitFor { sendsTo("topic-1").isNotEmpty() }
+        assertEquals(
+            """{"appId":"notes","workingFolders":[{"kind":"project","path":"website"}]}""",
+            starts().last().body!!.utf8(),
+        )
         space.close()
     }
 

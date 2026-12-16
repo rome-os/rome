@@ -304,4 +304,6 @@
     <string name="folder_upgrade_node">Update rome-node on this computer to create folders.</string>
     <string name="folder_permission_denied">This computer\'s user can\'t create folders here.</string>
     <string name="clear_search">Clear search</string>
+    <string name="start_failed">Couldn\'t start the chat</string>
+    <string name="start_failed_reason">Couldn\'t start the chat · %1$s</string>
 </resources>

@@ -347,23 +347,45 @@ class ChatStoreTest {
         drafts.flush()
     }
 
-    @Test fun aChatThatCouldNotBeMadeIsMadeByTheRetryWithEverySend() = runBlocking {
+    @Test fun aChatThatCouldNotBeMadeGivesItsMessageBackToTheComposer() = runBlocking {
         val drafts = drafts()
         val made = CopyOnWriteArrayList<ChatStore>()
         val page = blank(drafts, made, failures = 1)
         page.start()
-        page.send("first")
-        waitFor { page.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        val photo = PickedFile(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1")
+        page.send("first", listOf(photo))
+        waitFor { page.state.value.startFailure != null }
+        // No failed bubble stays: the page is blank again, with the message and its photo back in the composer.
+        assertTrue(page.state.value.rows.isEmpty())
+        assertEquals("first", page.state.value.takenBack?.text)
+        assertEquals(listOf("photo-1.jpg"), page.state.value.takenBack?.files?.map { it.file.name })
         assertTrue(sends().isEmpty())
-
-        page.send("second")
-        waitFor { sends().size == 2 }
-        assertEquals(1, made.size)
-        // Both go to the one chat.
-        val bodies = sends().map { it.body!!.utf8() }
-        assertTrue(bodies.any { it.contains("first") })
-        assertTrue(bodies.any { it.contains("second") })
+        page.tookBack()
+        assertNull(page.state.value.takenBack)
+        // Kept as the page's draft, not as a send that would come back a second time.
         drafts.flush()
+        val kept = drafts.open(Workspace.NEW_CHAT)!!
+        assertEquals("first", kept.text)
+        assertEquals(1, kept.files.size)
+
+        // The next send starts the chat, and the reason goes.
+        page.send("second")
+        waitFor { sends().size == 1 }
+        assertEquals(1, made.size)
+        assertNull(page.state.value.startFailure)
+        assertTrue(sends()[0].body!!.utf8().contains("second"))
+        drafts.flush()
+    }
+
+    @Test fun aRefusedStartSaysTheServersReason() = runBlocking {
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val page = ChatStore(Workspace.NEW_CHAT, api, LiveEvents(api, scope), scope, make = {
+            throw cc.romeos.mobile.net.ApiException(400, """{"error":"MacBook Pro is offline"}""")
+        })
+        page.start()
+        page.send("plan the trip")
+        waitFor { page.state.value.startFailure != null }
+        assertEquals("MacBook Pro is offline", page.state.value.startFailure)
     }
 
     @Test fun aFirstSendWhoseChatCouldNotBeMadeComesBackOnTheNextBlankPage() = runBlocking {
@@ -371,7 +393,7 @@ class ChatStoreTest {
         val page = blank(drafts, CopyOnWriteArrayList(), failures = 1)
         page.start()
         page.send("plan the trip")
-        waitFor { page.state.value.rows.any { it is Row.UserText && it.state == SendState.Failed } }
+        waitFor { page.state.value.startFailure != null }
         page.stop()
         assertEquals("plan the trip", drafts.open(Workspace.NEW_CHAT)?.text)
         // Its adoption is written before the test's folder goes.

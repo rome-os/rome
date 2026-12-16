@@ -10,12 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,8 +58,9 @@ import cc.romeos.mobile.net.adding
  */
 @Composable
 fun BlankChatGreeting(headline: String, account: AccountIdentity?, modifier: Modifier = Modifier, below: @Composable () -> Unit = {}) {
-    Column(modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
-        Spacer(Modifier.weight(1f))
+    // Rests on the composer; when the keyboard leaves too little room, it scrolls, starting at its foot.
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
         Mascot(Modifier.width(36.dp))
         Text(
             greeting(account),
@@ -79,6 +81,7 @@ fun BlankChatGreeting(headline: String, account: AccountIdentity?, modifier: Mod
         )
         Box(Modifier.padding(top = 20.dp)) { below() }
     }
+    }
 }
 
 /** "Hi Ada," by the first word of the account's name; a guardian with none is "Guardian", and an email or no name "Welcome,". */
@@ -93,11 +96,12 @@ private fun greeting(account: AccountIdentity?): String {
  * button, a dashed Add working folder and a dashed Choose app (NewTopicFolderRow on iOS).
  */
 @Composable
-fun NewTopicRow(workspace: Workspace) {
+fun NewTopicRow(workspace: Workspace, failure: String? = null) {
     val folders by workspace.newFolders.collectAsStateWithLifecycle()
     val app by workspace.newApp.collectAsStateWithLifecycle()
     var pickingFolder by remember { mutableStateOf(false) }
     var pickingApp by remember { mutableStateOf(false) }
+    Column {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (folder in folders) {
             FolderChip(folder) { workspace.pickNewFolders(folders.filter { it.id != folder.id }) }
@@ -115,6 +119,18 @@ fun NewTopicRow(workspace: Workspace) {
         } else {
             DashedChip(stringResource(R.string.choose_app)) { pickingApp = true }
         }
+    }
+    // The last first message could not start the chat: why, so the picks can be changed before the next send.
+    if (failure != null) {
+        Text(
+            if (failure.isEmpty()) stringResource(R.string.start_failed) else stringResource(R.string.start_failed_reason, failure),
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
     }
     if (pickingFolder) {
         WorkingFolderPicker(workspace.api, onDismiss = { pickingFolder = false }) { folder ->

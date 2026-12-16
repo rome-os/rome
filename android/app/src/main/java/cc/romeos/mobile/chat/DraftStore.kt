@@ -175,6 +175,23 @@ class DraftStore(
         }
     }
 
+    /**
+     * A blank page's first messages did not start its chat: they go back into its composer
+     * (takeBack on iOS). The live slot takes them, before what was typed meanwhile, and only
+     * once it is written do their own slots go.
+     */
+    fun takeBack(chat: String, inputIds: List<String>, draft: Draft) {
+        unsettled -= inputIds.toSet()
+        debounce.remove(chat)?.cancel()
+        val typed = pending.remove(chat)
+        val folder = folder(chat)
+        onDisk {
+            val live = File(folder, LIVE)
+            val merged = combined(listOfNotNull(draft, typed ?: read(live)))
+            if (write(live, merged)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
+        }
+    }
+
     /** A failed send's bubble left the screen: the next time the chat opens, it comes back into the composer. */
     fun release(inputId: String) {
         unsettled -= inputId

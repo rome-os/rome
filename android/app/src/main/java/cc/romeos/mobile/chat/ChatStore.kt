@@ -40,6 +40,10 @@ data class ChatState(
     val unread: UnreadSummary? = null,
     /** The reply chain in focus over the chat, while one is open. */
     val thread: ThreadView? = null,
+    /** A blank page's chat could not be started: the server's reason, or "" when it gave none. */
+    val startFailure: String? = null,
+    /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
+    val takenBack: Draft? = null,
 )
 
 /**
@@ -479,7 +483,7 @@ class ChatStore(
     private fun deliver(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
         if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
         if (blank) {
-            publish { it }
+            publish { it.copy(startFailure = null) }
             makeChat()
             return
         }
@@ -507,9 +511,11 @@ class ChatStore(
     }
 
     /**
-     * Makes the blank page's chat, once: every send waiting then, a failed one sent again
-     * included, goes to it in order. When it cannot be made, they all show as failed, each
-     * sent again from its bubble, and stay the blank page's draft.
+     * Makes the blank page's chat, once: every send waiting then goes to it in order. When it
+     * cannot be made (a picked computer is offline, a project is gone, an app stopped), no
+     * bubble stays, as on iOS: the messages go back into the composer with their files, the
+     * page shows the server's reason, and its picks stay to be changed before the next send.
+     * A page already left keeps them as its draft, for the next blank page.
      */
     private fun makeChat() {
         val make = make ?: return
@@ -519,9 +525,16 @@ class ChatStore(
                 make(this@ChatStore)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                pending = pending.map { it.copy(failed = true) }
-                if (stopped) for (send in pending) drafts?.release(send.id)
-                publish { it }
+                val sends = pending
+                pending = emptyList()
+                val taken = DraftStore.combined(sends.map { Draft(it.text, pendingFiles.remove(it.id).orEmpty(), it.replyTo) })
+                if (stopped) {
+                    for (send in sends) drafts?.release(send.id)
+                    return@launch
+                }
+                drafts?.takeBack(sessionId, sends.map { it.id }, taken)
+                val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
+                publish { it.copy(startFailure = reason, takenBack = taken) }
                 return@launch
             }
             val sends = pending
@@ -540,6 +553,11 @@ class ChatStore(
         "pdf" -> "application/pdf"
         "txt", "md" -> "text/plain"
         else -> "application/octet-stream"
+    }
+
+    /** The composer took back what a failed start gave it. */
+    fun tookBack() {
+        publish { it.copy(takenBack = null) }
     }
 
     /** Stops every running turn of the chat. */

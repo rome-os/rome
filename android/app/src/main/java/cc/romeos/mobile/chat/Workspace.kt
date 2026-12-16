@@ -158,14 +158,17 @@ class Workspace(
      * (`makeChat`), so a New chat left without one leaves nothing behind.
      */
     fun newChat() {
-        if (_current.value?.blank == true) {
+        val current = _current.value
+        val failed = current?.blank == true && current.state.value.startFailure != null
+        if (current?.blank == true && !failed) {
             closeTask()
             closeAgentPage()
             return
         }
         // Each blank page starts empty. A first message whose chat a kill cut off being made
-        // stays in its own slot, and comes back into the next blank page.
-        drafts?.save(NEW_CHAT, Draft("", emptyList()))
+        // stays in its own slot, and comes back into the next blank page. One whose chat the
+        // server turned down is back in the composer, and stays there on the fresh page.
+        if (!failed) drafts?.save(NEW_CHAT, Draft("", emptyList()))
         show(ChatStore(NEW_CHAT, api, live, scope, drafts = drafts, make = ::makeChat))
     }
 
