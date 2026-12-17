@@ -535,4 +535,20 @@
     <string name="rome_update_my_rome">我的 Rome</string>
     <string name="rome_update_rome_updating">你的 Rome 正在更新</string>
     <string name="rome_update_rome_updating_hint">更新完成后会在这里打开。</string>
+
+
+    <string name="pick_app">应用</string>
+    <string name="pick_window">窗口</string>
+    <string name="pick_page">页面</string>
+    <string name="pick_url">网址</string>
+    <string name="pick_element">元素</string>
+    <string name="pick_label">名称</string>
+    <string name="pick_value">值</string>
+    <string name="pick_text">文字</string>
+    <string name="pick_selected_text">选中的文字</string>
+    <string name="pick_area">区域</string>
+    <string name="pick_area_named">区域 %1$s</string>
+    <string name="pick_show_more">展开</string>
+    <string name="pick_show_less">收起</string>
+    <string name="pick_open_picture">全屏查看照片</string>
 </resources>

@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -481,6 +482,13 @@ private fun rowMessageId(row: TranscriptRow): String? = when (row) {
     else -> row.key.substringBefore(':').takeIf { ':' in row.key }
 }
 
+/**
+ * The transcript's list, for a row that opens in place: it runs upward from the composer, so a
+ * row that grows would push its own top up; the row scrolls the list back to keep its top where
+ * it was, as iOS's `rowTopHold` does. Null elsewhere, in lists that run downward.
+ */
+val LocalTranscriptList = staticCompositionLocalOf<LazyListState?> { null }
+
 @Composable
 private fun Transcript(
     state: ChatState,
@@ -530,7 +538,9 @@ private fun Transcript(
         items(rows, key = { it.key }) { row ->
             val parseNow = remember { !opening.passed }
             Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
-                TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
+                CompositionLocalProvider(LocalTranscriptList provides list) {
+                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
+                }
             }
         }
         if (state.loadingOlder) item(key = "older") {

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.chat.Position
@@ -88,12 +89,17 @@ fun TimeLine(at: Instant) {
 fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val press = rememberPressPoint()
-    val images = row.uploads.filter(Upload::isImage)
+    // The elements it picked with Point and Chat, each a card above the bubble, and its words without them.
+    val pieces = remember(row.text) { ElementPick.pieces(row.text) }
+    val picks = pieces.filterIsInstance<ElementPick.Piece.Pick>().map { it.pick }
+    val words = pieces.filterIsInstance<ElementPick.Piece.Words>().joinToString("\n\n") { it.text }
+    val pickPicture = ElementPick.picture(row.uploads, picks.size)
+    val images = row.uploads.filter { it.isImage && it != pickPicture }
     val files = row.uploads.filterNot(Upload::isImage)
     val openViewer = LocalPictureViewer.current
     val selection = LocalTextSelection.current
-    val selecting = selection.isSelecting(row.key, row.text)
-    val hasBubble = hasUserBubble(row.text, row.quote != null, files.isNotEmpty())
+    val selecting = selection.isSelecting(row.key, words)
+    val hasBubble = hasUserBubble(words, row.quote != null, files.isNotEmpty())
     // 56 dp clear of the row's start, as on iOS.
     Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End) {
         Box(Modifier.notePress(press)) {
@@ -106,8 +112,14 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                                 UploadImage(image, single = images.size == 1) { openViewer(uploadGallery(images), index) }
                             }
                         }
-                        if (!hasBubble) row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
+                        if (!hasBubble && picks.isEmpty()) row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
                     }
+                }
+                if (picks.isNotEmpty()) Box {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((index, pick) in picks.withIndex()) ElementPickCard(pick, if (index == 0) pickPicture else null)
+                    }
+                    if (!hasBubble) row.mark?.let { MarkBadge(it, Modifier.align(Alignment.TopStart)) }
                 }
                 if (hasBubble) Box {
                     Surface(
@@ -118,13 +130,13 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             row.quote?.let { QuoteLine(it, onPrimary = true, onJump = onJump) }
-                            if (row.text.isNotBlank()) {
+                            if (words.isNotBlank()) {
                                 // A white highlight on the coral bubble, as on iOS; the handles in the text's color, seen on the bubble and off it.
                                 val onPrimary = MaterialTheme.colorScheme.onPrimary
                                 val handles = MaterialTheme.colorScheme.onSurface
-                                SelectableMessage(row.key, row.text, TextSelectionColors(handleColor = handles, backgroundColor = onPrimary.copy(alpha = 0.35f))) {
+                                SelectableMessage(row.key, words, TextSelectionColors(handleColor = handles, backgroundColor = onPrimary.copy(alpha = 0.35f))) {
                                     Text(
-                                        row.text,
+                                        words,
                                         style = ChatTextStyle,
                                         color = onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f),
                                     )
@@ -140,8 +152,8 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                 point = press,
                 expanded = menu,
                 onDismiss = { menu = false },
-                text = row.text,
-                select = { selection.begin(row.key, row.text) },
+                text = words,
+                select = { selection.begin(row.key, words) },
                 reply = if (canReply && row.messageId != null && row.state == SendState.Sent) {
                     { onReply(Quote(row.messageId, "guardian", null, row.text)) }
                 } else {

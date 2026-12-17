@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.romeos.mobile.ImageAuth
+import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.PictureSet
 import cc.romeos.mobile.chat.Pictures
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
@@ -185,8 +186,11 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
     heading6 = { Header(it) { it.typography.h6 } },
     codeFence = { model ->
         val set = remember(model.node, model.content) { pictureSetOf(model) }
+        val pick = remember(model.node, model.content) { if (set == null) pickOf(model) else null }
         if (set != null) {
             ReplyPictureSet(set)
+        } else if (pick != null) {
+            ElementPickCard(pick)
         } else {
             MarkdownCodeFence(model.content, model.node, block = { code, _, _ -> CodePanel(code) })
         }
@@ -224,15 +228,30 @@ private fun picturesOnly(node: ASTNode, content: String): List<Pair<String, Stri
     return parts.map { imageOf(it, content) ?: return null }
 }
 
-/** The pictures of a ```pictures fence, or null for any other fence. */
-private fun pictureSetOf(model: MarkdownComponentModel): PictureSet? {
+/** A fence's opening line after its marker, its body, and whether it is closed yet. */
+private class Fence(val info: String, val body: List<String>, val closed: Boolean)
+
+private fun fenceOf(model: MarkdownComponentModel): Fence? {
     val lines = model.content.substring(model.node.startOffset, model.node.endOffset).lines()
     val opener = lines.firstOrNull()?.trimStart() ?: return null
     val marker = opener.takeWhile { it == '`' || it == '~' }
     if (marker.length < 3) return null
     // The body runs to the closing fence, or to the end while the reply is still being written.
-    val body = lines.drop(1).let { rest -> if (rest.lastOrNull()?.trim()?.startsWith(marker) == true) rest.dropLast(1) else rest }
-    return Pictures.pictureSet(opener.removePrefix(marker), body.joinToString("\n"), ImageAuth.session?.origin)
+    val rest = lines.drop(1)
+    val closed = rest.lastOrNull()?.trim()?.startsWith(marker) == true
+    return Fence(opener.removePrefix(marker), if (closed) rest.dropLast(1) else rest, closed)
+}
+
+/** The pictures of a ```pictures fence, or null for any other fence. */
+private fun pictureSetOf(model: MarkdownComponentModel): PictureSet? {
+    val fence = fenceOf(model) ?: return null
+    return Pictures.pictureSet(fence.info, fence.body.joinToString("\n"), ImageAuth.session?.origin)
+}
+
+/** The element of an ```element_pick fence (Point and Chat); null for any other fence, or one that does not read as a pick (it stays code). */
+private fun pickOf(model: MarkdownComponentModel): ElementPick? {
+    val fence = fenceOf(model) ?: return null
+    return if (ElementPick.isFence(fence.info)) ElementPick.parse(fence.body, fence.closed) else null
 }
 
 /** A heading, 2 dp lower than the block above it leaves room for. */
