@@ -24,15 +24,23 @@ export function ownerOf(chat: { ownerKey?: string | null }): ConciergeOwner {
 export function conciergeOwnerOf(chat: {
   ownerKey?: string | null;
   type?: string | null;
+  chatPlatform?: string | null;
 }): ConciergeOwner {
-  return chat.type === "channel" ? GUARDIAN_OWNER : ownerOf(chat);
+  // A dashboard chat is stored as a channel row on the webchat platform,
+  // which a read through `withSessionKind` reports as `webchat`.
+  const onConnection = chat.type === "channel" && chat.chatPlatform !== "webchat";
+  return onConnection ? GUARDIAN_OWNER : ownerOf(chat);
 }
 
 /** Whose Concierge chat `chatId`'s work is for ({@link conciergeOwnerOf}), or null when there is no such chat. */
 export async function ownerOfChat(
   getSession: (
     id: string,
-  ) => Promise<{ ownerKey?: string | null; type?: string | null } | null | undefined>,
+  ) => Promise<
+    | { ownerKey?: string | null; type?: string | null; chatPlatform?: string | null }
+    | null
+    | undefined
+  >,
   chatId: string,
 ): Promise<ConciergeOwner | null> {
   const chat = await getSession(chatId);

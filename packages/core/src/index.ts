@@ -910,6 +910,14 @@ async function main() {
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
+  // Whether a channel speaks as one of Rome's own accounts, such as Rome's
+  // Discord app, and not as a person's own, such as the guardian's Telegram.
+  const speaksAsRomesOwnAccount = (channel: string): boolean => {
+    const record = channelRecords.byId(channel);
+    return (
+      !!record && connectionRegistry.getDescriptor(record.connectionKind)?.link === "own_account"
+    );
+  };
   const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
   // What people say or press on a connection passes this before it starts
   // anything (docs/domains/participation.md#entry).
@@ -2958,6 +2966,7 @@ async function main() {
     recording: inboundRecorder,
     events: chatsEvents,
     wakes: chatsWired.links,
+    ownAccount: speaksAsRomesOwnAccount,
   });
   // A hook may also hear a channel itself. The host appends to this list too.
   const hookHeardChannels = enteredChannels(hookChannels);
@@ -3123,9 +3132,13 @@ async function main() {
   // (src/sessions/direct-message-owners.ts).
   if (membersKnown) {
     const enter = accountEntry({ db });
-    await backfillDirectMessageOwners(db, async (account) => {
-      const entry = await enter(account);
-      return entry.kind === "entered" ? entry.person : null;
+    await backfillDirectMessageOwners(db, {
+      // A refused account may be one whose lookup failed: asked again next start.
+      personOf: async (account) => {
+        const entry = await enter(account);
+        return entry.kind === "entered" ? entry.person : entry.kind === "refused" ? "unsure" : null;
+      },
+      ownAccount: speaksAsRomesOwnAccount,
     }).catch(logStepFailure("direct message owners backfill failed"));
   }
   await repairGuardianName({

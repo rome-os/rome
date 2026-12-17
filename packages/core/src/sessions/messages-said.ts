@@ -30,6 +30,10 @@ export interface MessagesSaidDeps {
   events: ChatEvents;
   /** Holds a message out of every catch-up until its wake is decided. */
   wakes: Pick<TurnLinks, "wakeUndecided" | "wakeDecided">;
+  /** Whether `channel` speaks as one of Rome's own accounts, such as Rome's
+   *  Discord app, not as a person's own account. Only a direct message with
+   *  one of Rome's own accounts takes an owner; none does when left out. */
+  ownAccount?: (channel: string) => boolean;
 }
 
 /**
@@ -174,11 +178,17 @@ async function speakerOf(
   const { place, at } = event.message;
   const kind = deps.chats.find(place.chat.id)?.kind ?? "group";
   const threadName = heard.message.thread?.name;
-  // A direct message is the person's who wrote to Rome there: the first one
-  // of this Rome heard in it. A group, a channel and a thread stay the
-  // guardian's, and a community account, which is nobody, leaves it as it is.
-  // A dashboard chat keeps the owner it was made with.
-  const owner = kind === "dm" && event.via.channel !== "webchat" ? sessionOwnerKey(person) : null;
+  // A direct message with one of Rome's own accounts is the person's who
+  // wrote to Rome there: the first one of this Rome heard in it. A group, a
+  // channel, a thread, a direct message on a person's own account, such as
+  // the guardian's Telegram, and the dashboard's chats keep their owner, and
+  // a community account, which is nobody, leaves it as it is.
+  const owner =
+    kind === "dm" &&
+    heard.message.parentChatId === undefined &&
+    deps.ownAccount?.(event.via.channel) === true
+      ? sessionOwnerKey(person)
+      : null;
   const session = await deps.sessions.ensureChannelChat({
     channel: event.via.channel,
     threadId: heard.message.chatId,

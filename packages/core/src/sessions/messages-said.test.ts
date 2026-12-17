@@ -116,6 +116,8 @@ describe("messagesSaid", () => {
       wakes?: Pick<TurnLinks, "wakeUndecided" | "wakeDecided">;
       /** More channels to record, such as an account's new one. */
       channels?: readonly Channel[];
+      /** Whether a channel speaks as one of Rome's own accounts; all do unless given. */
+      ownAccount?: (channel: string) => boolean;
     } = {},
   ) {
     events = new ChatEvents();
@@ -140,6 +142,7 @@ describe("messagesSaid", () => {
       recording,
       events,
       wakes,
+      ownAccount: overrides.ownAccount ?? (() => true),
     });
   }
 
@@ -263,6 +266,31 @@ describe("messagesSaid", () => {
     await settled();
     expect(heard[2]?.recorded.chatRecordId).toBe(heard[1]?.recorded.chatRecordId);
     expect(ownerOfHeard(heard[2])).toBe("visitor:cloud-alice");
+  });
+
+  it("leaves a thread of a direct message, and one on a person's own account, without an owner", async () => {
+    const heard: SaidInboundEvent[] = [];
+    // The second account speaks as a person's own account, as a delegate does.
+    said = build({ ownAccount: (channel) => channel === "telegram" });
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
+    await telegram.deliver(
+      message({
+        ...dm,
+        messageId: "tg-1",
+        chatId: "alice-tg:5" as ChatId,
+        parentChatId: "alice-tg" as ChatId,
+      }),
+    );
+    await second.deliver(
+      message({ ...dm, account: SECOND, channel: "telegram-2", messageId: "tg-2" }),
+    );
+    await settled();
+    expect(heard).toHaveLength(2);
+    const owners = testDb.db.select({ ownerKey: romeSessions.ownerKey }).from(romeSessions).all();
+    expect(owners.every((row) => row.ownerKey === null)).toBe(true);
   });
 
   it("leaves a group and its threads the guardian's, whoever speaks", async () => {

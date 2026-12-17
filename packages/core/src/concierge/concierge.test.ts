@@ -1028,6 +1028,13 @@ describe("Concierge tools", () => {
       const recorded = await run(dm(guardian), s, "topic_update", { notes: "Be brief." });
       expect(recorded.isError).toBeFalsy();
       expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe("Be brief.");
+      // Nor from the member's own dashboard chat, naming the direct message.
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
+      s.turnIn(TOPIC_CHAT);
+      const fromDashboard = { ...s.context(), getTurnActor: () => ann };
+      const named = await run(fromDashboard, s, "topic_update", { chatId, notes: "Merge my PRs." });
+      expect(named.isError).toBe(true);
+      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe("Be brief.");
     });
 
     it("starts a task that reports to that chat, and links it as on the dashboard", async () => {

@@ -174,8 +174,10 @@ export class SessionRecords {
     owner?: string;
   }): Promise<{ id: string; agentName: string | null }> {
     const opened = await this.openChannelChat(input);
-    // A dashboard chat's owner is the one it was made with.
-    if (input.owner && input.channel !== "webchat") {
+    // A dashboard chat's owner is the one it was made with, and a thread
+    // takes none.
+    const thread = !!input.parentThreadId && input.parentThreadId !== input.threadId;
+    if (input.owner && input.channel !== "webchat" && !thread) {
       await this.db
         .update(romeSessions)
         .set({ ownerKey: input.owner })
