@@ -1609,6 +1609,28 @@ describe("Chat history paging", () => {
     expect(rs.mocked(listSessionMessagePage).mock.calls[4]?.[1]).toMatchObject({ before: "c0" });
   });
 
+  it("pages on from the newest page when it reaches none of the cached messages", async () => {
+    rs.mocked(listSessionMessagePage)
+      .mockResolvedValueOnce({ messages: [], nextCursor: null })
+      .mockResolvedValueOnce({
+        messages: [{ ...userMessage(9), sessionId: "session-2" }],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({ messages: [userMessage(5), userMessage(6)], nextCursor: "c4" })
+      .mockResolvedValueOnce({ messages: [userMessage(4)], nextCursor: null });
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(listSessionMessagePage).toHaveBeenCalledTimes(1));
+    switchTo(view, <Chat key="other" sessionId="session-2" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
+
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-5", "user-6"]));
+    await reachTop();
+
+    await waitFor(() => expect(shownKeys()).toEqual(["user-4", "user-5", "user-6"]));
+    expect(rs.mocked(listSessionMessagePage).mock.calls[3]?.[1]).toMatchObject({ before: "c4" });
+  });
+
   it("opens on the newest page and pages older turns in above it", async () => {
     rs.mocked(listSessionMessagePage)
       .mockResolvedValueOnce({ messages: [userMessage(3), userMessage(4)], nextCursor: "c1" })

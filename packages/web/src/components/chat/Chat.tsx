@@ -1583,9 +1583,12 @@ export function Chat({
         // cursor that reaches past them, as they are. The cursor lands in the
         // same commit as the messages, so what runs when they draw, such as a
         // search result's jump, knows whether older history remains.
-        // The cached messages brought their own cursor, which reaches past
-        // the older pages they hold.
-        const setsCursor = (!loadedSessionsRef.current.has(id) && !cachedBeforeFetch) || restart;
+        // Cached messages the page reaches bring their own cursor, which
+        // reaches past the older pages they hold. Otherwise the page's counts.
+        const reachesCache = newestMessages.some(
+          (message) => message.role !== "trace" && cachedBeforeFetch?.has(message.id),
+        );
+        const setsCursor = (!loadedSessionsRef.current.has(id) && !reachesCache) || restart;
         const commitPage = () => {
           commitMessages();
           if (setsCursor) setOlderCursor(id, page.nextCursor);
