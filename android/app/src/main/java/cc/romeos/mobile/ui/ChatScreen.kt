@@ -144,55 +144,63 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
             val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
             val density = LocalDensity.current
             val taskMotion = remember(density) { ScreenMotion.task(density) }
-            if (screens.isNotEmpty()) NavDisplay(
-                backStack = screens,
-                onBack = workspace::back,
-                entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
-                entryProvider = entryProvider {
-                    entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
-                        val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
-                        val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
-                        ChatScreen(
-                            store = current,
-                            workspace = workspace,
-                            header = { modifier, onCloseThread ->
-                                FloatingChatHeader(
-                                    name = agentDisplayName(agentName),
-                                    line = ActivityLine.of(activity[current.sessionId]),
-                                    topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
-                                    needsYou = needsYou,
-                                    onMenu = { scope.launch { drawer.open() } },
-                                    onAgent = workspace::openAgentPage,
-                                    onCloseThread = onCloseThread,
-                                    modifier = modifier,
-                                    menuDot = !drawer.isOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                    onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+            // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
+            if (screens.isNotEmpty()) SharedTransitionLayout {
+                CompositionLocalProvider(LocalAgentZoom provides this) {
+                    NavDisplay(
+                        backStack = screens,
+                        sharedTransitionScope = this,
+                        onBack = workspace::back,
+                        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+                        entryProvider = entryProvider {
+                            entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
+                                val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
+                                val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                                ChatScreen(
+                                    store = current,
+                                    workspace = workspace,
+                                    header = { modifier, onCloseThread ->
+                                        FloatingChatHeader(
+                                            name = agentDisplayName(agentName),
+                                            line = ActivityLine.of(activity[current.sessionId]),
+                                            topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                            needsYou = needsYou,
+                                            onMenu = { scope.launch { drawer.open() } },
+                                            onAgent = workspace::openAgentPage,
+                                            zoomSource = current,
+                                            onCloseThread = onCloseThread,
+                                            modifier = modifier,
+                                            menuDot = !drawer.isOpen && TopicList.hasUnread(chats, besides = current.sessionId),
+                                            onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                        )
+                                    },
+                                    // An archived chat reads only: a bar offers Unarchive in place of the composer.
+                                    footer = if (chat?.archived == true) {
+                                        { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
+                                    } else {
+                                        null
+                                    },
                                 )
-                            },
-                            // An archived chat reads only: a bar offers Unarchive in place of the composer.
-                            footer = if (chat?.archived == true) {
-                                { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
-                            } else {
-                                null
-                            },
-                        )
-                    }
-                    entry<Screen.Agent>(metadata = ScreenMotion.agent) {
-                        val tab by workspace.agentTab.collectAsStateWithLifecycle()
-                        AgentPage(workspace, tab)
-                    }
-                    entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
-                        ChatScreen(
-                            store = openTask,
-                            workspace = workspace,
-                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            navigation = {
-                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                            },
-                        )
-                    }
-                },
-            )
+                            }
+                            entry<Screen.Agent>(metadata = ScreenMotion.agent) {
+                                val tab by workspace.agentTab.collectAsStateWithLifecycle()
+                                // The page grows out of the avatar of the chat under it.
+                                store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab) } } ?: AgentPage(workspace, tab)
+                            }
+                            entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
+                                ChatScreen(
+                                    store = openTask,
+                                    workspace = workspace,
+                                    title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    navigation = {
+                                        IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+            }
             chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
         }
     }
