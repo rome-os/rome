@@ -55,8 +55,9 @@ private let listJSON = #"""
     @Test func thePanelGroupsDecodeAndUnknownOnesAreLeftOut() throws {
         let json = #"{"chatId":"c","groups":[{"key":"later","items":[]},{"key":"scheduled","items":[{"kind":"routine","id":"r","name":"R","trigger":{"type":"manual"},"enabled":true,"nextRunAt":null,"lastRun":null,"fromTask":{"id":"t","title":"Price watch"}}]},{"key":"on_its_own","items":[]},{"key":"someday","items":[]}]}"#
         let list = try JSONDecoder().decode(TaskListResponse.self, from: Data(json.utf8))
-        #expect(list.groups.map(\.key) == [.later, .scheduled])
-        guard case .routine(let routine)? = list.groups[1].items.first else { Issue.record("no routine"); return }
+        // The empty Later holds no row, so it is left out too.
+        #expect(list.groups.map(\.key) == [.scheduled])
+        guard case .routine(let routine)? = list.groups[0].items.first else { Issue.record("no routine"); return }
         #expect(routine.fromTask?.title == "Price watch")
         #expect(TaskListWords.routine(routine, now: now) == "Only when run by hand · From Price watch")
     }
