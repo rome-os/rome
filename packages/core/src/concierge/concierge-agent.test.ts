@@ -169,7 +169,7 @@ describe("the Concierge agent", () => {
     expect(each).toContain(
       "When you interpreted what they said, the same line carries your reading",
     );
-    expect(each).toContain("👍 for a plain yes or an instruction you only note");
+    expect(each).toContain("👍 for a plain yes, 👌 for an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
     // Rome derives 👀 (docs/domains/chats.md#status): the Concierge neither sets nor clears it.
     expect(prompt).not.toContain("👀");
