@@ -369,6 +369,9 @@ export default function CallbackPage() {
     if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
     if (reason === "access_denied") return t("callback.errorAccessDenied");
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
+    // Any other bare code (server_error, temporarily_unavailable, …) means
+    // nothing to the reader; a server's own sentence still shows as sent.
+    if (/^[a-z_]+$/.test(reason)) return t("callback.errorRedeemFailed");
     return reason;
   }
 

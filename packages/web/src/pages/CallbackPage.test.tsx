@@ -124,6 +124,13 @@ describe("CallbackPage error display", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("turns any other bare provider code into a sentence", async () => {
+    renderCallback("?error=temporarily_unavailable");
+
+    expect(await screen.findByText("Sign-in did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText("temporarily_unavailable")).toBeNull();
+  });
+
   it("translates a bare access_denied and offers the way back to sign-in", async () => {
     renderCallback("?error=access_denied");
 
