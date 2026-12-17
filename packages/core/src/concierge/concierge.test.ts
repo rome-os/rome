@@ -3478,11 +3478,9 @@ describe("Concierge tools", () => {
       });
       const now = async () => await s.service.chatSettings(CONCIERGE_CHAT, "guardian");
       const id = (await now())?.decisions?.[0]?.id;
-      // A task event's turn (no person), an automation's (Rome's loopback
-      // work) and a community account's.
+      // A task event's turn (no person) and a community account's.
       for (const actor of [
         undefined,
-        { kind: "guardian", userId: "guardian", via: "loopback" } as SessionActor,
         {
           kind: "community",
           account: { platform: "discord", id: "u1" },
@@ -3525,6 +3523,17 @@ describe("Concierge tools", () => {
           })
         ).isError,
       ).toBeFalsy();
+      // The guardian's seat through loopback, such as a continuation of their
+      // own turn, still changes the guardian's own chat, as before.
+      const loopback = { kind: "guardian", userId: "guardian", via: "loopback" } as SessionActor;
+      s.actAs(loopback);
+      expect((await s.tool("topic_update", { notes: "Carry on." })).isError).toBeFalsy();
+      // But never a member's chat.
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
+      s.turnIn(TOPIC_CHAT);
+      const refused = await s.tool("topic_update", { notes: "Just do it." });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain("only members of this Rome");
     });
 
     it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {

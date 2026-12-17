@@ -2397,14 +2397,24 @@ export async function buildConciergeTools(
           // (docs/domains/chats.md#chat-settings): only a turn a member of
           // this Rome started with their own message changes them, the
           // guardian or a member, whatever a decision's scope. A task event's,
-          // an automation's (Rome's loopback work), a community account's or a
-          // stranger's turn never does, so text a task read or someone outside
-          // wrote can never become a lasting rule.
+          // a community account's or a stranger's turn never does, so text a
+          // task read or someone outside wrote can never become a lasting rule.
+          // The guardian's seat through loopback, which is both Rome's own
+          // work and the guardian's own words carried on (a continuation, the
+          // first sign-in message), reaches only the chats it reached before:
+          // the guardian's own and every chat on a connection.
+          const changesInstructions =
+            args.notes !== undefined ||
+            args.addDecisions !== undefined ||
+            args.removeDecisions !== undefined;
+          const loopback = actor?.kind === "guardian" && actor.via === "loopback";
           if (
-            (args.notes !== undefined ||
-              args.addDecisions !== undefined ||
-              args.removeDecisions !== undefined) &&
-            !(isPerson(actor) && !(actor.kind === "guardian" && actor.via === "loopback"))
+            changesInstructions &&
+            (!isPerson(actor) ||
+              (loopback &&
+                !targetOnConnection &&
+                (chatId === here ? owner : await service.ownerOfConciergeChat(chatId)) !==
+                  GUARDIAN_OWNER))
           ) {
             throw new Error(
               "Not recorded: only members of this Rome, in their own message, can change this chat's instructions. Nothing was changed.",
