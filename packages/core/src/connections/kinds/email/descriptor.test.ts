@@ -29,7 +29,7 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { ChatId, StreamFault, Talker } from "../../types.js";
+import type { ChatId, MailboxDelivery, MailboxRead, StreamFault, Talker } from "../../types.js";
 import {
   makeEmailDescriptor,
   type EmailDescriptorDeps,
@@ -209,6 +209,49 @@ function buildTalker(
         Promise.reject(new Error("ingress unavailable"))) as Promise<EmailInboundResult>,
   };
 }
+
+describe("email Talker reading the mailbox", () => {
+  it("reads mail from the mailbox while it runs, and keeps the mailbox drained", async () => {
+    let claims = 0;
+    const desc = makeEmailDescriptor({
+      ...makeDeps(makeProvider()),
+      claimMailbox: () => {
+        claims += 1;
+        return () => {
+          claims -= 1;
+        };
+      },
+    });
+    let read: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
+    const talker = desc.capabilities.talker!.build(validCred(), {
+      connectionId: "email-test",
+      persist: async () => {},
+      registerIngress: () => () => {},
+      registerMailboxReader: (reader) => {
+        read = reader;
+        return () => {
+          read = undefined;
+        };
+      },
+    });
+    talker.start(
+      () => {},
+      () => {},
+    );
+
+    const raw = JSON.stringify(buildEvent());
+    const request = {
+      headers: { "X-Rome-Mail-Signature": sign(raw) },
+      body: new TextEncoder().encode(raw),
+    };
+    expect(claims).toBe(1);
+    expect(await read?.(request)).toMatchObject({ messages: [{ id: "msg_1" }] });
+
+    await talker.stop();
+    expect(claims).toBe(0);
+    expect(read).toBeUndefined();
+  });
+});
 
 describe("email Talker fault mapping", () => {
   it("refuses a deposit whose signature does not verify, without a fault", async () => {

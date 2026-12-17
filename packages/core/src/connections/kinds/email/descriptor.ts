@@ -29,6 +29,8 @@
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
 
+import { headerOf } from "../../mailbox.js";
+import { MAIL_SIGNATURE_HEADER } from "./deposit.js";
 import type { TalkFeatures } from "../../types.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
@@ -112,6 +114,8 @@ export interface EmailDescriptorDeps {
    * need to supply it.
    */
   onAdapterBuilt?: (adapter: EmailAdapter) => void;
+  /** Keeps the mailbox drained while an email connection runs. */
+  claimMailbox?: () => () => void;
 }
 
 /**
@@ -292,6 +296,8 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
 
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
           let unregisterIngress: (() => void) | null = null;
+          let unregisterReader: (() => void) | null = null;
+          let releaseMailbox: (() => void) | null = null;
 
           const features: TalkFeatures = {
             inboundMedia: {
@@ -302,6 +308,17 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
             start(deliver, fault): void {
               faultSink = fault;
               adapter.onInbound(async (msg) => deliver(msg));
+              // Mail comes through the mailbox, read here and delivered by
+              // Connections, which answers the mailbox once Chats has it on
+              // record (connections/mailbox.ts). The ingress serves Connector
+              // app builds that still pass mail on.
+              unregisterReader = kit.registerMailboxReader((request) =>
+                adapter.read(
+                  new TextDecoder().decode(request.body ?? new Uint8Array(0)),
+                  headerOf(request.headers, MAIL_SIGNATURE_HEADER) ?? "",
+                ),
+              );
+              releaseMailbox = deps.claimMailbox?.() ?? null;
               unregisterIngress = kit.registerIngress(async (input) => {
                 const deposit = input as { rawBody?: unknown; signature?: unknown };
                 if (typeof deposit.rawBody !== "string" || typeof deposit.signature !== "string") {
@@ -321,6 +338,10 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
             stop(): Promise<void> {
               unregisterIngress?.();
               unregisterIngress = null;
+              unregisterReader?.();
+              unregisterReader = null;
+              releaseMailbox?.();
+              releaseMailbox = null;
               return adapter.stop();
             },
             send(chatId, msg) {

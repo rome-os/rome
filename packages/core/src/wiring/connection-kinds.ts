@@ -50,6 +50,8 @@ export interface BuiltinConnectionDeps {
   /** Keeps index.ts's system prompt "our own inbox address" ref pointed at the
    *  CURRENT email epoch (birth/relock/backoff rebuild). */
   onEmailAdapterBuilt?: (adapter: EmailAdapter) => void;
+  /** Keeps the mailbox drained while an email connection runs. */
+  claimEmailMailbox?: () => () => void;
   /** DB handle for the Rome Cloud-OAuth grant setups (github/slack/google):
    *  the begin-redirect (mints the PKCE attempt) and the return-leg redeem both
    *  read/write the `oauth_pending_attempts` table. */
@@ -83,6 +85,7 @@ export function registerBuiltinConnections(
       settingsRepo: deps.settingsRepo,
       ownerEmailResolver: deps.emailOwnerEmailResolver,
       onAdapterBuilt: deps.onEmailAdapterBuilt,
+      claimMailbox: deps.claimEmailMailbox,
     }),
   );
   // Messages with other agents in the Rome Cloud account (dots). Offered on

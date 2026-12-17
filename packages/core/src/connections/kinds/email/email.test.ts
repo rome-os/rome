@@ -229,6 +229,56 @@ describe("EmailAdapter.ingestInbound", () => {
   });
 });
 
+describe("EmailAdapter.read", () => {
+  it("reads a signed mail event as one message with its body", async () => {
+    const adapter = makeAdapter(makeProvider());
+    const raw = JSON.stringify(buildEvent());
+
+    const read = await adapter.read(raw, sign(raw));
+
+    expect(read).toMatchObject({
+      messages: [
+        {
+          id: "msg_1",
+          where: { chatId: "t1", kind: "direct", name: "Hi" },
+          sender: { accountId: GUARDIAN, name: "Guardian" },
+          content: { text: "hello from the full body" },
+        },
+      ],
+    });
+  });
+
+  it("reads the same mail the same way when it comes again", async () => {
+    const adapter = makeAdapter(makeProvider());
+    const raw = JSON.stringify(buildEvent({ providerMessageId: "" }));
+
+    const first = await adapter.read(raw, sign(raw));
+    const again = await adapter.read(raw, sign(raw));
+
+    expect(first).toMatchObject({ messages: [{ id: "evt_1" }] });
+    expect(again).toMatchObject({ messages: [{ id: "evt_1" }] });
+  });
+
+  it("is not this inbox's request when the signature does not hold", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const raw = JSON.stringify(buildEvent());
+
+    expect(await adapter.read(raw, "deadbeef")).toBe("not_mine");
+    expect(await makeAdapter(provider, { inboundSecret: "" }).read(raw, sign(raw))).toBe(
+      "not_mine",
+    );
+    expect(provider.getMessage).not.toHaveBeenCalled();
+  });
+
+  it("rejects a signed body that is no mail event", async () => {
+    const adapter = makeAdapter(makeProvider());
+    const raw = "not json";
+
+    expect(await adapter.read(raw, sign(raw))).toBe("rejected");
+  });
+});
+
 describe("EmailAdapter.send", () => {
   it("replies on-thread after an inbound (uses inReplyToMessageId)", async () => {
     const provider = makeProvider();

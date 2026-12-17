@@ -539,6 +539,7 @@ import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
+import { EMAIL_KIND, isMailFrame } from "./connections/kinds/email/deposit.js";
 import { kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
@@ -2549,13 +2550,16 @@ async function main() {
     [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
     [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND)],
+    [EMAIL_KIND, kindReceiver(connectionRegistry, EMAIL_KIND)],
   ]);
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
       : isDiscordFrame(event.headers)
         ? DISCORD_APP_KIND
-        : null;
+        : isMailFrame(event.headers)
+          ? EMAIL_KIND
+          : null;
     const receiver = kind ? mailboxReceivers.get(kind) : undefined;
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {
@@ -2741,6 +2745,7 @@ async function main() {
     onEmailAdapterBuilt: (adapter) => {
       emailAdapterRef = adapter;
     },
+    claimEmailMailbox: () => mailboxClaims.claim(),
     // The Rome Cloud-OAuth grant setups (github/slack/google) read/write the
     // oauth_pending_attempts table for the begin-redirect + return-leg redeem.
     db,

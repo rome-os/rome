@@ -10,6 +10,7 @@ import type {
 } from "@rome-os/app-runtime";
 import { createLogger } from "../../../logger.js";
 import type * as connections from "../../message.js";
+import type { MailboxRead } from "../../types.js";
 import { SendRefused } from "@rome-os/app-runtime";
 import {
   EMAIL_MESSAGE_ID,
@@ -132,6 +133,18 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
     mimeType: p.type,
     fileName: p.name,
   }));
+}
+
+/** The mail event a signed body holds, or null when it is no JSON. */
+function parseMailEvent(rawBody: string): RomeMailEvent | null {
+  try {
+    return JSON.parse(rawBody) as RomeMailEvent;
+  } catch (err) {
+    log.warn("inbound email dropped: invalid JSON", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
 }
 
 /**
@@ -556,6 +569,20 @@ export class EmailAdapter {
   }
 
   /**
+   * What one mailbox request from Rome Cloud's mail service holds: the mail it
+   * announces, as one message. `not_mine` when the inbox is not provisioned or
+   * the request is not signed with its secret, and `rejected` when the signed
+   * body is no mail event. Connections delivers the message; a request sent
+   * again is recorded once.
+   */
+  async read(rawBody: string, signature: string): Promise<MailboxRead> {
+    if (!this.inboundSecret || !this.verifySignature(rawBody, signature)) return "not_mine";
+    const event = parseMailEvent(rawBody);
+    if (!event) return "rejected";
+    return { messages: [await this.messageOf(event)] };
+  }
+
+  /**
    * Consume one inbound relay deposit (a signed `RomeMailEvent` JSON string).
    * Called by the `system:email_inbound` action after the connector transports the
    * deposit in. Verifies the per-inbox HMAC, applies the guardian gate, pulls
@@ -576,15 +603,8 @@ export class EmailAdapter {
       return { status: "rejected", reason: "bad_signature" };
     }
 
-    let event: RomeMailEvent;
-    try {
-      event = JSON.parse(rawBody) as RomeMailEvent;
-    } catch (err) {
-      log.warn("inbound email dropped: invalid JSON", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return { status: "rejected", reason: "invalid_json" };
-    }
+    const event = parseMailEvent(rawBody);
+    if (!event) return { status: "rejected", reason: "invalid_json" };
 
     if (!this.messageHandler) {
       log.warn("inbound email dropped: no message handler registered");
@@ -603,6 +623,13 @@ export class EmailAdapter {
       return { status: "skipped", reason: "duplicate" };
     }
 
+    await this.messageHandler(await this.messageOf(event));
+    log.info("inbound email dispatched", { threadId: event.threadId });
+    return { status: "dispatched" };
+  }
+
+  /** The message an inbound mail event announces, with its body pulled. */
+  private async messageOf(event: RomeMailEvent): Promise<connections.Message> {
     const fromContact = firstAddress(event.from);
     const fromAddress = normalizeAddress(fromContact?.email);
     const fromName = fromContact?.name?.trim() || fromAddress;
@@ -647,7 +674,7 @@ export class EmailAdapter {
     // attachments so the download step can map each back to its provider blob.
     const parts = downloadableParts(event.attachments ?? []);
     const attachments: Attachment[] = attachmentsFromParts(parts);
-    const messageId = event.providerMessageId || uuid();
+    const messageId = event.providerMessageId || event.id || uuid();
     if (parts.length > 0) this.pendingAttachments.set(messageId, parts);
 
     const message: connections.Message = {
@@ -664,13 +691,7 @@ export class EmailAdapter {
       raw: event,
     };
 
-    await this.messageHandler(message);
-    log.info("inbound email dispatched", {
-      threadId,
-      from: fromAddress,
-      trusted: claimsGuardian && authenticated,
-    });
-    return { status: "dispatched" };
+    return message;
   }
 
   private verifySignature(rawBody: string, signature: string): boolean {
