@@ -10,6 +10,8 @@ import {
   type GmailResponse,
 } from "./api.js";
 
+import { AttachmentChanged } from "./attachments.js";
+
 export const GMAIL_READ_ACTION = "core:gmail_read";
 export const GMAIL_SEND_ACTION = "core:gmail_send";
 
@@ -145,7 +147,7 @@ export function registerGmailActions(
       name: GMAIL_SEND_ACTION,
       type: "system",
       description:
-        "Send one plain-text Gmail message through Rome's Gmail connection, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /gmail/v1/users/me/profile with core:gmail_read to get connectionId and From emailAddress. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. No attachments, Cc, Bcc, draft mutation or raw MIME. Every invocation requires a fresh approval, including scheduled and nested calls. gmail_send_not_granted means the connection lacks send permission, and gmail_connection_broken that it is broken: ask the guardian to reconnect Gmail in Settings → Connections. gmail_connection_changed means the connectionId is stale: read the profile again and follow its answer. Never answer gmail_send_not_granted or gmail_connection_broken by sending through another mailbox or tool.",
+        "Send one plain-text Gmail message through Rome's Gmail connection, only after the guardian approves this exact From/To/Cc/Bcc/Subject/Body and files on the approval card. First read /gmail/v1/users/me/profile with core:gmail_read to get connectionId and From emailAddress. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. Up to 50 recipients across to, cc and bcc. Up to 10 attachments (10 MiB total): supply filename, absolute project or asset path, size in bytes and lowercase hex sha256 for each. No draft mutation or raw MIME. Every invocation requires a fresh approval, including scheduled and nested calls. gmail_send_not_granted means the connection lacks send permission, and gmail_connection_broken that it is broken: ask the guardian to reconnect Gmail in Settings → Connections. gmail_connection_changed means the connectionId is stale: read the profile again and follow its answer. Never answer gmail_send_not_granted or gmail_connection_broken by sending through another mailbox or tool.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -169,6 +171,12 @@ export function registerGmailActions(
         fields: [
           { label: "From", value: input.from },
           { label: "To", value: input.to.join(", ") },
+          ...(input.cc?.length ? [{ label: "Cc", value: input.cc.join(", ") }] : []),
+          ...(input.bcc?.length ? [{ label: "Bcc", value: input.bcc.join(", ") }] : []),
+          ...(input.attachments ?? []).map((file) => ({
+            label: "Attachment",
+            value: `${file.filename} (${file.size} bytes)\n${file.path}\nSHA-256: ${file.sha256}`,
+          })),
           { label: "Subject", value: input.subject },
           { label: "Body", value: input.body },
           ...(input.threadId ? [{ label: "Gmail thread", value: input.threadId }] : []),
@@ -225,7 +233,8 @@ export function registerGmailActions(
           await connection.act.invoke({ operation: "send", input: parsed.data }),
           connection.id,
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof AttachmentChanged) return { status: "error", error: error.message };
         // A timeout after Gmail accepted a message cannot safely be retried automatically.
         return {
           status: "error",

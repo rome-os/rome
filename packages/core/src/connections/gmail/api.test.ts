@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { createGmailActor, gmailRawMessage, gmailSendSchema } from "./api.js";
+import { createGmailActor, gmailSendSchema } from "./api.js";
 
 const message = {
   connectionId: "google-1",
@@ -248,7 +248,7 @@ describe("Gmail API boundary", () => {
     const [url, init] = fetch.mock.calls[1];
     expect(url.href).toBe("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body)).toEqual({ raw: gmailRawMessage(message) });
+    expect(JSON.parse(init.body)).toEqual({ raw: expect.any(String) });
     const raw = Buffer.from(JSON.parse(init.body).raw, "base64url").toString("utf8");
     const [headers, body] = raw.split("\r\n\r\n");
     expect(headers).toContain(`From: ${message.from}`);

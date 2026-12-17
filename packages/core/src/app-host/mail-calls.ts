@@ -10,6 +10,7 @@ import {
   GMAIL_SEND_ACTION,
   registerGmailActions,
 } from "../connections/gmail/actions.js";
+import { GMAIL_UPLOAD_TIMEOUT_MS } from "../connections/gmail/attachments.js";
 import { GMAIL_WATCH_ACTION, registerGmailWatchActionProxy } from "../connections/gmail/watch.js";
 import {
   OUTLOOK_READ_ACTION,
@@ -52,7 +53,17 @@ export function registerMailActionProxies(
 ): void {
   const options = {
     forward: (name: string, args: Record<string, unknown>, approvalId?: string) =>
-      call(METHOD, { name, args, ...(approvalId ? { approvalId } : {}) }, { timeoutMs: 65_000 }),
+      call(
+        METHOD,
+        { name, args, ...(approvalId ? { approvalId } : {}) },
+        {
+          // Allow for the profile read and file checks before the upload starts.
+          timeoutMs:
+            name === GMAIL_SEND_ACTION && Array.isArray(args.attachments)
+              ? GMAIL_UPLOAD_TIMEOUT_MS + 45_000
+              : 65_000,
+        },
+      ),
   };
   registerSourceRecordActions(actions, undefined, undefined, options.forward);
   registerGmailActions(actions, undefined, options);

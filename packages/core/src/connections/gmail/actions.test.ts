@@ -44,6 +44,9 @@ describe("Gmail actions", () => {
       ],
     });
     expect(invoke).not.toHaveBeenCalled();
+    expect(await send.preview!({ ...message, cc: [], bcc: [] })).toEqual(
+      await send.preview!(message),
+    );
     expect(await send.execute(message)).toMatchObject({ status: "error" });
     expect(
       await withForwardedApprovalId("test-approved", () => send.execute(message)),

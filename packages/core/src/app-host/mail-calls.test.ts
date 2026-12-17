@@ -263,6 +263,13 @@ it("forging the native IPC caller does not replace an exact, resolved, unused ma
   await rome.repos.approvals.resolvePending(id, "approve", "guardian");
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
   await rome.repos.approvals.claimExecution(id);
+  for (const extra of [
+    { cc: ["added@example.org"] },
+    { bcc: ["added@example.org"] },
+    { attachments: [{ path: "/projects/a", filename: "a", size: 1, sha256: "0".repeat(64) }] },
+  ]) {
+    expect(await forged(id, { ...approvedMessage, ...extra })).toMatchObject({ status: "error" });
+  }
   expect(await forged(id, { ...approvedMessage, body: "Unapproved replacement" })).toMatchObject({
     status: "error",
   });
@@ -301,4 +308,14 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
     await worker.call("mail.execute", { name: OUTLOOK_SEND_ACTION, args: message }),
   ).toMatchObject({ status: "error" });
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("allows the profile read and upload to finish before the Gmail worker times out", async () => {
+  const actions = new ActionRegistryImpl();
+  const call = rs.fn().mockResolvedValue({ status: "ok" });
+  registerMailActionProxies(actions, call);
+  const send = actions.get(GMAIL_SEND_ACTION)!;
+  await send.execute(approvedMessage);
+  await send.execute({ ...approvedMessage, attachments: [{ filename: "a.pdf" }] });
+  expect(call.mock.calls.map(([, , options]) => options.timeoutMs)).toEqual([65_000, 195_000]);
 });

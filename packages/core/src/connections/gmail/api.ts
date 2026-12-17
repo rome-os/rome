@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
+import mime from "mime";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
+import { approvedBytes, gmailAttachments, GMAIL_UPLOAD_TIMEOUT_MS } from "./attachments.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
 // Gmail repeats these parameters for several values (`metadataHeaders=From&
@@ -46,6 +49,9 @@ export const gmailSendSchema = z
     connectionId: z.string().min(1),
     from: email,
     to: z.array(email).min(1).max(50),
+    cc: z.array(email).max(50).optional(),
+    bcc: z.array(email).max(50).optional(),
+    attachments: gmailAttachments.optional(),
     subject: headerLine,
     body: z.string().max(1_000_000),
     inReplyTo: headerLine.regex(/^<[^<>\s]+>$/).optional(),
@@ -54,7 +60,8 @@ export const gmailSendSchema = z
       .regex(/^[a-zA-Z0-9_-]+$/)
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine((input) => input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) <= 50);
 export type GmailSendInput = z.infer<typeof gmailSendSchema>;
 
 /**
@@ -94,34 +101,95 @@ export interface GmailResponse {
   headers: Record<string, string>;
 }
 
-/** Build only the plain-text message shown on the approval card; no caller MIME or hidden recipients. */
-export function gmailRawMessage(input: GmailSendInput): string {
-  const body =
-    Buffer.from(input.body, "utf8")
+function foldedBase64(bytes: Buffer): string {
+  return (
+    bytes
       .toString("base64")
       .match(/.{1,76}/g)
-      ?.join("\r\n") ?? "";
+      ?.join("\r\n") ?? ""
+  );
+}
+
+/** Caller-supplied MIME could add recipients or parts the guardian never saw. */
+async function gmailMimeMessage(input: GmailSendInput): Promise<string> {
+  const parts = [
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    foldedBase64(Buffer.from(input.body, "utf8")),
+  ];
+  if (input.attachments) {
+    const boundary = "rome-" + randomUUID();
+    parts.unshift(`Content-Type: multipart/mixed; boundary="${boundary}"`, "", `--${boundary}`);
+    for (const file of input.attachments) {
+      const type = mime.getType(file.filename) ?? "application/octet-stream";
+      const name = /^[ -~]+$/.test(file.filename)
+        ? `filename="${file.filename}"`
+        : `filename*=UTF-8''${encodeURIComponent(file.filename).replace(/['()*]/g, (ch) => "%" + ch.charCodeAt(0).toString(16))}`;
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: ${type}`,
+        "Content-Transfer-Encoding: base64",
+        "Content-Disposition: attachment;",
+        ` ${name}`,
+        "",
+        foldedBase64(await approvedBytes(file)),
+      );
+    }
+    parts.push(`--${boundary}--`, "");
+  }
   const subject =
     input.subject
       .match(/.{1,10}/gsu)
       ?.map((part) => `=?UTF-8?B?${Buffer.from(part, "utf8").toString("base64")}?=`)
       .join("\r\n ") ?? "";
-  return Buffer.from(
-    [
-      `From: ${input.from}`,
-      `To: ${input.to.join(",\r\n ")}`,
-      `Subject: ${subject}`,
-      ...(input.inReplyTo
-        ? [`In-Reply-To: ${input.inReplyTo}`, `References: ${input.inReplyTo}`]
-        : []),
-      "MIME-Version: 1.0",
-      'Content-Type: text/plain; charset="UTF-8"',
-      "Content-Transfer-Encoding: base64",
+  return [
+    `From: ${input.from}`,
+    `To: ${input.to.join(",\r\n ")}`,
+    ...(input.cc?.length ? [`Cc: ${input.cc.join(",\r\n ")}`] : []),
+    ...(input.bcc?.length ? [`Bcc: ${input.bcc.join(",\r\n ")}`] : []),
+    `Subject: ${subject}`,
+    ...(input.inReplyTo
+      ? [`In-Reply-To: ${input.inReplyTo}`, `References: ${input.inReplyTo}`]
+      : []),
+    "MIME-Version: 1.0",
+    ...parts,
+  ].join("\r\n");
+}
+
+async function sendRequest(input: GmailSendInput) {
+  const message = await gmailMimeMessage(input);
+  const path = "/gmail/v1/users/me/messages/send";
+  const metadata = input.threadId ? { threadId: input.threadId } : {};
+  if (!input.attachments) {
+    const raw = Buffer.from(message).toString("base64url");
+    return {
+      path,
+      timeoutMs: 30_000,
+      contentType: "application/json",
+      body: JSON.stringify({ raw, ...metadata }),
+    };
+  }
+  // Gmail's upload endpoint takes the RFC 822 message directly, without another
+  // layer of base64. The metadata part keeps a reply in its thread.
+  const boundary = "upload-" + randomUUID();
+  return {
+    timeoutMs: GMAIL_UPLOAD_TIMEOUT_MS,
+    path: "/upload" + path + "?uploadType=multipart",
+    contentType: `multipart/related; boundary="${boundary}"`,
+    body: [
+      `--${boundary}`,
+      "Content-Type: application/json; charset=UTF-8",
       "",
-      body,
+      JSON.stringify(metadata),
+      `--${boundary}`,
+      "Content-Type: message/rfc822",
+      "",
+      message,
+      `--${boundary}--`,
+      "",
     ].join("\r\n"),
-    "utf8",
-  ).toString("base64url");
+  };
 }
 
 /** A Core-only Actor: no appAccess, no token file, and no general-purpose authenticated proxy. */
@@ -132,8 +200,7 @@ export function createGmailActor(credential: Credential): Actor {
   const request = async (
     path: string,
     query?: Record<string, string | number | boolean | string[] | undefined>,
-    raw?: string,
-    threadId?: string,
+    send?: { body: string; contentType: string; timeoutMs: number },
     json?: Record<string, unknown>,
   ): Promise<GmailResponse> => {
     const url = new URL(`https://gmail.googleapis.com${path}`);
@@ -148,10 +215,13 @@ export function createGmailActor(credential: Credential): Actor {
     lifetime.signal.throwIfAborted();
     if (!token) throw new Error("Google access token is unavailable.");
     const response = await fetch(url, {
-      method: raw === undefined && json === undefined ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      ...(raw !== undefined
-        ? { body: JSON.stringify({ raw, ...(threadId ? { threadId } : {}) }) }
+      method: send === undefined && json === undefined ? "GET" : "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": send?.contentType ?? "application/json",
+      },
+      ...(send !== undefined
+        ? { body: send.body }
         : json !== undefined
           ? { body: JSON.stringify(json) }
           : {}),
@@ -159,15 +229,15 @@ export function createGmailActor(credential: Credential): Actor {
       // A send already dispatched with approval finishes across routine renewal.
       // The epoch checks above still prevent a retired Actor starting a send.
       signal:
-        raw === undefined
+        send === undefined
           ? AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)])
-          : AbortSignal.timeout(30_000),
+          : AbortSignal.timeout(send.timeoutMs),
     });
     if (response.status === 401)
       throw new CredentialRejected({ cause: new Error("Google refused the access token.") });
     return {
       status: response.status,
-      data: await response.json(),
+      data: send && !response.ok ? await response.json().catch(() => null) : await response.json(),
       headers: { "content-type": "application/json" },
     };
   };
@@ -202,7 +272,7 @@ export function createGmailActor(credential: Credential): Actor {
       return { ok: false, status: response.status, body };
     if (input.dryRun) return { ok: true, emailAddress, topicName };
     // https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/watch
-    const started = await request("/gmail/v1/users/me/watch", undefined, undefined, undefined, {
+    const started = await request("/gmail/v1/users/me/watch", undefined, undefined, {
       topicName,
       labelIds: ["INBOX"],
       labelFilterBehavior: "include",
@@ -259,12 +329,8 @@ export function createGmailActor(credential: Credential): Actor {
         ) {
           throw new Error("The connected Gmail sender does not match the approved From address.");
         }
-        return request(
-          "/gmail/v1/users/me/messages/send",
-          undefined,
-          gmailRawMessage(parsed),
-          parsed.threadId,
-        );
+        const send = await sendRequest(parsed);
+        return request(send.path, undefined, send);
       }
       if (operation === "watch") return watch(gmailWatchSchema.parse(input));
       throw new Error("Unsupported Gmail operation.");
