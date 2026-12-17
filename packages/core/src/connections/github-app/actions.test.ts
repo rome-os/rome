@@ -27,6 +27,8 @@ function setup(
 ) {
   let action: Action | undefined;
   let kept: GithubAppWatch[] = options.kept ?? [];
+  let secret = options.secret === undefined ? SECRET : options.secret;
+  let url = options.url === undefined ? ENDPOINT : options.url;
   const fetchImpl = rs.fn(
     async (_url: URL, _init?: RequestInit) =>
       new Response(
@@ -51,8 +53,11 @@ function setup(
           kept = watches;
         },
       },
-      depositSecret: async () => (options.secret === undefined ? SECRET : options.secret),
-      depositUrl: async () => (options.url === undefined ? ENDPOINT : options.url),
+      depositSecret: async () => secret,
+      keepDepositSecret: async (next) => {
+        secret ??= next;
+      },
+      depositUrl: async () => url,
     },
   );
   const run = (args: Record<string, unknown>) =>
@@ -66,6 +71,11 @@ function setup(
     fetchImpl,
     renew,
     kept: () => kept,
+    secret: () => secret,
+    /** The relay is disconnected, or connected to another mailbox. */
+    moveMailbox: (next: string | null) => {
+      url = next;
+    },
     name: action!.config.name,
     inputSchema: action!.inputSchema,
   };
@@ -230,6 +240,23 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     }
   });
 
+  it("renews nothing, and keeps the watches, once the relay is disconnected", async () => {
+    const OLD = "https://relay.test/h/old.signature/apps/connector/github";
+    const s = setup({
+      kept: [{ repo: "acme/a", depositUrl: OLD, depositSecret: SECRET }],
+      answer: { status: 200, body: { repo: "acme/b" } },
+    });
+    // A follow moves every watch to the current mailbox.
+    await s.run({ repo: "acme/b" });
+    expect(sent(s.fetchImpl).body.depositUrl).toBe(ENDPOINT);
+
+    s.moveMailbox(null);
+    s.fetchImpl.mockClear();
+    await s.renew();
+    expect(s.fetchImpl).not.toHaveBeenCalled();
+    expect(s.kept().map((w) => w.repo)).toEqual(["acme/a", "acme/b"]);
+  });
+
   it("signs with the key this Rome keeps, not one the caller passes", async () => {
     const OTHER = "x".repeat(40);
     const s = setup({
@@ -257,6 +284,23 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     s.fetchImpl.mockClear();
     await s.run({ repo: "acme/c" });
     expect(sent(s.fetchImpl).body.depositSecret).toBe(LAST);
+  });
+
+  it("keeps the newest watch's key, so stopping that watch does not switch keys", async () => {
+    const FIRST = "f".repeat(64);
+    const LAST = "l".repeat(64);
+    const kept = [
+      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: FIRST },
+      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: LAST },
+    ];
+    const s = setup({ secret: null, kept, answer: { status: 200, body: {} } });
+    await s.renew();
+    expect(s.secret()).toBe(LAST);
+    await s.run({ repo: "acme/b", stop: true });
+
+    s.fetchImpl.mockClear();
+    await s.renew();
+    expect(sent(s.fetchImpl).body).toMatchObject({ repo: "acme/a", depositSecret: LAST });
   });
 
   it("refuses to follow when no key is kept", async () => {
@@ -309,6 +353,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
           },
         },
         depositSecret: async () => SECRET,
+        keepDepositSecret: async () => {},
         depositUrl: async () => ENDPOINT,
       },
     );

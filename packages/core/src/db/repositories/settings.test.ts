@@ -60,6 +60,12 @@ describe("SettingsRepository", () => {
     expect(value).toBe(2);
   });
 
+  it("setIfAbsent() writes an empty key and leaves a stored value", async () => {
+    await repo.setIfAbsent("key", "first");
+    await repo.setIfAbsent("key", "second");
+    expect(await repo.get<string>("key")).toBe("first");
+  });
+
   describe("set() upsert", () => {
     it("issues a single write statement with no read before it", async () => {
       const { db, statements } = trackStatements(testDb.db);

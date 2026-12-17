@@ -50,6 +50,8 @@ const DEDICATED_ROUTE_KEYS: Record<string, string> = {
   [APP_PERMISSIONS_SETTING_KEY]: "/api/public-access",
   [DASHBOARD_ACCESS_SETTING_KEY]: "/api/dashboard-access",
   [VOICE_SPEAKING_SETTING_KEY]: "/api/voice-conversation/settings",
+  // Only its route reloads the relay drainer; GitHub App watches renew to its mailbox.
+  [RELAY_SETTING_KEY]: "/api/integrations/relay",
 };
 
 // Each person's Concierge state: their follows, rules and time zone. Only

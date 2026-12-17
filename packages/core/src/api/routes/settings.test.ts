@@ -23,6 +23,7 @@ import {
 import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-config.js";
 import { APP_PERMISSIONS_SETTING_KEY } from "../../apps/app-permissions.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
+import { RELAY_SETTING_KEY } from "../../relay/settings.js";
 
 const GUARDIAN_COOKIE = `${COOKIE_NAME}=${createSession("alex")}`;
 
@@ -405,6 +406,16 @@ describe("Settings API", () => {
     const res = await putSettings(app, { [GITHUB_APP_DEPOSIT_SECRET_KEY]: "x".repeat(64) });
     expect(res.status).toBe(400);
     expect(await deps.settingsRepo.get(GITHUB_APP_DEPOSIT_SECRET_KEY)).toBe("github-key");
+  });
+
+  it("leaves the relay to its own route", async () => {
+    const stored = { depositUrl: "https://relay.test/h/mailbox.signature" };
+    await deps.settingsRepo.set(RELAY_SETTING_KEY, stored);
+    const res = await putSettings(app, {
+      [RELAY_SETTING_KEY]: { depositUrl: "https://relay.test/h/other.signature" },
+    });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get(RELAY_SETTING_KEY)).toEqual(stored);
   });
 
   it("keeps the Gmail watch and its deposit secret out of the generic read and write", async () => {
