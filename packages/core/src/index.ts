@@ -545,7 +545,7 @@ import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { kindReceiver, SetupHolds } from "./connections/mailbox.js";
+import { accountHolder, kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -2566,9 +2566,14 @@ async function main() {
   // a request's headers say which kind it is for.
   const slackSetupHolds = new SetupHolds();
   const mailboxReceivers = new Map<string, Receiver>([
-    [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
+    [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, { setups: slackSetupHolds })],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
-    [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND)],
+    [
+      LINE_KIND,
+      kindReceiver(connectionRegistry, LINE_KIND, {
+        holderOf: accountHolder(connectionsRepository, connectionRegistry, LINE_KIND),
+      }),
+    ],
   ]);
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)
