@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.PictureSet
+import cc.romeos.mobile.chat.Diagrams
 import cc.romeos.mobile.chat.Pictures
 import com.mikepenz.markdown.compose.LocalMarkdownComponents
 import com.mikepenz.markdown.compose.LocalMarkdownTypography
@@ -187,12 +188,13 @@ fun chatMarkdownComponents(): MarkdownComponents = markdownComponents(
     codeFence = { model ->
         val set = remember(model.node, model.content) { pictureSetOf(model) }
         val pick = remember(model.node, model.content) { if (set == null) pickOf(model) else null }
-        if (set != null) {
-            ReplyPictureSet(set)
-        } else if (pick != null) {
-            ElementPickCard(pick)
-        } else {
-            MarkdownCodeFence(model.content, model.node, block = { code, _, _ -> CodePanel(code) })
+        val diagram = remember(model.node, model.content) { if (set == null && pick == null) diagramOf(model) else null }
+        val code: @Composable () -> Unit = { MarkdownCodeFence(model.content, model.node, block = { code, _, _ -> CodePanel(code) }) }
+        when {
+            set != null -> ReplyPictureSet(set)
+            pick != null -> ElementPickCard(pick)
+            diagram != null -> MarkdownDiagram(diagram, fallback = code)
+            else -> code()
         }
     },
     paragraph = { model ->
@@ -252,6 +254,12 @@ private fun pictureSetOf(model: MarkdownComponentModel): PictureSet? {
 private fun pickOf(model: MarkdownComponentModel): ElementPick? {
     val fence = fenceOf(model) ?: return null
     return if (ElementPick.isFence(fence.info)) ElementPick.parse(fence.body, fence.closed) else null
+}
+
+/** The source of a closed ```mermaid fence ([Diagrams.source]); null for any other fence. */
+private fun diagramOf(model: MarkdownComponentModel): String? {
+    val fence = fenceOf(model) ?: return null
+    return Diagrams.source(fence.info, fence.body.joinToString("\n"), fence.closed)
 }
 
 /** A heading, 2 dp lower than the block above it leaves room for. */

@@ -110,6 +110,7 @@
     <string name="remove">Remove</string>
     <string name="too_large">Too large to send</string>
     <string name="image">Image</string>
+    <string name="diagram">Diagram</string>
     <string name="share">Share</string>
     <string name="view_original">View original (%1$s MB)</string>
     <string name="page_of">%1$d of %2$d</string>

@@ -19,6 +19,9 @@
     "packages/web/public/**",
     "packages/web/mock/public/**",
     "packages/rome-node-web/public/**",
+    // Pele's published build, which the Android app's WebView loads with a
+    // <script> tag to draw diagrams.
+    "android/app/src/main/assets/**",
     // Scaffolding copied into a new app's directory by `rome init`. It is a
     // template, so its imports resolve against the generated app's manifest
     // rather than this workspace.
