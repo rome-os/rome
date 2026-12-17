@@ -30,7 +30,10 @@ class FakeApi extends LineApi {
     }
     return BOT;
   }
+  /** Every endpoint Rome set, in order. */
+  set: string[] = [];
   override async setWebhookEndpoint(endpoint: string) {
+    this.set.push(endpoint);
     this.endpoint = endpoint;
   }
   /** When set, reading the webhook waits until the setup is cancelled. */
@@ -78,14 +81,14 @@ function run(
 }
 
 describe("LINE setup", () => {
-  it("asks again when LINE refuses the id and secret, then points the webhook at the mailbox", async () => {
+  it("asks again when LINE refuses the id and secret, then points the webhook at the account's path", async () => {
     const { result, apis, errors } = run([
       { channelId: "123", channelSecret: "wrong" },
       { channelId: " 123 ", channelSecret: "right" },
     ]);
     const grant = await result;
     expect(errors).toEqual([undefined, "LINE didn't accept this Channel ID and secret."]);
-    expect(apis[1]?.endpoint).toBe("https://relay.test/h/a.b/line");
+    expect(apis[1]?.endpoint).toBe("https://relay.test/h/a.b/line/Ubot");
     expect(grant.credential.material).toEqual({
       channelId: "123",
       channelSecret: "right",
@@ -332,6 +335,84 @@ describe("a running LINE connection", () => {
       expect(talker?.neededSettings?.()).toHaveLength(1);
       await rs.advanceTimersByTimeAsync(0);
       expect(talker?.neededSettings?.()).toEqual([]);
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("moves an account set up on the kind's endpoint to its own path once", async () => {
+    rs.useFakeTimers();
+    try {
+      const apis: FakeApi[] = [];
+      const talker = createLineDescriptor({
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = new FakeApi(credentials);
+          // Where a setup from before accounts had their own path pointed it.
+          api.endpoint = "https://relay.test/h/a.b/line";
+          api.active = true;
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        {
+          connectionId: "c1",
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(WEBHOOK_REREAD_MS * 2);
+      expect(apis.map((api) => api.set)).toEqual([["https://relay.test/h/a.b/line/Ubot"]]);
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("leaves an endpoint pointed elsewhere after start until the next start", async () => {
+    rs.useFakeTimers();
+    try {
+      const apis: FakeApi[] = [];
+      const talker = createLineDescriptor({
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = new FakeApi(credentials);
+          api.active = true;
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        {
+          connectionId: "c1",
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(0);
+      // The guardian points the webhook at their own server.
+      for (const api of apis) api.endpoint = "https://elsewhere.test/hook";
+      await rs.advanceTimersByTimeAsync(WEBHOOK_REREAD_MS * 2);
+      expect(apis.map((api) => api.endpoint)).toEqual(["https://elsewhere.test/hook"]);
+      expect(apis.map((api) => api.set)).toEqual([["https://relay.test/h/a.b/line/Ubot"]]);
       await talker?.stop();
     } finally {
       rs.useRealTimers();

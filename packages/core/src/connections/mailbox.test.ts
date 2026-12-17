@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { isDiscordFrame } from "./kinds/discord-app/adapter.js";
 import {
+  accountUrlOf,
   ingressAnswerOfStatus,
   kindReceiver,
   receiveForKind,
@@ -90,14 +91,52 @@ describe("a kind's receiver", () => {
   it("holds a request no connection takes while a setup waits for approval", async () => {
     const holds = new SetupHolds();
     const release = holds.hold();
-    expect(await receiveForKind(registry({}), "k", request, holds)).toBe("not_yet");
+    expect(await receiveForKind(registry({}), "k", request, { setups: holds })).toBe("not_yet");
     const second = holds.hold();
     release();
     release();
     expect(holds.any).toBe(true);
     second();
     expect(holds.any).toBe(false);
-    expect(await receiveForKind(registry({}), "k", request, holds)).toBeNull();
+    expect(await receiveForKind(registry({}), "k", request, { setups: holds })).toBeNull();
+  });
+});
+
+describe("a kind that gives each account its own path", () => {
+  // Connection c1 reaches account U1, and so on.
+  const byAccount = { accountOf: async (conn: { id: string }) => conn.id.replace("c", "U") };
+  const on = (...path: string[]) => ({ ...request, path });
+
+  it("hands a request on an account's path to that account's connection alone", async () => {
+    const r = registry({ c1: "taken", c2: "taken" });
+    expect(await receiveForKind(r, "k", on("U2"), byAccount)).toBe("taken");
+    expect(r.asked).toEqual(["c2"]);
+  });
+
+  it("rejects a path that names no account of the kind, or more than one segment", async () => {
+    const r = registry({ c1: "taken" });
+    expect(await kindReceiver(r, "k", byAccount).receive(on("U9"))).toBe("rejected");
+    expect(await kindReceiver(r, "k", byAccount).receive(on("U1", "more"))).toBe("rejected");
+    expect(r.asked).toEqual([]);
+  });
+
+  it("answers not yet while the account's connection starts, whatever another does", async () => {
+    const r = registry({ c1: closed("c1"), c2: "not_mine" });
+    expect(await receiveForKind(r, "k", on("U1"), byAccount)).toBe("not_yet");
+    const other = registry({ c1: "taken", c2: closed("c2") });
+    expect(await receiveForKind(other, "k", on("U1"), byAccount)).toBe("taken");
+  });
+
+  it("asks each connection for a request with no path", async () => {
+    const r = registry({ c1: "not_mine", c2: "taken" });
+    expect(await receiveForKind(r, "k", on(), byAccount)).toBe("taken");
+    expect(await receiveForKind(r, "k", request, byAccount)).toBe("taken");
+    expect(r.asked).toEqual(["c1", "c2", "c1", "c2"]);
+  });
+
+  it("puts the account's id below the kind's endpoint", () => {
+    expect(accountUrlOf("https://relay/h/abc/line", "U1")).toBe("https://relay/h/abc/line/U1");
+    expect(accountUrlOf("https://relay/h/abc/line/", "U1")).toBe("https://relay/h/abc/line/U1");
   });
 });
 

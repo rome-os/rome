@@ -101,7 +101,7 @@ describe("a Slack setup's hold on the shared mailbox", () => {
       [relay.drain],
       async (_drain, event) => {
         if (isSlackFrame(event.headers)) {
-          const receiver = kindReceiver(registry, SLACK_APP_KIND, holds);
+          const receiver = kindReceiver(registry, SLACK_APP_KIND, { setups: holds });
           const answer = await receiver.receive({ headers: event.headers, body: event.body });
           return statusOfAnswer(answer);
         }
