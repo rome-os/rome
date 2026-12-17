@@ -1,7 +1,12 @@
 import "./styles.css";
-import { useState } from "react";
+import { type MouseEvent, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { fetchAppApi, type RomeAppBootstrap } from "@rome-os/app-web-sdk";
+import {
+  buildAppUrl,
+  fetchAppApi,
+  navigateToApp,
+  type RomeAppBootstrap,
+} from "@rome-os/app-web-sdk";
 import { CircleAlert, LayoutTemplate, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@rome-os/ui/alert";
 import { Button } from "@rome-os/ui/button";
@@ -65,6 +70,7 @@ export default function App({ bootstrap: _bootstrap }: { bootstrap: RomeAppBoots
 }
 
 function AppPage() {
+  const page = useRef<HTMLDivElement>(null);
   const [defaultView, setDefaultView] = useState("overview");
   const { data: status, error: queryError } = useQuery({
     queryKey: ["status"],
@@ -72,11 +78,27 @@ function AppPage() {
   });
   const error = queryError?.message ?? null;
 
+  function goHome(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    if (event.currentTarget.href !== window.location.href) {
+      navigateToApp("");
+    }
+    page.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
   return (
-    <Page className="min-h-full bg-[var(--app-canvas)]">
+    <Page ref={page} className="min-h-full bg-[var(--app-canvas)]">
       <PageHeader>
         <PageHeading>
-          <PageTitle>__APP_NAME__</PageTitle>
+          <PageTitle>
+            <a href={buildAppUrl("")} onClick={goHome}>
+              __APP_NAME__
+            </a>
+          </PageTitle>
         </PageHeading>
         <PageActions>
           <Button variant="outline" asChild>
