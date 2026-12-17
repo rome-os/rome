@@ -44,22 +44,30 @@ export default function OnboardPage() {
   );
 }
 
+// Messages are translation keys, translated where they show, so an error
+// already on screen follows a change of language.
+const accountSchema = z.object({
+  userId: z.string().trim().min(1, "account.errorUsernameRequired"),
+  password: z.string().min(8, "account.errorPasswordTooShort"),
+});
+
+/** A server's own sentence shows as sent; a local failure is a key. */
+type ServerError = { text: string } | { key: string } | null;
+
 function AccountStep() {
   const { t } = useTranslation("onboard");
   const queryClient = useQueryClient();
-  const [serverError, setServerError] = useState("");
+  const [serverError, setServerError] = useState<ServerError>(null);
   const [showPassword, setShowPassword] = useState(false);
-
-  const schema = z.object({
-    userId: z.string().trim().min(1, t("account.errorUsernameRequired")),
-    password: z.string().min(8, t("account.errorPasswordTooShort")),
-  });
+  const schema = accountSchema;
+  const translated = (errors: ({ message?: string } | undefined)[] | undefined) =>
+    errors?.map((error) => (error?.message ? { message: t(error.message) } : error));
 
   const form = useForm({
     defaultValues: { userId: "", password: "" },
     validators: { onChange: schema, onSubmit: schema },
     onSubmit: async ({ value }) => {
-      setServerError("");
+      setServerError(null);
       try {
         const response = await fetch("/api/onboard/create-account", {
           method: "POST",
@@ -70,7 +78,7 @@ function AccountStep() {
 
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));
-          setServerError(data.error || t("account.errorFallback"));
+          setServerError(data.error ? { text: data.error } : { key: "account.errorFallback" });
           return;
         }
 
@@ -79,7 +87,7 @@ function AccountStep() {
         // here too would race that redirect.
         await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
       } catch {
-        setServerError(t("account.networkError"));
+        setServerError({ key: "account.networkError" });
       }
     },
   });
@@ -114,7 +122,7 @@ function AccountStep() {
                 />
                 <FieldError
                   id={`${field.name}-error`}
-                  errors={invalid ? field.state.meta.errors : undefined}
+                  errors={invalid ? translated(field.state.meta.errors) : undefined}
                 />
               </Field>
             );
@@ -159,7 +167,7 @@ function AccountStep() {
                   </button>
                 </div>
                 {invalid ? (
-                  <FieldError id={errorId} errors={field.state.meta.errors} />
+                  <FieldError id={errorId} errors={translated(field.state.meta.errors)} />
                 ) : (
                   <p id={hintId} className="text-ui text-muted-foreground">
                     {t("account.passwordHint")}
@@ -177,7 +185,9 @@ function AccountStep() {
             </AuthActionButton>
           )}
         </form.Subscribe>
-        {serverError && <AuthError>{serverError}</AuthError>}
+        {serverError && (
+          <AuthError>{"text" in serverError ? serverError.text : t(serverError.key)}</AuthError>
+        )}
       </FieldGroup>
     </form>
   );
