@@ -11,7 +11,7 @@ import type { TaskCardRender } from "./chat.js";
  * server sends, so the set grows here only. 👀 is not one: it is the
  * `working` status, which Rome derives.
  */
-export const CONCIERGE_REACTIONS = ["👍", "✅", "❤️", "🙏", "😂", "🎉", "🤔"] as const;
+export const CONCIERGE_REACTIONS = ["👍", "✅", "❤️", "🙏", "😂", "🎉", "🤔", "👌"] as const;
 export type ConciergeReaction = (typeof CONCIERGE_REACTIONS)[number];
 
 /** A message's reaction changed (`message_reaction`). Null: it has none. */

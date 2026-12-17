@@ -293,6 +293,12 @@ describe("Slack app direct messages (R4)", () => {
       { channel: "C_TEAM", timestamp: "1700000000.000200", name: "+1" },
       expect.anything(),
     );
+    await a.react("D_GUARDIAN" as never, "1.0", "👌");
+    expect(api.addReaction).toHaveBeenCalledWith(
+      TEAM,
+      { channel: "D_GUARDIAN", timestamp: "1.0", name: "ok_hand" },
+      expect.anything(),
+    );
     await expect(a.react("D_GUARDIAN" as never, "1.0", "🦄")).rejects.toThrow("no emoji name");
     await expect(a.react("D_GUARDIAN" as never, "not-a-ts", "👍")).rejects.toThrow(
       "not a Slack message id",

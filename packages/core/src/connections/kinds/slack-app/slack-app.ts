@@ -59,6 +59,7 @@ const SLACK_EMOJI_NAMES: Readonly<Record<string, string>> = {
   "😂": "joy",
   "🎉": "tada",
   "🤔": "thinking_face",
+  "👌": "ok_hand",
   // The status Rome shows on a message, not one the Concierge picks.
   "👀": "eyes",
   "⚠️": "warning",

@@ -235,16 +235,16 @@ describe("Concierge reaction", () => {
       ["lime", "👀"],
       ["sum", "👍"],
     ]);
-    rerender(transcript(new Map([["chat", "🙏"]]), run));
+    rerender(transcript(new Map([["chat", "👌"]]), run));
     expect(badges(container)).toEqual([
       ["lime", "👀"],
-      ["chat", "🙏"],
+      ["chat", "👌"],
       ["sum", "👍"],
     ]);
   });
 
   it("reads the live event the server sends, any string or null", () => {
-    const event = { sessionId: "concierge", messageId: "weather", reaction: "👍" };
+    const event = { sessionId: "concierge", messageId: "weather", reaction: "👌" };
     expect(messageReactionSchema.parse(event)).toEqual(event);
     expect(messageReactionSchema.parse({ ...event, reaction: null })).toEqual({
       ...event,
