@@ -30,7 +30,7 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";
-import type { WatchProvider } from "../connections/watch/providers.js";
+import type { WatchNormalized, WatchProvider } from "../connections/watch/providers.js";
 import type {
   ConciergeFollowItemRow,
   ConciergeFollowItemsRepository,
@@ -503,9 +503,6 @@ const routineKey = (source: string, target: string, eventName: string) =>
   `${FOLLOW_KEY_PREFIX}${source}:${target}:${eventName}`;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** An event as its connection put it in the common shape. */
-type NormalizedEvent = Omit<FollowEvent, "target" | "account" | "at"> & Record<string, unknown>;
 
 const chunks = <T>(items: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
@@ -2141,14 +2138,11 @@ export function startConciergeFollowing(
       const provider = watchedSource?.provider;
       if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
       const results: Record<string, string>[] = [];
-      let collected:
-        | { keep: true; event: NormalizedEvent }
-        | { keep: false; reason: string }
-        | undefined;
+      let collected: WatchNormalized | undefined;
       let recordKey: string | undefined;
       let collectionError: unknown;
       if (collectingMail) {
-        collected = (await outside(() =>
+        collected = await outside(() =>
           provider.normalize({
             source,
             eventName,
@@ -2156,7 +2150,7 @@ export function startConciergeFollowing(
             account: target,
             kinds: watchedSource!.kinds.map((k) => k.kind),
           }),
-        )) as typeof collected;
+        );
         if (collected?.keep) {
           try {
             recordKey = deps.collectMail!(source, target, collected.event);
@@ -2170,17 +2164,13 @@ export function startConciergeFollowing(
         }
       }
       for (const follow of follows) {
-        if (
-          collectingMail &&
-          collected?.keep &&
-          !follow.kinds.includes(String(collected.event.kind))
-        )
+        if (collectingMail && collected?.keep && !follow.kinds.includes(collected.event.kind))
           continue;
         const owner = ownerOfFollow(follow);
         // A failure is thrown, so the routine engine runs it again.
         const normalized = collectingMail
           ? collected
-          : ((await outside(() =>
+          : await outside(() =>
               provider.normalize({
                 source,
                 eventName,
@@ -2188,17 +2178,17 @@ export function startConciergeFollowing(
                 account: follow.account,
                 kinds: follow.kinds,
               }),
-            )) as typeof collected);
+            );
         if (!normalized?.keep) {
           results.push({ ignored: normalized?.reason ?? "dropped" });
           continue;
         }
         const raw = normalized.event;
         const event: FollowEvent = {
-          id: String(raw.id),
+          id: raw.id,
           ...(recordKey ? { recordKey } : {}),
           source: follow.source,
-          kind: String(raw.kind),
+          kind: raw.kind,
           target: follow.target,
           account: follow.account,
           ...(typeof raw.actor === "string" ? { actor: raw.actor } : {}),

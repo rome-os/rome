@@ -6,10 +6,11 @@ import { createLogger } from "../../logger.js";
 
 const log = createLogger("watch-providers");
 
+/** A watched event in the common shape: always an id and a kind, then whatever else the service tells. */
+export type WatchedEvent = { id: string; kind: string } & Record<string, unknown>;
+
 /** What `normalize` answers: the event in the common shape, or why it is dropped. */
-export type WatchNormalized =
-  | { keep: true; event: Record<string, unknown> }
-  | { keep: false; reason: string };
+export type WatchNormalized = { keep: true; event: WatchedEvent } | { keep: false; reason: string };
 
 interface WatchEnsureRequest {
   source: string;
@@ -45,10 +46,9 @@ export interface WatchProvider {
   readonly firstParty?: boolean;
   /**
    * The services it connects, and the watch section of each service it
-   * watches. Following reads the shape and checks it: it comes from the
-   * provider unchecked.
+   * watches, as an object. Following checks each part of it.
    */
-  sources(): Promise<unknown>;
+  sources(): Promise<Record<string, unknown>>;
   /** Checks, or with `dryRun` false makes, the subscription behind the kinds of one target. */
   ensure(request: WatchEnsureRequest): Promise<void>;
   normalize(request: WatchNormalizeRequest): Promise<WatchNormalized>;
@@ -134,15 +134,38 @@ export function appWatchProvider(
   return {
     id: appId,
     ...(firstParty ? { firstParty: true } : {}),
-    sources: () => run(names.sources, {}),
+    sources: async () => {
+      const data = (await run(names.sources, {})) ?? {};
+      if (typeof data !== "object" || Array.isArray(data))
+        throw new Error(`${names.sources} answered no object`);
+      return data as Record<string, unknown>;
+    },
     ensure: async (request) => void (await run(names.ensure, { ...request })),
     // The event itself (a whole mail, say) stays out of the execution record.
     normalize: async (request) =>
-      (await run(
+      normalizedOf(
         names.normalize,
-        { ...request },
-        { omitFromRecord: ["payload"] },
-      )) as WatchNormalized,
+        await run(names.normalize, { ...request }, { omitFromRecord: ["payload"] }),
+      ),
     release: async (request) => void (await run(names.release, { ...request })),
   };
+}
+
+/** Checks what an app's normalize action answered; throws on any other shape. */
+function normalizedOf(name: string, data: unknown): WatchNormalized {
+  const answer = (data ?? {}) as { keep?: unknown; reason?: unknown; event?: unknown };
+  if (answer.keep === false) {
+    return { keep: false, reason: typeof answer.reason === "string" ? answer.reason : "dropped" };
+  }
+  const event = answer.event as Record<string, unknown> | undefined;
+  if (
+    answer.keep !== true ||
+    typeof event !== "object" ||
+    event === null ||
+    typeof event.id !== "string" ||
+    typeof event.kind !== "string"
+  ) {
+    throw new Error(`${name} answered no event with an id and a kind`);
+  }
+  return { keep: true, event: event as WatchedEvent };
 }

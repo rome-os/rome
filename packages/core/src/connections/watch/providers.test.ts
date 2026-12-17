@@ -57,7 +57,7 @@ describe("appWatchProviders", () => {
   });
 
   it("keeps the raw event out of the execution record", async () => {
-    const { calls, run } = recorder();
+    const { calls, run } = recorder({ status: "ok", data: { keep: false, reason: "spam" } });
     const [provider] = appWatchProviders(
       [{ appId: "connector", manifest: { watchProvider: actions } }],
       ownerOf,
@@ -82,6 +82,38 @@ describe("appWatchProviders", () => {
       run,
     );
     await expect(provider!.sources()).rejects.toThrow("connector:s returned denied");
+  });
+
+  it("refuses an app's answer without the shape the port promises", async () => {
+    const normalize = (data: unknown) => {
+      const [provider] = appWatchProviders(
+        [{ appId: "connector", manifest: { watchProvider: actions } }],
+        ownerOf,
+        recorder({ status: "ok", data }).run,
+      );
+      return provider!.normalize({
+        source: "github",
+        eventName: "provider:event:github.pull_request",
+        payload: {},
+        account: "me",
+        kinds: ["pr"],
+      });
+    };
+    await expect(normalize({ keep: true, event: { id: "e1" } })).rejects.toThrow(
+      "connector:j answered no event with an id and a kind",
+    );
+    await expect(normalize(undefined)).rejects.toThrow("connector:j answered no event");
+    await expect(normalize({ keep: false })).resolves.toEqual({ keep: false, reason: "dropped" });
+    await expect(
+      normalize({ keep: true, event: { id: "e1", kind: "pr", actor: "al" } }),
+    ).resolves.toEqual({ keep: true, event: { id: "e1", kind: "pr", actor: "al" } });
+
+    const [provider] = appWatchProviders(
+      [{ appId: "connector", manifest: { watchProvider: actions } }],
+      ownerOf,
+      recorder({ status: "ok", data: ["github"] }).run,
+    );
+    await expect(provider!.sources()).rejects.toThrow("connector:s answered no object");
   });
 
   it("ignores a provider that names an action it does not own", () => {

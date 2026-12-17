@@ -310,11 +310,17 @@ function setup(
         byYou?: boolean;
         addressedTo?: "direct" | "copy" | "other";
         failOnce?: boolean;
+        errorOnce?: boolean;
       };
       // A read the connector needed fails the first time it is tried.
       if (payload.failOnce && payload.id && !failedReads.has(payload.id)) {
         failedReads.add(payload.id);
         throw new Error("Outlook answered 503");
+      }
+      // The same, answered as an error rather than thrown.
+      if (payload.errorOnce && payload.id && !failedReads.has(payload.id)) {
+        failedReads.add(payload.id);
+        return { status: "error", error: "Gmail answered 500" };
       }
       return payload.keep
         ? {
@@ -994,6 +1000,24 @@ describe("the follow pipeline", () => {
     s.stop();
   });
 
+  it("lets a read answered as an error reach the routine, and delivers the event its retry reads", async () => {
+    const s = setup();
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    const run = () =>
+      s.action("core:concierge_follow_event").execute(
+        {
+          source: "github",
+          target: "acme/widgets",
+          eventName: "provider:event:github.pull_request",
+          __triggerPayload: { keep: true, id: "e1", errorOnce: true },
+        },
+        {} as never,
+      );
+    await expect(run()).rejects.toThrow("Gmail answered 500");
+    expect(await run()).toEqual({ status: "ok", data: { queued: "review_requested" } });
+    s.stop();
+  });
+
   it("batches for five minutes, triages, tells important items and stores digest ones", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e2: "digest", e3: "ignore" } });
@@ -1316,8 +1340,8 @@ describe("the follow pipeline", () => {
 describe("watch providers", () => {
   it("reads the next provider when one throws before it answers", async () => {
     const s = setup({ brokenFirst: true });
-    const { connectors } = await s.following().list();
-    expect(connectors.map((c) => c.service)).toContain("github");
+    // Only the next provider watches GitHub, so a watch state comes from its read.
+    expect(watchIn(await s.following().list(), "github")?.state).toBe("unlocked");
   });
 
   it("merges two providers, the first winning a shared service", async () => {
