@@ -271,7 +271,7 @@ describe("subscribeGithubWebhook", () => {
     expect(client.calls.map((c) => c.op)).toEqual(["list", "update"]);
   });
 
-  it("falls back to delete-then-create for non-retryable relay update failures", async () => {
+  it("creates a new hook when GitHub no longer has the one on the app's path", async () => {
     const client = makeClient([hook(11, HOOK_URL, ["push"])]);
     client.updateHook = async () => {
       client.calls.push({ op: "update", hookId: 11 });
@@ -291,8 +291,32 @@ describe("subscribeGithubWebhook", () => {
       migrated: false,
       events: ["push", "issues"],
     });
-    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete", "create"]);
-    expect(client.calls[2]).toMatchObject({ op: "delete", hookId: 11 });
+    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "create"]);
+  });
+
+  it("keeps the hook on the app's path when GitHub refuses the update", async () => {
+    const canonical = hook(11, HOOK_URL, ["push"]);
+    const client = makeClient([canonical]);
+    client.updateHook = async () => {
+      client.calls.push({ op: "update", hookId: 11 });
+      throw Object.assign(new Error("invalid event"), { status: 422 });
+    };
+    client.createHook = async () => {
+      client.calls.push({ op: "create" });
+      throw Object.assign(new Error("invalid event"), { status: 422 });
+    };
+
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        hookUrl: HOOK_URL,
+        legacyUrls: [RELAY_URL, LEGACY_URL],
+        requestedEvents: ["pul_request"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow("invalid event");
+    expect(client.calls.map((c) => c.op)).not.toContain("delete");
+    expect(await client.listHooks()).toEqual([canonical]);
   });
 
   it("keeps the legacy hook when the relay hook cannot be created", async () => {

@@ -1,4 +1,8 @@
-import { isNonRetryableUpdateFailure, unionGithubEvents } from "./github-webhook-helpers.js";
+import {
+  isHookGone,
+  isNonRetryableUpdateFailure,
+  unionGithubEvents,
+} from "./github-webhook-helpers.js";
 
 type GithubHookConfig = {
   url?: string;
@@ -122,9 +126,7 @@ async function deleteIfPresent(client: LegacyGithubHookClient, hookId: number): 
   try {
     await client.deleteHook(hookId);
   } catch (err) {
-    const status =
-      typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
-    if (status !== 404 && status !== 410) throw err;
+    if (!isHookGone(err)) throw err;
   }
 }
 

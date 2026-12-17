@@ -24,7 +24,7 @@ import {
   type GithubHookMutationInput,
 } from "../github-hook-client.js";
 import { ensureGithubAppWatch } from "../../watch/adapters/github/app-watch.js";
-import { isNonRetryableUpdateFailure, unionGithubEvents } from "./github-webhook-helpers.js";
+import { isHookGone, unionGithubEvents } from "./github-webhook-helpers.js";
 import {
   deliveredEvents,
   hasLegacyWebhook,
@@ -134,18 +134,12 @@ export async function subscribeGithubWebhook(
     const updated = await input.client.updateHook(canonical.id, mutation(nextEvents));
     hookId = updated.id;
   } catch (err) {
-    if (!isNonRetryableUpdateFailure(err)) throw err;
-    await input.client.deleteHook(canonical.id);
-    try {
-      const replacement = await input.client.createHook(mutation(nextEvents));
-      hookId = replacement.id;
-      created = true;
-    } catch (createErr) {
-      const message = createErr instanceof Error ? createErr.message : String(createErr);
-      throw new Error(
-        `GitHub webhook update deleted relay hook ${canonical.id} but failed to create the replacement relay hook: ${message}`,
-      );
-    }
+    // Only a hook GitHub no longer has is replaced. A 422 also comes from an
+    // event name GitHub rejects, and the replacement would fail the same way.
+    if (!isHookGone(err)) throw err;
+    const replacement = await input.client.createHook(mutation(nextEvents));
+    hookId = replacement.id;
+    created = true;
   }
 
   let deletedDuplicates = 0;

@@ -7,8 +7,16 @@ export function unionGithubEvents(existing: string[] | undefined, requested: str
   return out;
 }
 
+function errorStatus(err: unknown): unknown {
+  return typeof err === "object" && err !== null ? (err as { status?: unknown }).status : null;
+}
+
 export function isNonRetryableUpdateFailure(err: unknown): boolean {
-  const status =
-    typeof err === "object" && err !== null ? (err as { status?: unknown }).status : null;
-  return status === 404 || status === 410 || status === 422;
+  return isHookGone(err) || errorStatus(err) === 422;
+}
+
+/** GitHub no longer has the hook the call named. */
+export function isHookGone(err: unknown): boolean {
+  const status = errorStatus(err);
+  return status === 404 || status === 410;
 }
