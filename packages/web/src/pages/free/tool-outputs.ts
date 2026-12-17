@@ -21,8 +21,8 @@ export interface ToolOutputsHost {
    * it without saving a change to its state.
    */
   show: (chatId: string, outputId?: string, options?: OutputsTabOptions) => void;
-  /** Removes the tab. */
-  hide: () => void;
+  /** Removes the tab only if it still belongs to this chat. */
+  hide: (chatId: string) => void;
 }
 
 /** What the Outputs tab needs to know about its chat. */

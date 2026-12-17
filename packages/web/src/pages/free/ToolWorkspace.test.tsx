@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import i18n from "@/i18n";
+import type { LeaveGuard } from "@/components/chat/outputs/OutputEditor";
+import { useOutputsPane } from "@/components/chat/outputs/OutputsPane";
 import { SlotOutlet, SlotProvider } from "@/components/slot";
 import { TITLEBAR_END_SLOT } from "@/shell/DesktopTitlebar";
 import { ToolWorkspace } from "./ToolWorkspace";
@@ -59,16 +61,26 @@ rs.mock("@/components/chat/outputs/OutputsPanel", () => ({
   OutputsPanel: ({
     chatId,
     selectedId,
+    leaveGuard,
     onOpenTaskChat,
   }: {
     chatId: string;
     selectedId?: string | null;
+    leaveGuard: LeaveGuard;
     onOpenTaskChat?: (id: string, name: string) => void;
   }) => (
     <>
       <p>
         Outputs body {chatId} {selectedId ?? "none"}
       </p>
+      <button
+        type="button"
+        onClick={() => {
+          leaveGuard.current = async () => false;
+        }}
+      >
+        Keep editing
+      </button>
       {onOpenTaskChat ? (
         <button type="button" onClick={() => onOpenTaskChat("task-8", "Q3 report")}>
           Open source task
@@ -989,6 +1001,7 @@ const shows = (text: string) => {
 const chatMounts = rs.fn();
 function TaskChatStandIn({ id, onGone }: { id: string; onGone: () => void }) {
   const inPane = useTaskChatInPane();
+  const outputs = useOutputsPane(id);
   useEffect(() => chatMounts(id), [id]);
   return (
     <>
@@ -1004,6 +1017,10 @@ function TaskChatStandIn({ id, onGone }: { id: string; onGone: () => void }) {
         </>
       ) : null}
       <p>Task chat {id}</p>
+      <button type="button" onClick={() => outputs.open("out-7")}>
+        Open task output
+      </button>
+      {outputs.sheet}
       <input aria-label={`Draft ${id}`} defaultValue="" />
       <button type="button" onClick={onGone}>
         Lose the chat
@@ -1474,6 +1491,55 @@ describe("ToolWorkspace Outputs tab", () => {
     expect(tabNames()).toEqual(["desktop", "projects", "Outputs", "Tasks", "Q3 report"]);
     expect(selected("Q3 report")).toBe(true);
     expect(shows("Task chat task-8")).toBe(true);
+  });
+
+  it("previews a task chat's file beside the main chat and keeps the draft", async () => {
+    const user = userEvent.setup();
+    render(<OutputsHarness withTasks withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    await user.type(screen.getByLabelText("Draft task-9"), "Keep this");
+    await user.click(screen.getByRole("button", { name: "Open task output" }));
+    expect(screen.queryByRole("dialog", { name: "Outputs" })).toBeNull();
+    expect(selected("Outputs")).toBe(true);
+    expect(shows("Outputs body task-9 out-7")).toBe(true);
+    await user.click(screen.getByRole("tab", { name: "Book flights" }));
+    expect(screen.getByDisplayValue("Keep this")).toBeTruthy();
+  });
+
+  it("keeps a task chat's file in a sheet when the workspace narrows", async () => {
+    const user = userEvent.setup();
+    render(<OutputsHarness withTasks withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    resizeWorkspace(store.COMPACT_WIDTH - 1);
+    await user.click(screen.getByRole("button", { name: "Open task output" }));
+    expect(screen.getByRole("dialog", { name: "Outputs" }).textContent).toContain(
+      "Outputs body task-9 out-7",
+    );
+    await user.click(screen.getByRole("button", { name: "Close outputs" }));
+    expect(tabNames()).not.toContain("Outputs");
+  });
+
+  it("leaves the main chat's Outputs open when the task chat closes", async () => {
+    const user = userEvent.setup();
+    render(<OutputsHarness withTasks withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    await user.click(screen.getByRole("button", { name: "Open task output" }));
+    await user.click(screen.getByRole("button", { name: "Open output" }));
+    expect(tabNames().filter((name) => name === "Outputs")).toHaveLength(1);
+    await user.click(screen.getByRole("tab", { name: "Book flights" }));
+    await user.click(screen.getByRole("button", { name: "Delete chat task-9" }));
+    await user.click(screen.getByRole("tab", { name: "Outputs" }));
+    expect(shows("Outputs body chat-1 out-2")).toBe(true);
+  });
+
+  it("keeps the current file if its editor refuses to switch chats", async () => {
+    const user = userEvent.setup();
+    render(<OutputsHarness withTasks withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    await user.click(screen.getByRole("button", { name: "Open task output" }));
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    await user.click(screen.getByRole("button", { name: "Open output" }));
+    expect(shows("Outputs body task-9 out-7")).toBe(true);
   });
 
   it("opens the file a link names inside the Outputs tab, with no tab of its own", async () => {

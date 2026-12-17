@@ -20,7 +20,9 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
 
   // The tab belongs to this chat: it goes when the chat does.
   const hide = pane?.hide;
-  useEffect(() => () => hide?.(), [hide]);
+  useEffect(() => {
+    if (chatId && hide) return () => hide(chatId);
+  }, [chatId, hide]);
 
   const open = (outputId?: string) => {
     if (!chatId) return;
