@@ -11,14 +11,15 @@ import { cn } from "@/lib/utils";
  * column on the bright app canvas, and the language picker at the foot of the
  * page. No card: the page holds one action, so a box around it would frame
  * nothing else. An error sits next to what failed: under its field, at the
- * field's left edge, in a form; centred under the button of a button-only
- * step; and as the centred lead under the title when the whole page is the
- * failure. A form's labels and fields start at the column's left edge.
+ * field's left edge, in a form; centred under the button of an action that
+ * failed; and centred under the title when the whole page is the failure. A form's labels and fields start at the column's left edge.
  */
 export function AuthScreen({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="flex min-h-dvh flex-col bg-app-canvas px-4 pb-safe pt-safe">
-      <div className="flex flex-1 items-center justify-center py-12">
+      {/* Top-anchored, not centred: an error that appears adds height, and in a
+          centred column that would move the title the reader is not looking at. */}
+      <div className="flex flex-1 items-start justify-center pt-24 pb-12">
         <div className="flex w-full min-w-0 max-w-[320px] [overflow-wrap:anywhere] flex-col items-center text-center">
           <RomeLogo cutoutFace className="h-10 w-10 text-foreground" aria-hidden />
           <h1 className="mt-5 mb-8 text-display [text-wrap:balance] text-foreground">{title}</h1>
