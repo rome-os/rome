@@ -40,7 +40,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 **One primary action, the full width of the column.** On `/connect` the only thing to press is "Connect to Rome Cloud". Another way to do the same step, such as "Use local password" on `/login`, is a text button under it in `primary`, so it reads as something to press, never a second filled button.
 
-**Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a white fill and a border. Filling one would tell the reader that Rome prefers it, and Rome does not.
+**Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a border and the same fill as the page. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
 **An error is a short message under the action it belongs to, with a way to recover when there is one.** On `/login` a failed Rome Cloud sign-in reads "Sign-in failed. Please try again." under the button. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
 

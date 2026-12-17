@@ -30,7 +30,7 @@ Write them in this order, under these headings.
 
 ### Use it when
 
-One sentence on the situation: what the reader wants and what limits them. Then one sentence that starts "Not for", naming the closest pattern and when to take it instead, because the two closest patterns are the ones a writer confuses.
+A short paragraph on the situation: what the reader wants, what limits them, and which screens it covers. Then one sentence that starts "Not for", naming the closest pattern and when to take it instead, because the two closest patterns are the ones a writer confuses.
 
 ### Reference page
 
