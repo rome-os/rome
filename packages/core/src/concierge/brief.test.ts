@@ -160,6 +160,8 @@ describe("brief publication validation", () => {
       "Alex [wrote][1].\n\n> [1]: //evil.test/login",
       "Alex [wrote][1].\n\n- [1]: //evil.test/login",
       "[wrote](item:1), see www.evil.test/login",
+      "[wrote](item:1), see WWW.evil.test/login",
+      "[www.evil.test/login](item:1)",
       "[wrote](item:1), mail evil@evil.test",
       "[wrote](item:1) <https://evil.test>",
       "[wrote](item:1) `https://evil.test`",
@@ -168,6 +170,13 @@ describe("brief publication validation", () => {
     }
     expect(validateBriefDraft(say([draft("0")], "Alex [wrote](item:1)."), pool).text).toBe(
       "Alex [wrote](item:1).",
+    );
+  });
+  it("refuses words that become a link once a ref to no source is unwrapped", () => {
+    const message = { text: "Write to [evil@evil.test](item:1).", items: [draft("0")] };
+    expect(validateBriefDraft(say(message.items, message.text), pool).text).toBe(message.text);
+    expect(() => renderBrief(message, pool, [{ ...pool[0]!, url: undefined }])).toThrow(
+      "Write no URLs",
     );
   });
   it("marks every item it tells, so the told ledger matches the words", () => {

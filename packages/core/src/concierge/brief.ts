@@ -117,12 +117,21 @@ export interface BriefDraft {
 const MARKDOWN = { gfm: true, breaks: true } as const;
 const REFUSED_LINK = "Write no URLs, images or HTML; link words only as [words](item:N)";
 
+// What GFM renderers autolink, in any case: marked autolinks only a lowercase
+// `www.`, while the web's remark-gfm takes any case.
+const URL_TEXT = /https?:\/\/|www\./i;
+
 /**
  * The links of `text` as a Markdown renderer reads them, so a definition in a
  * container, an autolink or a reference link counts too. Throws on any link
- * that is not an `item:N` ref, a definition, an image or HTML.
+ * whose href `allowed` refuses, a definition, an image or HTML.
  */
-function itemLinks(text: string): Tokens.Link[] {
+function linksOf(
+  text: string,
+  allowed: (href: string) => boolean,
+  { urlText = false } = {},
+): Tokens.Link[] {
+  if (!urlText && URL_TEXT.test(text)) throw new Error(REFUSED_LINK);
   const tokens = marked.lexer(text, MARKDOWN);
   if (Object.keys(tokens.links ?? {}).length) throw new Error(REFUSED_LINK);
   const links: Tokens.Link[] = [];
@@ -131,11 +140,13 @@ function itemLinks(text: string): Tokens.Link[] {
       throw new Error(REFUSED_LINK);
     if (token.type !== "link") return;
     const link = token as Tokens.Link;
-    if (!/^item:\d+$/.test(link.href)) throw new Error(REFUSED_LINK);
+    if (!allowed(link.href)) throw new Error(REFUSED_LINK);
     links.push(link);
   });
   return links;
 }
+
+const itemLinks = (text: string) => linksOf(text, (href) => /^item:\d+$/.test(href));
 
 /** Validates the Concierge's draft before any of it reaches the guardian. */
 export function validateBriefDraft(
@@ -172,7 +183,6 @@ export function validateBriefDraft(
   if (text.length > BRIEF_TEXT_LIMIT) throw new Error("This message is too long; keep it short");
   // Links come from the source adapters: the model only points words at a ref.
   // A URL in code is no link, but it is still the model's URL.
-  if (/https?:\/\//i.test(text)) throw new Error(REFUSED_LINK);
   const published = new Map(
     candidates.filter((item) => item.ref && seen.has(item.id)).map((item) => [item.ref, item]),
   );
@@ -280,12 +290,17 @@ export function renderBrief(
   const byRef = new Map(refs.filter((item) => item.ref).map((item) => [item.ref, item.id]));
   const byId = new Map(current.map((item) => [item.id, item]));
   let text = draft.text;
+  const sources = new Set<string>();
   for (const link of new Map(itemLinks(text).map((link) => [link.raw, link])).values()) {
     const id = byRef.get(link.href);
     const url = sourceUrl(id === undefined ? undefined : byId.get(id)?.url);
     const label = link.raw.slice(1, link.raw.lastIndexOf("]("));
+    if (url) sources.add(url).add(encodeURI(url));
     text = text.split(link.raw).join(url ? `[${label}](${url})` : label);
   }
+  // Words freed from a link to no source could form a link of their own,
+  // such as an email address: the message as sent links only to sources.
+  linksOf(text, (href) => sources.has(href), { urlText: true });
   return text;
 }
 
