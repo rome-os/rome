@@ -24,7 +24,7 @@ Example endpoints of one Rome:
 
 | URL | Owner | Who posts to it |
 | --- | --- | --- |
-| `…/h/abc/line` | LINE | LINE, for each message to any LINE account this Rome connects |
+| `…/h/abc/line/U1` | LINE | LINE, for each message to the LINE account whose bot user id is `U1` |
 | `…/h/abc/slack_app/T111` | Rome's Slack app | Rome Cloud's Slack gateway, for each event of workspace `T111` |
 | `…/h/abc/discord_app/G1` | Rome's Discord bot | Rome Cloud's Discord gateway |
 | `…/h/abc/email` | Rome's own email address | Rome Cloud's mail service |
@@ -34,8 +34,8 @@ Example endpoints of one Rome:
 
 The mailbox hands each request over at least once. A request comes again with the same id after Rome stops between a receiver's answer and the mailbox's record of it.
 
-1. `url` **Answer the URL of an owner's endpoint, with a path below it, or that this Rome has no mailbox.** Not yet true for Rome's own email and the Connector app: they get the mailbox's URL with no name.
-   - The URL stays the same for as long as the Rome keeps its mailbox. Case: the LINE connection `c1` sets its account's webhook to `…/h/abc/line` once.
+1. `url` **Answer the URL of an owner's endpoint, with a path below it, or that this Rome has no mailbox.** Not yet true for Rome's own email and the Connector app: they get the mailbox's URL with no name. Not yet true for LINE: every LINE connection gets `…/h/abc/line`, with no path below it.
+   - The URL stays the same for as long as the Rome keeps its mailbox. Case: setup of the LINE account `U1` sets its webhook to `…/h/abc/line/U1` once, before its connection exists.
 
 2. `post` **Take a request that an outside service posts.** No check yet, except for the size limit, which rome-cloud's `webhook-relay/test/relay.test.ts` checks.
    - It tells the outside service only whether the mailbox has the request, never what the receiver answered. Case: LINE's Verify button gets a success from a Rome that is stopped.
@@ -43,12 +43,12 @@ The mailbox hands each request over at least once. A request comes again with th
    - It checks no signature. A request keeps what the outside service sent, less any header whose name starts with `x-rome-internal-`.
 
 3. `request` **Hand each request to the receiver of its endpoint, and act on the answer.** Not yet true for a request to the URL with no name, as the lines below say.
-   - Only the URL decides the receiver. Case: a request to `…/h/abc/line` that carries the header Rome Cloud puts on Slack events goes to LINE's receiver, which rejects it on LINE's signature.
+   - Only the URL decides the receiver. Case: a request to `…/h/abc/line/U1` that carries the header Rome Cloud puts on Slack events goes to LINE's receiver, which rejects it on LINE's signature.
    - A URL that names no owner, or a name that is not plain, such as an encoded `/`, `..` or an empty segment, is dropped and never holds another request.
    - A request with the same endpoint and path as an older one is handed over only after the older one has left. Requests on different paths wait for nothing of each other. Case: workspace `T222` waits for the guardian's approval and its receiver answers not yet. Events of `T111` keep arriving.
    - A receiver that is slow, or never answers, holds only its own path. Case: Rome's Discord bot restarts and its requests wait. A message LINE posts meanwhile is handed over at once. Not yet true on the URL with no name: every request posted there shares one path, so a slow one holds the others for up to 30 seconds a try.
    - After "not yet" the mailbox hands the request over again, sooner at first and then every 30 seconds.
-   - A request leaves in five ways only: taken, rejected, its endpoint has no owner, its receiver failed on it five times, or 24 hours passed since the internet side first handed it to Rome. Nothing is deleted while Rome is offline. A failure is a call that throws, or one that has not answered after 5 minutes. Case: a message LINE delivers while connection `c1` waits for the guardian to reconnect is handed over once the guardian reconnects that day. Not yet true on the URL with no name: there a request not taken within 2 minutes of first reaching Rome is rejected.
+   - A request leaves in five ways only: taken, rejected, its endpoint has no owner, its receiver failed on it five times, or 24 hours passed since the internet side first handed it to Rome. Nothing is deleted while Rome is offline. A failure is a call that throws, or one that has not answered after 5 minutes. Case: a message LINE posts to `…/h/abc/line/U1` while the connection of account `U1` waits for the guardian to reconnect is handed over once the guardian reconnects that day, and messages to other LINE accounts keep arriving meanwhile. Not yet true for LINE: its messages share `…/h/abc/line`, and Connections rejects a message for a connection that is not running. Not yet true on the URL with no name: there a request not taken within 2 minutes of first reaching Rome is rejected.
    - A path holds at most 1,000 requests, and the mailbox at most 10,000. A request that comes when either is full is refused, so the outside service tries it again later, and the requests already there stay.
    - Requires: the receiver answers "not yet" only for a request whose signature it checked, or while Rome loads the app or starts the connection that will check it. Anyone who knows a URL can post to it, so a forged request waits only until that check can run, and keeps real ones off only its own path.
    - Requires: the receiver treats a request it already took as taken.
@@ -74,7 +74,8 @@ The mailbox hands each request over at least once. A request comes again with th
 - **The endpoint's name is the owner's own name.** No owner picks a name, so two owners never share one, and nothing has to be opened or closed. The cost is that a kind of connection keeps its name for good, since outside services hold URLs with it.
 - **A receiver is called; it does not read.** The order, the retries and the drops live in the mailbox once, and a receiver only answers one request at a time. A receiver that reads in a loop would repeat them in every kind and every app.
 - **Three answers.** "Rejected" is apart from "taken" so that a forged or misaddressed request shows in the status.
-- **The path is in the URL.** A URL is the only thing that every outside service lets Rome set. The owner chooses the path when it gives out the URL, so it decides what keeps its order: one Slack workspace, or all of LINE. Every LINE connection shares `…/line`, because moving a connection to its own path would let its newer messages overtake older ones still waiting on the shared path.
+- **The path is in the URL.** A URL is the only thing that every outside service lets Rome set. The owner chooses the path when it gives out the URL, so it decides what keeps its order: one LINE account, one Slack workspace.
+- **A LINE account's path is its bot user id: `…/h/abc/line/U1`.** The path names the account, and LINE gives Rome the bot user id before setup sets the webhook, so a new account never moves, and one LINE account waiting never holds another. A request still posted with no path goes to each LINE connection in turn. The cost is that an account set up before this moves once, when its connection starts, and only that once its messages may come out of order: a message still waiting on `…/h/abc/line` may be handed over after newer ones on its own path.
 - **Connections gives every kind of connection its receiver.** A kind says only whether one of its accounts signed a request and which messages it holds. Finding the connection, waiting while it starts, and answering taken once the messages are recorded then live in one place instead of in every kind.
 - **An app takes its requests as calls to its own API.** The app names the route in its manifest, and an answer in HTTP becomes one of the three answers. Apps then need nothing new to take webhooks from services such as GitHub and Composio.
 - **The internet side is the only queue, and Rome answers each request by its id.** It keeps order per path, sends a request again after "not yet" or a failure, and deletes it after five failures or 24 hours, with the rules of SQS FIFO message groups and the path as the group. It is built on the storage and timers of the Durable Object the mailbox already is: Cloudflare Queues keeps no order and holds at most 128 KB a message. A queue in Rome as well would repeat the same rules in two places.
@@ -88,6 +89,8 @@ The mailbox hands each request over at least once. A request comes again with th
 - **One receiver that gets every request no other receiver picks.** Everything it passes on stops when it stops. Case: Rome's own email stops when the Connector app is removed.
 - **Owners opening and closing names while Rome runs.** It needs a record of which names were open across a restart, and a rule for two owners on one name. A name derived from the owner needs neither.
 - **One mailbox for each receiver.** Each receiver then needs its own outgoing socket, and the internet side makes a mailbox for every new receiver.
+- **Every LINE connection sharing `…/h/abc/line`.** One LINE account that answers not yet, as while its connection starts, then holds the messages of every other LINE account.
+- **A LINE path named by the connection's id.** The id exists only after setup has set the webhook, so every new account would move once and could lose the order of its first messages.
 - **One order across all endpoints.** No receiver needs it, and it turns one receiver's trouble into every receiver's delay.
 - **Dropping a request at once when its receiver is not ready.** A message is then lost whenever its connection restarts.
 - **Telling the outside service what the receiver answered.** The Rome may be stopped for hours, and the outside service would time out and post again.
