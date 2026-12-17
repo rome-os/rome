@@ -26,7 +26,8 @@ flowchart TD
     subgraph Core["Rome core"]
         Bus["Event bus<br/><i>raw events</i>"]
         Engine["Routine engine"]
-        Follow["Follow routine<br/><i>one per followed event</i>"]
+        Mail["Mail collector<br/><i>core:mail, answers each mail</i>"]
+        Follow["Follow routine<br/><i>one per followed event, not mail</i>"]
         DigestRoutine["Digest routine<br/><i>at digest times</i>"]
         Others["Other consumers<br/><i>Code Review, defer</i>"]
         subgraph Following["Concierge following"]
@@ -45,11 +46,14 @@ flowchart TD
     OL --> MG --> Relay
     CP --> Relay
     Relay --> Ingest --> Bus --> Engine
+    Bus --> Mail
     Engine --> Follow
     Engine --> DigestRoutine
     Engine --> Others
     Follow -. calls .-> Normalize
+    Mail -. calls .-> Normalize
     Follow --> Batch --> Triage
+    Mail --> Batch
     Triage --> Important
     Triage --> Store
     Triage --> Ignore
@@ -64,7 +68,7 @@ flowchart TD
     classDef conn fill:#E1F5EE,stroke:#0F6E56,color:#085041
     classDef core fill:#EEEDFE,stroke:#534AB7,color:#3C3489
     class Catalog,Watch,Ingest,Normalize conn
-    class Bus,Engine,Follow,DigestRoutine,Others,Batch,Triage,Important,Store,Ignore,Turn core
+    class Bus,Engine,Mail,Follow,DigestRoutine,Others,Batch,Triage,Important,Store,Ignore,Turn core
 ```
 
 Solid lines carry an event. Dashed lines are calls to the connection: to normalize, to list what can be followed, and to subscribe.
@@ -79,8 +83,8 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 - **A source can take over another one's follows.** Only a provider shipped with Rome may claim one: Connections' own providers, and until the Connector app is removed, that app. A provider an app made outside Rome declares never may. A watch section that lists a gone source in `replaces` gets that source's follows at the next follow check, after boot and then periodically: each keeps its chat, owner and preference, and the kinds and options the new source has. A source with no target follows the account it reads, so its follows wait until it reads one, take that account, and an owner keeps one. The old routines go and the new source's are made. Rome's Gmail source (`google`) replaces Composio's Gmail (`gmail`). Raw event routines and `defer` waits on the old source's events are not rewritten.
 - **A provider ends follows only by saying so.** It lists a source no one may follow any more under `retires`, and keeps delivering its events for other consumers. At the next follow check, each follow of a retired source ends with its routines, and its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language: which follows ended, and that owed items still come in the next digest, which runs until nothing is owed. A source missing from a provider's list is never retired, since a provider that fails to answer lists none. Only a provider shipped with Rome may retire a source: Connections' own providers, and until the Connector app is removed, that app. Taking a source off the list lets it be followed again; its old follows do not come back.
 - **Following finds watch providers through Connections, never by app name.** An app made outside Rome that still declares `watchProvider` is followed only if it owns all four actions it names, since they run as the Concierge. Not yet true: Following still finds every provider, Rome's included, in the manifests of the enabled apps. [ADR](../adrs/act-and-watch-live-in-core.md)
-- **The event bus carries the raw event.** The connection normalizes non-mail events when a follow routine asks, with that follow's account and kinds. Mail uses the [persistent collector](source-records.md), which normalizes once, stores metadata and hands the same event to Following. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
-- **An event that names only ids is read in full by the connection,** such as a Notion comment or a message in the Google mailbox, through the connected account. A failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered.
+- **The event bus carries the raw event.** The connection normalizes non-mail events when a follow routine asks, with that follow's account and kinds. Mail uses the [collector](source-records.md), core's `core:mail` consumer, which takes each mail before the bus hands it on, normalizes once, stores metadata and hands the same event to Following. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
+- **An event that names only ids is read in full by the connection,** such as a Notion comment or a message in the Google mailbox, through the connected account. For a follow routine, a failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered. Mail is tried again until it is collected.
 - **A Gmail announcement names only the mailbox.** Gmail tells Rome Cloud's Google gateway that a mailbox changed, and the gateway passes that to each instance watching it (rome-cloud `docs/google-gateway.md`). The connection then reads the mailbox's history from the last point it read and stores each new inbox message as one event, so a lost or repeated announcement loses or repeats nothing. Each check of the follow reads the history again, which also catches up after one was lost. The token stays in core: the connection reads through `core:gmail_read` and starts the announcements through `core:gmail_watch`.
 - **An Outlook notification names only the mailbox, as far as the connection reads it.** This Rome subscribes its Outlook inbox at Microsoft Graph, which notifies Rome Cloud's Microsoft gateway of each new message; the gateway passes "this mailbox changed" to each instance watching it (rome-cloud `docs/microsoft-gateway.md`). The connection then reads the inbox's message delta from the last delta link it kept and stores each new inbox message as one event, so a lost or repeated notification loses or repeats nothing, and each check of the follow reads the delta again. The subscription lasts three days and core renews it every six hours, and at once when Graph asks for it. The token stays in core: the connection reads through `core:outlook_read` and subscribes through `core:outlook_watch`.
 - **The connection drops only what is not an event for the follower:** spam, trash, a kind the follow has off, a repeat. It describes each event in generic fields (`byYou`, `addressedTo`) and labels, and never judges whether it matters. [ADR](../adrs/model-triage-over-code-filters.md)
@@ -124,4 +128,4 @@ Gmail and Outlook are the sources that can be followed today. The connection sti
 
 ## Mail collection outlives a follow
 
-Gmail and Outlook raw listeners belong to the [source collector](source-records.md), not to individual follows. Unfollowing stops alerts, not learning collection. The Concierge explains that distinction when turning alerts off.
+Gmail and Outlook events belong to the [source collector](source-records.md), not to individual follows. Unfollowing stops alerts, not learning collection. The Concierge explains that distinction when turning alerts off.

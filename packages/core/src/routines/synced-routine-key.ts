@@ -5,7 +5,6 @@
 export const TASK_SCHEDULE_KEY_PREFIX = "concierge-task-schedule:";
 export const DIGEST_KEY_PREFIX = "concierge-digest:";
 export const FOLLOW_KEY_PREFIX = "concierge-follow:";
-export const SOURCE_COLLECTOR_KEY_PREFIX = "source-collector:";
 export const BRIEF_KEY_PREFIX = "concierge-brief:";
 export const HELD_BRIEF_KEY_PREFIX = "concierge-brief-held:";
 
@@ -13,12 +12,8 @@ export const HELD_BRIEF_KEY_PREFIX = "concierge-brief-held:";
 export function isSyncedRoutineKey(key: string | undefined): boolean {
   return (
     key !== undefined &&
-    [
-      TASK_SCHEDULE_KEY_PREFIX,
-      DIGEST_KEY_PREFIX,
-      FOLLOW_KEY_PREFIX,
-      SOURCE_COLLECTOR_KEY_PREFIX,
-      BRIEF_KEY_PREFIX,
-    ].some((prefix) => key.startsWith(prefix))
+    [TASK_SCHEDULE_KEY_PREFIX, DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX, BRIEF_KEY_PREFIX].some(
+      (prefix) => key.startsWith(prefix),
+    )
   );
 }

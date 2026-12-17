@@ -41,6 +41,27 @@ const routines: Routine[] = [
     lastRun: { status: "success", firedAt: fromNow(-19 * HOUR) },
   },
   {
+    // Rome's own daily briefs: listed read-only, marked by `system`.
+    id: "routine-daily-briefs",
+    key: "concierge-brief:daily",
+    system: "brief",
+    name: "Daily briefs",
+    enabled: true,
+    trigger: {
+      type: "schedule",
+      tzid: "America/Los_Angeles",
+      tzMode: "floating",
+      localTime: "09:00",
+      rrule: "FREQ=DAILY",
+    },
+    actionName: "core:concierge_brief",
+    args: {},
+    createdAt: fromNow(-20 * DAY),
+    lastFiredAt: fromNow(-15 * HOUR),
+    nextRunAt: fromNow(3 * HOUR),
+    lastRun: { status: "success", firedAt: fromNow(-15 * HOUR) },
+  },
+  {
     id: "routine-standup",
     name: "Weekday inbox sweep",
     enabled: true,

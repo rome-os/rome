@@ -366,6 +366,31 @@ describe("RoutinesPage", () => {
     );
   });
 
+  it("shows Rome's own daily briefs read-only, greyed with no words: no switch, Run now or delete", async () => {
+    mockBackend({
+      routines: [
+        scheduleRoutine({
+          id: "brief",
+          name: "Daily briefs",
+          key: "concierge-brief:daily",
+          system: "brief",
+        }),
+      ],
+    });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage();
+
+    const toggle = await screen.findByRole("switch", { name: /Daily briefs/ });
+    expect(toggle.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText(/Rome's own/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Run Daily briefs now/ }).hasAttribute("disabled"),
+    ).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Routine options" }));
+    const item = await screen.findByRole("menuitem", { name: "Delete" });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("Run now POSTs to /run", async () => {
     const calls = mockBackend({
       routines: [scheduleRoutine({ id: "s1", name: "Morning tidy" })],

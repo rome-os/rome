@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { routinesRoutes } from "./routines.js";
-import { runWithSessionActor } from "../../access/session-actor.js";
+import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
 import { createTestDb, buildTestDeps, type TestDb } from "../../test/helpers.js";
 import { RoutineRunsRepository } from "../../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../../db/repositories/routines.js";
@@ -894,16 +894,28 @@ describe("Routines API", () => {
     expect(row).toBeDefined();
   });
 
-  it("leaves Rome's own routines off the list, and refuses to pause, rename or delete one, but not a legacy digest", async () => {
+  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either, but not a legacy digest", async () => {
     const own = [
-      { id: "collector", key: "source-collector:google", name: "Collect Gmail" },
       {
         id: "follow",
         key: "concierge-follow:github:rome-os/rome:push",
         name: "Follow rome-os/rome (GitHub)",
       },
       { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
-      { id: "visitor-brief", key: "concierge-brief:concierge-v-1:daily", name: "Daily briefs" },
+      {
+        id: "visitor-brief",
+        key: "concierge-brief:concierge-v-1:daily",
+        name: "Daily briefs",
+        createdBy: { kind: "visitor", accountId: "ann", email: "ann@example.com" },
+      },
+      // A brief whose creator could not be resolved still names its owner.
+      {
+        id: "anonymous-brief",
+        key: "concierge-brief:concierge-v-2:daily",
+        name: "Daily briefs",
+        args: { owner: "visitor:ann" },
+        createdBy: { kind: "anonymous" },
+      },
       { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
     ];
     // An owner whose custom schedule stayed on the digest path keeps it as a routine.
@@ -922,11 +934,34 @@ describe("Routines API", () => {
         actionName: "some_action",
         args: {},
         createdAt: new Date(),
+        ...row,
       });
     }
 
-    const listed = (await (await app.request("/routines")).json()) as { name: string }[];
-    expect(listed.map((r) => r.name).sort()).toEqual(["Digest at 21:30", "Water the plants"]);
+    // Each person sees only their own briefs.
+    const listAs = async (actor: SessionActor) =>
+      (
+        (await (await runWithSessionActor(actor, () => app.request("/routines"))).json()) as {
+          id: string;
+          system?: string;
+        }[]
+      )
+        .map((r) => [r.id, r.system ?? null])
+        .sort();
+    expect(await listAs({ kind: "guardian", userId: "g", via: "cookie" })).toEqual([
+      ["brief", "brief"],
+      ["digest", null],
+      ["held", "brief"],
+      ["mine", null],
+    ]);
+    expect(
+      await listAs({ kind: "visitor", accountId: "ann", email: "ann@example.com" } as SessionActor),
+    ).toEqual([
+      ["anonymous-brief", "brief"],
+      ["digest", null],
+      ["mine", null],
+      ["visitor-brief", "brief"],
+    ]);
     for (const enabled of [false, true]) {
       const patch = await app.request("/routines/digest", {
         method: "PATCH",

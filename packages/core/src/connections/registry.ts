@@ -852,6 +852,7 @@ class ConnectionImpl implements Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
+  readonly createdAt: Date;
 
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
@@ -862,6 +863,7 @@ class ConnectionImpl implements Connection {
     this.id = record.id;
     this.connectionKind = record.connectionKind;
     this.label = record.label;
+    this.createdAt = record.createdAt;
     for (const cap of ["chat", "act", "watch"] as const) {
       const kind = KIND_OF[cap];
       const capDef = descriptor.capabilities[kind];
