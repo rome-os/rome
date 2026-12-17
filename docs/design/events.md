@@ -49,13 +49,14 @@ Events carries word that something happened from the part of Rome that saw it to
    - Data that is not a JSON object, an event id, ordering key or publisher that is empty or over 200 characters, or a topic or key with control characters, is refused with an error, and nothing is kept.
    - Data over 256 KB reaches listeners but is owed to no subscription, as the mail store skipped large mail before; a warning names the topic, the event id and each subscription skipped.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
+   - An app publishes through the app SDK's `EventPublisher`, which takes the same optional event id and ordering key. An app that leaves them out publishes events that are each new and in no order. The Connector app, which ships with Rome, sets them on mail: the event id is the mailbox and message id, and the ordering key is the mailbox. Not yet true: W16c makes it true.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
    - A repeat published more than eight days after the first is kept as new. Listeners get it, and so does each subscription that has settled the first. A subscription that still owes the first keeps the first, with its data and its place in line, and is not owed the new one.
 
 2. **`subscribe` makes the named subscription on a topic, or finds it again.** Not yet true: W16c makes it true for mail.
-   - It owes each event published after the call, and whatever it was still owed when Rome last stopped. An event published in this run before the call is not owed to it.
+   - It owes each event published after its first call in this run, and whatever it was still owed when Rome last stopped. An event published in this run before that first call is not owed to it. Calling it again changes nothing it owes.
    - To miss nothing, a part makes its subscription when Rome boots, before anything publishes.
-   - The same name on the same topic gives the same subscription. A name already used on another topic is refused.
+   - The same name on the same topic gives the same subscription. A name already used on another topic in this run is refused, whether or not it owes anything.
    - Case: a part whose handler can only run once Rome's connections are loaded makes its subscription when Rome boots, and so misses no event published in between.
 
 3. **Attaching a handler gives it the subscription's owed events, from then on.** Not yet true: W16c makes it true for mail.
@@ -120,6 +121,6 @@ It uses no other part of Rome.
 - **Mail on a topic that core does not know at boot is lost until the topic is learned.** Core subscribes at boot to the Connector's mail topics and to those it saw before; a new mail topic from another app is subscribed when the mail reader learns it, as before Events.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
 - **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change (an Outlook id over 200 characters is now hashed; mail with no message id or no mailbox now uses its delivery id). A redelivery of such a mail is kept as new.
-- **A subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.
+- **After a restart, a subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.
 - **At the upgrade, mail owed to the one old `core:mail` consumer moves to the subscription of its topic, `core:mail:<topic>`**, so mail owed while a connection is broken across the upgrade is still owed after it.
 - **The upgrade is one way.** Rolling back to an older Rome after it without restoring the database is not supported; mail owed then may be collected twice or not at all.
