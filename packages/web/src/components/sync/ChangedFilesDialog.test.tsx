@@ -242,6 +242,43 @@ describe("ChangedFilesDialog", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("drops a waiting Undo when the dialog closes, and keeps a file named all to its own row", async () => {
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+    ) => {
+      if (String(input).startsWith("/api/sync/changes")) {
+        return Response.json({
+          files: [
+            { path: "all", change: "modified" },
+            { path: "b.ts", change: "modified" },
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch);
+
+    const { rerender } = render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await screen.findByRole("button", { name: "Undo b.ts" });
+    // The summary's Undo all comes first; the row of the file named "all" has the same name.
+    const [bulk] = screen.getAllByRole("button", { name: "Undo all" });
+    await userEvent.click(bulk as HTMLElement);
+    expect(screen.getByRole("button", { name: "Discard all" })).toBeTruthy();
+    rerender(<ChangedFilesDialog path="apps" open={false} onClose={() => {}} />);
+    rerender(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await screen.findByRole("button", { name: "Undo b.ts" });
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+
+    // The file named "all" arms its own row only.
+    const row = screen.getAllByRole("button", { name: "Undo all" })[1];
+    await userEvent.click(row as HTMLElement);
+    expect(screen.getByRole("button", { name: "Discard the changes to all" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      fetchSpy.mock.calls.every(([, init]) => (init as RequestInit | undefined)?.method !== "POST"),
+    ).toBe(true);
+  });
+
   it("clears the previous file list when loading a different project", async () => {
     let secondFetchStarted = false;
     let resolveSecondFetch: ((response: Response) => void) | undefined;

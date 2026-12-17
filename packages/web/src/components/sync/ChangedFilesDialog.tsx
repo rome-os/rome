@@ -69,16 +69,17 @@ export function ChangedFilesDialog({
   const [error, setError] = useState<string | null>(null);
   const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
-  // The Undo waiting for its confirmation: "all", or one file's path. Undo
-  // discards edits for good, so the row asks in place first; this is already
-  // a dialog, and no dialog opens from one.
-  const [asking, setAsking] = useState<string | null>(null);
+  // The Undo waiting for its confirmation: every change, or one file's. Undo
+  // discards edits for good, so it asks in place first; this is already a
+  // dialog, and no dialog opens from one. It lasts one opening of one folder.
+  const [asking, setAsking] = useState<{ all: true } | { path: string } | null>(null);
   const [selectedFile, setSelectedFile] = useState<ChangedFile | null>(null);
   const [diff, setDiff] = useState<ChangeDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
 
   useEffect(() => {
+    setAsking(null);
     if (!open) return;
     let cancelled = false;
     setLoading(true);
@@ -255,21 +256,14 @@ export function ChangedFilesDialog({
 
             {files && files.length > 0 ? (
               <>
-                {asking === "all" ? (
+                {asking && "all" in asking ? (
                   <div className="flex items-center justify-between gap-3">
                     <p className="text-aux text-destructive-fg">
                       Every file goes back to how it was at the last sync, and files added since
                       then are deleted. Discarded changes cannot be recovered.
                     </p>
+                    {/* Cancel takes Undo all's place, so a double click cancels. */}
                     <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setAsking(null)}
-                      >
-                        Cancel
-                      </Button>
                       <Button
                         type="button"
                         variant="destructive"
@@ -277,6 +271,14 @@ export function ChangedFilesDialog({
                         onClick={() => void restoreAll()}
                       >
                         Discard all
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setAsking(null)}
+                      >
+                        Cancel
                       </Button>
                     </div>
                   </div>
@@ -302,7 +304,7 @@ export function ChangedFilesDialog({
                       size="xs"
                       disabled={restoringPath !== null || restoringAll}
                       aria-label={restoringAll ? "Undoing all changes" : undefined}
-                      onClick={() => setAsking("all")}
+                      onClick={() => setAsking({ all: true })}
                     >
                       {restoringAll ? (
                         <Spinner size="xs" label="Undoing all changes" />
@@ -349,17 +351,10 @@ export function ChangedFilesDialog({
                               <span className="shrink-0 text-foreground">{name}</span>
                             </span>
                           </button>
-                          {asking === file.path ? (
+                          {asking && "path" in asking && asking.path === file.path ? (
                             <div className="mr-1 flex shrink-0 items-center gap-1">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                onClick={() => setAsking(null)}
-                              >
-                                Cancel
-                              </Button>
-                              {/* An added file has no synced copy: undoing deletes it. */}
+                              {/* An added file has no synced copy: undoing deletes it. Cancel takes
+                                  Undo's place, so a double click cancels. */}
                               <Button
                                 type="button"
                                 variant="destructive"
@@ -378,6 +373,14 @@ export function ChangedFilesDialog({
                               >
                                 {file.change === "added" ? "Delete" : "Discard"}
                               </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() => setAsking(null)}
+                              >
+                                Cancel
+                              </Button>
                             </div>
                           ) : (
                             <Button
@@ -392,7 +395,7 @@ export function ChangedFilesDialog({
                                   ? `Undoing changes to ${file.path}`
                                   : `Undo ${file.path}`
                               }
-                              onClick={() => setAsking(file.path)}
+                              onClick={() => setAsking({ path: file.path })}
                             >
                               {restoringPath === file.path ? (
                                 <Spinner size="xs" label={`Undoing changes to ${file.path}`} />

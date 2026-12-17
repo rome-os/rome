@@ -1016,15 +1016,8 @@ function AppDetailDialog({
                 )}
                 {appPolicies.length > 0 &&
                   (confirmingRevoke ? (
+                    // Cancel takes Revoke all's place, so a double click cancels.
                     <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setConfirmingRevoke(false)}
-                      >
-                        {t("cancel")}
-                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -1037,6 +1030,14 @@ function AppDetailDialog({
                         }}
                       >
                         {t("revokeAll")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setConfirmingRevoke(false)}
+                      >
+                        {t("cancel")}
                       </Button>
                     </>
                   ) : (

@@ -472,21 +472,29 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   // chat after any other. The main chat's page would switch the chat list to
   // Concierge mode. `stopWork` ends a topic chat's follows and open tasks
   // instead of moving them to the main chat.
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  // The chat the prompt asks about. This page stays mounted from one chat to
+  // the next, so the prompt is that chat's alone: it closes when another chat
+  // opens, and a confirm deletes only the chat it was opened on.
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const deleteConfirmOpen = pendingDeleteId !== null && pendingDeleteId === chatSessionId;
+  useEffect(() => {
+    setPendingDeleteId((pending) => (pending === chatSessionId ? pending : null));
+  }, [chatSessionId]);
   const handleDeleteSession = useCallback(
     async (stopWork?: boolean) => {
-      setDeleteConfirmOpen(false);
-      if (!chatSessionId) return;
+      const id = pendingDeleteId;
+      setPendingDeleteId(null);
+      if (!id || id !== chatSessionId) return;
       try {
-        if (stopWork) await deleteSession(chatSessionId, { followsAndTasks: "stop" });
-        else await deleteSession(chatSessionId);
+        if (stopWork) await deleteSession(id, { followsAndTasks: "stop" });
+        else await deleteSession(id);
       } catch {
         // best-effort — the list refresh below reconciles either way
       }
       emitSessionsChanged();
       navigate(forkable ? "/chat" : MAIN_CHAT_PATH);
     },
-    [chatSessionId, forkable, navigate],
+    [chatSessionId, forkable, navigate, pendingDeleteId],
   );
 
   // Ask Rome in a file's preview beside the chat puts its comment in the
@@ -585,7 +593,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
                     // The main chat is never deleted.
                     deletable={!isMainConcierge}
                     onShare={() => eventBus.emit("share:start", {})}
-                    onDelete={() => setDeleteConfirmOpen(true)}
+                    onDelete={() => setPendingDeleteId(chatSessionId ?? null)}
                   />
                 )}
                 {/* A topic chat asks, as the navbar does, what becomes of its
@@ -596,7 +604,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
                     chatId={chatSessionId}
                     name={sessionName?.trim() || t("recentChats.newChat")}
                     archived={archivedAt != null}
-                    onCancel={() => setDeleteConfirmOpen(false)}
+                    onCancel={() => setPendingDeleteId(null)}
                     onConfirm={(stopWork) => void handleDeleteSession(stopWork)}
                   />
                 ) : (
@@ -606,7 +614,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
                     title={t("recentChats.delete")}
                     description={t("recentChats.deleteConfirm")}
                     confirmLabel={t("recentChats.delete")}
-                    onCancel={() => setDeleteConfirmOpen(false)}
+                    onCancel={() => setPendingDeleteId(null)}
                     onConfirm={() => void handleDeleteSession()}
                   />
                 )}
