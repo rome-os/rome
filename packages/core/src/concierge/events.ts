@@ -441,16 +441,17 @@ export function startConciergeEvents(
   const turnSaid = async (chatId: string, turnId: string) =>
     (await webchatRepo.getTurnChatMessages(chatId, turnId)).some((row) => row.role === "assistant");
 
-  // The messages a completed turn started with and gave no sign: no reply,
-  // reaction, working mark or task. Read before the turn's end settles them.
-  // A message that joined the turn is left out.
+  // The messages a completed turn started with and left unanswered: no reply,
+  // reaction or task. A 👀 it showed is no answer, as it goes when the turn
+  // ends. Read before the turn's end settles them. A message that joined the
+  // turn is left out.
   const silentOf = async (chatId: string, ended: string): Promise<string[]> => {
     if (await turnSaid(chatId, ended)) return [];
     const joined = new Set(service.messageStatus.joinedIn(chatId));
     return (await tasks.repo.unansweredOf(chatId, ended)).filter((key) => !joined.has(key));
   };
 
-  // Reacts ✅ to the messages of `keys` still without a sign, so their owner
+  // Reacts ✅ to the messages of `keys` still unanswered, so their owner
   // always sees a response (docs/domains/chats.md#reaction). In a chat on a
   // connection the reaction goes to the platform, as the account's.
   const reactToSilent = async (
@@ -473,7 +474,7 @@ export function startConciergeEvents(
   // was abandoned, and stopped, which clears them, when it was stopped. A
   // turn a newer input superseded hands its work on, so its messages stay
   // working until the turn that took it over ends.
-  // Answers the messages a completed turn left without a sign, for
+  // Answers the messages a completed turn left unanswered, for
   // `reactToSilent` once any recovery of the turn had its chance.
   const settleTurnMarks = async (
     chatId: string,
