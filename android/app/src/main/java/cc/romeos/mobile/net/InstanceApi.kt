@@ -420,6 +420,29 @@ class InstanceApi(
         call("/ai-tools/codex/device-login/cancel", "POST")
     }
 
+    /**
+     * A connection call on this Rome, `apiPath` an `/api/…` path: any status answers, with its
+     * JSON; only a dropped connection or a lost session throws.
+     */
+    suspend fun connectCall(method: String, apiPath: String, body: JsonElement? = null): ConnectReply {
+        require(apiPath.startsWith("/api/"))
+        val path = apiPath.removePrefix("/api")
+        return try {
+            ConnectReply(true, call(path, method, body).takeIf { it.isNotBlank() }?.let { runCatching { RomeJson.parseToJsonElement(it) }.getOrNull() })
+        } catch (e: ApiException) {
+            if (e.status == 401) throw e
+            ConnectReply(false, runCatching { RomeJson.parseToJsonElement(e.body) }.getOrNull())
+        }
+    }
+
+    /** The people this Rome was shared with (`GET /dashboard-access`), as Settings › Team on the web lists them. */
+    suspend fun team(): TeamMembers = RomeJson.decodeFromString(call("/dashboard-access"))
+
+    /** Removes one person from the team, on the server. */
+    suspend fun removeMember(email: String) {
+        call("/team/members/${seg(email)}", "DELETE")
+    }
+
     /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */
     suspend fun setGuardianLanguage(code: String) {
         call("/settings", "PUT", JsonObject(mapOf("guardianLanguage" to JsonPrimitive(code))))

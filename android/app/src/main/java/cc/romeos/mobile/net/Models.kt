@@ -155,7 +155,15 @@ data class ApprovalRecord(
 
 /** `GET /voice-input`. */
 @Serializable
-data class VoiceInputInfo(val available: Boolean = false)
+data class VoiceInputInfo(
+    val available: Boolean = false,
+    /** Where speech becomes text; null while Rome cannot name it, or from an older instance. */
+    val place: Place? = null,
+) {
+    /** The speech provider, such as "Soniox", and the host Rome sends the audio to. */
+    @Serializable
+    data class Place(val provider: String = "", val host: String = "")
+}
 
 /** A file the guardian sends with a message. */
 class OutgoingFile(val name: String, val mimeType: String, val bytes: ByteArray)
@@ -578,3 +586,7 @@ data class RomeCreditsResponse(val credits: Credits? = null) {
         val availableDollars: Double? get() = (availableMicros ?: balanceMicros)?.toDoubleOrNull()?.div(1_000_000)
     }
 }
+
+/** `GET /dashboard-access`: the team's emails, and which of them have signed in at least once. */
+@Serializable
+data class TeamMembers(val cloudEmailAccess: List<String> = emptyList(), val joined: List<String>? = null)

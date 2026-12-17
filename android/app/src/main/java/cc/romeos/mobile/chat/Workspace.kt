@@ -16,6 +16,7 @@ import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.ChatGptLogin
+import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -262,6 +263,9 @@ class Workspace(
     /** The AI accounts and default model, for Settings' AI Tools row and page. */
     val aiModel = AiModelStore(api, scope)
 
+    /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
+    val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))
+
     private val _chatGptLogin = MutableStateFlow<ChatGptLogin?>(null)
     /** A ChatGPT login in progress on Settings' page; kept here, so turning the phone keeps its code. */
     val chatGptLogin: StateFlow<ChatGptLogin?> = _chatGptLogin.asStateFlow()
@@ -326,6 +330,8 @@ class Workspace(
 
     fun foreground(on: Boolean) {
         if (on) {
+            // Back from a connect's page in the browser.
+            connections.returned()
             live.resume()
             refreshChats()
             // Back in front, the chat opens again: what arrived meanwhile is unread.
@@ -400,6 +406,7 @@ class Workspace(
 
     fun close() {
         _chatGptLogin.value?.cancel()
+        connections.stop()
         _current.value?.stop()
         _task.value?.stop()
         _tasks.value?.stop()
