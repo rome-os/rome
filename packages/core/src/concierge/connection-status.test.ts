@@ -1,17 +1,31 @@
 import { describe, expect, it } from "@rstest/core";
-import { ConnectionStatusMarks } from "./connection-status.js";
+import { ConnectionStatusMarks, FAILED_NOTICE } from "./connection-status.js";
 
-const chat = { channel: "discord_app", threadId: "900" };
+const chat = { id: "chat-1", channel: "discord_app", threadId: "900" };
 
-function marks(known = true) {
+function marks({
+  known = true,
+  reacts = true,
+  refuses = false,
+}: {
+  known?: boolean;
+  reacts?: boolean;
+  refuses?: boolean;
+} = {}) {
   const calls: string[] = [];
   const shown = new ConnectionStatusMarks({
     chatOf: async () => (known ? chat : null),
     add: async (_chat, key, emoji) => {
+      if (refuses) throw new Error("Missing Permissions");
+      if (!reacts) return false;
       calls.push(`+${emoji} ${key}`);
+      return true;
     },
     remove: async (_chat, key, emoji) => {
       calls.push(`-${emoji} ${key}`);
+    },
+    say: async (_chat, key, text) => {
+      calls.push(`say ${key}: ${text}`);
     },
   });
   return { shown, calls };
@@ -38,8 +52,30 @@ describe("a message's status on a platform", () => {
   });
 
   it("shows nothing for a chat that is not on a connection", async () => {
-    const { shown, calls } = marks(false);
+    const { shown, calls } = marks({ known: false });
     await shown.statusChanged("dashboard-chat", "m1", "working");
     expect(calls).toEqual([]);
+  });
+
+  it("says a failure once where the account takes no reaction, and shows no working", async () => {
+    const { shown, calls } = marks({ reacts: false });
+    await shown.statusChanged("chat-1", "m1", "working");
+    await shown.statusChanged("chat-1", "m1", "failed");
+    await shown.statusChanged("chat-1", "m1", "failed");
+    expect(calls).toEqual([`say m1: ${FAILED_NOTICE}`]);
+  });
+
+  it("says a failure whose reaction the platform refused", async () => {
+    const { shown, calls } = marks({ refuses: true });
+    await shown.statusChanged("chat-1", "m1", "failed");
+    expect(calls).toEqual([`say m1: ${FAILED_NOTICE}`]);
+  });
+
+  it("says a new failure of a message taken again after the last one", async () => {
+    const { shown, calls } = marks({ reacts: false });
+    await shown.statusChanged("chat-1", "m1", "failed");
+    await shown.statusChanged("chat-1", "m1", null);
+    await shown.statusChanged("chat-1", "m1", "failed");
+    expect(calls).toEqual([`say m1: ${FAILED_NOTICE}`, `say m1: ${FAILED_NOTICE}`]);
   });
 });

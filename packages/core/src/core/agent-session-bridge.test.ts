@@ -189,6 +189,70 @@ describe("AgentSessionBridge on a connected chat", () => {
   });
 });
 
+describe("AgentSessionBridge turn setup", () => {
+  it("opens a connected chat's session on the model its setup names, before its first turn", async () => {
+    const events = (async function* (): AsyncIterable<StreamAgentEvent> {
+      yield { type: "turn_start", turnId: "turn-1", sessionId: "session-1", userPrompt: "hi" };
+      yield { type: "turn_end", turnId: "turn-1", status: "completed", durationMs: 1 };
+    })();
+    // No selectModel: a session the open picked the model for needs no move.
+    const session = {
+      key: { agentName: "core:concierge", channelThreadKey: "discord_app:900" },
+      sessionId: "session-1",
+      submit: submitStartingTurn,
+      startTurn: () => testTurnHandle({ turnId: "turn-1", events }) as unknown as AgentTurnHandle,
+    } as unknown as AgentSession;
+    const opened: SessionOpening[] = [];
+    const manager = {
+      open: async (_key: unknown, opening: SessionOpening) => {
+        opened.push(opening);
+        return session;
+      },
+      find: () => session,
+    } as unknown as Sessions;
+    const asked: { romeSessionId: string; channel: string | undefined }[] = [];
+    const child = new FakeChild();
+    new AgentSessionBridge(
+      manager,
+      undefined,
+      undefined,
+      createAgentTurnStreamRegistry(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async ({ romeSessionId, channel }) => {
+        asked.push({ romeSessionId, channel });
+        return { opening: null, model: "openai/gpt-6.3-astra" };
+      },
+    ).attach(
+      new IpcRpc(createChildProcessTransport(child as unknown as ChildProcess), "main"),
+      child as unknown as ChildProcess,
+    );
+    child.emit("message", {
+      type: "rpc_request",
+      reqId: "request-1",
+      method: "agent.session.runTurn",
+      params: {
+        key: session.key,
+        input: { prompt: "hi" },
+        init: {
+          romeSessionId: "chat-900",
+          threadContext: { channel: "discord_app", threadId: "900", romeSessionId: "chat-900" },
+        },
+      },
+    });
+    await rs.waitFor(() =>
+      expect(child.sent).toContainEqual(expect.objectContaining({ type: "rpc_response" })),
+    );
+    expect(asked).toEqual([{ romeSessionId: "chat-900", channel: "discord_app" }]);
+    expect(opened).toEqual([expect.objectContaining({ selectionId: "openai/gpt-6.3-astra" })]);
+  });
+});
+
 describe("AgentSessionBridge conversation", () => {
   it("records a turn with no caller conversation in the one the session recorded", async () => {
     const testDb = createTestDb();

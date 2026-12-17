@@ -6,6 +6,8 @@
 // the turn catches up on, never inside the message of who wrote the prompt
 // (SendTurnOptions.opening).
 import type { ModelSelectionId } from "../agent/index.js";
+import { channelChatId } from "../db/session-kind.js";
+import type { ThreadContext } from "./types.js";
 
 /** What a turn takes from its chat. */
 export interface TurnSetup {
@@ -22,3 +24,31 @@ export type TurnOpening = (turn: {
   /** The channel the turn's thread is on; absent for a turn with no thread. */
   channel: string | undefined;
 }) => Promise<TurnSetup | null>;
+
+/**
+ * The setup of a turn of `agentName` on thread `threadContext`, read before
+ * its session is opened or resumed, so the session opens on the chat's model:
+ * one opened on its agent's tier and moved before its first turn would start
+ * a provider thread only to leave it. The turn runs in the chat its caller
+ * names, else in its thread's, as the turn's conversation resolves it
+ * (`resolveTurnConversation`). Null for a turn with no thread, or when the
+ * chat sets nothing.
+ */
+export async function readTurnSetup(
+  turnOpening: TurnOpening | undefined,
+  turn: { agentName: string; namedChat?: string; threadContext?: ThreadContext },
+): Promise<TurnSetup | null> {
+  const thread = turn.threadContext;
+  if (!turnOpening || !thread) return null;
+  return await turnOpening({
+    agentName: turn.agentName,
+    romeSessionId:
+      turn.namedChat ?? thread.romeSessionId ?? channelChatId(thread.channel, thread.threadId),
+    channel: thread.channel,
+  });
+}
+
+/** What the session's open takes from `setup`: the model its next turn runs. */
+export function modelOpening(setup: TurnSetup | null): { selectionId?: ModelSelectionId | null } {
+  return setup ? { selectionId: setup.model } : {};
+}

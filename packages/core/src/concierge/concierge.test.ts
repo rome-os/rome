@@ -672,6 +672,8 @@ function setup(
     chatId: string;
     error: string;
     agentName?: string;
+    /** Where the turn ran, when not the dashboard chat `chatId`. */
+    threadContext?: { channel: string; threadId: string };
   }) => {
     runningTaskChats.delete(event.chatId);
     for (const listener of failedBeforeStartListeners) {
@@ -680,7 +682,7 @@ function setup(
           sessionId: "runtime-x",
           turnId: event.turnId,
           agentName: event.agentName ?? "core:main",
-          threadContext: { channel: "webchat", threadId: event.chatId },
+          threadContext: event.threadContext ?? { channel: "webchat", threadId: event.chatId },
         },
         error: event.error,
       });
@@ -1332,6 +1334,34 @@ describe("Concierge tools", () => {
         threadContext: { channel: "discord_app", threadId: "900" },
       });
       await rs.waitFor(() => expect(reacted).toEqual([["900", "800000000000000002", "✅"]]));
+    });
+
+    it("fails the message a turn there took when the turn could not start", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-unstarted",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000003",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.failBeforeStart({
+        turnId: "c-unstarted",
+        chatId,
+        agentName: CONCIERGE_AGENT_ID,
+        error: "no rollout found for thread id t-1",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(async () =>
+        expect(
+          (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000003"])).get(
+            "800000000000000003",
+          ),
+        ).toBe("failed"),
+      );
     });
 
     it("lists and reads every member's chats, the dashboard's other chats and every task (#2722 D12)", async () => {

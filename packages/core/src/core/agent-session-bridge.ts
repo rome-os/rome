@@ -39,7 +39,7 @@ import {
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import type { TurnOpening } from "./turn-opening.js";
+import { modelOpening, readTurnSetup, type TurnOpening } from "./turn-opening.js";
 import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
 import {
   findSessionChat,
@@ -171,6 +171,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // construction. Mark it so `rome.session.acquire` labels these opens
         // `is_subagent=true`; the top-level manager itself is `isSubagent=false`.
         const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
+        // The chat's setup, read before the session opens so it opens on the
+        // chat's model.
+        const setup = await readTurnSetup(this.turnOpening, {
+          agentName: req.key.agentName,
+          namedChat,
+          threadContext: sessionInit.threadContext,
+        });
         const acquireStartedAt = Date.now();
         log.info("agent.session.manager.acquire started", baseLogFields);
 
@@ -190,6 +197,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             kind: sessionInit.threadContext ? ("conversation" as const) : ("action" as const),
             workingDir,
             isSubagent: true,
+            ...modelOpening(setup),
           };
           session = req.sessionId
             ? await this.manager.resume({ id: req.sessionId, agent: req.key.agentName }, opening)
@@ -263,16 +271,6 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The person the calling action acts for, as the IPC boundary captured
         // it: the turn's tool calls act for them too.
         const actor = ctx.callerActionContext?.actor;
-        const setup = await this.turnOpening?.({
-          agentName: req.key.agentName,
-          romeSessionId,
-          channel: req.init?.threadContext?.channel,
-        }).catch((err: unknown) => {
-          session.release();
-          throw err;
-        });
-        // The chat's model, which its next turn runs.
-        if (setup) session.selectModel(setup.model);
         const opening = setup?.opening;
         const handle = await session.submit(req.input, {
           ...(opening ? { opening } : {}),

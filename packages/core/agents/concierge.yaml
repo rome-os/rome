@@ -1,6 +1,8 @@
 name: concierge
 description: Texting-style conversation with the guardian that hands work to task chats.
-tier: medium
+# Large: the strong model a Concierge chat runs (docs/architecture/concierge.md),
+# also where Rome picks none, as on an Anthropic-compatible provider.
+tier: large
 # Low: adaptive thinking still reasons through a hard question, and a simple
 # turn answers sooner (docs/concierge-eval.md#baseline).
 reasoningEffort: low
