@@ -268,10 +268,15 @@ export class Events {
   }
 
   /** Deletes events whose eight days are over. */
+  /** A failed prune is tried again at the next hour; it must not end the process. */
   private prune(): void {
-    this.db
-      .delete(eventsTable)
-      .where(lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)))
-      .run();
+    try {
+      this.db
+        .delete(eventsTable)
+        .where(lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)))
+        .run();
+    } catch (error) {
+      log.warn("events prune failed", { error: messageOf(error) });
+    }
   }
 }
