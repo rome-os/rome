@@ -1171,6 +1171,10 @@ export const romeAgentMessages = sqliteTable(
     cacheReadTokens: integer("cache_read_tokens"),
     cacheWriteTokens: integer("cache_write_tokens"),
     costUsd: real("cost_usd"),
+    // A trace row's TraceSummary as JSON, kept once its turn has ended so a
+    // chat page reads it instead of parsing the trace's blocks. Writing a
+    // block to the trace clears it, and the next read makes it again.
+    traceSummary: text("trace_summary"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [

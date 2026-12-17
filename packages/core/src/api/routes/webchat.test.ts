@@ -1723,7 +1723,7 @@ describe("Webchat API", () => {
         { sessionId: childSessionId, turnId: childTurnId },
         { sessionId: secondChildSessionId, turnId: secondChildTurnId },
       ],
-      { sessionActivityCutoff: expect.any(Date) },
+      { sessionActivityCutoff: expect.any(Date), storedSummaryVersion: 1 },
     );
     expect(getTraceContentByTurn).not.toHaveBeenCalled();
     expect(await deps.webchatRepo.getMessageContent("parent-summary-trace")).not.toContain(

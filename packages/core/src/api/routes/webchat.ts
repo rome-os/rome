@@ -59,6 +59,7 @@ import { AgentTraceRecorder } from "../../core/agent-trace-recorder.js";
 import {
   buildTraceSnapshot,
   createSegmentBuilder,
+  TRACE_SUMMARY_VERSION,
   type AppResolver,
   type SegmentBuilder,
   type TraceEventDto,
@@ -1955,6 +1956,27 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return { ...summary, subagents };
   };
   type StoredMessages = Awaited<ReturnType<ApiDeps["webchatRepo"]["getMessages"]>>;
+  // A trace's summary, as stored once its turn ended, or made from its blocks.
+  // A summary made for an ended turn is stored, so later reads, an old turn's
+  // first one included, parse none of its blocks.
+  const traceSummaryOf = async (trace: {
+    id: string;
+    content: string;
+    blockCount?: number;
+    summary?: string;
+  }): Promise<TraceSnapshot["summary"]> => {
+    if (trace.summary !== undefined) return JSON.parse(trace.summary) as TraceSnapshot["summary"];
+    const { summary } = await buildStoredTraceSnapshot(`msg-${trace.id}`, trace.content);
+    if (summary.turnStatus && trace.blockCount !== undefined) {
+      await deps.webchatRepo.storeTraceSummary(
+        trace.id,
+        JSON.stringify(summary),
+        trace.blockCount,
+        TRACE_SUMMARY_VERSION,
+      );
+    }
+    return summary;
+  };
   const attachTraceSummaries = async (sessionId: string, messages: StoredMessages) => {
     const hasTrace = messages.some((m) => m.role === "trace");
     if (!hasTrace) return messages;
@@ -1964,44 +1986,40 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const traceContents = await deps.webchatRepo.getTraceContents(sessionId, {
       sessionActivityCutoff,
       messageIds: messages.filter((m) => m.role === "trace").map((m) => m.id),
+      storedSummaryVersion: TRACE_SUMMARY_VERSION,
     });
     if (traceContents.length === 0) return messages;
-    const contentById = new Map(
-      traceContents.filter((r) => !r.traceArchived).map((r) => [r.id, r.content]),
-    );
     const archivedIds = new Set(traceContents.filter((r) => r.traceArchived).map((r) => r.id));
-    const snapshotsByMessageId = new Map<string, TraceSnapshot>();
-    for (const message of messages) {
-      if (message.role !== "trace") continue;
-      const content = contentById.get(message.id);
-      if (!content) continue;
-      snapshotsByMessageId.set(
-        message.id,
-        await buildStoredTraceSnapshot(`msg-${message.id}`, content),
-      );
+    const summariesByMessageId = new Map<string, TraceSnapshot["summary"]>();
+    for (const trace of traceContents) {
+      if (trace.traceArchived) continue;
+      summariesByMessageId.set(trace.id, await traceSummaryOf(trace));
     }
 
-    const childRefs = [...snapshotsByMessageId.values()].flatMap((snapshot) =>
-      (snapshot.summary.subagents ?? [])
+    const childRefs = [...summariesByMessageId.values()].flatMap((summary) =>
+      (summary.subagents ?? [])
         .filter((subagent) => subagent.status !== "running")
         .map((subagent) => ({ sessionId: subagent.sessionId, turnId: subagent.turnId })),
     );
     const childTraces = await deps.webchatRepo.getTraceContentsByTurns(childRefs, {
       sessionActivityCutoff,
+      storedSummaryVersion: TRACE_SUMMARY_VERSION,
     });
     const childSummaries = new Map<string, TraceSnapshot["summary"]>();
     for (const childTrace of childTraces) {
-      const snapshot = await buildStoredTraceSnapshot(`msg-${childTrace.id}`, childTrace.content);
-      childSummaries.set(traceTurnKey(childTrace.sessionId, childTrace.turnId), snapshot.summary);
+      childSummaries.set(
+        traceTurnKey(childTrace.sessionId, childTrace.turnId),
+        await traceSummaryOf(childTrace),
+      );
     }
 
     return messages.map((message) => {
       if (archivedIds.has(message.id)) return { ...message, traceArchived: true };
-      const snapshot = snapshotsByMessageId.get(message.id);
-      return snapshot
+      const summary = summariesByMessageId.get(message.id);
+      return summary
         ? {
             ...message,
-            traceSummary: aggregateStoredSubagentSummaries(snapshot.summary, childSummaries),
+            traceSummary: aggregateStoredSubagentSummaries(summary, childSummaries),
           }
         : message;
     });
