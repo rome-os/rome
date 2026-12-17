@@ -1136,6 +1136,7 @@
         "failed_one": "{{count}} 次嘗試失敗",
         "failed_other": "{{count}} 次嘗試失敗",
         "latest": "最近一次 {{time}}",
+        "latestJustNow": "最近一次 剛剛",
         "unnamedOwner": "投遞 URL 及其他地址"
       }
     },

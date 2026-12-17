@@ -52,30 +52,27 @@ function findKind(kinds: readonly KindEntry[], kind: string): KindEntry | undefi
   return undefined;
 }
 
-/** "5 minutes ago" in the given language, measured from `now`. */
-function timeAgo(at: number, now: number, locale: string): string {
-  const seconds = Math.min(0, Math.round((at - now) / 1_000));
-  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  // "auto" would say "now"; seconds read better with their number.
-  if (seconds > -60) {
-    return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(seconds, "second");
-  }
-  if (seconds > -3_600) return formatter.format(Math.ceil(seconds / 60), "minute");
-  if (seconds > -86_400) return formatter.format(Math.ceil(seconds / 3_600), "hour");
-  return formatter.format(Math.ceil(seconds / 86_400), "day");
+/** "5 minutes ago" in the given language, measured from `now`. Null under a
+ *  minute, and for a time after `now`, which reads as "just now". Always with a
+ *  number, so a day ago reads "1 day ago" rather than "yesterday". */
+function timeAgo(at: number, now: number, locale: string): string | null {
+  const seconds = Math.round((now - at) / 1_000);
+  if (seconds < 60) return null;
+  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "always" });
+  if (seconds < 3_600) return formatter.format(-Math.floor(seconds / 60), "minute");
+  if (seconds < 86_400) return formatter.format(-Math.floor(seconds / 3_600), "hour");
+  return formatter.format(-Math.floor(seconds / 86_400), "day");
 }
 
-/** The current time, moved on each minute. The relay status poll keeps the
- *  same data while nothing changes, so it does not re-render the ages. */
-function useMinuteClock(running: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
+/** Re-renders once a minute. The relay status poll keeps the same data while
+ *  nothing changes, so it does not re-render the ages by itself. */
+function useMinuteTick(running: boolean): void {
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!running) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    const id = window.setInterval(() => setTick((tick) => tick + 1), 60_000);
     return () => window.clearInterval(id);
   }, [running]);
-  return now;
 }
 
 /** Per owner, how many requests Rome refused and how many tries failed. Renders
@@ -90,7 +87,7 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
     select: (view) => view.kinds,
   });
   const appsList = useAppsList({ enabled: hasFailures });
-  const now = useMinuteClock(hasFailures);
+  useMinuteTick(hasFailures);
   if (!hasFailures) return null;
 
   // A list that failed to load counts as loaded and empty, so its owners show
@@ -98,6 +95,15 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
   const kindEntries = kinds.data ?? (kinds.isError ? [] : null);
   const apps = appsList.apps ?? (appsList.error ? [] : null);
 
+  // Read at each render, not kept from the last tick, so a failure that a poll
+  // brings in between ticks is measured from now.
+  const now = Date.now();
+  const latestLabel = (at: number) => {
+    const time = timeAgo(at, now, i18n.language);
+    return time === null
+      ? t("advanced.relayHealth.ownerFailures.latestJustNow")
+      : t("advanced.relayHealth.ownerFailures.latest", { time });
+  };
   const sorted = [...failures].sort((a, b) => b.last.at - a.last.at);
   return (
     <div className="mt-4 border-t border-border pt-4">
@@ -112,9 +118,7 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
               t("advanced.relayHealth.ownerFailures.refused", { count: entry.rejected }),
             entry.failed > 0 &&
               t("advanced.relayHealth.ownerFailures.failed", { count: entry.failed }),
-            t("advanced.relayHealth.ownerFailures.latest", {
-              time: timeAgo(entry.last.at, now, i18n.language),
-            }),
+            latestLabel(entry.last.at),
           ].filter(Boolean);
           return (
             <div

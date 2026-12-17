@@ -79,12 +79,14 @@ function renderList(
     return { ok: true, status: 200, json: async () => body } as Response;
   }) as typeof fetch);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(
+  const ui = (list: RelayOwnerFailures[]) => (
     <QueryClientProvider client={queryClient}>
-      <RelayOwnerFailuresList failures={failures} />
-    </QueryClientProvider>,
+      <RelayOwnerFailuresList failures={list} />
+    </QueryClientProvider>
   );
-  return { fetchSpy, view };
+  const view = render(ui(failures));
+  const update = (list: RelayOwnerFailures[]) => view.rerender(ui(list));
+  return { fetchSpy, view, update };
 }
 
 describe("RelayOwnerFailuresList", () => {
@@ -130,6 +132,48 @@ describe("RelayOwnerFailuresList", () => {
     });
 
     expect(screen.getByText("1 refused · latest 5 minutes ago")).toBeTruthy();
+  });
+
+  it("measures a failure that a poll brings in between ticks from now", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    const line = (at: number): RelayOwnerFailures => ({
+      owner: "line",
+      rejected: 1,
+      failed: 0,
+      last: { seq: 1, status: 401, error: null, at },
+    });
+    const { update } = renderList([line(Date.now() - 2 * 60_000)]);
+    expect(await screen.findByText("1 refused · latest 2 minutes ago")).toBeTruthy();
+
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(50_000);
+    });
+    update([line(Date.now() - 1_000)]);
+    expect(screen.getByText("1 refused · latest just now")).toBeTruthy();
+
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(70_000);
+    });
+    expect(screen.getByText("1 refused · latest 1 minute ago")).toBeTruthy();
+  });
+
+  it("says a failure under a minute old happened just now, in the selected language", async () => {
+    await i18n.changeLanguage("zh-TW");
+    const at = Date.now() - 30_000;
+    renderList([
+      { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
+    ]);
+
+    expect(await screen.findByText("1 個被拒絕 · 最近一次 剛剛")).toBeTruthy();
+  });
+
+  it("counts elapsed days rather than naming a calendar day", async () => {
+    const at = Date.now() - 30 * 3_600_000;
+    renderList([
+      { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
+    ]);
+
+    expect(await screen.findByText("1 refused · latest 1 day ago")).toBeTruthy();
   });
 
   it("holds back an app's raw id until the apps list loads", async () => {

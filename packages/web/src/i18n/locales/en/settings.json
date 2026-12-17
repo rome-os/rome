@@ -1136,6 +1136,7 @@
         "failed_one": "{{count}} failed try",
         "failed_other": "{{count}} failed tries",
         "latest": "latest {{time}}",
+        "latestJustNow": "latest just now",
         "unnamedOwner": "Deposit URL and other addresses"
       }
     },
