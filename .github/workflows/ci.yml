@@ -440,6 +440,7 @@ jobs:
             echo "Missing:$missing" >&2
             echo "Re-pin the container image in .github/workflows/ci.yml to the" >&2
             echo "matching mcr.microsoft.com/playwright release's digest." >&2
+            echo "Print it with: docker buildx imagetools inspect mcr.microsoft.com/playwright:v$version-noble" >&2
             exit 1
           fi
       - run: pnpm --filter rome-web test:layout
