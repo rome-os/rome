@@ -9,8 +9,8 @@ import type { Octokit } from "@octokit/rest";
 import { type AppActionRuntimeDeps, createAppLogger } from "@rome-os/app-runtime";
 import { PROVIDER_EVENT_PREFIX } from "../../../api/topic.js";
 import {
+  ensureGithubWebhookSecret,
   resolveGithubHookSetup,
-  resolveGithubWebhookSecret,
   subscribeGithubWebhook,
 } from "../../../actions/connector-github-subscribe/index.js";
 import { hasLegacyWebhook } from "../../../actions/connector-github-subscribe/legacy-webhook-migration.js";
@@ -85,9 +85,8 @@ export interface EnsureGithubEventInput {
   /** GitHub event name, e.g. `workflow_run`. */
   event: string;
   dryRun: boolean;
-  /** Read lazily so a check that changes nothing mints no secret. `minted` is true when
-   * the call stored a new one, which no hook GitHub has yet signs with. */
-  secret: () => Promise<{ value: string; minted: boolean }>;
+  /** Read lazily so a check that changes nothing mints no secret. */
+  secret: () => Promise<string>;
 }
 
 /** Check, or create, Rome's subscription to `event` on one repo or org. */
@@ -116,18 +115,15 @@ export async function ensureGithubEvent(
       hookUrl: input.hookUrl,
       legacyUrls: input.legacyUrls,
       requestedEvents: [input.event],
-      secret: secret.value,
+      secret,
     });
   } catch (err) {
     // A failed move may have changed hooks before it threw, or after GitHub lost its answer,
     // so only GitHub's hooks now tell whether the event still arrives once. When it does,
-    // the event stays subscribed and the next check tries the move again. A hook GitHub
-    // already had signs with the stored secret, so a freshly minted one fails every delivery.
-    if (
-      !delivering ||
-      secret.minted ||
-      !(await deliversOnce(input.client, romeUrls, input.event))
-    ) {
+    // the event stays subscribed and the next check tries the move again. Only a hook on
+    // `hookUrl` is known to sign with the stored secret: a legacy hook may still sign with a
+    // secret Rome lost, and then every delivery fails.
+    if (!delivering || !(await deliversOnce(input.client, input.hookUrl, romeUrls, input.event))) {
       throw err;
     }
     migrateLog.warn("legacy hook move failed", {
@@ -138,10 +134,11 @@ export async function ensureGithubEvent(
   return delivering ? "existing" : "created";
 }
 
-/** Whether Rome has exactly one active hook on `urls` and it delivers `event`. A second
- * active hook would deliver some event twice, even one other than `event`. */
+/** Whether Rome has exactly one active hook on `urls`, it is on `hookUrl`, and it delivers
+ * `event`. A second active hook would deliver some event twice, even one other than `event`. */
 async function deliversOnce(
   client: GithubHookClient,
+  hookUrl: string,
   urls: string[],
   event: string,
 ): Promise<boolean> {
@@ -150,7 +147,7 @@ async function deliversOnce(
   const active = hooks.filter(
     (hook) => urls.includes(hook.config?.url ?? "") && hook.active !== false,
   );
-  return active.length === 1 && hooksDeliver(active, urls, event);
+  return active.length === 1 && hooksDeliver(active, [hookUrl], event);
 }
 
 async function readGithubCanonicalName(
@@ -213,7 +210,7 @@ export async function ensureGithubFollow(
             legacyUrls,
             event,
             dryRun,
-            secret: () => resolveGithubWebhookSecret(app),
+            secret: () => ensureGithubWebhookSecret(app),
           }),
         );
       }
@@ -275,7 +272,7 @@ export async function ensureGithubWait(
         legacyUrls,
         event,
         dryRun,
-        secret: () => resolveGithubWebhookSecret(app),
+        secret: () => ensureGithubWebhookSecret(app),
       }),
     );
     if (subscription === "created") {

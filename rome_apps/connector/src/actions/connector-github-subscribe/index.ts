@@ -213,22 +213,12 @@ export async function resolveGithubHookSetup(
  * and by the `/webhook` handler that verifies inbound deliveries. Minted on
  * first subscribe and reused thereafter so existing hooks keep verifying. */
 export async function ensureGithubWebhookSecret(deps: AppActionRuntimeDeps): Promise<string> {
-  return (await resolveGithubWebhookSecret(deps)).value;
-}
-
-/** The secret Rome's hooks sign with. `minted` is true when this call stored it, so no hook
- * GitHub already has can sign with it. */
-export async function resolveGithubWebhookSecret(
-  deps: AppActionRuntimeDeps,
-): Promise<{ value: string; minted: boolean }> {
   const settings = new SettingsStore(deps.appContext.db);
   const secret = await settings.get("githubWebhookSecret");
-  if (secret) return { value: secret, minted: false };
+  if (secret) return secret;
   // Two first subscribes in separate action workers may both mint one; the
   // first stored wins, so every hook is registered with the same secret.
-  const fresh = randomBytes(32).toString("hex");
-  const value = await settings.setIfAbsent("githubWebhookSecret", fresh);
-  return { value, minted: value === fresh };
+  return settings.setIfAbsent("githubWebhookSecret", randomBytes(32).toString("hex"));
 }
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {
