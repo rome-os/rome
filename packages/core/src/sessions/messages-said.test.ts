@@ -270,7 +270,7 @@ describe("messagesSaid", () => {
     expect(ownerOfHeard(heard[2])).toBe("visitor:cloud-alice");
   });
 
-  it("leaves a thread of a direct message without an owner, and its direct message its own", async () => {
+  it("leaves a thread of a direct message without an owner", async () => {
     const heard: SaidInboundEvent[] = [];
     // Whatever the platform stored, the chat the thread is in reads as a direct message.
     said = build({
@@ -286,6 +286,8 @@ describe("messagesSaid", () => {
     });
     const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
     await telegram.deliver(message({ ...dm, messageId: "tg-1" }));
+    await settled();
+    expect(ownerOfHeard(heard[0])).toBe("visitor:cloud-alice");
     await telegram.deliver(
       message({
         ...dm,
@@ -297,7 +299,6 @@ describe("messagesSaid", () => {
     await settled();
     expect(heard).toHaveLength(2);
     expect(heard[1]?.recorded.chatRecordId).not.toBe(heard[0]?.recorded.chatRecordId);
-    expect(ownerOfHeard(heard[0])).toBe("visitor:cloud-alice");
     expect(ownerOfHeard(heard[1])).toBeNull();
   });
 
