@@ -141,6 +141,16 @@ import Testing
         #expect(Composer.slotTakesRoom(holding: nil, listening: true, roomAtStart: true))
     }
 
+    /// A task chat's turn runs only once the server has the message: until
+    /// its Stop shows, the place keeps its room, so voice input holds still.
+    @Test func aSendKeepsSendsPlaceUntilItsStopShows() {
+        #expect(Composer.slotTakesRoom(holding: nil, listening: false, roomAtStart: false, awaitingStop: true))
+        #expect(Composer.slotTakesRoom(holding: .stop, listening: false, roomAtStart: false, awaitingStop: true))
+        // Stop showed, or `stopWait` passed with none: the empty place folds.
+        #expect(!Composer.slotTakesRoom(holding: nil, listening: false, roomAtStart: false, awaitingStop: false))
+        #expect(Composer.stopWait > Composer.slotDoubleTap)
+    }
+
     /// In this chat's voice conversation the place holds its end, and Send
     /// while typed words wait (End moves before Mute then); Rome is stopped
     /// by talking over it, so Stop never shows.
