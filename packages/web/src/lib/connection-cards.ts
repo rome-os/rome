@@ -11,6 +11,7 @@
  */
 
 import type { AccountLink } from "@rome/api-types/account-agents";
+import type { AccountValue } from "@rome/api-types/connected-accounts";
 import type {
   Account,
   ApiConnection,
@@ -50,6 +51,8 @@ export interface ConnectionSlot {
   /** The kind of link an agent has to this slot's account, or null when its
    *  kind of connection takes none. */
   link: AccountLink | null;
+  /** The account the backing connection reaches, as core names it. */
+  account?: AccountValue | null;
   /** The chat rules this slot's kind offers on its group chats. Empty or
    *  absent where it offers none, and the slot then shows no chat rules. */
   chatRules?: ChatSettingField[];
@@ -163,6 +166,7 @@ function toSlots(connection: ApiConnection): ConnectionSlot[] {
       identity: foldIdentity(display),
       activeSetupCid: connection.setups[grant] ?? null,
       link: connection.link ?? null,
+      account: connection.account ?? null,
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
     };
   });
