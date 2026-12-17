@@ -188,8 +188,8 @@ function parseMailEvent(rawBody: string): MailEvent | null {
  * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
  * deposit, which this adapter verifies (HMAC), gates (authentication + From),
  * pulls the body for, and hands to `onInbound` as a Connections message whose
- * `raw` is the `RomeMailEvent`. The Connection integration delivers it as it
- * is.
+ * `raw` is the validated mail event, unknown fields kept. The Connection
+ * integration delivers it as it is.
  */
 export class EmailAdapter {
   private readonly provider: MailProvider;
