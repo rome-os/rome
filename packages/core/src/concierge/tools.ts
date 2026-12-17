@@ -483,6 +483,11 @@ export async function buildConciergeTools(
       .filter((row) => row.role === "user")
       .map((row) => row.id);
 
+  // A message a task still works on keeps its 👀 until the task's result is
+  // told: a reaction there would read as done (docs/domains/chats.md#reaction).
+  const TASK_WORKS_ON_IT =
+    "Not reacted: a task still works on this message, so it shows 👀 until the task's result is told.";
+
   // A reaction in a chat on a connection: one emoji on the turn's message,
   // sent to the platform. It cannot be taken back there, and no message status
   // follows it.
@@ -500,6 +505,7 @@ export async function buildConciergeTools(
     const target = asked && keys.includes(asked) ? asked : keys.at(-1);
     if (!target) throw new Error("No message in this turn to react to.");
     if (!service.deps.reactInChat) throw new Error("This chat takes no reaction.");
+    if (await tasks.repo.taskFollows(chatId, target)) return TASK_WORKS_ON_IT;
     await service.deps.reactInChat(chat, target, emoji as string);
     // The reaction is how the turn handles the message: it takes the place of
     // any 👀 it showed, and it shows working no more.
@@ -1507,6 +1513,9 @@ export async function buildConciergeTools(
             throw new Error(`emoji must be one of ${CONCIERGE_REACTIONS.join(" ")}, or null`);
           }
           const messageId = await reactionTarget(optionalString(args, "message_id"));
+          if (emoji !== null && (await tasks.repo.taskFollows(chatId, messageId))) {
+            return TASK_WORKS_ON_IT;
+          }
           if (!(await webchatRepo.setMessageReaction(chatId, messageId, emoji as string | null))) {
             throw new Error(`Could not react to message ${messageId} in this chat.`);
           }
