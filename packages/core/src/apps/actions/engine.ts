@@ -165,6 +165,7 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The mail actions (connections/gmail, connections/outlook). Only main holds
   // the mail credentials.
   "core:gmail_read",
+  "core:gmail_download_attachment",
   "core:source_records_query",
   "core:source_record_detail",
   "core:gmail_send",

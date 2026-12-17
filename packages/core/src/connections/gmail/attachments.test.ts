@@ -4,14 +4,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
+import { getAssetsDir } from "../../paths.js";
 import { withForwardedApprovalId } from "../approved-send.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { GMAIL_SEND_ACTION, registerGmailActions } from "./actions.js";
+import { GMAIL_DOWNLOAD_ACTION, GMAIL_SEND_ACTION, registerGmailActions } from "./actions.js";
 import { createGmailActor, gmailSendSchema } from "./api.js";
 
 let home: string;
 const bytes = Buffer.from([0, 255, 250, 239]);
 const digest = createHash("sha256").update(bytes).digest("hex");
+const download = { connectionId: "google-1", messageId: "m1", partId: "1.2" };
 const message = {
   connectionId: "google-1",
   from: "me@example.org",
@@ -45,7 +47,7 @@ function actions(scopes = ["gmail.readonly", "gmail.send"]) {
     } as unknown as ConnectionRegistry,
     { claimApprovedSend: async () => true },
   );
-  return { send: registry.get(GMAIL_SEND_ACTION)! };
+  return { send: registry.get(GMAIL_SEND_ACTION)!, save: registry.get(GMAIL_DOWNLOAD_ACTION)! };
 }
 
 beforeEach(() => {
@@ -122,4 +124,67 @@ it("rejects header injection, unsafe names, excess recipients and oversized send
     { attachments: [{ ...file(), sha256: "abc" }] },
   ])
     expect(gmailSendSchema.safeParse({ ...message, ...extra }).success).toBe(false);
+});
+
+function mail(body: unknown, filename = "photo.jpg") {
+  return Response.json({
+    payload: {
+      body: { size: 0 },
+      parts: [{ partId: "1", body: { size: 0 }, parts: [{ partId: "1.2", filename, body }] }],
+    },
+  });
+}
+
+it("saves external and inline parts with readonly scope, safe random names and no bytes in the action result", async () => {
+  const { save } = actions(["gmail.readonly"]);
+  const body = { size: bytes.length, data: bytes.toString("base64url") + "==" };
+  request
+    .mockResolvedValueOnce(mail({ size: bytes.length, attachmentId: "att_-2" }))
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(mail(body, "../../bad"));
+  for (const [filename, ext] of [
+    ["photo.jpg", "jpg"],
+    ["attachment.bin", "bin"],
+  ]) {
+    const result = await save.execute(download);
+    expect(result).toMatchObject({
+      status: "ok",
+      data: { filename, size: bytes.length, sha256: digest, connectionId: "google-1" },
+    });
+    if (result.status !== "ok") throw new Error("Expected an asset");
+    const asset = result.data as { path: string; url: string };
+    expect(asset.url).toMatch(/^\/api\/assets\/[a-f0-9]{32}\.(jpg|bin)$/);
+    expect(asset.path).toBe(join(getAssetsDir(), asset.url.split("/").pop()!));
+    expect(asset.path.endsWith("." + ext)).toBe(true);
+    expect(readFileSync(asset.path)).toEqual(bytes);
+    expect(JSON.stringify(result)).not.toContain(body.data);
+  }
+  expect(request.mock.calls.map(([url, init]) => init.method + " " + url.pathname)).toEqual([
+    "GET /gmail/v1/users/me/messages/m1",
+    "GET /gmail/v1/users/me/messages/m1/attachments/att_-2",
+    "GET /gmail/v1/users/me/messages/m1",
+  ]);
+});
+
+it("blocks stale, ungranted, malformed and oversized downloads", async () => {
+  const { save } = actions();
+  expect(await actions(["gmail.send"]).save.execute(download)).toMatchObject({ status: "error" });
+  for (const extra of [
+    { connectionId: "old" },
+    { messageId: "../profile" },
+    { path: "/tmp/target" },
+  ]) {
+    expect(await save.execute({ ...download, ...extra })).toMatchObject({ status: "error" });
+  }
+  expect(request).not.toHaveBeenCalled();
+  for (const body of [
+    { size: 1, data: "!" },
+    { size: 2, data: "YQ==" },
+    { size: 1, attachmentId: "../../x" },
+    { size: 10485761, attachmentId: "big" },
+  ]) {
+    request.mockResolvedValueOnce(mail(body));
+    expect(await save.execute(download)).toMatchObject({ status: "error" });
+  }
+  expect(request).toHaveBeenCalledTimes(4);
 });

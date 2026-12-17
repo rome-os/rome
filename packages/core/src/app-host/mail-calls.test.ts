@@ -7,6 +7,7 @@ import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-
 import type { ActionResult } from "../apps/actions/types.js";
 import { callAction } from "../apps/actions/call-action.js";
 import {
+  GMAIL_DOWNLOAD_ACTION,
   GMAIL_READ_ACTION,
   GMAIL_SEND_ACTION,
   registerGmailActions,
@@ -123,6 +124,9 @@ it("uses worker registrations and the real IPC boundary for Gmail reads and appr
     status: "ok",
     data: { connectionId: "google-1" },
   });
+  const part = { connectionId: "google-1", messageId: "m1", partId: "1" };
+  expect(await rome.actionEngine.run(GMAIL_DOWNLOAD_ACTION, part)).toMatchObject({ status: "ok" });
+  expect(invoke).toHaveBeenCalledWith({ operation: "download", input: part });
   setConnected(false);
   expect(await rome.actionEngine.run(GMAIL_READ_ACTION, read)).toMatchObject({
     status: "error",
