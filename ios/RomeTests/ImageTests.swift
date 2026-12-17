@@ -464,6 +464,43 @@ final class StreamingProtocol: URLProtocol, @unchecked Sendable {
         #expect(PhotoViewerStart(position: 0, in: gallery).index == 0)
         #expect(PhotoViewerStart(position: MarkdownText.pictureKey(block: 2, item: 2), in: gallery).index == 3)
     }
+
+    /// A table's cells keep their text beside their pictures, and the
+    /// pictures are pages of the message's viewer after the image before them.
+    @MainActor @Test func aPictureInATableCellIsItsOwnPage() {
+        let blocks = MarkdownParser.parse("""
+        ![Front](/projects/a.png)
+
+        | | |
+        |---|---|
+        | Settings row (before, after) | ![row.png](/projects/row.png) |
+        | Two | ![b](/projects/b.png) and ![c](/projects/c.png) |
+        """)
+        guard case .table(let header, _, let rows) = blocks.last else {
+            Issue.record("no table: \(blocks)")
+            return
+        }
+        #expect(MarkdownTable.pieces(rows[0][0]) == [.paragraph("Settings row (before, after)")])
+        #expect(MarkdownTable.pieces(rows[1][1]) == [.image(alt: "b", src: "/projects/b.png"), .paragraph("and"), .image(alt: "c", src: "/projects/c.png")])
+        #expect(MarkdownTable.images(header: header, rows: rows).map(\.src) == ["/projects/row.png", "/projects/b.png", "/projects/c.png"])
+        #expect(MarkdownTable.firstImages(header: header, rows: rows) == [[0, 0], [0, 0], [1, 1]])
+
+        let gallery = MarkdownText.gallery(blocks, origin: nil)
+        #expect(gallery.count == 4)
+        #expect(PhotoViewerStart(position: MarkdownText.pictureKey(block: 1, item: 2), in: gallery).index == 3)
+        // VoiceOver still reads a picture as its description.
+        #expect(MarkdownTable.spoken(rows[0], header: ["Step", "Shot"]) == "Step: Settings row (before, after), Shot: row.png")
+    }
+
+    /// Columns with pictures share the bubble, down to a floor past which the
+    /// table scrolls; a table of text only keeps the usual cap.
+    @Test func picturesFitTheirColumnsIntoTheBubble() {
+        #expect(MarkdownTable.columnCap(columns: 2, pictures: true, shown: 341) == 162)
+        #expect(MarkdownTable.columnCap(columns: 1, pictures: true, shown: 341) == MarkdownTable.maxColumn)
+        #expect(MarkdownTable.columnCap(columns: 4, pictures: true, shown: 341) == MarkdownTable.minPictureColumn)
+        #expect(MarkdownTable.columnCap(columns: 2, pictures: false, shown: 341) == MarkdownTable.maxColumn)
+        #expect(MarkdownTable.columnCap(columns: 2, pictures: true, shown: nil) == MarkdownTable.maxColumn)
+    }
 }
 
 @Suite struct ViewerDecoderTests {
