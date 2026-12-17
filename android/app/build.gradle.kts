@@ -69,6 +69,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The languages of res/values-* listed for the system's per-app language page (Android 13+),
+    // which Settings' Language opens.
+    androidResources {
+        generateLocaleConfig = true
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

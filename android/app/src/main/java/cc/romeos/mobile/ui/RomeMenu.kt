@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -36,11 +38,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-/** One choice of a menu. A destructive one is drawn in the error color. */
+/** One choice of a menu. A destructive one is drawn in the error color; a [checked] one, the current of a few, has a check after it. */
 class MenuAction(
     val label: String,
     val icon: ImageVector? = null,
     val destructive: Boolean = false,
+    val checked: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -79,7 +82,13 @@ fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>
                     },
                     text = { Text(action.label) },
                     shape = itemShape(at, actions.size, labelled = label != null),
+                    modifier = if (action.checked) Modifier.semantics { selected = true } else Modifier,
                     leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
+                    trailingContent = if (action.checked) {
+                        { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                    } else {
+                        null
+                    },
                     colors = if (action.destructive) {
                         MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
                     } else {

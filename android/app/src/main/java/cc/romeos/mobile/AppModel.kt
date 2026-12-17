@@ -17,6 +17,7 @@ import java.io.File
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.settings.LanguageSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +73,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Debug builds: a local Rome's test guardian, kept so a 401 signs in again. */
     private var local: LocalLogin? = null
 
+    /** The app's language, as last told to each Rome; kept with the sign-in, so sign-out forgets it. */
+    private val language = LanguageSync(store)
+
+    /** Rome Cloud's account page is open in a Custom Tab, from a signed-in account: coming back checks it still exists. */
+    private var accountPageOpen = false
+
     init {
         if (auth.hasCredential) loadInstances() else _phase.value = Phase.SignedOut()
     }
@@ -117,6 +124,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Instances
 
+    /** The Romes on the account Settings switches between: the owner's, as the chooser lists them. */
+    suspend fun instances(): List<CloudInstance> = auth.listInstances().filter { !it.isVisitor }
+
+    /** The Rome open now, by its Rome Cloud id; null for a debug build's local Rome. */
+    val currentInstanceId: String? get() = if (local != null) null else lastInstanceId
+
     private fun loadInstances() {
         _phase.value = Phase.Connecting
         viewModelScope.launch {
@@ -139,7 +152,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Opens `instance`; a Rome open now closes first (Settings' Switch instance). */
     fun open(instance: CloudInstance) {
+        closeWorkspace()
+        local = null
         lastInstanceId = instance.id
         _phase.value = Phase.Connecting
         viewModelScope.launch {
@@ -205,6 +221,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         try {
             workspace.load()
             _phase.value = Phase.Ready(workspace)
+            syncLanguage()
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             workspace.close()
@@ -214,6 +231,34 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun foreground(on: Boolean) {
         (_phase.value as? Phase.Ready)?.workspace?.foreground(on)
+        if (!on) return
+        syncLanguage()
+        if (accountPageOpen) {
+            accountPageOpen = false
+            // The account deleted there ends the sign-in here too.
+            viewModelScope.launch { if (auth.accountExists() == false) signOut() }
+        }
+    }
+
+    // Settings
+
+    /** Settings' Delete account opens Rome Cloud's account page; coming back checks the account. */
+    fun accountPageOpened() {
+        accountPageOpen = auth.hasCredential
+    }
+
+    /** Tells the open Rome the app's language when it changed since the last time it was told. */
+    private fun syncLanguage() {
+        val workspace = (_phase.value as? Phase.Ready)?.workspace ?: return
+        val current = LanguageSync.code(getApplication<Application>().resources.configuration.locales[0]?.language)
+        viewModelScope.launch {
+            language.check(
+                host = workspace.api.originUrl.host,
+                current = current,
+                isGuardian = { workspace.api.account()?.guardian == true },
+                write = workspace.api::setGuardianLanguage,
+            )
+        }
     }
 
     private fun closeWorkspace() {

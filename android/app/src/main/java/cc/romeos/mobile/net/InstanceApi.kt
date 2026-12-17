@@ -381,6 +381,22 @@ class InstanceApi(
     /** The instance's apps. */
     suspend fun apps(): List<InstalledApp> = RomeJson.decodeFromString<AppList>(call("/apps")).apps
 
+    /** The release the instance runs (`GET /build-info`), such as "1.1.238"; null for a build that names none. */
+    suspend fun release(): String? =
+        ((RomeJson.parseToJsonElement(call("/build-info")) as? JsonObject)?.get("version") as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Settings' Send feedback: the text, with the app and its version as the client's own context. */
+    suspend fun sendFeedback(text: String, appVersion: String) {
+        val client = JsonObject(mapOf("app" to JsonPrimitive("android"), "version" to JsonPrimitive(appVersion)))
+        call("/feedback", "POST", JsonObject(mapOf("body" to JsonPrimitive(text), "client" to client)))
+    }
+
+    /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */
+    suspend fun setGuardianLanguage(code: String) {
+        call("/settings", "PUT", JsonObject(mapOf("guardianLanguage" to JsonPrimitive(code))))
+    }
+
     companion object {
         const val PAGE = 50
         private val JSON = "application/json".toMediaType()

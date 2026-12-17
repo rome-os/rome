@@ -131,3 +131,15 @@ private val DarkDrawer = DrawerColors(
 
 @Composable
 fun drawerColors(): DrawerColors = if (isSystemInDarkTheme()) DarkDrawer else LightDrawer
+
+/**
+ * The app's Settings and the pages it opens, as iOS draws a second-level page: its board
+ * (`secondaryPage`) and the cards on it (`secondaryCard`), a step above the board in both themes.
+ */
+class SettingsColors(val page: Color, val card: Color)
+
+private val LightSettings = SettingsColors(page = Color(0xFFEBE8E2), card = Color(0xFFFFFFFF))
+private val DarkSettings = SettingsColors(page = Color(0xFF1C1916), card = Color(0xFF2A2623))
+
+@Composable
+fun settingsColors(): SettingsColors = if (isSystemInDarkTheme()) DarkSettings else LightSettings

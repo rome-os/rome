@@ -57,6 +57,7 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import cc.romeos.mobile.AppModel
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.BlankChat
@@ -83,7 +84,7 @@ import okhttp3.OkHttpClient
 
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
-fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
+fun ChatShell(workspace: Workspace, app: AppModel) {
     // Pictures in replies load with the open Rome's session (ImageAuth).
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
@@ -106,6 +107,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val scope = rememberCoroutineScope()
     // A chat's Settings, over everything while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
+    // The app's Settings, over everything while open; the workspace keeps their pages.
+    val appSettings by workspace.settings.collectAsStateWithLifecycle()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
@@ -128,7 +131,8 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                     workspace.newChat()
                     scope.launch { drawer.close() }
                 },
-                onSignOut = onSignOut,
+                // Settings rise over the open drawer, which is still there when they close, as on iOS.
+                onAppSettings = workspace::openSettings,
                 onSettings = { chat ->
                     workspace.openChatSettings(ChatSettingsRequest(chat.id, appMain = chat.appMain))
                     scope.launch { drawer.close() }
@@ -202,6 +206,7 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
                 }
             }
             chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
+            if (appSettings.isNotEmpty()) AppSettings(workspace, app, appSettings)
         }
     }
 }
