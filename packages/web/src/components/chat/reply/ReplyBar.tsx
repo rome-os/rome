@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Textarea } from "@/components/ui/textarea";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { CommentQuotes } from "./CommentQuotes";
+import { fileQuoteLabel } from "./comment-sources";
 import { useReplyDraft, type DraftComment } from "./reply-draft";
 import { quoteLine } from "./reply-source";
 
@@ -20,7 +21,8 @@ const CHIP_TONE = "text-muted-foreground";
  * The row across the top of a composer with what the next message carries:
  * the reply, as "Reply:" and the first line of what it quotes, and each
  * comment, as a speech bubble and its note, after the app's name for one on an
- * app's page (docs/domains/chats.md#comment).
+ * app's page, or the file's name and lines for one in a file
+ * (docs/domains/chats.md#comment).
  * Each chip's × drops it. Renders nothing when the draft holds neither.
  */
 export function ReplyBar() {
@@ -64,7 +66,11 @@ function CommentChip({ comment }: { comment: DraftComment }) {
   const [editing, setEditing] = useState<string | null>(null);
   const label = comment.note || quoteLine(comment.quotes[0]?.quote ?? "");
   const app = comment.app;
-  // A quote from an app's page goes to the app, one from the chat to its message.
+  const file = comment.file;
+  // Where the quote came from, named ahead of the note.
+  const source = app ? app.name : file ? fileQuoteLabel(file) : null;
+  // A quote from an app's page goes to the app, one from a project file to the
+  // file, and one from the chat to its message. A memory file's stays text.
   const onQuote = app
     ? draft?.showApp
       ? () => {
@@ -72,12 +78,19 @@ function CommentChip({ comment }: { comment: DraftComment }) {
           setOpen(false);
         }
       : undefined
-    : draft?.show
-      ? (messageId: string) => {
-          draft.show?.(messageId);
-          setOpen(false);
-        }
-      : undefined;
+    : file
+      ? draft?.showFile && file.path.startsWith("/projects/")
+        ? () => {
+            draft.showFile?.(file.path);
+            setOpen(false);
+          }
+        : undefined
+      : draft?.show
+        ? (messageId: string) => {
+            draft.show?.(messageId);
+            setOpen(false);
+          }
+        : undefined;
   const save = () => {
     if (editing !== null) draft?.editComment?.(comment.id, editing.trim());
     setEditing(null);
@@ -103,8 +116,8 @@ function CommentChip({ comment }: { comment: DraftComment }) {
             aria-label={t("comment.preview", { note: label })}
             className="max-w-full cursor-pointer truncate text-left outline-none focus-visible:underline"
           >
-            {/* A comment on an app's page names the app, as a reply names an automation. */}
-            {app ? <span className="opacity-70">{app.name} · </span> : null}
+            {/* A comment on an app's page or a file names it, as a reply names an automation. */}
+            {source ? <span className="opacity-70">{source} · </span> : null}
             {label}
           </button>
         </PopoverTrigger>
@@ -128,7 +141,13 @@ function CommentChip({ comment }: { comment: DraftComment }) {
             lines={3}
             className="flex-1"
             onQuote={onQuote}
-            jumpLabel={app ? t("comment.openApp", { name: app.name }) : undefined}
+            jumpLabel={
+              app
+                ? t("comment.openApp", { name: app.name })
+                : file
+                  ? t("comment.openFile", { name: file.name })
+                  : undefined
+            }
           />
           <IconButton
             size="xs"

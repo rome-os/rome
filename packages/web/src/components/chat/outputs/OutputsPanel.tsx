@@ -25,6 +25,7 @@ import { Link } from "react-router-dom";
 import { describeFile, type FileKind, fileKindOfMimeType } from "@rome/api-types/file-kinds";
 import type { ImageThumbnailWidth } from "@rome/api-types/image-thumbnails";
 import { FilePreview } from "@/components/file-preview";
+import { quotedFileOf } from "@/components/file-ask-rome";
 import { Button } from "@/components/ui/button";
 import {
   EmptyState,
@@ -736,8 +737,15 @@ function OutputPreview({
           text={body}
           textView="preview"
           runPages={false}
+          // A file in the projects or memory folder, or a copy shown of one: text
+          // selected in it offers Ask Rome.
+          quoted={[output.link, ...(output.links ?? [])].map(quotedFileOf).find(Boolean) ?? null}
           source={
-            <pre className="mx-4 mb-4 overflow-x-auto rounded-8 bg-surface-muted p-3 font-mono text-aux whitespace-pre text-foreground">
+            <pre
+              // Shown as it is, so a quote from it keeps its spacing and names its lines.
+              data-file-text
+              className="mx-4 mb-4 overflow-x-auto rounded-8 bg-surface-muted p-3 font-mono text-aux whitespace-pre text-foreground"
+            >
               {body}
             </pre>
           }

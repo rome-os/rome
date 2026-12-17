@@ -82,17 +82,20 @@ export function thumbnailAt(url: string, width: number): string {
  * The output a chat message's link points at: a link to a file in the
  * projects folder (its decoded `/projects/…` path), to a shown copy
  * (`/api/assets/…`), or the file's absolute path, as any time it was written
- * or shown named it. Undefined for any other link, a folder's included.
+ * or shown named it. A path that names an output as it is, `#` or `?` in its
+ * name, is that output; otherwise a query or fragment is left off. Undefined
+ * for any other link, a folder's included.
  */
 export function outputOfLink(
   outputs: readonly ChatOutputDto[] | undefined,
   path: string,
 ): ChatOutputDto | undefined {
   if (!outputs) return undefined;
-  const bare = path.split(/[?#]/)[0] ?? path;
-  return outputs.find(
-    (output) => (output.link !== null && output.link === bare) || output.links?.includes(bare),
-  );
+  const named = (link: string) =>
+    outputs.find(
+      (output) => (output.link !== null && output.link === link) || output.links?.includes(link),
+    );
+  return named(path) ?? named(path.split(/[?#]/)[0] ?? path);
 }
 
 const taskListChangedSchema = z.object({ chatId: z.string(), list: z.literal(false).optional() });

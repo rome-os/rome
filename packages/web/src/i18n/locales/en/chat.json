@@ -244,7 +244,8 @@
     "tooManyComments": "A message takes at most {{max}} comments. Send these first.",
     "close": "Close",
     "cancel": "Cancel",
-    "openApp": "Open {{name}}"
+    "openApp": "Open {{name}}",
+    "openFile": "Open {{name}}"
   },
   "senderGuardian": "Guardian",
   "inputState": {

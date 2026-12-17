@@ -1207,6 +1207,15 @@ describe("outputOfLink", () => {
     expect(outputOfLink(list, "/projects/demo/other.txt")).toBeUndefined();
   });
 
+  it("matches a file whose name holds # or ? as it is, before leaving them off", () => {
+    const list = [
+      output("plain", { link: "/projects/demo/report.md" }),
+      output("old", { link: "/projects/demo/report.md#old" }),
+    ];
+    expect(outputOfLink(list, "/projects/demo/report.md#old")?.id).toBe("old");
+    expect(outputOfLink(list, "/projects/demo/report.md#intro")?.id).toBe("plain");
+  });
+
   it("matches an earlier link to the same file, or its absolute path", () => {
     const list = [
       output("chart", {
