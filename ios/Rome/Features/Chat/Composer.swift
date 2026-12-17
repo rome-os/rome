@@ -61,6 +61,11 @@ struct Composer: View {
     @State private var committedText = ""
     /// The last tap on Send's place, to drop the second tap of a double tap.
     @State private var lastSlotTap: SlotTap?
+    /// Whether Send's place took room as listening began: see `slotTakesRoom`.
+    @State private var slotRoomListening = false
+    /// The last send from this field, until its turn's Stop shows or
+    /// `stopWait` passes: see `slotTakesRoom`.
+    @State private var sentAt: Date?
 
     /// The + and Send sit on the text's last line, 36 pt tall.
     private var controlPadding: CGFloat {
@@ -134,11 +139,12 @@ struct Composer: View {
     private var showsVoiceInput: Bool { (voiceInput?.available ?? false) && !(call?.active ?? false) }
 
     private func leadingInset(rows: Bool) -> CGFloat { rows || attachments == nil ? 18 : 51 }
-    /// Send's place, kept while it is empty so the text does not reflow as
-    /// Send shows, and 44 pt more for voice input beside it.
+    /// 44 pt for each control on the line: Send's place while it takes room,
+    /// and voice input. With neither, the text runs to the edge, as on the left.
     private func trailingInset(rows: Bool) -> CGFloat {
-        guard !rows else { return 18 }
-        return 51 + (showsVoiceInput ? 44 : 0)
+        let controls = (slotRoom ? 1 : 0) + (showsVoiceInput ? 1 : 0)
+        guard !rows, controls > 0 else { return 18 }
+        return 7 + 44 * CGFloat(controls)
     }
 
     var body: some View {
@@ -272,6 +278,12 @@ struct Composer: View {
             call?.left(conversationKey)
         }
         .onChange(of: voice.state) { voice.stateShown() }
+        .onChange(of: stopVisible) { _, shows in if shows { sentAt = nil } }
+        .task(id: sentAt) {
+            guard let sent = sentAt else { return }
+            try? await Task.sleep(for: .seconds(Self.stopWait))
+            if sentAt == sent { sentAt = nil }
+        }
         .onChange(of: onScreen) { _, now in
             if now {
                 voice.arrive(service: voiceInput, chat: voiceKey)
@@ -285,6 +297,7 @@ struct Composer: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: canSend)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hasDraft)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: stopVisible)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: sentAt)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: attachments?.images.count)
         .photosPicker(
             isPresented: $choosingPhotos,
@@ -330,6 +343,7 @@ struct Composer: View {
             else { return }
             voice.edited(service: voiceInput, chat: voiceKey)
             call?.edited(in: conversationKey)
+            sentAt = .now
             onSend()
         }
     }
@@ -351,18 +365,37 @@ struct Composer: View {
         } else {
             if let voiceInput, showsVoiceInput {
                 VoiceInputButton(state: voice.state) {
-                    // A conversation's old notice would hide what listening says.
-                    call?.edited(in: conversationKey)
-                    voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
+                    let toggle = {
+                        // A conversation's old notice would hide what listening says.
+                        call?.edited(in: conversationKey)
+                        if !voice.active { slotRoomListening = slotRoom }
+                        voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
+                    }
+                    // An empty Send's place folds away as Stop ends a task chat's turn,
+                    // which can bring voice input under the second tap of a double tap.
+                    if slotRoom { toggle() } else { tapSlot(.listen, toggle) }
                 }
             }
             slot
         }
     }
 
-    /// Send's place: see `slotControl`.
+    /// What Send's place holds now: see `slotControl`.
+    private var slotHolds: SlotControl? {
+        Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, offersConversation: offersConversation, inConversation: callHere)
+    }
+    /// Whether Send's place takes room now: see `slotTakesRoom`.
+    private var slotRoom: Bool {
+        Self.slotTakesRoom(holding: slotHolds, listening: voice.active, roomAtStart: slotRoomListening, awaitingStop: sentAt != nil)
+    }
+
+    /// Send's place: see `slotControl` and `slotTakesRoom`.
     @ViewBuilder private var slot: some View {
-        switch Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, offersConversation: offersConversation, inConversation: callHere) {
+        if slotRoom { slotContent }
+    }
+
+    @ViewBuilder private var slotContent: some View {
+        switch slotHolds {
         case .send:
             sendButton
         case .stop:
@@ -399,11 +432,13 @@ struct Composer: View {
                 VoiceConversationEndButton { tapSlot(.end) { call.end() } }
             }
         case nil:
-            // The place stays, so voice input beside it does not move as Send
-            // comes and goes.
+            // Listening, or a send waiting for its Stop, keeps the room: see `slotTakesRoom`.
             Color.clear
                 .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
+        case .listen:
+            // Voice input's own taps: never held here.
+            EmptyView()
         }
     }
 
@@ -421,11 +456,29 @@ struct Composer: View {
         return offersConversation ? .voice : nil
     }
 
+    /// Whether Send's place takes room. Only what it holds does: an empty
+    /// place folds away, so voice input sits at the edge and moves aside as
+    /// Send shows, as on the web. Listening keeps the room the place had when
+    /// it began (`roomAtStart`), so voice input stays under the finger that
+    /// stops it: words heard bring no Send into an empty place, and where Stop
+    /// or the conversation stood, an empty place of the same size stays.
+    /// A send keeps the room until its turn's Stop shows (`awaitingStop`): a
+    /// task chat marks its turn running only once the server has the message,
+    /// and voice input would slide to the edge and back, with Stop arriving
+    /// under a tap meant for it.
+    static func slotTakesRoom(holding: SlotControl?, listening: Bool, roomAtStart: Bool, awaitingStop: Bool = false) -> Bool {
+        listening ? roomAtStart : holding != nil || awaitingStop
+    }
+
+    /// How long a send keeps Send's place for its turn's Stop.
+    static let stopWait: TimeInterval = 3
+
     private var sendButton: some View {
         Button {
             tapSlot(.send) {
                 voice.edited(service: voiceInput, chat: voiceKey)
                 call?.edited(in: conversationKey)
+                sentAt = .now
                 onSend()
             }
         } label: {
@@ -453,8 +506,9 @@ struct Composer: View {
         act()
     }
 
-    /// What Send's place holds.
-    enum SlotControl { case send, stop, voice, end }
+    /// What Send's place holds, and `listen` for voice input once the place
+    /// has folded away beside it: see `slotTakesRoom`.
+    enum SlotControl { case send, stop, voice, end, listen }
 
     struct SlotTap {
         let control: SlotControl
