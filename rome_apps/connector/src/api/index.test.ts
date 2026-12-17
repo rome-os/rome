@@ -424,10 +424,10 @@ describe("connector API GitHub webhook outbox", () => {
     expect(response.status).toBe(200);
     await rs.waitFor(() => expect(runAction).toHaveBeenCalledOnce());
     expect(runAction).toHaveBeenCalledWith("system:publish_event", {
-      name: "provider:event:github.issue_comment",
-      source: "connector",
+      topic: "provider:event:github.issue_comment",
+      publisher: "connector",
       id: expect.any(String),
-      payload: { action: "created", issue: { number: 7 } },
+      data: { action: "created", issue: { number: 7 } },
     });
 
     finishPublish();

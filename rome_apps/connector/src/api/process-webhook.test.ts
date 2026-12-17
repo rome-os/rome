@@ -272,10 +272,10 @@ describe("publishPendingEvents", () => {
       {
         name: "system:publish_event",
         args: {
-          name: "provider:event:gmail.gmail_new_gmail_message",
-          source: "connector",
+          topic: "provider:event:gmail.gmail_new_gmail_message",
+          publisher: "connector",
           id: expect.any(String),
-          payload: { number: 42, _deliveryId: "evt-pub" },
+          data: { number: 42, _deliveryId: "evt-pub" },
         },
       },
     ]);
@@ -299,7 +299,7 @@ describe("publishPendingEvents", () => {
 
     await publishPendingEvents(harness.repo, run, silentLog());
 
-    expect(calls.map((call) => call.args.payload)).toEqual([
+    expect(calls.map((call) => call.args.data)).toEqual([
       { order: 1, _deliveryId: "evt-early" },
       { order: 2, _deliveryId: "evt-late" },
     ]);
@@ -372,7 +372,7 @@ describe("publishPendingEvents", () => {
     clock = new Date(clock.getTime() + PUBLISH_CLAIM_LEASE_MS);
     const { calls, run } = recordingRunAction();
     await publishPendingEvents(harness.repo, run, silentLog(), () => clock);
-    expect(calls.map((call) => call.args.payload)).toEqual([
+    expect(calls.map((call) => call.args.data)).toEqual([
       { response_status: "declined", _deliveryId: "evt-again" },
     ]);
   });
@@ -535,10 +535,10 @@ describe("processGithubWebhook", () => {
       {
         name: "system:publish_event",
         args: {
-          name: "provider:event:github.issues",
-          source: "connector",
+          topic: "provider:event:github.issues",
+          publisher: "connector",
           id: expect.any(String),
-          payload: { action: "labeled" },
+          data: { action: "labeled" },
         },
       },
     ]);

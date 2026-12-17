@@ -1464,9 +1464,9 @@ async function main() {
     listAgents: () => agentLoader.list().map((agent) => agent.name),
     onChanged: async ({ ref, actor, fields, reset }) => {
       await eventService.publish({
-        name: "conversation-settings.changed",
-        source: "conversation-settings",
-        payload: legacyChatIdSettingsChange({ ref, actor, fields, reset }),
+        topic: "conversation-settings.changed",
+        publisher: "conversation-settings",
+        data: legacyChatIdSettingsChange({ ref, actor, fields, reset }),
       });
     },
   });
