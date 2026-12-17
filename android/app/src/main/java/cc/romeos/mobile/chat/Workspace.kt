@@ -14,6 +14,7 @@ import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.WorkingFolder
+import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -243,6 +244,35 @@ class Workspace(
     /** Cancel: the edits go. */
     fun closeChatSettings() {
         _chatSettings.value = null
+    }
+
+    private val _settings = MutableStateFlow<List<SettingsPage>>(emptyList())
+    /**
+     * The app's Settings while open: its pages, Settings itself first; empty while closed. Kept
+     * here, they outlive Activity recreation, which a new appearance starts.
+     */
+    val settings: StateFlow<List<SettingsPage>> = _settings.asStateFlow()
+
+    private val _release = MutableStateFlow<String?>(null)
+    /** The release the Rome runs, for Settings' account card; null until read, or for a build that names none. */
+    val release: StateFlow<String?> = _release.asStateFlow()
+
+    fun openSettings() {
+        _settings.value = listOf(SettingsPage.Main)
+        if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
+    }
+
+    fun openSettingsPage(page: SettingsPage) {
+        if (_settings.value.isNotEmpty() && _settings.value.last() != page) _settings.value += page
+    }
+
+    /** Back from Settings' page on top; from Settings itself, it closes. */
+    fun settingsBack() {
+        _settings.value = _settings.value.dropLast(1)
+    }
+
+    fun closeSettings() {
+        _settings.value = emptyList()
     }
 
     fun openTask(chatId: String) {

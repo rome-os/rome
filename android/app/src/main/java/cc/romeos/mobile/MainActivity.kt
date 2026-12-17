@@ -1,5 +1,6 @@
 package cc.romeos.mobile
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,11 +11,18 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.LoginProvider
+import cc.romeos.mobile.settings.Appearance
 import cc.romeos.mobile.ui.RomeApp
 import cc.romeos.mobile.ui.RomeTheme
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
+
+    /** Settings' Appearance over the system's light or dark, for every screen of the app; a new one recreates the activity. */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        Appearance.read(newBase).over(newBase.resources.configuration)?.let(::applyOverrideConfiguration)
+    }
 
     /** A sign-in page is open in a Custom Tab; coming back without its callback leaves it. */
     private var signInOpen = false
