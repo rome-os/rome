@@ -249,6 +249,24 @@ class ChatStoreTest {
         assertFalse(store.state.value.running)
     }
 
+    @Test fun aChatTheUpdatePageCoversMarksNothingReadUntilItShows() {
+        val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
+        answer(
+            "/api/chat/sessions/c1/messages",
+            json("""{"messages":[{"id":"a1","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-15T10:00:05Z"}]}"""),
+        )
+        val store = store()
+        store.holdReads()
+        store.start()
+        waitFor { store.state.value.loaded }
+        Thread.sleep(300)
+        assertFalse(requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" })
+        // The page lifts: what the chat shows is read now.
+        store.releaseReads()
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" } }
+        store.stop()
+    }
+
     @Test fun anOpenReadsTheReadMarkBeforeItMarksTheChatReadAndDrawsTheLine() {
         val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
         fun msg(id: String, role: String, at: String) = """{"id":"$id","sessionId":"c1","turnId":"t1","role":"$role","content":"$text","createdAt":"$at"}"""

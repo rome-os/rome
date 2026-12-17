@@ -140,6 +140,24 @@ class ChatStore(
     /** How long an open waits for the read mark before it reads the chat anyway. */
     var readMarkWait = 2_000L
 
+    /**
+     * Something covers the chat (the Rome's update page): what it shows is not seen, so nothing is
+     * marked read until [releaseReads].
+     */
+    var readsHeld = false
+        private set
+
+    fun holdReads() {
+        readsHeld = true
+    }
+
+    /** The chat shows again: what it holds is read now. */
+    fun releaseReads() {
+        if (!readsHeld) return
+        readsHeld = false
+        markRead()
+    }
+
     /** `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read. */
     fun start(empty: Boolean = false) {
         if (blank || empty) publish { it.copy(loaded = true) }
@@ -621,6 +639,7 @@ class ChatStore(
         runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
 
     private fun markRead() {
+        if (readsHeld || blank) return
         // A read before the open's read mark is known would erase it.
         val waiting = openRead
         scope.launch {

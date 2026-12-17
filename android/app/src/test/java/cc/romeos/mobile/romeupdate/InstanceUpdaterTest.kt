@@ -4,6 +4,10 @@ import cc.romeos.mobile.net.ApiException
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -20,6 +24,8 @@ private class FakeBackend(
     var reachable: Boolean = true,
     var check: Result<UpgradeCheck> = Result.success(UpgradeCheck(upgradeAvailable = false)),
     var startError: Exception? = null,
+    /** How long Rome Cloud takes to accept an upgrade. */
+    var startMillis: Long = 0,
 ) : UpgradeBackend {
     val started = mutableListOf<String>()
     var releaseReads = 0
@@ -33,6 +39,7 @@ private class FakeBackend(
     override suspend fun upgradeCheck(): UpgradeCheck = check.getOrThrow()
 
     override suspend fun startUpgrade(target: String): UpgradeStarted {
+        if (startMillis > 0) kotlinx.coroutines.delay(startMillis)
         startError?.let { throw it }
         started += target
         return UpgradeStarted("upgrading", target)
@@ -179,6 +186,49 @@ class InstanceUpdaterTest {
         backend.release = "1.1.300"
         updater.check()
         assertFalse(updater.now.blocking)
+    }
+
+    @Test fun anOfflineTryAgainKeepsAnOldRomeHeld() = runTest {
+        val backend = FakeBackend(release = "1.1.100", check = Result.failure(ApiException(503, """{"error":"pantheon_unconfigured"}""")))
+        val updater = updater()
+        updater.attach(backend, "i1")
+        assertEquals(RomeUpdateState.Unsupported("1.1.100"), updater.now.state)
+        // Try again with no connection: neither the Rome nor Rome Cloud answers.
+        backend.reachable = false
+        backend.check = Result.failure(IOException("offline"))
+        updater.check()
+        assertEquals(RomeUpdateState.Unsupported("1.1.100"), updater.now.state)
+        assertTrue(updater.now.blocking)
+        // Back online on a new enough release: only an answer lets Chat through.
+        backend.reachable = true
+        backend.release = "1.1.300"
+        updater.check()
+        assertFalse(updater.now.blocking)
+    }
+
+    @Test fun aRomeWhoseReleaseWasNeverReadIsNotHeld() = runTest {
+        val backend = FakeBackend(reachable = false, check = Result.failure(IOException("offline")))
+        val updater = updater()
+        updater.attach(backend, "i1")
+        assertEquals(RomeUpdateState.Unknown("network"), updater.now.state)
+        assertFalse(updater.now.blocking)
+    }
+
+    @Test fun anUpdateGoesOnAfterThePageThatStartedItCloses() = runTest {
+        val backend = FakeBackend(startMillis = 3_000).apply { behind("1.1.260", "1.1.300") }
+        val keep = MemoryKeep()
+        val updater = updater(keep)
+        updater.attach(backend, "i1")
+        // The page's own scope, cancelled as it fades out right after Update in background.
+        val page = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+        page.launch { updater.perform { updateFromBackgroundPage() } }
+        runCurrent()
+        assertFalse(updater.now.blocking)
+        page.cancel()
+        advanceTimeBy(3_100)
+        assertEquals(listOf("1.1.300"), backend.started)
+        assertEquals(RowState.Updating("1.1.300"), updater.now.rowState)
+        assertTrue(keep.values.containsKey("pendingUpgrade.i1"))
     }
 
     @Test fun anUnversionedBuildNeverBlocks() = runTest {
