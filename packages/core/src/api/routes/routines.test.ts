@@ -908,6 +908,14 @@ describe("Routines API", () => {
         name: "Daily briefs",
         createdBy: { kind: "visitor", accountId: "ann", email: "ann@example.com" },
       },
+      // A brief whose creator could not be resolved still names its owner.
+      {
+        id: "anonymous-brief",
+        key: "concierge-brief:concierge-v-2:daily",
+        name: "Daily briefs",
+        args: { owner: "visitor:ann" },
+        createdBy: { kind: "anonymous" },
+      },
       { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
     ];
     // An owner whose custom schedule stayed on the digest path keeps it as a routine.
@@ -926,6 +934,7 @@ describe("Routines API", () => {
         actionName: "some_action",
         args: {},
         createdAt: new Date(),
+        ...row,
       });
     }
 
@@ -948,6 +957,7 @@ describe("Routines API", () => {
     expect(
       await listAs({ kind: "visitor", accountId: "ann", email: "ann@example.com" } as SessionActor),
     ).toEqual([
+      ["anonymous-brief", "brief"],
       ["digest", null],
       ["mine", null],
       ["visitor-brief", "brief"],

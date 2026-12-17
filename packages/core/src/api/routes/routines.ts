@@ -49,8 +49,13 @@ interface UpdateRoutineBody {
   enabled?: boolean;
 }
 
-/** Whose a routine is, as owner keys go: its creator's, the guardian's when it names none. */
-function routineOwnerKey(row: { createdBy?: unknown }): string | null {
+/**
+ * Whose a brief routine is: the owner its arguments name, which is how briefs
+ * record it, else its creator's, the guardian's when it names none.
+ */
+function routineOwnerKey(row: { args?: unknown; createdBy?: unknown }): string | null {
+  const owner = (row.args as { owner?: unknown } | null)?.owner;
+  if (typeof owner === "string") return owner;
   return row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : "guardian";
 }
 
