@@ -23,8 +23,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -36,7 +34,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cc.romeos.mobile.R
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -107,18 +108,22 @@ class TranscriptScroll {
 
 /**
  * Where one chat's transcript stands: its list's scroll and whether it follows the newest row.
- * Whoever keeps it keeps the place while the transcript is off screen, as the shell keeps the
- * Chat's under the Agent page and a task chat (iOS keeps the chat itself under them).
+ * It lives in the ViewModel of the chat's screen on the back stack, so it outlasts the screen
+ * leaving composition under the Agent page or a task chat (iOS keeps the chat itself under them).
+ * It stays the same list state, not a saved copy: that anchors on the first visible row's key,
+ * so rows that arrive meanwhile do not shift the rows on screen, which a saved index would.
  */
 @Stable
 class TranscriptPlace(val list: LazyListState, val scroll: TranscriptScroll)
 
-/** A transcript's place for one chat ([key]); the list's scroll also outlives the activity. */
-@Composable
-fun rememberTranscriptPlace(key: Any): TranscriptPlace {
-    val list = rememberSaveable(key, saver = LazyListState.Saver) { LazyListState() }
-    return remember(list) { TranscriptPlace(list, TranscriptScroll()) }
+/** Holds a screen's [TranscriptPlace] for as long as the screen is on the back stack. */
+class TranscriptPlaceModel : ViewModel() {
+    val place = TranscriptPlace(LazyListState(), TranscriptScroll())
 }
+
+/** The transcript's place of the chat screen this is composed in. */
+@Composable
+fun rememberTranscriptPlace(): TranscriptPlace = viewModel { TranscriptPlaceModel() }.place
 
 /** A transcript's scroll, read from its list as it moves. */
 @Composable
@@ -136,8 +141,11 @@ fun rememberTranscriptScroll(place: TranscriptPlace): TranscriptScroll {
     LaunchedEffect(scroll, list) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) scroll.follow(false) }
     }
+    // Only a scroll that comes to rest says whether the list follows. Coming back on screen is
+    // not one: rows that arrived while it was covered sit below the kept place, and a list that
+    // followed before still moves to them.
     LaunchedEffect(scroll, list) {
-        snapshotFlow { list.isScrollInProgress }.collect { moving ->
+        snapshotFlow { list.isScrollInProgress }.drop(1).collect { moving ->
             if (!moving) scroll.follow(list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < bottom)
         }
     }
