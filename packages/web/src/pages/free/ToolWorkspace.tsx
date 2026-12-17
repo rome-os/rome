@@ -412,9 +412,15 @@ export function ToolWorkspace({
   const outputsLeaveGuard: LeaveGuard = useRef(null);
   const outputsOwner = useRef(outputsTab?.targetId);
   outputsOwner.current = outputsTab?.targetId;
+  // A chat can close or ask for another file while the current editor saves.
+  const pendingOutput = useRef<{ chatId: string } | null>(null);
   const showOutputs = useCallback(
     (chatId: string, outputId?: string, options?: OutputsTabOptions) => {
+      const request = { chatId };
+      pendingOutput.current = request;
       const show = () => {
+        if (pendingOutput.current !== request) return;
+        pendingOutput.current = null;
         setOutputsSelection((prev) => ({
           outputId: outputId ?? null,
           seq: prev.seq + 1,
@@ -430,6 +436,7 @@ export function ToolWorkspace({
   );
   const hideOutputs = useCallback(
     (chatId: string) => {
+      if (pendingOutput.current?.chatId === chatId) pendingOutput.current = null;
       if (outputsOwner.current !== chatId) return;
       leaveEditor(outputsLeaveGuard, () => {
         if (outputsOwner.current === chatId) closeTab("outputs");
@@ -713,6 +720,7 @@ export function ToolWorkspace({
         else closeTab("trace");
         return done();
       case "outputs":
+        pendingOutput.current = null;
         return leaveEditor(outputsLeaveGuard, () => {
           closeTab("outputs");
           done();

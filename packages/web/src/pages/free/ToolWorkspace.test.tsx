@@ -57,6 +57,7 @@ rs.mock("@/components/chat/task-link/task-links", () => ({
   }),
 }));
 
+const settleEdit = rs.fn(async () => false);
 rs.mock("@/components/chat/outputs/OutputsPanel", () => ({
   OutputsPanel: ({
     chatId,
@@ -76,10 +77,10 @@ rs.mock("@/components/chat/outputs/OutputsPanel", () => ({
       <button
         type="button"
         onClick={() => {
-          leaveGuard.current = async () => false;
+          leaveGuard.current = settleEdit;
         }}
       >
-        Keep editing
+        Edit file
       </button>
       {onOpenTaskChat ? (
         <button type="button" onClick={() => onOpenTaskChat("task-8", "Q3 report")}>
@@ -1532,12 +1533,30 @@ describe("ToolWorkspace Outputs tab", () => {
     expect(shows("Outputs body chat-1 out-2")).toBe(true);
   });
 
+  it("drops a task's pending preview when the task closes during a save", async () => {
+    const user = userEvent.setup();
+    let finishSave!: (saved: boolean) => void;
+    const saving = new Promise<boolean>((resolve) => {
+      finishSave = resolve;
+    });
+    settleEdit.mockReturnValueOnce(saving);
+    render(<OutputsHarness withTasks withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Open output" }));
+    await user.click(screen.getByRole("button", { name: "Edit file" }));
+    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    await user.click(screen.getByRole("button", { name: "Open task output" }));
+    await user.click(screen.getByRole("button", { name: "Delete chat task-9" }));
+    await act(async () => finishSave(true));
+    await user.click(screen.getByRole("tab", { name: "Outputs" }));
+    expect(shows("Outputs body chat-1 out-2")).toBe(true);
+  });
+
   it("keeps the current file if its editor refuses to switch chats", async () => {
     const user = userEvent.setup();
     render(<OutputsHarness withTasks withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Open task output" }));
-    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    await user.click(screen.getByRole("button", { name: "Edit file" }));
     await user.click(screen.getByRole("button", { name: "Open output" }));
     expect(shows("Outputs body task-9 out-7")).toBe(true);
   });
