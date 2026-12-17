@@ -16,11 +16,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -74,8 +74,8 @@ class AppUpdater(
 
     private var job: Job? = null
 
-    /** The install setting is open for an Update; coming back with it on goes on. */
-    private var askedToInstall = false
+    /** The offer whose Update opened the install setting; coming back from it ends the ask, and goes on only with the setting on. */
+    private var askedFor: Offer? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = installed(intent)
@@ -129,6 +129,7 @@ class AppUpdater(
 
     /** Later, or the sheet swiped away: not offered at start again until a newer version. A download goes on. */
     fun dismiss() {
+        askedFor = null
         _state.value.offer?.let { prefs.edit { putString(KEY_LATER, it.version) } }
         _sheet.value = false
     }
@@ -139,7 +140,7 @@ class AppUpdater(
         if (busy()) return
         // Asked first: Android's own prompt comes only after the download, and does not go on to the install.
         if (!context.packageManager.canRequestPackageInstalls()) {
-            askedToInstall = true
+            askedFor = offer
             _systemPage.value = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             return
         }
@@ -159,11 +160,17 @@ class AppUpdater(
         _systemPage.value = null
     }
 
-    /** The app is in front again: back from the install setting with it on, the update goes on. */
+    /**
+     * The app is in front again. Back from the install setting, the ask ends either way; with the
+     * setting on, the update goes on, for the version whose Update asked and only while it is still
+     * the one offered.
+     */
     fun foreground() {
-        if (!askedToInstall || !context.packageManager.canRequestPackageInstalls()) return
-        askedToInstall = false
-        update()
+        val asked = askedFor ?: return
+        askedFor = null
+        if (!context.packageManager.canRequestPackageInstalls()) return
+        val now = _state.value
+        if ((now is UpdateState.Offered || now is UpdateState.Failed) && now.offer == asked) update()
     }
 
     fun close() {
@@ -177,16 +184,17 @@ class AppUpdater(
             val committed = withContext(Dispatchers.IO) {
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(context.packageName)
-                    // Android 12 and later install it without asking once Rome is the app that installed it,
-                    // that is from the second update on; before that Android asks to confirm.
+                    // Android 12 and later install it without asking when Rome installed the app it replaces
+                    // (UPDATE_PACKAGES_WITHOUT_USER_ACTION); the first update after a browser install asks.
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
                 val id = installer.createSession(params)
                 val open = installer.openSession(id).also { session = it }
                 val matches = open.openWrite("base.apk", 0, -1).use { out ->
                     val whole = feed.download(offer, out) { done, total ->
-                        // Cancel may already have put the offer back.
-                        _state.update { if (it is UpdateState.Downloading) UpdateState.Downloading(offer, done, total) else it }
+                        // A cancelled download says nothing more: Cancel put the offer back, and a retry may own the state.
+                        ensureActive()
+                        _state.value = UpdateState.Downloading(offer, done, total)
                     }
                     if (whole) open.fsync(out)
                     whole
@@ -200,6 +208,7 @@ class AppUpdater(
             }
             if (!committed) {
                 session?.abandon()
+                currentCoroutineContext().ensureActive()
                 _state.value = UpdateState.Failed(offer, UpdateFailure.Damaged)
             }
         } catch (e: CancellationException) {
@@ -207,6 +216,8 @@ class AppUpdater(
             throw e
         } catch (e: Exception) {
             runCatching { session?.abandon() }
+            // OkHttp's read does not stop on cancel: a cancelled download fails later, maybe while its retry runs.
+            currentCoroutineContext().ensureActive()
             _state.value = UpdateState.Failed(offer, UpdateFailure.Download)
         }
     }

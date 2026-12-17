@@ -150,12 +150,14 @@ jobs:
             echo "::error::The APK is not cc.romeos.mobile"
             exit 1
           fi
-          # The app installs its own updates; without the permission it could never update again.
+          # The app installs its own updates: without these it could not, or would ask to confirm each one.
           permissions="$("${tools}/aapt2" dump permissions "$apk")"
-          if ! grep -q "name='android.permission.REQUEST_INSTALL_PACKAGES'" <<< "$permissions"; then
-            echo "::error::The APK does not ask for REQUEST_INSTALL_PACKAGES, which its updates need"
-            exit 1
-          fi
+          for permission in REQUEST_INSTALL_PACKAGES UPDATE_PACKAGES_WITHOUT_USER_ACTION; do
+            if ! grep -q "name='android.permission.${permission}'" <<< "$permissions"; then
+              echo "::error::The APK does not ask for ${permission}, which its updates need"
+              exit 1
+            fi
+          done
           name="$(sed -nE "s/.* versionName='([^']*)'.*/\1/p" <<< "$badging")"
           if [ -n "${VERSION}" ] && [ "$name" != "${VERSION}" ]; then
             echo "::error::Built version ${name} does not match the tag's ${VERSION}"
