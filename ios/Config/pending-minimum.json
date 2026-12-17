@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "Connections sends a kind only the web finishes to the dashboard from the finishesOn mark GET /api/connections gives its connect and reconnect, which instances write only from #3619. Against an older instance the app starts the setup and says to finish it on the web, as before",
+      "pr": 3619,
+      "server": "#3619"
+    }
+  ]
 }
