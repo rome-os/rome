@@ -10212,6 +10212,56 @@
           }
         }
       }
+    },
+    "Setting up your Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在创建你的 Rome"
+          }
+        }
+      }
+    },
+    "It opens here once it is ready." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "好了会在这里自动打开。"
+          }
+        }
+      }
+    },
+    "Could not set up your Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没能创建你的 Rome"
+          }
+        }
+      }
+    },
+    "Try again in Rome Cloud." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Rome Cloud 重试。"
+          }
+        }
+      }
+    },
+    "Open Rome Cloud" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 Rome Cloud"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

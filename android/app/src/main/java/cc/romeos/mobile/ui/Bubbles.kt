@@ -203,13 +203,21 @@ private fun MarkBadge(mark: String, modifier: Modifier) {
 }
 
 /**
- * An agent reply: a bubble on the left. Bubbles of one run share their inner corners.
+ * An agent reply: a bubble on the left. Bubbles of one run share their inner corners. Its menu
+ * ends with Report, apart (`onReport`).
  * `parseNow` lays its words out in the first frame instead of a few frames later, for a
  * bubble that must show whole the moment it appears: in a reply chain opening, or among the
  * rows a chat opens on.
  */
 @Composable
-fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, parseNow: Boolean = false) {
+fun AgentBubble(
+    row: TranscriptRow.AgentText,
+    canReply: Boolean,
+    onReply: (Quote) -> Unit,
+    onJump: ((String) -> Unit)?,
+    onReport: () -> Unit,
+    parseNow: Boolean = false,
+) {
     var menu by remember { mutableStateOf(false) }
     val press = rememberPressPoint()
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
@@ -266,6 +274,7 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
             } else {
                 null
             },
+            report = onReport,
         )
     }
 }
@@ -275,7 +284,15 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
 private fun Modifier.pressMenu(enabled: Boolean, open: () -> Unit) = if (enabled) combinedClickable(onClick = {}, onLongClick = open) else this
 
 @Composable
-private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, text: String, select: () -> Unit, reply: (() -> Unit)?) {
+private fun MessageMenu(
+    point: PressPoint,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    text: String,
+    select: () -> Unit,
+    reply: (() -> Unit)?,
+    report: (() -> Unit)? = null,
+) {
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     val actions = buildList {
         if (reply != null) add(MenuAction(stringResource(R.string.reply), RomeIcons.Reply, onClick = reply))
@@ -284,7 +301,9 @@ private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> U
             add(MenuAction(stringResource(R.string.select_text), RomeIcons.SelectText, onClick = select))
         }
     }
-    PressMenu(point, expanded, onDismiss, actions)
+    // Report on the Agent's replies, apart from the rest, as on iOS.
+    val apart = report?.let { listOf(MenuAction(stringResource(R.string.report), RomeIcons.Report, onClick = it)) }.orEmpty()
+    PressMenu(point, expanded, onDismiss, actions, apart)
 }
 
 /** A reply's quote: one line of what it answers; a tap opens the reply chain. Plain text where `onJump` is null. */

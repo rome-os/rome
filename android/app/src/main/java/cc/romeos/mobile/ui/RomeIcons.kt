@@ -68,6 +68,7 @@ object RomeIcons {
     val RemoveCircle @Composable get() = icon(R.drawable.ic_do_not_disturb_on)
     val Repeat @Composable get() = icon(R.drawable.ic_repeat)
     val Reply @Composable get() = icon(R.drawable.ic_reply)
+    val Report @Composable get() = icon(R.drawable.ic_feedback)
     val Schedule @Composable get() = icon(R.drawable.ic_schedule)
     val Search @Composable get() = icon(R.drawable.ic_search)
     val SelectText @Composable get() = icon(R.drawable.ic_text_select_start)

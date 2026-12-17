@@ -3,6 +3,8 @@ package cc.romeos.mobile.ui
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -49,55 +51,65 @@ class MenuAction(
 
 /**
  * The app's menu, as Material 3 Expressive draws a vertical menu: one rounded surface, an optional
- * label on top, the choices with rounded corners of their own. It opens [MenuAnchorGap] off its
- * parent, below it when it fits, else above, so put it in a `Box` with what opens it. A choice
- * closes the menu, then runs.
+ * label on top, the choices with rounded corners of their own. [apart] choices, when there are
+ * any, go in a second group under the first, [MenuAnchorGap] below it (a reply's Report). It opens
+ * [MenuAnchorGap] off its parent, below it when it fits, else above, so put it in a `Box` with
+ * what opens it. A choice closes the menu, then runs.
  */
 @Composable
-fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, label: String? = null) {
+fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, label: String? = null, apart: List<MenuAction> = emptyList()) {
     val density = LocalDensity.current
     val position = remember(density) {
         AnchoredMenuPosition(gap = with(density) { MenuAnchorGap.roundToPx() }, margin = with(density) { MenuWindowMargin.roundToPx() })
     }
+    val groups = listOf(actions, apart).filter { it.isNotEmpty() }
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            label?.let {
-                MenuDefaults.DropdownMenuGroupLabel {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 220.dp).padding(end = 12.dp),
-                    )
+        groups.forEachIndexed { index, group ->
+            if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, groups.size)) {
+                val labelled = index == 0 && label != null
+                if (labelled) {
+                    MenuDefaults.DropdownMenuGroupLabel {
+                        Text(
+                            label.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 220.dp).padding(end = 12.dp),
+                        )
+                    }
                 }
-            }
-            actions.forEachIndexed { at, action ->
-                val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                DropdownMenuItem(
-                    onClick = {
-                        onDismiss()
-                        action.onClick()
-                    },
-                    text = { Text(action.label) },
-                    shape = itemShape(at, actions.size, labelled = label != null),
-                    modifier = if (action.checked) Modifier.semantics { selected = true } else Modifier,
-                    leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
-                    trailingContent = if (action.checked) {
-                        { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                    } else {
-                        null
-                    },
-                    colors = if (action.destructive) {
-                        MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
-                    } else {
-                        MenuDefaults.itemColors()
-                    },
-                )
+                group.forEachIndexed { at, action -> MenuItem(action, itemShape(at, group.size, labelled), onDismiss) }
             }
         }
     }
+}
+
+/** One choice: a destructive one in the error color, a checked one with a check after it. */
+@Composable
+private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
+    val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    DropdownMenuItem(
+        onClick = {
+            onDismiss()
+            action.onClick()
+        },
+        text = { Text(action.label) },
+        shape = shape,
+        modifier = if (action.checked) Modifier.semantics { selected = true } else Modifier,
+        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
+        trailingContent = if (action.checked) {
+            { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+        } else {
+            null
+        },
+        colors = if (action.destructive) {
+            MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
+        } else {
+            MenuDefaults.itemColors()
+        },
+    )
 }
 
 /**
@@ -178,8 +190,8 @@ fun Modifier.notePress(point: PressPoint): Modifier = pointerInput(point) {
 
 /** A menu that opens where the element was pressed. Put it in the element's `Box`. */
 @Composable
-fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>) {
+fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, apart: List<MenuAction> = emptyList()) {
     Box(Modifier.offset { IntOffset(point.at.x.roundToInt(), point.at.y.roundToInt()) }) {
-        RomeMenu(expanded, onDismiss, actions)
+        RomeMenu(expanded, onDismiss, actions, apart = apart)
     }
 }
