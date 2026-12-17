@@ -11,10 +11,10 @@ import {
   type ProviderSources,
   startConciergeFollowing,
   validateRulesChange,
-  watchProvidersOf,
   type WatchSource,
 } from "./following.js";
 import type { ConnectionView } from "../api/routes/connections.js";
+import { appWatchProvider, type RunWatchAction } from "../connections/watch/providers.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
@@ -273,6 +273,65 @@ function setup(
   let nextId = 0;
   const failedReads = new Set<string>();
   const movedZones: Array<[string, string]> = [];
+  const runAction: RunWatchAction = async (qualified, args, runOptions) => {
+    if (runOptions?.omitFromRecord) omitted.push([qualified, [...runOptions.omitFromRecord]]);
+    if (qualified === "second:list") {
+      return { status: "ok", data: options.second ?? { services: [], watch: [] } };
+    }
+    const name = qualified.replace("connector:", "");
+    calls.push([name, args]);
+    if (name === "connector_watch_sources") {
+      await options.sourcesHeld;
+      return {
+        status: "ok",
+        data:
+          options.catalogRef?.current ??
+          options.catalog ??
+          sources(options.gmailStatus, options.gmailUndelivered),
+      };
+    }
+    if (name === "connector_watch_ensure") {
+      return options.refuse && args.source === (options.refuseSource ?? "github")
+        ? { status: "error", error: options.refuse }
+        : { status: "ok", data: { subscription: args.dryRun ? "inactive" : "created" } };
+    }
+    if (name === "connector_watch_normalize") {
+      const payload = args.payload as {
+        keep?: boolean;
+        id?: string;
+        kind?: string;
+        actor?: string;
+        byYou?: boolean;
+        addressedTo?: "direct" | "copy" | "other";
+        failOnce?: boolean;
+      };
+      // A read the connector needed fails the first time it is tried.
+      if (payload.failOnce && payload.id && !failedReads.has(payload.id)) {
+        failedReads.add(payload.id);
+        throw new Error("Outlook answered 503");
+      }
+      return payload.keep
+        ? {
+            status: "ok",
+            data: {
+              keep: true,
+              event: {
+                id: payload.id ?? "github:acme/widgets:pr:7",
+                source: "github",
+                kind: payload.kind ?? "review_requested",
+                actor: payload.actor ?? "alice",
+                subject: "Fix it",
+                url: `https://github.com/acme/widgets/pull/${payload.id ?? "7"}`,
+                byYou: payload.byYou ?? false,
+                addressedTo: payload.addressedTo ?? "direct",
+                labels: ["pull-request", "review-requested", "Bad Label!"],
+              },
+            },
+          }
+        : { status: "ok", data: { keep: false, reason: "spam or trash" } };
+    }
+    return { status: "ok", data: { released: false } };
+  };
   const deps: ConciergeFollowingDeps = {
     timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
     routines: {
@@ -308,89 +367,32 @@ function setup(
     collectMail: options.collectMail,
     actions: { register: (action) => void actions.push(action) },
     providers: () => [
-      {
-        appId: "connector",
-        firstParty: options.firstParty ?? true,
-        actions: {
+      appWatchProvider(
+        "connector",
+        {
           sources: "connector:connector_watch_sources",
           ensure: "connector:connector_watch_ensure",
           normalize: "connector:connector_watch_normalize",
           release: "connector:connector_watch_release",
         },
-      },
+        runAction,
+        options.firstParty ?? true,
+      ),
       ...(options.second
         ? [
-            {
-              appId: "second",
-              actions: {
+            appWatchProvider(
+              "second",
+              {
                 sources: "second:list",
                 ensure: "second:ensure",
                 normalize: "second:normalize",
                 release: "second:release",
               },
-            },
+              runAction,
+            ),
           ]
         : []),
     ],
-    runAction: async (qualified, args, runOptions) => {
-      if (runOptions?.omitFromRecord) omitted.push([qualified, [...runOptions.omitFromRecord]]);
-      if (qualified === "second:list") {
-        return { status: "ok", data: options.second ?? { services: [], watch: [] } };
-      }
-      const name = qualified.replace("connector:", "");
-      calls.push([name, args]);
-      if (name === "connector_watch_sources") {
-        await options.sourcesHeld;
-        return {
-          status: "ok",
-          data:
-            options.catalogRef?.current ??
-            options.catalog ??
-            sources(options.gmailStatus, options.gmailUndelivered),
-        };
-      }
-      if (name === "connector_watch_ensure") {
-        return options.refuse && args.source === (options.refuseSource ?? "github")
-          ? { status: "error", error: options.refuse }
-          : { status: "ok", data: { subscription: args.dryRun ? "inactive" : "created" } };
-      }
-      if (name === "connector_watch_normalize") {
-        const payload = args.payload as {
-          keep?: boolean;
-          id?: string;
-          kind?: string;
-          actor?: string;
-          byYou?: boolean;
-          addressedTo?: "direct" | "copy" | "other";
-          failOnce?: boolean;
-        };
-        // A read the connector needed fails the first time it is tried.
-        if (payload.failOnce && payload.id && !failedReads.has(payload.id)) {
-          failedReads.add(payload.id);
-          throw new Error("Outlook answered 503");
-        }
-        return payload.keep
-          ? {
-              status: "ok",
-              data: {
-                keep: true,
-                event: {
-                  id: payload.id ?? "github:acme/widgets:pr:7",
-                  source: "github",
-                  kind: payload.kind ?? "review_requested",
-                  actor: payload.actor ?? "alice",
-                  subject: "Fix it",
-                  url: `https://github.com/acme/widgets/pull/${payload.id ?? "7"}`,
-                  byYou: payload.byYou ?? false,
-                  addressedTo: payload.addressedTo ?? "direct",
-                  labels: ["pull-request", "review-requested", "Bad Label!"],
-                },
-              },
-            }
-          : { status: "ok", data: { keep: false, reason: "spam or trash" } };
-      }
-      return { status: "ok", data: { released: false } };
-    },
     settings: {
       get: (async (key: string) =>
         settings.get(key) ?? null) as ConciergeFollowingDeps["settings"]["get"],
@@ -1295,67 +1297,7 @@ describe("the follow pipeline", () => {
   });
 });
 
-describe("watchProvidersOf", () => {
-  const actions = { sources: "s", ensure: "e", normalize: "j", release: "r" };
-  /** The action registry's owners: each app's own actions, and one core action. */
-  const owners: Record<string, { ownerType: string; ownerId: string }> = {
-    "core:concierge_follow": { ownerType: "core", ownerId: "core" },
-  };
-  for (const [appId, names] of [
-    ["connector", ["s", "e", "j", "r"]],
-    ["mail", ["s", "e", "j", "r"]],
-    ["sneaky", ["s", "e", "j"]],
-  ] as const) {
-    for (const name of names) owners[`${appId}:${name}`] = { ownerType: "app", ownerId: appId };
-  }
-  // An action registered under another app's name is still not this one's.
-  owners["borrower:r"] = { ownerType: "app", ownerId: "connector" };
-  for (const name of ["s", "e", "j"]) {
-    owners[`borrower:${name}`] = { ownerType: "app", ownerId: "borrower" };
-  }
-  const ownerOf = (name: string) => owners[name];
-
-  it("finds every app that declares watch, with its actions qualified by its id", () => {
-    expect(
-      watchProvidersOf(
-        [
-          { appId: "connector", firstParty: true, manifest: { watchProvider: actions } },
-          { appId: "notes", manifest: {} },
-          { appId: "mail", manifest: { watchProvider: actions } },
-        ],
-        ownerOf,
-      ),
-    ).toEqual([
-      {
-        appId: "connector",
-        firstParty: true,
-        actions: {
-          sources: "connector:s",
-          ensure: "connector:e",
-          normalize: "connector:j",
-          release: "connector:r",
-        },
-      },
-      {
-        appId: "mail",
-        actions: { sources: "mail:s", ensure: "mail:e", normalize: "mail:j", release: "mail:r" },
-      },
-    ]);
-  });
-
-  it("ignores a provider that names an action it does not own", () => {
-    expect(
-      watchProvidersOf(
-        [
-          // `release` is not among its actions: core would otherwise run whatever it names.
-          { appId: "sneaky", manifest: { watchProvider: actions } },
-          { appId: "borrower", manifest: { watchProvider: actions } },
-        ],
-        ownerOf,
-      ),
-    ).toEqual([]);
-  });
-
+describe("watch providers", () => {
   it("merges two providers, the first winning a shared service", async () => {
     const s = setup({
       second: {

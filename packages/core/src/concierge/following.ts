@@ -1,10 +1,9 @@
 import { BRIEF_SETTINGS_KEY, managedBriefOwners } from "./brief-schedules.js";
 // What the Concierge follows for the guardian. What can be followed belongs to
-// the connections: the connector app answers which services it connects and,
-// for each one it can watch, its status, kinds and options
-// (`connector:connector_watch_sources`), subscribes at the source
-// (`connector:connector_watch_ensure`), and puts each raw event in the common shape
-// (`connector:connector_watch_normalize`). Core never names a source. It keeps the
+// the connections: each watch provider (connections/watch/providers.ts)
+// answers which services it connects and, for each one it can watch, its
+// status, kinds and options, subscribes at the source, and puts each raw event
+// in the common shape. Following never names a source. It keeps the
 // follows and one event-bus routine per raw event a follow listens on. Events
 // are batched, triaged by the `concierge-triage` agent (triage.ts), and what
 // triage kept reaches the Concierge as quiet system turns: important ones after
@@ -31,6 +30,7 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";
+import type { WatchProvider } from "../connections/watch/providers.js";
 import type {
   ConciergeFollowItemRow,
   ConciergeFollowItemsRepository,
@@ -111,51 +111,6 @@ const SOURCES_TTL_MS = 30_000;
 type ActionOutcome = { status: string; data?: unknown; error?: string };
 
 type WatchTrigger = { eventName: string; filter?: { field: string; equals: string }[] };
-
-/** The actions one app provides watch through, qualified by the app's id. */
-export interface WatchProvider {
-  appId: string;
-  actions: { sources: string; ensure: string; normalize: string; release: string };
-  /** Shipped with Rome. Only such a provider may take over a gone source's follows. */
-  firstParty?: boolean;
-}
-
-/**
- * The watch providers among the enabled apps: each app that declares
- * `watchProvider` in its manifest, with its action names qualified by its id.
- * Core never names a provider. Core runs these actions as the Concierge, so an
- * app whose four names are not all its own actions provides nothing.
- */
-export function watchProvidersOf(
-  apps: readonly {
-    appId: string;
-    firstParty?: boolean;
-    manifest: { watchProvider?: WatchProvider["actions"] };
-  }[],
-  /** Who registered an action, as the action registry says. */
-  ownerOf: (action: string) => { ownerType: string; ownerId: string } | undefined,
-): WatchProvider[] {
-  return apps.flatMap((app) => {
-    const declared = app.manifest.watchProvider;
-    if (!declared) return [];
-    const isOwn = (name: string) => {
-      const owner = ownerOf(name);
-      return owner?.ownerType === "app" && owner.ownerId === app.appId;
-    };
-    const actions = {
-      sources: `${app.appId}:${declared.sources}`,
-      ensure: `${app.appId}:${declared.ensure}`,
-      normalize: `${app.appId}:${declared.normalize}`,
-      release: `${app.appId}:${declared.release}`,
-    };
-    const foreign = Object.values(actions).filter((name) => !isOwn(name));
-    if (foreign.length > 0) {
-      log.warn("watch provider names actions it does not have", { appId: app.appId, foreign });
-      return [];
-    }
-    return [{ appId: app.appId, actions, ...(app.firstParty ? { firstParty: true } : {}) }];
-  });
-}
 
 /**
  * What a provider's `sources` action answers: the services it connects itself,
@@ -266,17 +221,8 @@ export interface ConciergeFollowingDeps {
   >;
   routineEngine: Pick<RoutineEngine, "activate" | "deactivate">;
   actions: { register(action: Action): void };
-  /** The apps that declare `watchProvider` in their manifest, read live. */
+  /** What Rome's connections let the Concierge watch, read live. */
   providers(): WatchProvider[];
-  /**
-   * Runs an action as the Concierge. `omitFromRecord` names arguments whose
-   * values the execution record leaves out, such as an event's payload.
-   */
-  runAction(
-    name: string,
-    args: Record<string, unknown>,
-    options?: { omitFromRecord?: readonly string[] },
-  ): Promise<ActionOutcome>;
   settings: Pick<SettingsRepository, "get" | "set">;
   /** Rome's connections and placeholders, as `GET /connections` lists them. */
   connections(): Promise<ConnectionView[]>;
@@ -558,8 +504,8 @@ const RECONCILE_INTERVAL_MS = 6 * 60 * 60_000;
 const routineKey = (source: string, target: string, eventName: string) =>
   `${FOLLOW_KEY_PREFIX}${source}:${target}:${eventName}`;
 
-const failure = (name: string, outcome: ActionOutcome) =>
-  outcome.error ?? `${name} returned ${outcome.status}`;
+const failure = (provider: WatchProvider, operation: string, outcome: ActionOutcome) =>
+  outcome.error ?? `${provider.id} ${operation} returned ${outcome.status}`;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -613,12 +559,8 @@ export function startConciergeFollowing(
   // not call other actions. The connector's watch actions, and the queue's
   // timer that starts a Concierge turn, run in the context of boot instead.
   const outsideAction = AsyncLocalStorage.snapshot();
-  const run = (
-    provider: WatchProvider,
-    action: keyof WatchProvider["actions"],
-    args: Record<string, unknown>,
-    options?: { omitFromRecord?: readonly string[] },
-  ) => outsideAction(() => deps.runAction(provider.actions[action], args, options));
+  const outside = (call: () => Promise<ActionOutcome>): Promise<ActionOutcome> =>
+    outsideAction(call);
 
   const readStored = async (): Promise<StoredFollowing> => {
     const value = await deps.settings.get(CONCIERGE_FOLLOWING_SETTING_KEY);
@@ -691,13 +633,13 @@ export function startConciergeFollowing(
     const watch: WatchSource[] = [];
     const retired: RetiredSource[] = [];
     for (const provider of deps.providers()) {
-      const outcome = await run(provider, "sources", {}).catch((error: unknown) => ({
+      const outcome = await outside(() => provider.sources()).catch((error: unknown) => ({
         status: "error",
         error: messageOf(error),
       }));
       if (outcome.status !== "ok") {
         log.warn("watch provider unavailable", {
-          appId: provider.appId,
+          provider: provider.id,
           error: (outcome as ActionOutcome).error,
         });
         continue;
@@ -1703,13 +1645,15 @@ export function startConciergeFollowing(
 
   const ensure = async (provider: WatchProvider, follow: FollowRecord, dryRun: boolean) => {
     if (follow.kinds.length === 0) return;
-    const outcome = await run(provider, "ensure", {
-      source: follow.source,
-      target: follow.target,
-      kinds: follow.kinds,
-      dryRun,
-    });
-    if (outcome.status !== "ok") throw new Error(failure(provider.actions.ensure, outcome));
+    const outcome = await outside(() =>
+      provider.ensure({
+        source: follow.source,
+        target: follow.target,
+        kinds: follow.kinds,
+        dryRun,
+      }),
+    );
+    if (outcome.status !== "ok") throw new Error(failure(provider, "ensure", outcome));
   };
 
   // Every change reads the whole setting and writes it back, so two at once
@@ -1925,11 +1869,13 @@ export function startConciergeFollowing(
           (s) => s.source === existing.source,
         )?.provider;
         if (provider && others.length === 0) {
-          await run(provider, "release", {
-            source: existing.source,
-            target: existing.target,
-            consumer: CONSUMER,
-          }).catch(() => undefined);
+          await outside(() =>
+            provider.release({
+              source: existing.source,
+              target: existing.target,
+              consumer: CONSUMER,
+            }),
+          ).catch(() => undefined);
         }
       }
       return { removed };
@@ -1945,12 +1891,14 @@ export function startConciergeFollowing(
       // runs first, such as whether the mailbox's notifications can start.
       // A source that needs a target cannot be asked without one.
       if (source.target !== null) return "ready";
-      const outcome = await run(source.provider, "ensure", {
-        source: source.source,
-        target: source.account ?? "",
-        kinds: source.kinds.filter((k) => k.default).map((k) => k.kind),
-        dryRun: true,
-      }).catch((error: unknown) => ({ status: "error", error: messageOf(error) }));
+      const outcome = await outside(() =>
+        source.provider.ensure({
+          source: source.source,
+          target: source.account ?? "",
+          kinds: source.kinds.filter((k) => k.default).map((k) => k.kind),
+          dryRun: true,
+        }),
+      ).catch((error: unknown) => ({ status: "error", error: messageOf(error) }));
       return outcome.status === "ok" ? "ready" : "waiting";
     },
 
@@ -2065,17 +2013,19 @@ export function startConciergeFollowing(
       const read = await readProviders(true);
       const sources = read.watch;
       for (const source of sources.filter(mailSource)) {
-        if (source.status !== "ready" || !source.account) continue;
+        const account = source.account;
+        if (source.status !== "ready" || !account) continue;
         try {
           await exclusive(() => syncMailCollector(source));
-          const outcome = await run(source.provider, "ensure", {
-            source: source.source,
-            target: source.account,
-            kinds: source.kinds.map((k) => k.kind),
-            dryRun: false,
-          });
-          if (outcome.status !== "ok")
-            throw new Error(failure(source.provider.actions.ensure, outcome));
+          const outcome = await outside(() =>
+            source.provider.ensure({
+              source: source.source,
+              target: account,
+              kinds: source.kinds.map((k) => k.kind),
+              dryRun: false,
+            }),
+          );
+          if (outcome.status !== "ok") throw new Error(failure(source.provider, "ensure", outcome));
         } catch (error) {
           log.warn("mail collection not restored", {
             source: source.source,
@@ -2207,19 +2157,16 @@ export function startConciergeFollowing(
       let recordKey: string | undefined;
       let collectionError: unknown;
       if (collectingMail) {
-        const outcome = await run(
-          provider,
-          "normalize",
-          {
+        const outcome = await outside(() =>
+          provider.normalize({
             source,
             eventName,
             payload,
             account: target,
             kinds: watchedSource!.kinds.map((k) => k.kind),
-          },
-          { omitFromRecord: ["payload"] },
+          }),
         );
-        if (outcome.status !== "ok") throw new Error(failure(provider.actions.normalize, outcome));
+        if (outcome.status !== "ok") throw new Error(failure(provider, "normalize", outcome));
         collected = outcome.data as typeof collected;
         if (collected?.keep) {
           try {
@@ -2241,17 +2188,19 @@ export function startConciergeFollowing(
         )
           continue;
         const owner = ownerOfFollow(follow);
-        // The event itself (a whole mail, say) stays out of the execution record.
         const outcome = collectingMail
           ? { status: "ok", data: collected }
-          : await run(
-              provider,
-              "normalize",
-              { source, eventName, payload, account: follow.account, kinds: follow.kinds },
-              { omitFromRecord: ["payload"] },
+          : await outside(() =>
+              provider.normalize({
+                source,
+                eventName,
+                payload,
+                account: follow.account,
+                kinds: follow.kinds,
+              }),
             );
         if (outcome.status !== "ok") {
-          return { status: "error", error: failure(provider.actions.normalize, outcome) };
+          return { status: "error", error: failure(provider, "normalize", outcome) };
         }
         const normalized = outcome.data as
           | { keep: false; reason: string }

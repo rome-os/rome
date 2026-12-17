@@ -343,7 +343,8 @@ import { taskChatInstructions } from "./concierge/conclusion.js";
 import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
-import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
+import { startConciergeFollowing } from "./concierge/following.js";
+import { appWatchProviders } from "./connections/watch/providers.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
 import { ConnectOrigins } from "./connections/connect-origins.js";
 import type { GrantAccount } from "./connections/grant.js";
@@ -2278,9 +2279,12 @@ async function main() {
     // Every enabled app that declares `watchProvider`, read live so an install
     // or disable takes effect without a restart. Core names no provider.
     providers: () =>
-      watchProvidersOf(appCatalog.listResolved(), (name) => actionRegistry.getMetadata(name)),
-    runAction: (name, args, options) =>
-      actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
+      appWatchProviders(
+        appCatalog.listResolved(),
+        (name) => actionRegistry.getMetadata(name),
+        (name, args, options) =>
+          actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
+      ),
     settings: settingsRepo,
     // The same projection `GET /connections` serves, so both read one model.
     connections: () =>
