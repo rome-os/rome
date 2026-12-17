@@ -1128,7 +1128,17 @@
       "nextAttempt": "下次尝试",
       "failure": "最近失败",
       "copy": "复制",
-      "copied": "已复制"
+      "copied": "已复制",
+      "ownerFailures": {
+        "title": "Webhook 投递问题",
+        "rejected_one": "{{count}} 个被拒绝",
+        "rejected_other": "{{count}} 个被拒绝",
+        "failed_one": "{{count}} 次尝试失败",
+        "failed_other": "{{count}} 次尝试失败",
+        "latest": "最近一次：{{time}}",
+        "latestJustNow": "最近一次：刚刚",
+        "unnamedOwner": "投递 URL 及其他 URL"
+      }
     },
     "diagnosis": {
       "title": "诊断",

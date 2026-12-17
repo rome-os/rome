@@ -1128,7 +1128,17 @@
       "nextAttempt": "Next attempt",
       "failure": "Last failure",
       "copy": "Copy",
-      "copied": "Copied"
+      "copied": "Copied",
+      "ownerFailures": {
+        "title": "Webhook delivery problems",
+        "rejected_one": "{{count}} rejected",
+        "rejected_other": "{{count}} rejected",
+        "failed_one": "{{count}} failed attempt",
+        "failed_other": "{{count}} failed attempts",
+        "latest": "latest {{time}}",
+        "latestJustNow": "latest just now",
+        "unnamedOwner": "Deposit URL and other URLs"
+      }
     },
     "diagnosis": {
       "title": "Diagnosis",

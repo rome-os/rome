@@ -98,6 +98,7 @@ import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
+import { RelayOwnerFailuresList, type RelayOwnerFailures } from "@/components/relay-owner-failures";
 import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
 import { useTheme } from "@/hooks/use-theme";
 import { StatusIndicator } from "@/lib/connection-status";
@@ -1099,6 +1100,8 @@ interface RelayHealth {
     status: number | null;
     error: string | null;
   } | null;
+  /** Absent from a core that predates it. */
+  ownerFailures?: RelayOwnerFailures[];
 }
 
 function RelayHealthSection() {
@@ -1199,6 +1202,7 @@ function RelayHealthSection() {
                 </RelayHealthRow>
               )}
             </dl>
+            <RelayOwnerFailuresList failures={relay.ownerFailures ?? []} />
           </CardContent>
         </Card>
       )}
