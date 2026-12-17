@@ -97,9 +97,9 @@ internal fun AiToolsRow(workspace: Workspace, onClick: () -> Unit) {
     ) {
         Icon(RomeIcons.Sparkles, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.ai_tools), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(stringResource(R.string.ai_tools), style = RowTitle, color = MaterialTheme.colorScheme.onSurface)
             // One line: a long state loses its tail, never wraps.
-            if (summary != AiSummary.Loading) Text(text, fontSize = 13.sp, color = toneColor(summary.tone), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (summary != AiSummary.Loading) Text(text, style = RowLine, color = toneColor(summary.tone), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (summary == AiSummary.NotSetUp) {
             // The same page as the row: the guardian connects there.
@@ -178,6 +178,13 @@ internal fun AiToolsPage(workspace: Workspace) {
     }
 }
 
+/**
+ * A two-line row's title and the line under it, set close as iOS sets them (2 pt apart, each line
+ * its own height): a 13 sp line would otherwise take the body style's 24 sp line height.
+ */
+private val RowTitle @Composable get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp)
+private val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
+
 /** Where an account row's name starts, after its mark: the hairlines between rows start there. */
 private val AccountTextStart = 58.dp
 
@@ -210,7 +217,7 @@ private fun AccountRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(name, style = RowTitle, color = MaterialTheme.colorScheme.onSurface)
                 // Tinted as the web's badge: the default is the state to notice.
                 if (isDefault) {
                     Text(
@@ -222,7 +229,7 @@ private fun AccountRow(
                     )
                 }
             }
-            Text(line, fontSize = 13.sp, color = toneColor(tone))
+            Text(line, style = RowLine, color = toneColor(tone))
             // Beside Log out the row has no room for a second button: quiet, as on the web.
             if (defaultLabel != null && action != AiAccountLine.Action.None) {
                 Text(
