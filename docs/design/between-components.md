@@ -12,13 +12,15 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 
 | Owner | Its receiver | Path it gives out | Posted to by |
 | --- | --- | --- | --- |
-| LINE kind of connection | Connections' receiver | The connection | LINE |
+| LINE kind of connection | Connections' receiver | The account's bot user id, set during setup | LINE |
 | Kind of connection of Rome's Slack app | Connections' receiver | The workspace, added by Rome Cloud's Slack gateway | Rome Cloud's Slack gateway |
 | Kind of connection of Rome's Discord bot | Connections' receiver | The server, added by Rome Cloud's Discord gateway | Rome Cloud's Discord gateway |
 | Email kind of connection | Connections' receiver | None | Rome Cloud's mail service |
 | Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
 
 Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, which reaches the Connector app.
+
+A LINE account set up before LINE had paths moves once, when its connection starts, from `…/h/abc/line` to `…/h/abc/line/U1`. A request still posted to `…/h/abc/line` goes to each LINE connection in turn. On that path Connections answers not yet for a request no LINE connection has taken only while a connection starts, and rejects a message for a connection that waits for the guardian to reconnect. A request a connection has taken still waits while Chats cannot record its messages, as on any path. So an account that has not moved holds the others only while a connection starts or Chats cannot record. Not yet true: the code gives every LINE connection `…/h/abc/line` with no path, and moves none.
 
 1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook.
 2. The outside service posts a request to that URL `mailbox.post`.
@@ -28,7 +30,8 @@ Not yet true: Rome's own email and the Connector app still post to the mailbox's
 True only of the whole:
 
 - A message sent while Rome is stopped reaches its connection once Rome runs again.
-- A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/c1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature.
+- A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/U1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature.
+- A LINE account on its own path that waits, as while its connection starts, delays no other LINE account. On `…/h/abc/line`, an account whose connection starts holds the others until it has started. This is a rule of routing, not of how many accounts a guardian connects: LINE offers one account per Rome today, and the rule holds once it offers several. Not yet true: every LINE account shares one path.
 - A Slack workspace that waits for the guardian's approval delays no other workspace. Not yet true: one hold covers every workspace.
 - Rome's own email reaches the email kind of connection whether or not the Connector app is installed. Not yet true.
 
