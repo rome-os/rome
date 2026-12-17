@@ -33,7 +33,10 @@ app's `github` endpoint in this Rome's relay mailbox. Core works out that URL
 itself; a caller does not pass it. The gateway first checks, with the guardian's token, that
 an installation of the app holds the repository. Each event arrives signed with
 this app's `githubWebhookSecret`, as a repository webhook's delivery would, so
-the `/webhook` handler is unchanged. While GitHub is connected through the
+the `/webhook` handler is unchanged. This app copies that key into core's
+`githubAppDepositSecret` each time it starts and each time it follows a
+repository, and core sends only that copy. With no copy, core refuses a follow
+and skips a renewal. While GitHub is connected through the
 OAuth app, `core:github_app_watch` answers `github_app_not_connected` and the
 repository webhook path runs as before. An organization-wide `defer` always
 uses an organization webhook.

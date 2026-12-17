@@ -159,5 +159,8 @@ eventSources:
   - events: "provider:event:stripe.stripe_charge_succeeded"
     ensureAction: connector_event_ensure
 
+hooks:
+  - hooks/app-started
+
 skills:
   - skills/composio-cli

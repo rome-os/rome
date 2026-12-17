@@ -28,14 +28,6 @@ export class SettingsRepository {
       });
   }
 
-  /** Store `value` only when `key` holds nothing yet; a stored value stays. */
-  async setIfAbsent(key: string, value: unknown): Promise<void> {
-    await this.db
-      .insert(settings)
-      .values({ key, value, updatedAt: new Date() })
-      .onConflictDoNothing({ target: settings.key });
-  }
-
   /**
    * An automatic language (one the dashboard detected) never replaces an
    * explicit choice, but it may replace an earlier detection, such as a

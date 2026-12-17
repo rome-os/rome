@@ -229,9 +229,28 @@ export async function ensureGithubWebhookSecret(deps: AppActionRuntimeDeps): Pro
   const secret =
     (await settings.get("githubWebhookSecret")) ||
     (await settings.setIfAbsent("githubWebhookSecret", randomBytes(32).toString("hex")));
-  const core = deps.appContext.repositories.settings;
-  if ((await core.get<string>(CORE_SECRET_KEY)) !== secret) await core.set(CORE_SECRET_KEY, secret);
+  await copyToCore(deps.appContext, secret);
   return secret;
+}
+
+/** Copy this app's GitHub key, when it has one, into core, which sends only
+ *  that copy to the gateway. Run at each app start: the key this app verifies
+ *  with is the only one GitHub App deliveries may be signed with. Mints none,
+ *  because with no key here nothing verifies a delivery. */
+export async function copyGithubWebhookSecretToCore(
+  appContext: AppActionRuntimeDeps["appContext"],
+): Promise<string | null> {
+  const secret = await new SettingsStore(appContext.db).get("githubWebhookSecret");
+  if (secret) await copyToCore(appContext, secret);
+  return secret;
+}
+
+async function copyToCore(
+  appContext: AppActionRuntimeDeps["appContext"],
+  secret: string,
+): Promise<void> {
+  const core = appContext.repositories.settings;
+  if ((await core.get<string>(CORE_SECRET_KEY)) !== secret) await core.set(CORE_SECRET_KEY, secret);
 }
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {

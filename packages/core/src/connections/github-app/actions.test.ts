@@ -27,7 +27,7 @@ function setup(
 ) {
   let action: Action | undefined;
   let kept: GithubAppWatch[] = options.kept ?? [];
-  let secret = options.secret === undefined ? SECRET : options.secret;
+  const secret = options.secret === undefined ? SECRET : options.secret;
   let url = options.url === undefined ? ENDPOINT : options.url;
   const fetchImpl = rs.fn(
     async (_url: URL, _init?: RequestInit) =>
@@ -54,9 +54,6 @@ function setup(
         },
       },
       depositSecret: async () => secret,
-      keepDepositSecret: async (next) => {
-        secret ??= next;
-      },
       depositUrl: async () => url,
     },
   );
@@ -269,54 +266,32 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.kept().map((w) => w.depositSecret)).toEqual([SECRET, SECRET]);
   });
 
-  it("uses the newest kept watch's key before the Connector has copied it", async () => {
-    const FIRST = "f".repeat(64);
-    const LAST = "l".repeat(64);
+  it("renews nothing, and keeps the watches, while no key is kept", async () => {
     const kept = [
-      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: FIRST },
-      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: LAST },
+      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: "f".repeat(64) },
+      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: "l".repeat(64) },
     ];
     const s = setup({ secret: null, kept, answer: { status: 200, body: {} } });
     await s.renew();
-    const renewed = s.fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
-    expect(renewed.map((body) => body.depositSecret)).toEqual([LAST, LAST]);
-
-    s.fetchImpl.mockClear();
-    await s.run({ repo: "acme/c" });
-    expect(sent(s.fetchImpl).body.depositSecret).toBe(LAST);
+    expect(s.fetchImpl).not.toHaveBeenCalled();
+    expect(s.kept().map((w) => w.repo)).toEqual(["acme/a", "acme/b"]);
   });
 
-  it("keeps the newest watch's key, so stopping that watch does not switch keys", async () => {
-    const FIRST = "f".repeat(64);
-    const LAST = "l".repeat(64);
+  it("never changes the key when a watch stops", async () => {
     const kept = [
-      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: FIRST },
-      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: LAST },
-    ];
-    const s = setup({ secret: null, kept, answer: { status: 200, body: {} } });
-    await s.renew();
-    expect(s.secret()).toBe(LAST);
-    await s.run({ repo: "acme/b", stop: true });
-
-    s.fetchImpl.mockClear();
-    await s.renew();
-    expect(sent(s.fetchImpl).body).toMatchObject({ repo: "acme/a", depositSecret: LAST });
-  });
-
-  it("keeps the newest watch's key when that watch stops before any renewal", async () => {
-    const FIRST = "f".repeat(64);
-    const LAST = "l".repeat(64);
-    const kept = [
-      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: FIRST },
-      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: LAST },
+      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: "f".repeat(64) },
+      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: "l".repeat(64) },
     ];
     const s = setup({ secret: null, kept, answer: { status: 200, body: {} } });
     await s.run({ repo: "acme/b", stop: true });
-    expect(s.secret()).toBe(LAST);
+    expect(s.secret()).toBeNull();
 
-    s.fetchImpl.mockClear();
-    await s.renew();
-    expect(sent(s.fetchImpl).body).toMatchObject({ repo: "acme/a", depositSecret: LAST });
+    const withKey = setup({ kept, answer: { status: 200, body: {} } });
+    await withKey.run({ repo: "acme/b", stop: true });
+    expect(withKey.secret()).toBe(SECRET);
+    withKey.fetchImpl.mockClear();
+    await withKey.renew();
+    expect(sent(withKey.fetchImpl).body).toMatchObject({ repo: "acme/a", depositSecret: SECRET });
   });
 
   it("refuses to follow when no key is kept", async () => {
@@ -369,7 +344,6 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
           },
         },
         depositSecret: async () => SECRET,
-        keepDepositSecret: async () => {},
         depositUrl: async () => ENDPOINT,
       },
     );

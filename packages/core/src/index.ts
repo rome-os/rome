@@ -2138,7 +2138,6 @@ async function main() {
     },
     depositSecret: async () =>
       (await settingsRepo.get<string>(GITHUB_APP_DEPOSIT_SECRET_KEY)) ?? null,
-    keepDepositSecret: (secret) => settingsRepo.setIfAbsent(GITHUB_APP_DEPOSIT_SECRET_KEY, secret),
     // The Connector receives GitHub's events, on its `github` path.
     depositUrl: endpointUrl("apps/connector/github"),
   });
