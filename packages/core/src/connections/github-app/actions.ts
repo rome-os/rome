@@ -276,9 +276,15 @@ export function registerGithubAppActions(
           // repository of this Rome. Without both, the watch waits for the
           // next renewal.
           const depositUrl = await options.depositUrl();
-          if (!depositUrl) return;
           const depositSecret = await options.depositSecret();
-          if (!depositSecret) return;
+          if (!depositUrl || !depositSecret) {
+            log.warn("github app watch not renewed: no mailbox or key", {
+              repo: watch.repo,
+              mailbox: Boolean(depositUrl),
+              key: Boolean(depositSecret),
+            });
+            return;
+          }
           const result = await call({ kind: "watch", repo: watch.repo, depositUrl, depositSecret });
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
             log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
