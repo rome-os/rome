@@ -320,7 +320,7 @@ function WebLogin() {
     <button
       type="button"
       onClick={onClick}
-      className="mt-2 min-h-[var(--control-h-lg)] text-ui font-medium text-primary underline-offset-4 hover:underline focus:outline-none focus-visible:underline"
+      className="mt-2 min-h-[var(--control-h-lg)] text-ui font-medium text-primary-text underline-offset-4 hover:underline focus:outline-none focus-visible:underline"
     >
       {label}
     </button>

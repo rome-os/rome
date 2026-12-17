@@ -123,6 +123,16 @@ describe("CallbackPage error display", () => {
     expect(await screen.findByText(/Rome Cloud rejected this sign-in link/i)).toBeTruthy();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("translates a bare access_denied and offers the way back to sign-in", async () => {
+    renderCallback("?error=access_denied");
+
+    expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
+    expect(screen.queryByText("access_denied")).toBeNull();
+    expect(screen.getByRole("link", { name: "Return to sign-in" }).getAttribute("href")).toBe(
+      "/login",
+    );
+  });
 });
 
 describe("CallbackPage return-leg routing", () => {
