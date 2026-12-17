@@ -465,17 +465,23 @@ describe("connector API GitHub webhook outbox", () => {
       log: { debug: rs.fn(), warn: rs.fn(), error: rs.fn(), info: rs.fn() },
     } as unknown as RomeAppContext;
     const api = createApiHandler(ctx);
-    const unsigned = (service: string) =>
+    const unsigned = (service: string, headers: Record<string, string> = {}) =>
       ({
         path: ["webhook", service],
         method: "POST",
-        headers: { host: "rome.test" },
+        headers: { host: "rome.test", ...headers },
         body: new TextEncoder().encode("{}"),
       }) as unknown as RomeAppApiRequest;
 
     // Not dropped as a Composio delivery with no Composio account (202).
     expect((await api.handle(unsigned("google"))).status).toBe(401);
     expect((await api.handle(unsigned("microsoft"))).status).toBe(401);
+    // Nor taken by another service's check its headers name.
+    expect(
+      (await api.handle(unsigned("google", { "x-rome-mail-source": "agentmail" }))).status,
+    ).toBe(401);
+    expect((await api.handle(unsigned("microsoft", { "x-rome-google": "1" }))).status).toBe(401);
+    expect(ctx.runAction).not.toHaveBeenCalled();
     sqlite.close();
   });
 

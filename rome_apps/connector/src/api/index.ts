@@ -197,7 +197,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
         return await this.handleListEvents(request);
       }
       // A service posts to its own path below the route, or, from before it
-      // had one, to the route itself. The headers say which service it is.
+      // had one, to the route itself (handleWebhook).
       if (
         method === "POST" &&
         request.path[0] === "webhook" &&
@@ -900,6 +900,19 @@ class ComposioApiHandler implements RomeAppApiHandler {
   }
 
   private async handleWebhook(request: RomeAppApiRequest): Promise<Response> {
+    // On a service's own path the path picks its check, whatever the headers
+    // say; on the route alone, from before services had paths, the headers do.
+    switch (request.path[1]) {
+      case "github":
+        return await this.handleGithubWebhook(request);
+      case "google":
+        return await this.handleGoogle(request);
+      case "microsoft":
+        return await this.handleMicrosoft(request);
+      case "composio":
+        return await this.handleComposioWebhook(request);
+    }
+
     // Rome Mail rides the same relay/webhook transport but is not a
     // Composio webhook. Rome Cloud stamps `x-rome-mail-source: agentmail` on the
     // deposit (the relay strips only `x-rome-internal-*`, so this marker
@@ -911,36 +924,41 @@ class ComposioApiHandler implements RomeAppApiHandler {
     }
 
     // Rome's own GitHub webhook (no Composio): GitHub stamps `X-GitHub-Event` on
-    // every delivery. This rides the same relay/`/webhook` transport as Composio
-    // (custom headers survive replay, like `x-rome-mail-source`), but verifies
-    // GitHub's own HMAC scheme against the secret `connector:connector_github_subscribe`
-    // registered — never Composio's.
+    // every delivery. GitHub's own HMAC scheme is checked against the secret
+    // `connector:connector_github_subscribe` registered — never Composio's.
     if (rawHeader(request.headers, GITHUB_EVENT_HEADER)) {
       return await this.handleGithubWebhook(request);
     }
-
-    // Gmail's announcements for Rome's Google connection, deposited by Rome
-    // Cloud's Google gateway and signed with this instance's own secret. On
-    // its own path the path says so; on the route alone, the header.
-    const service = request.path[1];
-    if (service === "google" || rawHeader(request.headers, GOOGLE_DEPOSIT_HEADER) === "1") {
-      return await handleGoogleDeposit(
-        this.ctx,
-        request.body ?? new Uint8Array(0),
-        rawHeader(request.headers, GOOGLE_SIGNATURE_HEADER),
-      );
+    if (rawHeader(request.headers, GOOGLE_DEPOSIT_HEADER) === "1") {
+      return await this.handleGoogle(request);
     }
-
-    // Microsoft Graph's notifications for Rome's Outlook connection, deposited
-    // by Rome Cloud's Microsoft gateway and signed with this instance's own secret.
-    if (service === "microsoft" || rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
-      return await handleMicrosoftDeposit(
-        this.ctx,
-        request.body ?? new Uint8Array(0),
-        rawHeader(request.headers, MICROSOFT_SIGNATURE_HEADER),
-      );
+    if (rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
+      return await this.handleMicrosoft(request);
     }
+    return await this.handleComposioWebhook(request);
+  }
 
+  // Gmail's announcements for Rome's Google connection, deposited by Rome
+  // Cloud's Google gateway and signed with this instance's own secret.
+  private async handleGoogle(request: RomeAppApiRequest): Promise<Response> {
+    return await handleGoogleDeposit(
+      this.ctx,
+      request.body ?? new Uint8Array(0),
+      rawHeader(request.headers, GOOGLE_SIGNATURE_HEADER),
+    );
+  }
+
+  // Microsoft Graph's notifications for Rome's Outlook connection, deposited
+  // by Rome Cloud's Microsoft gateway and signed with this instance's own secret.
+  private async handleMicrosoft(request: RomeAppApiRequest): Promise<Response> {
+    return await handleMicrosoftDeposit(
+      this.ctx,
+      request.body ?? new Uint8Array(0),
+      rawHeader(request.headers, MICROSOFT_SIGNATURE_HEADER),
+    );
+  }
+
+  private async handleComposioWebhook(request: RomeAppApiRequest): Promise<Response> {
     const webhookSecret = await this.settings.get("webhookSecret");
     if (!webhookSecret) {
       // Without a Composio account no webhook can be verified, and none will
