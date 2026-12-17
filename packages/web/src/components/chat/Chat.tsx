@@ -541,6 +541,8 @@ export interface ChatProps {
  */
 const CONNECTION_CHAT_REREAD_MS = 15_000;
 
+const NO_OP = () => {};
+
 /** `snapshot` with only app `appId`'s tab, as an app chat's message sends it; null without that tab. */
 function appTabOnly(
   snapshot: WorkspaceContextSnapshot | null,
@@ -1722,10 +1724,13 @@ export function Chat({
   useEffect(() => {
     if (!onConnection || !mainSessionId) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") resyncSessionMessages(mainSessionId);
+      if (document.visibilityState !== "visible") return;
+      resyncSessionMessages(mainSessionId);
+      // Its Outputs hear no live change either: the next look reads them again.
+      void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
     }, CONNECTION_CHAT_REREAD_MS);
     return () => window.clearInterval(timer);
-  }, [onConnection, mainSessionId, resyncSessionMessages]);
+  }, [onConnection, mainSessionId, resyncSessionMessages, queryClient]);
 
   // On session switch, snap to the bottom and re-engage stickiness. Ongoing
   // growth (streaming text, late media) is followed by the hook's ResizeObserver
@@ -2750,12 +2755,12 @@ export function Chat({
   );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
-    if (!workspaceEventBus || inPane || !addComment || !mainSessionId) return;
+    if (!workspaceEventBus || inPane || !addComment || !mainSessionId || onConnection) return;
     return workspaceEventBus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (comment) => {
       if (paneCoversChatRef.current) setPaneCollapsed(true);
       addComment(comment);
     });
-  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId]);
+  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId, onConnection]);
   useEffect(() => {
     if (composerHidden) composerRef.current?.stopVoiceInput();
   }, [composerHidden, composerRef]);
@@ -2783,11 +2788,12 @@ export function Chat({
   // `interactionResults` is rebuilt whenever a message changes; kept by value, a
   // new message does not hand every transcript row new actions.
   const stableInteractionResults = useStableMap(interactionResults);
+  // A chat on a connection takes no card answer, as a read-only viewer's.
   const blockActions = useMemo<BlockActions>(
     () => ({
       onApprovalResolved: refreshActiveSession,
-      onSubmitAppComponent: handleSubmitAppComponent,
-      onDismissAppComponent: handleDismissAppComponent,
+      onSubmitAppComponent: onConnection ? NO_OP : handleSubmitAppComponent,
+      onDismissAppComponent: onConnection ? NO_OP : handleDismissAppComponent,
       interactionResults: stableInteractionResults,
     }),
     [
@@ -2795,6 +2801,7 @@ export function Chat({
       handleSubmitAppComponent,
       handleDismissAppComponent,
       stableInteractionResults,
+      onConnection,
     ],
   );
 
