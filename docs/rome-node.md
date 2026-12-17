@@ -1248,6 +1248,12 @@ Subtree reads, unselected windows and truncated reads return available lines wit
 
 Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
 
+An app that just launched can show a window before its content mounts. Bind reads such a window a second time after 300 milliseconds. If the first `bind` after `exec` opens an app or a URL still returns only a toolbar or empty groups, wait briefly. Then call `computer.refresh` with `full: true`.
+
+For a field in a web page, click it and send `type_text`. Send `key_press` with `cmd+a` first to replace existing text. Use `set_value` for native desktop controls.
+
+A SwiftUI button that rebuilds its view can return `action_outcome_unknown` even when the press landed. The error reports `completedSteps` and `failedStep`, and no later step runs. Call `computer.refresh` with `full: true` and check the state before you retry. For a fast run of such buttons, click coordinates instead.
+
 For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"session":"s1","windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
 
 Each step has a `type` and the fields for that type.

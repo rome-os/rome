@@ -932,6 +932,59 @@ final class SelfTest {
         for code in ["screen_recording_permission_required", "accessibility_permission_required", "session_stopped", "app_blocked"] {
             try rejects(code) { _ = try Windows.initialTree { throw Failure(code) } }
         }
+        func node(_ index: Int, _ role: String, _ fields: [String: Any] = [:], depth: Int) throws -> String {
+            try Windows.treeLine(index: index, role: role, fields: ["actions": []].merging(fields) { $1 }, depth: depth)
+        }
+        let shell = try ["window", node(1, "AXWindow", ["title": "Calculator"], depth: 0),
+                         node(2, "AXButton", ["description": "close button"], depth: 1),
+                         node(3, "AXToolbar", depth: 1), node(4, "AXTextField", ["value": "apple.com"], depth: 2),
+                         node(5, "AXGroup", depth: 1), node(6, "AXGroup", depth: 2),
+                         "menuBar", node(7, "AXMenuBarItem", ["title": "File"], depth: 0), "popups"].joined(separator: "\n")
+        try expect(Windows.unmountedShell(shell, truncated: false), "a window with only chrome and empty groups is unmounted")
+        try expect(!Windows.unmountedShell(shell, truncated: true), "a truncated read is not called unmounted")
+        for content in try [node(6, "AXButton", ["description": "7"], depth: 2), node(6, "AXWebArea", depth: 2),
+                        node(6, "AXStaticText", ["value": "0"], depth: 2), node(6, "AXGroup", ["description": "Keypad"], depth: 2)] {
+            let mounted = shell.replacingOccurrences(of: try node(6, "AXGroup", depth: 2), with: content)
+            try expect(!Windows.unmountedShell(mounted, truncated: false), "content in the window body counts as mounted")
+        }
+        let mountedTree = shell.replacingOccurrences(of: try node(6, "AXGroup", depth: 2),
+                                                     with: try node(6, "AXButton", ["description": "7"], depth: 2))
+        for (trees, remaining, reads, waits) in [([shell, mountedTree], 5.0, 2, [Windows.mountRetryDelay]),
+                                                 ([shell, shell, mountedTree], 5.0, 2, [Windows.mountRetryDelay]),
+                                                 ([shell, mountedTree], 1.0, 1, []),
+                                                 ([mountedTree, shell], 5.0, 1, [])] {
+            var read = 0, waited: [TimeInterval] = []
+            let state = try Windows.mountedTree({
+                read += 1
+                return ["tree": trees[read - 1], "truncated": false]
+            }, remaining: { remaining }, wait: { waited.append($0) })
+            try expect(read == reads && waited == waits && state["tree"] as? String == trees[read - 1],
+                       "bind reads an unmounted window at most twice and only with time left")
+        }
+        try rejects("session_stopped") {
+            _ = try Windows.mountedTree({ ["tree": shell, "truncated": false] }, remaining: { 5 },
+                                        wait: { _ in throw Failure("session_stopped") })
+        }
+        // A press that rebuilds a SwiftUI view returns kAXErrorCannotComplete and stops the batch at that step.
+        let pressWindow = WindowRow(id: 48, pid: 606, bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let presses = try steps(#"[{"type":"click","element":1},{"type":"click","element":2},{"type":"click","element":3}]"#)
+        for (batch, failing) in [(Array(presses.prefix(1)), 0), (presses, 1)] {
+            var performed: [Int] = []
+            do {
+                try ActionStep.run(batch) { step in
+                    guard case .element(let ref, let action, _, _) = step else { throw Failure("unexpected step") }
+                    _ = try Windows.dispatchAccessibilityAction(action, binding: "test", window: pressWindow,
+                        pointer: PointerRecorder(arrival: 0), elementBounds: nil, live: {}, revalidate: { pressWindow }) {
+                        performed.append(ref)
+                        return ref == failing + 1 ? .cannotComplete : .success
+                    }
+                }
+                throw Failure("self-test: expected an unknown outcome")
+            } catch let failure as Failure where failure.code == "action_outcome_unknown" {
+                try expect(failure.completedSteps == failing && performed == Array(1...failing + 1),
+                           "an unknown outcome reports the steps before it and runs none after it")
+            }
+        }
         let line = try Windows.treeLine(index: 17, role: "AXButton", fields: ["title": "hello\n2 AXWindow\u{2028}"], depth: 1)
         try expect(line.hasPrefix("  17 AXButton ") && line.components(separatedBy: .newlines).count == 1, "user text occupies one element line")
         func settle(_ sample: (Double) -> Int?) -> (Bool, Double) {
