@@ -392,6 +392,18 @@ final class SelfTest {
         let hello = try Hello(Data(#"{"params":{"sessionApi":8,"coverCode":true}}"#.utf8), preferred: ["en"])
         let oldHello = try Hello(Data(#"{"params":{"sessionApi":8,"promptCode":true}}"#.utf8), preferred: ["en"])
         try expect(hello.coverCode && !oldHello.coverCode, "hello carries whether the host understands screen_covered")
+
+        let consent = Failure("screen_capture_prompt_active")
+        let capturing = try Wire.request(Data(#"{"v":1,"id":"1","method":"get","capturePromptCode":true}"#.utf8))
+        let (consentReply, _) = try decode(Wire.failure(capturing, consent))
+        try expect(consentReply["error"] as? [String: String] == ["code": "screen_capture_prompt_active"],
+                   "a host that understands the consent alert gets its code")
+        let (legacyConsent, _) = try decode(Wire.failure(legacy, consent))
+        try expect(legacyConsent["error"] as? [String: String] == ["code": "capture_failed"],
+                   "an older host gets capture_failed for the consent alert")
+        let captureHello = try Hello(Data(#"{"params":{"sessionApi":8,"capturePromptCode":true}}"#.utf8), preferred: ["en"])
+        try expect(captureHello.capturePromptCode && !oldHello.capturePromptCode,
+                   "hello carries whether the host understands screen_capture_prompt_active")
     }
 
     private func actObservationDeadline() throws {
@@ -3096,6 +3108,31 @@ final class SelfTest {
             row[kCGWindowAlpha as String] = 1.0
             row[kCGWindowIsOnscreen as String] = false
             try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "an offscreen window does not keep the guide waiting")
+
+            let center = userNotificationCenterPath
+            var alert: [String: Any] = [kCGWindowIsOnscreen as String: true, kCGWindowOwnerPID as String: 43,
+                                        kCGWindowLayer as String: 8, kCGWindowAlpha as String: 1.0]
+            try expect(hasScreenCaptureConsentAlert(in: [alert]) { $0 == 43 ? center : nil },
+                       "a top-most UserNotificationCenter panel is the consent alert")
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in "/Applications/Other.app/Contents/MacOS/Other" },
+                       "another app's floating panel is not the consent alert")
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in nil }, "an unreadable owner is not the consent alert")
+            alert[kCGWindowOwnerName as String] = "UserNotificationCenter"
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in "/tmp/UserNotificationCenter" },
+                       "a copied owner name does not pass for the system alert")
+            alert[kCGWindowLayer as String] = 0
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in center }, "a normal-level window is not the alert")
+            alert[kCGWindowLayer as String] = 8
+            alert[kCGWindowAlpha as String] = 0.0
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in center }, "a transparent panel is not the alert")
+            alert[kCGWindowAlpha as String] = 1.0
+            alert[kCGWindowIsOnscreen as String] = false
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in center }, "an offscreen panel is not the alert")
+
+            var prewarm = PermissionSetupState(step: nil, granted: [])
+            try expect(!prewarm.takeCapturePrewarm(screenRecording: false), "no ScreenCaptureKit call before Screen Recording is on")
+            try expect(prewarm.takeCapturePrewarm(screenRecording: true), "Screen Recording turns on the pre-warm")
+            try expect(!prewarm.takeCapturePrewarm(screenRecording: true), "the guide pre-warms only once")
 
             let files = FileManager.default
             let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)

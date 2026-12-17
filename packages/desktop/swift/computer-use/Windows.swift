@@ -1897,8 +1897,17 @@ final class Windows: @unchecked Sendable {
             try checkDeadline()
             start { value, _ in result.complete(value) }
         }
-        let deadline = min(requestDeadline, limit, ProcessInfo.processInfo.systemUptime + 3)
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = min(requestDeadline, limit, started + 3)
+        // macOS 15 and later hold ScreenCaptureKit while its one-time consent alert waits for the person.
+        var alertCheck: TimeInterval? = min(started + 0.5, deadline - 0.1)
         while result.ready.wait(timeout: .now() + min(0.05, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .timedOut {
+            if let at = alertCheck, ProcessInfo.processInfo.systemUptime >= at {
+                alertCheck = nil
+                if Self.onScreen().map({ hasScreenCaptureConsentAlert(in: $0, executablePath: WindowServerRows.executablePath) }) == true {
+                    throw Failure("screen_capture_prompt_active")
+                }
+            }
             try check()
             try checkDeadline()
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("capture_failed") }

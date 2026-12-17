@@ -71,6 +71,20 @@ enum ScreenRecordingProbe {
     }
 }
 
+enum ScreenCapturePrewarm {
+    /// Runs in a child, so the guide never waits on the alert. The child exits on its own.
+    static func start() {
+        guard let executable = try? ProcessIdentity.read(getpid()).executable else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["--prewarm-screen-capture"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+}
+
 private final class PermissionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -469,6 +483,7 @@ final class PermissionFlow: NSObject {
         requestSystemPermissionIfNeeded(trusted: trusted)
         let now = ProcessInfo.processInfo.systemUptime
         let screenGranted = grants.contains(.screenRecording)
+        if state.takeCapturePrewarm(screenRecording: screenGranted) { ScreenCapturePrewarm.start() }
         let shouldProbe = (screenGranted && lastSettingsFrame != nil)
             || (!screenGranted && (state.step == .screenRecording || grants.contains(.accessibility)))
         guard shouldProbe, !probing, now >= nextProbe else { return }

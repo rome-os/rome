@@ -32,6 +32,7 @@ and the helper checks no code signature.
 | `--serve` | Serves the socket on descriptor 3 until the app closes it or the session stops. |
 | `--check-permissions` | Prints `{"accessibility":bool,"screenRecording":bool}` and exits. |
 | `--setup-permissions [accessibility\|screen-recording\|all] [--locale <tag>]` | Opens the permission guide beside System Settings. |
+| `--prewarm-screen-capture` | Makes one ScreenCaptureKit call and exits, so macOS shows its consent alert. The guide starts it once Screen Recording is on. |
 
 The app starts `--serve` with a Unix socket pair on descriptor 3 on the first
 window call, and closes it three minutes after the last session. The helper
@@ -41,7 +42,7 @@ connection. When the connection ends, its bindings end and the helper exits.
 ### Session
 
 `hello` requires `sessionApi: 8`. It accepts optional `locale`,
-`includeAccess`, `promptCode` and `coverCode` fields. When a password prompt blocks access,
+`includeAccess`, `promptCode`, `coverCode` and `capturePromptCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 When another app's window covers the screen at shield level, it sends `screen_covered`,
 with that window in `occluder`, to connections that set `coverCode` to true.
@@ -479,6 +480,7 @@ that crossed the final check can still reach its destination.
 | `desktop_disabled` | Compile-only helper |
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
+| `screen_capture_prompt_active` | macOS's ScreenCaptureKit consent alert holds a capture until the person clicks Allow. Sent only to connections whose `hello` set `capturePromptCode`; others get `capture_failed`. |
 | `screen_covered` | Another app's window covers the screen at shield level. The session itself may be fine. `occluder` names the window. Sent only to connections whose `hello` set `coverCode`. |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |

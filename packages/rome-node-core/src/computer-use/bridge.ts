@@ -172,6 +172,7 @@ export class ComputerUseBridge {
           includeAccess: options.includeAccess,
           promptCode: true,
           coverCode: true,
+          capturePromptCode: true,
           sessionApi: SESSION_API,
         },
         {

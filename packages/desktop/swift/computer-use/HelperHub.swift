@@ -153,7 +153,8 @@ final class HelperHub: @unchecked Sendable {
         }
         if let desktop, let failure = DispatchQueue.main.sync(execute: { desktop.consoleFailure() }) {
             try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode,
-                                                 coverCode: hello.coverCode, occluder: failure.occluder))
+                                                 coverCode: hello.coverCode, capturePromptCode: hello.capturePromptCode,
+                                                 occluder: failure.occluder))
             connection.end()
             return
         }
@@ -179,7 +180,8 @@ final class HelperHub: @unchecked Sendable {
             permissions?.monitor()
         } catch {
             try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error",
-                                                 promptCode: hello.promptCode, coverCode: hello.coverCode))
+                                                 promptCode: hello.promptCode, coverCode: hello.coverCode,
+                                                 capturePromptCode: hello.capturePromptCode))
             return
         }
         let watchdog = repeating(.milliseconds(100)) { try? connection.verify() }
@@ -244,7 +246,8 @@ final class HelperHub: @unchecked Sendable {
             } catch let failure as Failure {
                 if failure.code == "connection_closed" || failure.code == "process_identity_changed" { return }
                 try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode,
-                                                  coverCode: link.hello.coverCode))
+                                                  coverCode: link.hello.coverCode,
+                                                  capturePromptCode: link.hello.capturePromptCode))
             } catch { return }
         }
     }
@@ -257,6 +260,7 @@ final class HelperHub: @unchecked Sendable {
         object["owner"] = String(link.id)
         object["promptCode"] = link.hello.promptCode
         object["coverCode"] = link.hello.coverCode
+        object["capturePromptCode"] = link.hello.capturePromptCode
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped
