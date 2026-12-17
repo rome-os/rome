@@ -121,12 +121,12 @@
         }
       }
     },
-    "Only the chat's owner changes these settings." : {
+    "These settings can't be changed from here." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有这个对话的所有者能改这些设置。"
+            "value" : "这里不能修改这些设置。"
           }
         }
       }

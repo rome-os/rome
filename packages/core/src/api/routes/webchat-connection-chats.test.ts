@@ -125,10 +125,16 @@ describe("a chat on a connection on the chat routes", () => {
       200,
     );
     expect((await deps.webchatRepo.getSession(chatId))?.pinnedAt ?? null).toBeNull();
-    // Its model is one of its Settings, which are the team's.
+    // Its model is one of its Settings, which are the team's, and never
+    // Rome's loopback work's.
     expect(
       (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
     ).toBe(200);
+    const loopback: SessionActor = { kind: "guardian", userId: "seat-1", via: "loopback" };
+    expect(
+      (await request(loopback, at("/model"), json("PATCH", { largeModelSelection: "auto" })))
+        .status,
+    ).toBe(403);
     // A platform thread is no fork: its owner picks its model too.
     const thread = `/chat/sessions/${encodeURIComponent(threadId)}/model`;
     expect(

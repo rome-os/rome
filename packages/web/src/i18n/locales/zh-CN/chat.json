@@ -1022,7 +1022,7 @@
     "nameRequired": "请输入名称。",
     "mainTitle": "设置",
     "instructions": "指令",
-    "readOnly": "只有这个对话的所有者能改这些设置。",
+    "readOnly": "这里不能修改这些设置。",
     "ownerName": "所有者：{{owner}}",
     "notes": "你的指令",
     "notesPlaceholder": "改代码前先和我确认。",

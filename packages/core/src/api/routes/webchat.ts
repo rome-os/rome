@@ -3656,6 +3656,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!onConnection && lookup.session.parentSessionId) {
       return c.json({ error: "A fork chat keeps the model it branched with" }, 409);
     }
+    // A Concierge chat's model is one of its Settings, which change only
+    // from a person's own session, never Rome's loopback work
+    // (docs/domains/chats.md#chat-settings).
+    const picker = await currentSessionActor();
+    if (
+      (onConnection || isConciergeChat(lookup.session)) &&
+      picker?.kind === "guardian" &&
+      picker.via === "loopback"
+    ) {
+      return c.json(
+        { error: "Settings change only from a person's own session", code: "forbidden" },
+        403,
+      );
+    }
     const body = await c.req.json<unknown>().catch(() => undefined);
     let requested;
     try {

@@ -353,6 +353,16 @@ describe("who an input turn acts for", () => {
     expect(s.mixed).toEqual([[a.turnId, undefined]]);
   });
 
+  it("marks a guardian's turn mixed when Rome's loopback work is steered into it", async () => {
+    const s = actorSetup();
+    const a = s.submit("a", { ...guardian, via: "cookie" });
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    s.submit("b", { ...guardian, via: "loopback" });
+    await tick();
+    expect(s.mixed).toEqual([[a.turnId, undefined]]);
+  });
+
   it("keeps a community account as whom a mixed turn acts for when its input is steered in", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);

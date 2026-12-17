@@ -22,6 +22,8 @@ export interface TurnActor {
   readonly account?: { readonly platform: string; readonly id: string };
   /** The installation a community account belongs to. */
   readonly installationId?: string;
+  /** How the guardian's seat came in: `loopback` is Rome's own work. */
+  readonly via?: string;
 }
 
 /** Whether two inputs speak for the same person, or both for no one. */
@@ -33,7 +35,9 @@ export function sameActor(a: TurnActor | undefined, b: TurnActor | undefined): b
     a.userId === b.userId &&
     a.account?.platform === b.account?.platform &&
     a.account?.id === b.account?.id &&
-    a.installationId === b.installationId
+    a.installationId === b.installationId &&
+    // Rome's own loopback work never speaks for the guardian's own message.
+    (a.via === "loopback") === (b.via === "loopback")
   );
 }
 

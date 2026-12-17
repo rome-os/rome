@@ -175,7 +175,7 @@ describe("ChatSettingsDialog", () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ canEdit: false, owner: "Ada" }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
     expect(await screen.findByText("Owner: Ada")).toBeTruthy();
-    expect(screen.getByText("Only the chat's owner changes these settings.")).toBeTruthy();
+    expect(screen.getByText("These settings can't be changed from here.")).toBeTruthy();
     expect(((await notesField()) as HTMLTextAreaElement).readOnly).toBe(true);
     await screen.findByText("Use metric units");
     expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
@@ -243,7 +243,7 @@ describe("ChatSettingsDialog", () => {
     );
     expect(await screen.findByText("Owner: Eric")).toBeTruthy();
     await waitFor(() => expect(picker()?.disabled).toBe(false));
-    expect(screen.queryByText("Only the chat's owner changes these settings.")).toBeNull();
+    expect(screen.queryByText("These settings can't be changed from here.")).toBeNull();
     expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });
 

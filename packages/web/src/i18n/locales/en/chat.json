@@ -1022,7 +1022,7 @@
     "nameRequired": "Enter a name.",
     "mainTitle": "Settings",
     "instructions": "Instructions",
-    "readOnly": "Only the chat's owner changes these settings.",
+    "readOnly": "These settings can't be changed from here.",
     "ownerName": "Owner: {{owner}}",
     "notes": "Your instructions",
     "notesPlaceholder": "Check with me before changing code.",

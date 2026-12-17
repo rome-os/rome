@@ -123,7 +123,7 @@ struct ChatSettingsSheet: View {
             }
         } footer: {
             if !canEdit {
-                Text("Only the chat's owner changes these settings.")
+                Text("These settings can't be changed from here.")
             }
         }
     }
