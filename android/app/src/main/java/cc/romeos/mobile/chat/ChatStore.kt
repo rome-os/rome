@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatMessage
@@ -689,6 +690,31 @@ class ChatStore(
             LiveEvent.Reconnected -> refresh()
             else -> Unit
         }
+    }
+
+    // Report: a reply's Report, from its long-press menu (`TranscriptStore.reporting` on iOS).
+
+    private val _reporting = MutableStateFlow<ReportTarget?>(null)
+
+    /** The reply the Report sheet is open on. */
+    val reporting: StateFlow<ReportTarget?> = _reporting.asStateFlow()
+
+    /** A reply's Report: the sheet opens on it. */
+    fun beginReport(messageId: String, text: String) {
+        _reporting.value = ReportTarget(sessionId, messageId, text)
+    }
+
+    /** The Report sheet closed. */
+    fun endReport() {
+        _reporting.value = null
+    }
+
+    /**
+     * Sends the report as feedback, with the reply's ids and words, so it reaches the same triage
+     * as Settings' Send feedback. Throws when it did not go.
+     */
+    suspend fun sendReport(target: ReportTarget, note: String) {
+        api.sendFeedback(target.body(note), BuildConfig.VERSION_NAME, target.context)
     }
 
     private fun publish(change: (ChatState) -> ChatState) {

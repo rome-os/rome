@@ -1,34 +1,3 @@
 {
-  "entries": [
-    {
-      "tier": "background",
-      "reason": "A connect card's own OAuth start names its chat (POST /api/oauth/:provider/start?chatId=) and leaves telling the Concierge to the instance, which instances do only from #3436; the capability report carries suggestion and intro",
-      "pr": 3436,
-      "server": "#3436"
-    },
-    {
-      "tier": "background",
-      "reason": "The drawer draws topic chats in the order GET /api/concierge/chats lists them, groups Older by its older mark, and reads the Archived group from ?status=archived, which instances know only from #3407. Against an older instance the drawer lists topic chats oldest first, with no Older group and an empty Archived group",
-      "pr": 3420,
-      "server": "#3407"
-    },
-    {
-      "tier": "background",
-      "reason": "The app menu reads isInLauncher, canRemix and canPin from GET /api/apps (#3406), and pins apps through GET /api/sidebar and PUT/DELETE /api/sidebar/pins/app/:id (#3412); older instances get today's rules",
-      "pr": 3426,
-      "server": "#3412"
-    },
-    {
-      "tier": "background",
-      "reason": "The drawer lists chats on connections (Discord, Slack) among the topic chats with GET /api/concierge/chats?includeChannelChats=1 and opens them read only through the chat routes, which instances know only from #3468. Against an older instance the drawer lists none",
-      "pr": 3468,
-      "server": "#3468"
-    },
-    {
-      "tier": "background",
-      "reason": "The drawer puts chats on connections in a Channels group by the channels mark GET /api/concierge/chats gives, which instances know only from #3537. Against an older instance the drawer lists them among the topic chats and folds them into Older, as before",
-      "pr": 3537,
-      "server": "#3537"
-    }
-  ]
+  "entries": []
 }

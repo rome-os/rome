@@ -393,6 +393,22 @@ describe("Events", () => {
     expect(keptRows().map((r) => r.eventId)).toEqual(["2"]);
   });
 
+  it("keeps running when a prune fails, and prunes at the next hour", async () => {
+    const clock = withClock();
+    events.publish(MAIL, mail("1"));
+    clock.now += 9 * DAY;
+    testDb.db.run(
+      sql.raw(
+        "CREATE TRIGGER fail_prune BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+      ),
+    );
+    await rs.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(keptRows()).toHaveLength(1);
+    testDb.db.run(sql.raw("DROP TRIGGER fail_prune"));
+    await rs.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(keptRows()).toEqual([]);
+  });
+
   it("hands nothing to listeners once stopped", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {

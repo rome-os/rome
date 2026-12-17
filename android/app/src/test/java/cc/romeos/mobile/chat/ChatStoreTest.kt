@@ -100,6 +100,29 @@ class ChatStoreTest {
     private fun inputIdOf(send: RecordedRequest): String =
         Regex("inputId\"[\\s\\S]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})").find(send.body!!.utf8())!!.groupValues[1]
 
+    @Test fun aReportOpensOnTheReplyAndGoesAsFeedback() = runBlocking {
+        val store = store()
+        store.beginReport("m1", "The reply.")
+        val target = store.reporting.value!!
+        assertEquals(ReportTarget("c1", "m1", "The reply."), target)
+        answer("/api/feedback", json("""{"ok":true}""", 201))
+        store.sendReport(target, "Wrong")
+        val sent = requests.first { it.url.encodedPath == "/api/feedback" }
+        val body = sent.body!!.utf8()
+        assertTrue(body.contains("Reported reply (Android)\\nReason: Wrong\\nChat: c1\\nMessage: m1"))
+        assertTrue(body.contains(""""kind":"report","chatId":"c1","messageId":"m1","app":"android""""))
+        store.endReport()
+        assertNull(store.reporting.value)
+    }
+
+    @Test fun aRefusedReportThrows() = runBlocking {
+        answer("/api/feedback", json("""{"error":"pantheon_unconfigured"}""", 503))
+        val store = store()
+        store.beginReport("m1", "The reply.")
+        val failed = runCatching { store.sendReport(store.reporting.value!!, "") }
+        assertTrue(failed.isFailure)
+    }
+
     @Test fun everyPressGoesToCoreByTheCardsMessage() = runBlocking {
         answer("/api/chat/widgets/m1/events", json("""{"answered":true}"""))
         val reply = store().cardEvent("m1", "meals/42/eaten", JsonObject(mapOf("n" to JsonPrimitive(1))))

@@ -4,9 +4,11 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,22 +68,15 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                     is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
                     Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
                     is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
-                    is Phase.NoRome -> Notice(
-                        title = when {
-                            current.updating -> R.string.rome_update_rome_updating
-                            current.stopped -> R.string.stopped_title
-                            else -> R.string.no_rome_title
-                        },
-                        detail = when {
-                            current.updating -> R.string.rome_update_rome_updating_hint
-                            current.stopped -> R.string.stopped_hint
-                            else -> R.string.no_rome_hint
-                        },
-                        onRetry = model::retry,
-                        onSignOut = model::signOut,
-                    )
+                    is Phase.NoRome -> NoRomePage(current, model)
                     is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
-                    is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
+                    is Phase.Ready -> {
+                        // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
+                        val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
+                        AnimatedContent(targetState = agreed, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "ai-consent") { shown ->
+                            if (shown) PictureViewerHost { ChatShell(current.workspace, app = model) } else AiConsentPage(current.workspace, model)
+                        }
+                    }
                 }
             }
             // The Rome's update page: over everything, with no way past it but updating (or switching Rome, or signing out).

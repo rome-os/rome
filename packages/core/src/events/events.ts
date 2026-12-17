@@ -452,22 +452,29 @@ export class Events {
     this.keys.clear();
   }
 
-  /** Deletes events over eight days old that no subscription still owes. */
+  /**
+   * Deletes events over eight days old that no subscription still owes. A
+   * failed prune is tried again at the next hour; it must not end the process.
+   */
   private prune(): void {
-    this.db
-      .delete(eventsTable)
-      .where(
-        and(
-          lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)),
-          notExists(
-            this.db
-              .select({ seq: eventDeliveries.seq })
-              .from(eventDeliveries)
-              .where(eq(eventDeliveries.seq, eventsTable.seq)),
+    try {
+      this.db
+        .delete(eventsTable)
+        .where(
+          and(
+            lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)),
+            notExists(
+              this.db
+                .select({ seq: eventDeliveries.seq })
+                .from(eventDeliveries)
+                .where(eq(eventDeliveries.seq, eventsTable.seq)),
+            ),
           ),
-        ),
-      )
-      .run();
+        )
+        .run();
+    } catch (error) {
+      log.warn("events prune failed", { error: messageOf(error) });
+    }
   }
 
   // ---- Delivery: one key at a time, at most MAX_IN_FLIGHT per subscription ----

@@ -399,9 +399,14 @@ class InstanceApi(
     override suspend fun startUpgrade(target: String): UpgradeStarted =
         RomeJson.decodeFromString(call("/system/upgrade", "POST", JsonObject(mapOf("target" to JsonPrimitive(target)))))
 
-    /** Settings' Send feedback: the text, with the app and its version as the client's own context. */
-    suspend fun sendFeedback(text: String, appVersion: String) {
-        val client = JsonObject(mapOf("app" to JsonPrimitive("android"), "version" to JsonPrimitive(appVersion)))
+    /**
+     * Settings' Send feedback and a reply's Report: the text, with the app and its version as the
+     * client's own context. `context` adds fields (a report's kind and ids); it cannot replace the
+     * app or its version.
+     */
+    suspend fun sendFeedback(text: String, appVersion: String, context: Map<String, String> = emptyMap()) {
+        val own = mapOf("app" to "android", "version" to appVersion)
+        val client = JsonObject((context + own).mapValues { JsonPrimitive(it.value) })
         call("/feedback", "POST", JsonObject(mapOf("body" to JsonPrimitive(text), "client" to client)))
     }
 
