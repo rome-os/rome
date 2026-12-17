@@ -15,7 +15,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -57,6 +57,7 @@ const anyEvent = z.unknown();
 export const TOPIC_CHATS_PAGE = 30;
 
 const OLDER_TOPICS_OPEN_KEY = "rome-older-topic-chats-open";
+const CHANNEL_CHATS_OPEN_KEY = "rome-channel-chats-open";
 
 /**
  * A row's unread count, on the bottom right corner of its icon, so the icon
@@ -122,9 +123,67 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
 }
 
 /**
+ * A collapsible group at the end of the topic list, Channels or Older: a row
+ * with a chevron, its name and how many chats it holds, and nothing else, so
+ * no unread or running state shows on it. It starts collapsed, each device
+ * remembers whether it is open, and it pages its rows as the list does.
+ */
+function TopicChatGroup({
+  label,
+  chats,
+  openKey,
+  marker,
+  renderTopic,
+}: {
+  label: string;
+  chats: ConciergeChatDto[];
+  /** Where the device remembers whether the group is open. */
+  openKey: string;
+  /** The data attribute on the group's toggle; its end marker adds `-end`. */
+  marker: "data-older-topic-chats" | "data-channel-chats";
+  renderTopic: (chat: ConciergeChatDto) => ReactNode;
+}) {
+  const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
+  const [open, setOpen] = useState(() => readStored(openKey) === "true");
+  const id = useId();
+  useEffect(() => {
+    writeStored(openKey, String(open));
+  }, [open, openKey]);
+  const end = useListEnd({
+    enabled: open && chats.length > limit,
+    page: limit,
+    onReached: () => setLimit(limit + TOPIC_CHATS_PAGE),
+    rootMargin: "0px 0px 160px 0px",
+  });
+  if (chats.length === 0) return null;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        className={`${LINK_CLASS} ${IDLE_CLASS} mb-[var(--row-gap)] justify-start text-subtle-foreground aria-expanded:bg-transparent`}
+        aria-expanded={open}
+        aria-controls={id}
+        {...{ [marker]: true }}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+        <span>{label}</span>
+      </Button>
+      <div id={id} hidden={!open}>
+        {open ? chats.slice(0, limit).map((chat) => renderTopic(chat)) : null}
+        {open && chats.length > limit ? (
+          <div ref={end.ref} aria-hidden className="h-px" {...{ [`${marker}-end`]: true }} />
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+/**
  * The dashboard's topic list, in the order the server lists it, with the
- * chats it marks as older in the Older group. Grouping rules:
- * docs/domains/chats.md#topic-chat.
+ * chats it marks `channels` in the Channels group and those it marks `older`
+ * in the Older group. Grouping rules: docs/domains/chats.md#topic-chat and
+ * docs/domains/chats.md#chat-list.
  */
 export function ConciergeChats({
   mainChatId,
@@ -141,21 +200,18 @@ export function ConciergeChats({
   const navigate = useNavigate();
   const topics = useTopicChats(statusFilter, scope);
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
-  const [olderLimit, setOlderLimit] = useState(TOPIC_CHATS_PAGE);
-  const [olderOpen, setOlderOpen] = useState(() => readStored(OLDER_TOPICS_OPEN_KEY) === "true");
-  const olderId = useId();
-  useEffect(() => {
-    writeStored(OLDER_TOPICS_OPEN_KEY, String(olderOpen));
-  }, [olderOpen]);
   // A reply in any topic chat, shown or not yet scrolled to, refetches the
   // list from the chat list's status stream, so no row subscribes on its own.
   const refresh = useRefreshTopicChats();
   useSessionsChanged(refresh);
-  // The open chat stays outside Older.
+  // The open chat stays outside both groups.
+  const channels: ConciergeChatDto[] = [];
   const older: ConciergeChatDto[] = [];
   const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
-    if (chat.older && chat.id !== activeSessionId) older.push(chat);
+    if (chat.id === activeSessionId) current.push(chat);
+    else if (chat.channels) channels.push(chat);
+    else if (chat.older) older.push(chat);
     else current.push(chat);
   }
   // Exceptions stay visible without revealing the rows between them and the page.
@@ -164,7 +220,7 @@ export function ConciergeChats({
       index < limit || chat.id === activeSessionId || chat.unread > 0 || Boolean(chat.pinnedAt),
   );
   const hasMore = current.length > visible.length;
-  // Under "all" the archived chats come last, after the Older group too.
+  // Under "all" the archived chats come last, after both groups too.
   const visibleActive = visible.filter((chat) => !chat.archived);
   const visibleArchived = visible.filter((chat) => chat.archived);
   const end = useListEnd({
@@ -176,12 +232,6 @@ export function ConciergeChats({
   const endMarker = hasMore ? (
     <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end />
   ) : null;
-  const olderEnd = useListEnd({
-    enabled: olderOpen && older.length > olderLimit,
-    page: olderLimit,
-    onReached: () => setOlderLimit(olderLimit + TOPIC_CHATS_PAGE),
-    rootMargin: "0px 0px 160px 0px",
-  });
   const renderTopic = (chat: ConciergeChatDto) => (
     <ConciergeTopicEntry
       key={chat.id}
@@ -200,27 +250,20 @@ export function ConciergeChats({
       )}
       {visibleActive.map((chat) => renderTopic(chat))}
       {visibleArchived.length === 0 ? endMarker : null}
-      {older.length > 0 ? (
-        <>
-          <Button
-            variant="ghost"
-            className={`${LINK_CLASS} ${IDLE_CLASS} mb-[var(--row-gap)] justify-start text-subtle-foreground aria-expanded:bg-transparent`}
-            aria-expanded={olderOpen}
-            aria-controls={olderId}
-            data-older-topic-chats
-            onClick={() => setOlderOpen(!olderOpen)}
-          >
-            {olderOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-            <span>{t("recentChats.olderTopics", { count: older.length })}</span>
-          </Button>
-          <div id={olderId} hidden={!olderOpen}>
-            {olderOpen ? older.slice(0, olderLimit).map((chat) => renderTopic(chat)) : null}
-            {olderOpen && older.length > olderLimit ? (
-              <div ref={olderEnd.ref} aria-hidden className="h-px" data-older-topic-chats-end />
-            ) : null}
-          </div>
-        </>
-      ) : null}
+      <TopicChatGroup
+        label={t("recentChats.channelChats", { count: channels.length })}
+        chats={channels}
+        openKey={CHANNEL_CHATS_OPEN_KEY}
+        marker="data-channel-chats"
+        renderTopic={renderTopic}
+      />
+      <TopicChatGroup
+        label={t("recentChats.olderTopics", { count: older.length })}
+        chats={older}
+        openKey={OLDER_TOPICS_OPEN_KEY}
+        marker="data-older-topic-chats"
+        renderTopic={renderTopic}
+      />
       {visibleArchived.map((chat) => renderTopic(chat))}
       {visibleArchived.length > 0 ? endMarker : null}
     </section>

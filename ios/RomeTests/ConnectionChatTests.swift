@@ -18,6 +18,10 @@ import Testing
         #expect(dm.placeLine == "Discord")
         let plain = try JSONDecoder().decode(ConciergeChat.self, from: Data(#"{"id":"t","name":"Trips","main":false}"#.utf8))
         #expect(plain.connection == nil)
+        #expect(plain.channels == nil)
+        // The instance says it is in the Channels group.
+        let grouped = try JSONDecoder().decode(ConciergeChat.self, from: Data(#"{"id":"c","name":"plans","main":false,"channels":true,"connection":{"reachable":true}}"#.utf8))
+        #expect(grouped.channels == true)
     }
 
     /// Its menus offer Settings and Pin: it is never archived or deleted,

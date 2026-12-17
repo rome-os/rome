@@ -12,6 +12,7 @@ struct DrawerView: View {
     var onTopicGone: (String) -> Void = { _ in }
     /// How many topic chats show; a scroll near the end adds a page.
     @State private var topicLimit = TopicChatsStore.pageSize
+    @State private var channelsLimit = TopicChatsStore.pageSize
     @State private var olderLimit = TopicChatsStore.pageSize
     @State private var archivedLimit = TopicChatsStore.pageSize
     /// Archive or Delete from a row, while it is read and asked.
@@ -196,11 +197,13 @@ struct DrawerView: View {
             let rows = folded ? TopicChatsStore.foldedRows(chats, openId: openId) : TopicChatsStore.page(
                 groups.current, limit: topicLimit, pinnedAt: topics.pinnedAt, openId: openId
             )
+            let channelsShown = TopicChatsStore.shownCount(groups.channels.count, limit: channelsLimit, openIndex: groups.channels.firstIndex { $0.id == openId })
             let olderShown = TopicChatsStore.shownCount(groups.older.count, limit: olderLimit, openIndex: groups.older.firstIndex { $0.id == openId })
             let archivedShown = TopicChatsStore.shownCount(archived.count, limit: archivedLimit, openIndex: archived.firstIndex { $0.id == openId })
             // Where the open chat is, so its group opens to show it. One in
             // neither list yet is unlisted, so the key changes once it is.
             let openPlace: OpenPlace = openId.map { id in
+                if groups.channels.contains(where: { $0.id == id }) { return .channels }
                 if groups.older.contains(where: { $0.id == id }) { return .older }
                 if archived.contains(where: { $0.id == id }) { return .archived }
                 return chats.contains { $0.id == id } ? .current : .unlisted
@@ -218,6 +221,26 @@ struct DrawerView: View {
                         .onAppear { topicLimit += TopicChatsStore.pageSize }
                         .accessibilityHidden(true)
                         .drawerRow()
+                }
+                // No unread or running state on the group's row: its chats
+                // show theirs once it opens (docs/domains/chats.md#chat-list).
+                if !folded && !groups.channels.isEmpty {
+                    DrawerGroupRow(title: "Channels", count: groups.channels.count, expanded: topics.channelsExpanded) {
+                        toggle { topics.setChannelsExpanded(!topics.channelsExpanded) }
+                    }
+                    .accessibilityIdentifier("channel-chats-header")
+                    .drawerRow()
+                    if topics.channelsExpanded {
+                        ForEach(groups.channels.prefix(channelsShown)) { chat in topicRow(chat) }
+                        if channelsShown < groups.channels.count {
+                            Color.clear
+                                .frame(height: 1)
+                                .id("channels-\(channelsShown)")
+                                .onAppear { channelsLimit = channelsShown + TopicChatsStore.pageSize }
+                                .accessibilityHidden(true)
+                                .drawerRow()
+                        }
+                    }
                 }
                 if !folded && !groups.older.isEmpty {
                     DrawerGroupRow(title: "Older", count: groups.older.count, expanded: topics.olderExpanded) {
@@ -261,6 +284,7 @@ struct DrawerView: View {
             .onChange(of: OpenKey(id: openId, place: openPlace), initial: true) { _, key in
                 topics.noteOpen(key.id)
                 switch key.place {
+                case .channels where !topics.channelsExpanded: topics.setChannelsExpanded(true)
                 case .older where !topics.olderExpanded: topics.setOlderExpanded(true)
                 case .archived where !topics.archivedExpanded: topics.setArchivedExpanded(true)
                 default: break
@@ -328,7 +352,7 @@ struct DrawerView: View {
 
 /// Which group of the drawer's list holds the open chat.
 private enum OpenPlace: Hashable {
-    case none, unlisted, current, older, archived
+    case none, unlisted, current, channels, older, archived
 }
 
 private struct OpenKey: Hashable {
@@ -336,8 +360,8 @@ private struct OpenKey: Hashable {
     let place: OpenPlace
 }
 
-/// The Older and Archived rows under the topic chats, as the web's Older
-/// row: a chevron in the icon column that turns as it opens in place, then
+/// The Channels, Older and Archived rows under the topic chats, as the web's
+/// group rows: a chevron in the icon column that turns as it opens in place, then
 /// the name and how many chats it holds, in the muted text color.
 private struct DrawerGroupRow: View {
     let title: LocalizedStringKey

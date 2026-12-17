@@ -108,7 +108,14 @@ describe("a chat on a connection on the chat routes", () => {
 
   it("lets only the owner who keeps it pin it or pick its model", async () => {
     expect((await request(ann, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(403);
-    expect((await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(200);
+    const pin = await request(guardian, at("/pin"), json("PATCH", { pinned: true }));
+    expect(pin.status).toBe(200);
+    // Stored on its own row, which is a channel's, not a dashboard chat's.
+    expect((await deps.webchatRepo.getSession(chatId))?.pinnedAt).toBeTruthy();
+    expect((await request(guardian, at("/pin"), json("PATCH", { pinned: false }))).status).toBe(
+      200,
+    );
+    expect((await deps.webchatRepo.getSession(chatId))?.pinnedAt ?? null).toBeNull();
     expect(
       (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
     ).toBe(403);

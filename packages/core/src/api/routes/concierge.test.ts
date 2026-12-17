@@ -923,6 +923,27 @@ describe("chats on connections", () => {
     ).toMatchObject({ owner: "guardian" });
   });
 
+  it("puts every one in Channels unless it is pinned", async () => {
+    const routes = mount(testDb, service(), webchatRepo);
+    await webchatRepo.setConnectionChatPinned(thread, true);
+    const res = await routes.request("/concierge/chats?includeChannelChats=1", guardian);
+    const { chats } = (await res.json()) as {
+      chats: { id: string; older?: true; channels?: true; pinnedAt: string | null }[];
+    };
+    const marks = Object.fromEntries(
+      chats.map((chat) => [chat.id, [chat.channels ?? false, chat.older ?? false]]),
+    );
+    expect(marks).toEqual({
+      concierge: [false, false],
+      [thread]: [false, false],
+      [dm]: [true, false],
+      [old]: [true, false],
+      [stored]: [true, false],
+    });
+    // The pinned one leads the topic chats, as any pinned topic chat.
+    expect(chats.map((chat) => chat.id).slice(0, 2)).toEqual(["concierge", thread]);
+  });
+
   it("reads and changes their settings, never their name", async () => {
     const routes = mount(testDb, service(), webchatRepo);
     const at = `/concierge/chats/${encodeURIComponent(thread)}/settings`;

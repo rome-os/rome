@@ -79,7 +79,7 @@ export function conciergeRoutes(
 
   // The caller's Concierge chats: the main chat, created on first use, then
   // the topic chats in list order, each with its unread count and whether it
-  // is in Older. `status=archived` lists only archived topic chats and `all`
+  // is in Older or, a chat on a connection, in Channels. `status=archived` lists only archived topic chats and `all`
   // lists them after the rest. `includeChannelChats=1` lists the chats on
   // connections among the topic chats; a client that cannot open one asks
   // without it. 404 without the Concierge service.
@@ -112,6 +112,7 @@ export function conciergeRoutes(
       ...row,
       unread: unread.get(row.id) ?? 0,
       older: false,
+      channels: false,
       pinnedAt: row.ownerKey && row.ownerKey !== owner ? null : row.pinnedAt,
     }));
     // Archived topic chats come after the others, as the service orders
@@ -123,6 +124,7 @@ export function conciergeRoutes(
             ...row,
             unread: 0,
             older: false,
+            channels: false,
             archived: true as const,
           }));
     const listed = [
@@ -136,6 +138,7 @@ export function conciergeRoutes(
                 activityAt: timestampToMillis(chat.activityAt),
                 pinnedAt: chat.pinnedAt ? chat.pinnedAt.getTime() : null,
                 unread: chat.unread,
+                onConnection: Boolean(chat.connection),
               }),
               Date.now(),
             ),
@@ -171,6 +174,7 @@ export function conciergeRoutes(
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
           ...("archived" in chat ? { archived: true as const } : {}),
           ...(chat.older ? { older: true as const } : {}),
+          ...(chat.channels ? { channels: true as const } : {}),
           ...(chat.connection ? { connection: chat.connection } : {}),
         };
       }),

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The guardian's Concierge topic chats, for the drawer, in the order the
-/// instance lists them, each marked when it is in Older.
+/// instance lists them, each marked when it is in Channels or Older.
 /// It refetches when the list shows, after a chat is started here, and
 /// while it shows, when events may have been missed, when a turn ends in a
 /// topic chat and once for a chat it does not hold, as the web's list does.
@@ -54,9 +54,10 @@ final class TopicChatsStore {
     @ObservationIgnored private var absent: Set<String> = []
     /// Whether the drawer folds the list away, kept on this phone per instance.
     private(set) var folded: Bool
+    private(set) var channelsExpanded: Bool
     private(set) var olderExpanded: Bool
     private(set) var archivedExpanded: Bool
-    /// The open chat, if it was outside Older when it opened: it stays
+    /// The open chat, if it was outside Channels and Older when it opened: it stays
     /// there while it is open, even once it is read.
     private(set) var heldCurrent: String?
     /// The chat `heldCurrent` was decided for.
@@ -72,6 +73,7 @@ final class TopicChatsStore {
         self.list = list ?? ChatListStore(backend: backend)
         self.fold = fold
         folded = fold?.load() ?? false
+        channelsExpanded = fold?.loadChannelsExpanded() ?? false
         olderExpanded = fold?.loadOlderExpanded() ?? false
         archivedExpanded = fold?.loadArchivedExpanded() ?? false
     }
@@ -79,6 +81,11 @@ final class TopicChatsStore {
     func setFolded(_ folded: Bool) {
         self.folded = folded
         fold?.save(folded)
+    }
+
+    func setChannelsExpanded(_ expanded: Bool) {
+        channelsExpanded = expanded
+        fold?.saveChannelsExpanded(expanded)
     }
 
     func setOlderExpanded(_ expanded: Bool) {
@@ -124,7 +131,7 @@ final class TopicChatsStore {
             return
         }
         heldFor = id
-        let held = Self.isOlder(chat) ? nil : id
+        let held = Self.isOlder(chat) || Self.isInChannels(chat) ? nil : id
         if heldCurrent != held { heldCurrent = held }
     }
 
@@ -137,7 +144,7 @@ final class TopicChatsStore {
     func hasUnread(besides chatId: String?) -> Bool {
         let mainShows = chatId == conciergeChatID || (chatId != nil && chatId == mainChatId)
         if !mainShows && mainUnread > 0 { return true }
-        return chats.contains { $0.id != chatId && ($0.unread ?? 0) > 0 }
+        return chats.contains { $0.id != chatId && $0.connection == nil && ($0.unread ?? 0) > 0 }
     }
 
     /// The chat on screen changed: its own turns never read the list.
@@ -154,8 +161,10 @@ final class TopicChatsStore {
     }
 
     /// Replies waiting unread across every topic chat, for the folded header.
+    /// A chat on a connection counts on its own row only, as the web's
+    /// total and the app icon's badge leave it out.
     var unreadCount: Int {
-        chats.reduce(0) { $0 + max($1.unread ?? 0, 0) }
+        chats.reduce(0) { $0 + ($1.connection == nil ? max($1.unread ?? 0, 0) : 0) }
     }
 
     func start() {
@@ -299,6 +308,7 @@ final class TopicChatsStore {
             var list = chats
             var chat = list.remove(at: index)
             chat.older = nil
+            chat.channels = nil
             list.insert(chat, at: pinned ? 0 : (list.firstIndex(where: { pinnedAt[$0.id] == nil }) ?? list.endIndex))
             apply(list)
         }
@@ -367,20 +377,28 @@ final class TopicChatsStore {
         chat.older == true
     }
 
+    /// Whether a chat on a connection is in Channels, as the instance decides it.
+    nonisolated static func isInChannels(_ chat: ConciergeChat) -> Bool {
+        chat.channels == true
+    }
+
     /// Preserves the drawer's order. The open chat stays in its group, with
-    /// only its selected state: `held` is a chat kept outside Older
-    /// (`noteOpen`).
-    nonisolated static func groups(_ chats: [ConciergeChat], held: String? = nil) -> (current: [ConciergeChat], older: [ConciergeChat]) {
+    /// only its selected state: `held` is a chat kept outside Channels and
+    /// Older (`noteOpen`).
+    nonisolated static func groups(_ chats: [ConciergeChat], held: String? = nil) -> (current: [ConciergeChat], channels: [ConciergeChat], older: [ConciergeChat]) {
         var current: [ConciergeChat] = []
+        var channels: [ConciergeChat] = []
         var older: [ConciergeChat] = []
         for chat in chats {
-            if chat.id != held && isOlder(chat) {
+            if chat.id != held && isInChannels(chat) {
+                channels.append(chat)
+            } else if chat.id != held && isOlder(chat) {
                 older.append(chat)
             } else {
                 current.append(chat)
             }
         }
-        return (current, older)
+        return (current, channels, older)
     }
 
     /// Exceptions past the page stay visible without revealing the intervening rows.
@@ -448,10 +466,11 @@ final class TopicChatsStore {
     }
 }
 
-/// The topic list, Older and Archived choices, per instance. The whole
-/// list starts open, and Older and Archived start closed.
+/// The topic list, Channels, Older and Archived choices, per instance. The
+/// whole list starts open, and the groups start closed.
 struct TopicChatsFold {
     static let prefix = "topicChatsFolded."
+    private static let channelsPrefix = "channelChatsExpanded."
     private static let olderPrefix = "olderTopicChatsExpanded."
     private static let archivedPrefix = "archivedTopicChatsExpanded."
 
@@ -464,6 +483,13 @@ struct TopicChatsFold {
 
     func save(_ folded: Bool) {
         if folded { defaults.set(true, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+
+    func loadChannelsExpanded() -> Bool { defaults.bool(forKey: Self.channelsPrefix + host) }
+
+    func saveChannelsExpanded(_ expanded: Bool) {
+        if expanded { defaults.set(true, forKey: Self.channelsPrefix + host) }
+        else { defaults.removeObject(forKey: Self.channelsPrefix + host) }
     }
 
     func loadOlderExpanded() -> Bool { defaults.bool(forKey: Self.olderPrefix + host) }
@@ -483,6 +509,7 @@ struct TopicChatsFold {
     /// Sign-out, or another account: every instance's choice.
     static func removeAll(defaults: UserDefaults = .standard) {
         defaults.removeKeys(prefix: prefix)
+        defaults.removeKeys(prefix: channelsPrefix)
         defaults.removeKeys(prefix: olderPrefix)
         defaults.removeKeys(prefix: archivedPrefix)
     }

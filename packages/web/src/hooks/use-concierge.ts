@@ -175,7 +175,7 @@ export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
 /**
  * The topic chats under the chat list's status filter, as the server lists
  * them: in list order, each marked when it is in Older
- * (docs/domains/chats.md#topic-chat). Empty while the list is loading, except
+ * (docs/domains/chats.md#topic-chat) or Channels (docs/domains/chats.md#chat-list). Empty while the list is loading, except
  * that `all` shows the active list until its own arrives.
  * `active` reads the list {@link useConciergeChats} reads; `archived` and
  * `all` read one of their own, which the same invalidations refetch.
@@ -226,7 +226,9 @@ export async function markConciergeChatReadInCache(
   await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) => {
     const read = data?.chats.find((chat) => chat.id === id && chat.unread !== 0);
     if (!data || !read) return data;
-    if (!read.main && !read.pinnedAt && !read.older && !read.archived) mayTurnOlder = true;
+    if (!read.main && !read.pinnedAt && !read.older && !read.channels && !read.archived) {
+      mayTurnOlder = true;
+    }
     return {
       ...data,
       chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),

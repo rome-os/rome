@@ -7,13 +7,14 @@ const DAY = 24 * 60 * 60 * 1000;
 function chat(
   id: string,
   daysAgo: number,
-  extra: { pinnedDaysAgo?: number; unread?: number } = {},
+  extra: { pinnedDaysAgo?: number; unread?: number; onConnection?: boolean } = {},
 ) {
   return {
     id,
     activityAt: NOW - daysAgo * DAY,
     pinnedAt: extra.pinnedDaysAgo === undefined ? null : NOW - extra.pinnedDaysAgo * DAY,
     unread: extra.unread ?? 0,
+    onConnection: extra.onConnection ?? false,
   };
 }
 
@@ -49,5 +50,27 @@ describe("orderTopicChats", () => {
       pinned: false,
       unread: false,
     });
+  });
+
+  it("puts a chat on a connection in Channels, new, old or unread, unless it is pinned, keeping its Older mark for clients before Channels", () => {
+    const listed = orderTopicChats(
+      [
+        chat("topic", 30),
+        chat("fresh", 0, { onConnection: true }),
+        chat("stale", 30, { onConnection: true }),
+        chat("unread", 30, { onConnection: true, unread: 3 }),
+        chat("pinned", 30, { onConnection: true, pinnedDaysAgo: 1 }),
+      ],
+      (c) => c,
+      NOW,
+    );
+    expect(Object.fromEntries(listed.map((c) => [c.id, [c.channels, c.older]]))).toEqual({
+      topic: [false, true],
+      fresh: [true, false],
+      stale: [true, true],
+      unread: [true, false],
+      pinned: [false, false],
+    });
+    expect(listed.map((c) => c.id)).toEqual(["pinned", "fresh", "topic", "stale", "unread"]);
   });
 });

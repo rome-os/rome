@@ -244,6 +244,69 @@ describe("Older topic chats", () => {
   });
 });
 
+describe("Chats on connections", () => {
+  const on = { platform: "discord", reachable: true } as const;
+
+  it("go in a collapsed Channels group before Older, counted, with no unread or running state on it", async () => {
+    const user = userEvent.setup();
+    topic("pinned-channel", { connection: on, pinnedAt: "2026-12-01T00:00:00.000Z" });
+    topic("recent");
+    topic("busy-channel", {
+      connection: on,
+      channels: true,
+      unread: 3,
+      activity: { kind: "working" },
+    });
+    // Old enough for Older too, a mark only clients before Channels read.
+    topic("quiet-channel", { connection: on, channels: true, older: true });
+    topic("old", { older: true });
+    mount();
+    // A pinned one stays on top, as any pinned topic chat.
+    expect(ids()).toEqual(["pinned-channel", "recent"]);
+    const toggle = screen.getByRole("button", { name: "Channels · 2" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Channels · 2");
+    expect(toggle.querySelector("[data-concierge-unread]")).toBeNull();
+    const older = screen.getByRole("button", { name: "Older · 1" });
+    expect(toggle.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(toggle);
+    expect(ids()).toEqual(["pinned-channel", "recent", "busy-channel", "quiet-channel"]);
+  });
+
+  it("remember the group's state apart from Older's", async () => {
+    const user = userEvent.setup();
+    topic("channel", { connection: on, channels: true });
+    topic("old", { older: true });
+    const first = mount();
+    await user.click(screen.getByRole("button", { name: "Channels · 1" }));
+    expect(localStorage.getItem("rome-channel-chats-open")).toBe("true");
+    expect(localStorage.getItem(OPEN_KEY)).toBe("false");
+    first.unmount();
+    mount();
+    expect(ids()).toEqual(["channel"]);
+  });
+
+  it("keep only the open one outside the group", () => {
+    topic("recent");
+    topic("open", { connection: on, channels: true });
+    topic("other", { connection: on, channels: true });
+    mount("open");
+    expect(ids()).toEqual(["recent", "open"]);
+    expect(screen.getByRole("button", { name: "Channels · 1" })).toBeTruthy();
+  });
+
+  it("label the group in Chinese", async () => {
+    await i18n.changeLanguage("zh-CN");
+    try {
+      topic("channel", { connection: on, channels: true });
+      mount();
+      expect(screen.getByRole("button", { name: "频道 · 1" })).toBeTruthy();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+});
+
 describe("App chats", () => {
   it("are rows of the one list, with their app's icon", () => {
     topic("plain");

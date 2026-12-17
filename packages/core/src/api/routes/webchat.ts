@@ -3595,8 +3595,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.patch("/chat/sessions/:id/pin", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup =
-      (await ownConnectionChat(c, sessionId)) ?? (await getTopLevelWebchatSession(c, sessionId));
+    const onConnection = await ownConnectionChat(c, sessionId);
+    const lookup = onConnection ?? (await getTopLevelWebchatSession(c, sessionId));
     if ("response" in lookup) return lookup.response;
     const body = await c.req.json<unknown>().catch(() => undefined);
     if (typeof body !== "object" || body === null) {
@@ -3606,7 +3606,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (typeof pinned !== "boolean") {
       return c.json({ error: "pinned must be a boolean" }, 400);
     }
-    if (pinned) {
+    if (onConnection) {
+      await deps.webchatRepo.setConnectionChatPinned(sessionId, pinned);
+    } else if (pinned) {
       await deps.webchatRepo.pinSession(sessionId);
     } else {
       await deps.webchatRepo.unpinSession(sessionId);

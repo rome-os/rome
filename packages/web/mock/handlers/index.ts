@@ -1451,7 +1451,11 @@ const chatSessions: ChatSession[] = [
 ];
 
 /** Unread agent messages per topic chat, so the chat list's Concierge dot shows. */
-const topicChatUnread: Record<string, number> = { "mock-topic-travel": 2 };
+// The Slack channel's unread count shows on its row, never on the Channels group's.
+const topicChatUnread: Record<string, number> = {
+  "mock-topic-travel": 2,
+  "channel:slack_app:C42": 3,
+};
 /** Each topic chat's working folders, as its Settings dialog edits them. */
 const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
@@ -1492,6 +1496,36 @@ const mockConnectionChat: ChatSession = {
   canChangeSettings: true,
 };
 
+/**
+ * Every chat on a connection mock mode lists: the Discord channel above, a
+ * Slack channel and a Discord DM, so the Channels group holds a few.
+ */
+const mockConnectionChats: ChatSession[] = [
+  mockConnectionChat,
+  {
+    ...session("channel:slack_app:C42", "eng-oncall", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-08-03T16:20:00.000Z",
+    connection: {
+      platform: "slack",
+      iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      place: "eng-oncall",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:discord_app:77", "Direct message", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-07-21T09:00:00.000Z",
+    connection: {
+      platform: "discord",
+      iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      direct: true,
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+];
+
 function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
   const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
   return {
@@ -1501,7 +1535,7 @@ function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSett
     decisions: instructions.decisions,
     canChangeInstructions: true,
     // The main chat and a chat on a connection keep their names.
-    ...(chat.id === CONCIERGE_CHAT_ID || chat.id === MOCK_CONNECTION_CHAT_ID
+    ...(chat.id === CONCIERGE_CHAT_ID || mockConnectionChats.some((c) => c.id === chat.id)
       ? { fixedName: true as const }
       : {}),
   };
@@ -1965,23 +1999,31 @@ export const handlers = [
         (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
     );
     const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
+    // Asked for, the chats on connections come among the topic chats.
+    const connections =
+      params.get("includeChannelChats") === "1" && status !== "archived" ? mockConnectionChats : [];
     const topics = orderTopicChats(
-      listed.filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt),
+      [...listed.filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt), ...connections],
       (s) => ({
         activityAt: time(s.activityAt),
         pinnedAt: s.pinnedAt ? time(s.pinnedAt) : null,
         unread: topicChatUnread[s.id] ?? 0,
+        onConnection: Boolean(s.connection),
       }),
       Date.now(),
     );
     // Archived ones after the rest, the latest archived first, never pinned or older.
     const archived = listed
       .filter((s) => s.archivedAt)
-      .map((s) => ({ ...s, pinnedAt: null, older: false }))
+      .map((s) => ({ ...s, pinnedAt: null, older: false, channels: false }))
       .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
     return HttpResponse.json({
       chats: [
-        ...[...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
+        ...[
+          ...main.map((s) => ({ ...s, older: false, channels: false })),
+          ...topics,
+          ...archived,
+        ].map((s) => {
           const unread = topicChatUnread[s.id] ?? 0;
           const main = s.id === CONCIERGE_CHAT_ID;
           return {
@@ -1996,23 +2038,10 @@ export const handlers = [
             pinnedAt: s.pinnedAt ?? null,
             ...(s.archivedAt ? { archived: true as const } : {}),
             ...(s.older ? { older: true as const } : {}),
+            ...(s.channels ? { channels: true as const } : {}),
+            ...(s.connection ? { connection: s.connection } : {}),
           };
         }),
-        // Asked for, the chat on a connection comes among the topic chats.
-        ...(params.get("includeChannelChats") === "1" && status !== "archived"
-          ? [
-              {
-                id: mockConnectionChat.id,
-                name: mockConnectionChat.name,
-                main: false,
-                unread: 0,
-                activity: { kind: "idle" as const },
-                activityAt: mockConnectionChat.activityAt,
-                pinnedAt: null,
-                connection: mockConnectionChat.connection!,
-              },
-            ]
-          : []),
       ],
     } satisfies ConciergeChatsResponse);
   }),
@@ -2039,12 +2068,12 @@ export const handlers = [
   // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
   // working folders and instructions, kept in memory.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
-    const chat = [...chatSessions, mockConnectionChat].find((s) => s.id === params.chatId);
+    const chat = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
     return HttpResponse.json(mockChatSettings(chat));
   }),
   http.patch("/api/concierge/chats/:chatId/settings", async ({ params, request }) => {
-    const chat = [...chatSessions, mockConnectionChat].find((s) => s.id === params.chatId);
+    const chat = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
     const body = (await request.json()) as ConciergeChatSettingsUpdate;
     if (body.name !== undefined && chat.id === CONCIERGE_CHAT_ID) {
@@ -2101,8 +2130,7 @@ export const handlers = [
   // /sessions/search route above — MSW serves the first handler whose path
   // matches, and ":sessionId" would otherwise swallow "search".
   http.get("/api/chat/sessions/:sessionId", ({ params }) => {
-    if (params.sessionId === MOCK_CONNECTION_CHAT_ID) return HttpResponse.json(mockConnectionChat);
-    const found = chatSessions.find((s) => s.id === params.sessionId);
+    const found = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.sessionId);
     return found
       ? HttpResponse.json(found)
       : HttpResponse.json({ error: "Unknown session" }, { status: 404 });
@@ -2250,7 +2278,7 @@ export const handlers = [
   // Pin or unpin a chat from its row menu. Kept in memory, so the chat moves
   // into the Pinned section and stays there until the page reloads.
   http.patch("/api/chat/sessions/:sessionId/pin", async ({ params, request }) => {
-    const found = chatSessions.find((s) => s.id === params.sessionId);
+    const found = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.sessionId);
     if (!found) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     const { pinned } = (await request.json()) as { pinned: boolean };
     found.pinnedAt = pinned ? new Date().toISOString() : null;

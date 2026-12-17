@@ -382,6 +382,11 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// The topic chat is in the drawer's Older group, as the instance
     /// decides it. Absent for every other chat and on older instances.
     var older: Bool? = nil
+    /// The chat on a connection is in the drawer's Channels group, as the
+    /// instance decides it: every one that is not pinned. It wins over
+    /// `older`. Absent for every other chat and on instances before it,
+    /// which fold one into Older.
+    var channels: Bool? = nil
     /// The topic chat is archived. Absent for every other chat and on
     /// instances older than `?status=archived`, which list active chats.
     var archived: Bool? = nil
@@ -390,9 +395,9 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// list asks with `includeChannelChats=1`; nil for every other chat.
     var connection: ChatConnection? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain, older, archived, connection }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain, older, channels, archived, connection }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil, older: Bool? = nil, archived: Bool? = nil, connection: ChatConnection? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil, older: Bool? = nil, channels: Bool? = nil, archived: Bool? = nil, connection: ChatConnection? = nil) {
         self.id = id
         self.name = name
         self.main = main
@@ -403,6 +408,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         self.appId = appId
         self.appMain = appMain
         self.older = older
+        self.channels = channels
         self.archived = archived
         self.connection = connection
     }
@@ -419,6 +425,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         appId = try? container.decodeIfPresent(String.self, forKey: .appId)
         appMain = try? container.decodeIfPresent(Bool.self, forKey: .appMain)
         older = try? container.decodeIfPresent(Bool.self, forKey: .older)
+        channels = try? container.decodeIfPresent(Bool.self, forKey: .channels)
         archived = try? container.decodeIfPresent(Bool.self, forKey: .archived)
         connection = try? container.decodeIfPresent(ChatConnection.self, forKey: .connection)
     }
@@ -435,6 +442,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(appId, forKey: .appId)
         try container.encodeIfPresent(appMain, forKey: .appMain)
         try container.encodeIfPresent(older, forKey: .older)
+        try container.encodeIfPresent(channels, forKey: .channels)
         try container.encodeIfPresent(archived, forKey: .archived)
         try container.encodeIfPresent(connection, forKey: .connection)
     }
