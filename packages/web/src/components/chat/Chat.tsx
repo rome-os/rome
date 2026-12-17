@@ -1,4 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { ConciergeChatConnection } from "@rome/api-types/concierge";
+import { ServiceMark } from "@/components/brand-icons/connector-icon";
+import { platformName } from "@/lib/connection-chat";
 import { markChatSessionReadInCache } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHAT_ID, markConciergeChatReadInCache } from "@/hooks/use-concierge";
 import {
@@ -33,6 +36,7 @@ import {
   Cpu,
   FileOutput,
   FolderOpen,
+  MessagesSquare,
   PanelRightOpen,
   Pencil,
   Pin,
@@ -137,6 +141,7 @@ import { runningTurnIdOf, useStreamingSessions } from "@/hooks/use-streaming-ses
 import { useChatTabStatus } from "@/hooks/use-tab-status";
 import {
   type WidgetHost,
+  READ_ONLY_WIDGET_HOST,
   WidgetHostContext,
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
@@ -519,7 +524,24 @@ export interface ChatProps {
    * is never archived or deleted.
    */
   appMainChat?: boolean;
+  /**
+   * Where this topic chat is when it is a chat on a connection
+   * (docs/domains/chats.md#chat-on-a-connection): it opens as any topic chat,
+   * with its platform's mark and name in its header, Settings and Pin in its
+   * menu, and a line in place of the composer, since its people speak on
+   * their platform.
+   */
+  connection?: ConciergeChatConnection;
 }
+
+/**
+ * How often an open chat on a connection reads itself again: what is said in
+ * it, by its people on their platform and by the Concierge there, reaches no
+ * live topic of the dashboard's. The iOS app reads it again as often.
+ */
+const CONNECTION_CHAT_REREAD_MS = 15_000;
+
+const NO_OP = () => {};
 
 /** `snapshot` with only app `appId`'s tab, as an app chat's message sends it; null without that tab. */
 function appTabOnly(
@@ -567,8 +589,13 @@ export function Chat({
   conciergeName,
   appChatId,
   appMainChat = false,
+  connection,
 }: ChatProps) {
   const concierge = variant === "concierge";
+  // A chat on a connection is read here, never spoken in: nothing in it
+  // writes to the chat, so it offers no reply, comment, share, rating,
+  // dropped file or card answer.
+  const onConnection = connection !== undefined;
   const pageSize = concierge ? CONCIERGE_PAGE_SIZE : CHAT_PAGE_SIZE;
   const { t } = useTranslation("chat");
   const { apps: installedApps } = useAppsList({ enabled: appChatId !== undefined });
@@ -716,6 +743,7 @@ export function Chat({
     projectPath,
     kind: sessionKind,
     pinnedModel,
+    canChangeSettings,
     applySession,
   } = useSessionIdentity(mainSessionId);
   // A main chat, the signed-in person's or another owner's, is never archived
@@ -1258,6 +1286,11 @@ export function Chat({
     setShareMode(false);
     setSelectedShareTurns(new Set());
   }, []);
+  // A chat opened by its link is known to be on a connection only once its
+  // kind is read: a share started before then ends.
+  useEffect(() => {
+    if (onConnection) exitShareMode();
+  }, [onConnection, exitShareMode]);
 
   const toggleShareTurn = useCallback((turnId: string) => {
     setSelectedShareTurns((prev) => {
@@ -1271,9 +1304,9 @@ export function Chat({
   // The mobile "⋯" menu lives in FreeGrid's header, not here, so it kicks the
   // share flow over the workspace event bus.
   useEffect(() => {
-    if (!workspaceEventBus) return;
+    if (!workspaceEventBus || onConnection) return;
     return workspaceEventBus.on("share:start", () => enterShareMode());
-  }, [workspaceEventBus, enterShareMode]);
+  }, [workspaceEventBus, enterShareMode, onConnection]);
 
   // Leaving the chat drops any in-progress selection.
   useEffect(() => {
@@ -1513,8 +1546,14 @@ export function Chat({
 
   // Fetch messages for a session
   const loadMessages = useCallback(
-    async (id: string, options: { force?: boolean; dropLocalOptimistic?: boolean } = {}) => {
+    async (
+      id: string,
+      // `onlyNew` reads the chat again on a timer: it marks the chat read only
+      // when a message came, so a quiet chat sends no read, and no badge push.
+      options: { force?: boolean; dropLocalOptimistic?: boolean; onlyNew?: boolean } = {},
+    ) => {
       if (!options.force && loadedSessionsRef.current.has(id)) return;
+      const newestBefore = messagesRef.current.get(id)?.at(-1)?.id;
       // Only mark loaded once we have data in hand. Marking before the await
       // permanently suppressed retries on any failure — the user would land in
       // a silently-empty chat with no recovery short of a page refresh.
@@ -1612,7 +1651,8 @@ export function Chat({
           noteOpened(newestMessages);
         }
         loadedSessionsRef.current.add(id);
-        if (isReadVisibleSession(id)) {
+        const came = !options.onlyNew || newestMessages.at(-1)?.id !== newestBefore;
+        if (isReadVisibleSession(id) && came) {
           void markSessionRead(id);
         }
       } catch {
@@ -1651,7 +1691,11 @@ export function Chat({
   }, [mainSessionId, loadMessages]);
 
   // Subscribe to the main session's events through useLiveEvents.
-  const sessionEventIds = useMemo(() => (mainSessionId ? [mainSessionId] : []), [mainSessionId]);
+  // A chat on a connection has no live topic: it reads itself again on a timer.
+  const sessionEventIds = useMemo(
+    () => (mainSessionId && !onConnection ? [mainSessionId] : []),
+    [mainSessionId, onConnection],
+  );
   // Turns a provider card explains: their end shows no error banner.
   const cardedTurnsRef = useRef(new Set<string>());
   const handleMessageInsert = useCallback(
@@ -1688,6 +1732,23 @@ export function Chat({
     },
     [loadMessages],
   );
+
+  useEffect(() => {
+    if (!onConnection || !mainSessionId) return;
+    const reread = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadMessages(mainSessionId, { force: true, onlyNew: true });
+      // Its Outputs hear no live change either: the next look reads them again.
+      void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
+    };
+    const timer = window.setInterval(reread, CONNECTION_CHAT_REREAD_MS);
+    // Coming back to the tab reads it at once, not at the next tick.
+    document.addEventListener("visibilitychange", reread);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", reread);
+    };
+  }, [onConnection, mainSessionId, loadMessages, queryClient]);
 
   // On session switch, snap to the bottom and re-engage stickiness. Ongoing
   // growth (streaming text, late media) is followed by the hook's ResizeObserver
@@ -2081,8 +2142,10 @@ export function Chat({
   );
   // A `session_running` event or a reconnect kicks the poll, so its timer is
   // only a fallback for a lost event.
+  // A chat on a connection's turns are not followed by its chat id: its
+  // reread brings what they said.
   const kickTurnPoll = useTurnPoll(
-    activeSessionId,
+    onConnection ? null : activeSessionId,
     { paused: isActiveSessionStreaming, revision: streamReconnectRevision },
     pollTurns,
   );
@@ -2660,7 +2723,8 @@ export function Chat({
   );
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
-    mainSessionId && pinnedModel && !isArchived ? (
+    // A chat on a connection changes its model in its Settings, by its owner.
+    mainSessionId && pinnedModel && !isArchived && !onConnection ? (
       <PinnedModelHint
         sessionId={mainSessionId}
         pinnedModel={pinnedModel}
@@ -2711,19 +2775,19 @@ export function Chat({
   );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
-    if (!workspaceEventBus || inPane || !addComment || !mainSessionId) return;
+    if (!workspaceEventBus || inPane || !addComment || !mainSessionId || onConnection) return;
     return workspaceEventBus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (comment) => {
       if (paneCoversChatRef.current) setPaneCollapsed(true);
       addComment(comment);
     });
-  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId]);
+  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId, onConnection]);
   useEffect(() => {
     if (composerHidden) composerRef.current?.stopVoiceInput();
   }, [composerHidden, composerRef]);
   // A shared chat takes no files: the composer is hidden while sharing.
   const fileDrop = useFileDropArea({
     onActiveChange: setIsDraggingFiles,
-    refuse: () => sharingRef.current,
+    refuse: () => sharingRef.current || onConnection,
     onDrop: (event) => {
       event.stopPropagation();
       const files = extractFilesFromDataTransfer(event.dataTransfer);
@@ -2744,11 +2808,12 @@ export function Chat({
   // `interactionResults` is rebuilt whenever a message changes; kept by value, a
   // new message does not hand every transcript row new actions.
   const stableInteractionResults = useStableMap(interactionResults);
+  // A chat on a connection takes no card answer, as a read-only viewer's.
   const blockActions = useMemo<BlockActions>(
     () => ({
       onApprovalResolved: refreshActiveSession,
-      onSubmitAppComponent: handleSubmitAppComponent,
-      onDismissAppComponent: handleDismissAppComponent,
+      onSubmitAppComponent: onConnection ? NO_OP : handleSubmitAppComponent,
+      onDismissAppComponent: onConnection ? NO_OP : handleDismissAppComponent,
       interactionResults: stableInteractionResults,
     }),
     [
@@ -2756,6 +2821,7 @@ export function Chat({
       handleSubmitAppComponent,
       handleDismissAppComponent,
       stableInteractionResults,
+      onConnection,
     ],
   );
 
@@ -2984,73 +3050,77 @@ export function Chat({
         ]
       : []),
   ];
-  const actions: HeaderMenuItem[] = [
-    // A Concierge chat's settings, the main chat's or a topic chat's, hold a
-    // topic chat's name, and change once an archived one is unarchived.
-    ...(isTopicChat && isArchived
-      ? []
-      : isMainChat || isTopicChat
-        ? [
-            {
-              key: "settings",
-              icon: <Settings2 />,
-              label: t("recentChats.topicSettings", { ns: "common" }),
-              run: () => setSettingsOpen(true),
-            },
-          ]
-        : [
-            {
-              key: "rename",
-              icon: <Pencil />,
-              label: t("recentChats.rename", { ns: "common" }),
-              run: () => setRenameOpen(true),
-            },
-          ]),
-    // Only a topic chat is pinned, and an archived one shows no pin.
-    ...(isTopicChat && mainSessionId && !isArchived
-      ? [
-          {
-            key: "pin",
-            icon: pinnedAt ? <PinOff /> : <Pin />,
-            label: pinnedAt
-              ? t("recentChats.unpin", { ns: "common" })
-              : t("recentChats.pin", { ns: "common" }),
-            run: () => void togglePin(),
-          },
-        ]
-      : []),
-    {
-      key: "share",
-      icon: <Share2 />,
-      label: t("share.title", "Share chat"),
-      run: () => enterShareMode(),
-    },
-    // The main chat and an app main chat stay.
-    ...(isMainChat || appMainChat
-      ? []
-      : [
-          isArchived
-            ? {
-                key: "unarchive",
-                icon: <ArchiveRestore />,
-                label: t("navbar.unarchive"),
-                run: () => void topicArchive.unarchive(),
-              }
-            : {
-                key: "archive",
-                icon: <Archive />,
-                label: t("navbar.archive"),
-                run: () => void topicArchive.archive(),
-              },
-          {
-            key: "delete",
-            icon: <Trash2 />,
-            label: t("navbar.delete"),
-            destructive: true,
-            run: () => setDeleteConfirmOpen(true),
-          },
-        ]),
+  const settingsItem: HeaderMenuItem = {
+    key: "settings",
+    icon: <Settings2 />,
+    label: t("recentChats.topicSettings", { ns: "common" }),
+    run: () => setSettingsOpen(true),
+  };
+  const pinItem: HeaderMenuItem = {
+    key: "pin",
+    icon: pinnedAt ? <PinOff /> : <Pin />,
+    label: pinnedAt
+      ? t("recentChats.unpin", { ns: "common" })
+      : t("recentChats.pin", { ns: "common" }),
+    run: () => void togglePin(),
+  };
+  // A chat on a connection has its settings, and its pin for the owner who
+  // keeps them, and nothing else: its platform shares and keeps it.
+  const connectionActions: HeaderMenuItem[] = [
+    settingsItem,
+    ...(canChangeSettings && mainSessionId ? [pinItem] : []),
   ];
+  const actions: HeaderMenuItem[] = connection
+    ? connectionActions
+    : [
+        // A Concierge chat's settings, the main chat's or a topic chat's, hold a
+        // topic chat's name, and change once an archived one is unarchived.
+        ...(isTopicChat && isArchived
+          ? []
+          : isMainChat || isTopicChat
+            ? [settingsItem]
+            : [
+                {
+                  key: "rename",
+                  icon: <Pencil />,
+                  label: t("recentChats.rename", { ns: "common" }),
+                  run: () => setRenameOpen(true),
+                },
+              ]),
+        // Only a topic chat is pinned, and an archived one shows no pin.
+        ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
+        {
+          key: "share",
+          icon: <Share2 />,
+          label: t("share.title", "Share chat"),
+          run: () => enterShareMode(),
+        },
+        // The main chat and an app main chat stay.
+        ...(isMainChat || appMainChat
+          ? []
+          : [
+              isArchived
+                ? {
+                    key: "unarchive",
+                    icon: <ArchiveRestore />,
+                    label: t("navbar.unarchive"),
+                    run: () => void topicArchive.unarchive(),
+                  }
+                : {
+                    key: "archive",
+                    icon: <Archive />,
+                    label: t("navbar.archive"),
+                    run: () => void topicArchive.archive(),
+                  },
+              {
+                key: "delete",
+                icon: <Trash2 />,
+                label: t("navbar.delete"),
+                destructive: true,
+                run: () => setDeleteConfirmOpen(true),
+              },
+            ]),
+      ];
   const headerMenu: HeaderMenu = {
     sections: [opens, actions],
     caption: model ? (
@@ -3070,11 +3140,21 @@ export function Chat({
       // Every Concierge chat, main or topic, goes by the Concierge's name
       // here; a topic chat's own name is in the chat list. An app chat, its
       // main chat or a topic with it, goes by its app: the same round badge
-      // with the app's icon cut round inside it, and the app's name.
-      name={appChatId ? appChatName : conciergeDisplayName}
+      // with the app's icon cut round inside it, and the app's name. A chat on
+      // a connection goes by its platform's mark and the name its platform
+      // gave it, which says where it is.
+      name={connection ? (sessionName ?? null) : appChatId ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
       avatar={
-        appChatId ? (
+        connection ? (
+          <ServiceMark
+            iconUrl={connection.iconUrl}
+            iconDarkUrl={connection.iconDarkUrl}
+            label={platformName(connection.platform)}
+            className="size-8.5 rounded-full object-cover"
+            fallback={<MessagesSquare aria-hidden className="size-5 text-foreground/80" />}
+          />
+        ) : appChatId ? (
           appChatIcon ? (
             <img
               src={appChatIcon}
@@ -3244,7 +3324,7 @@ export function Chat({
   );
 
   const page = (
-    <WidgetHostContext.Provider value={widgetHost}>
+    <WidgetHostContext.Provider value={onConnection ? READ_ONLY_WIDGET_HOST : widgetHost}>
       <TooltipProvider delayDuration={150}>
         {sessionEventIds.map((sid) => (
           <ChatSessionEvents
@@ -3373,7 +3453,7 @@ export function Chat({
                               activeTraceTarget={traceDrawerTarget}
                               subagentIconByName={subagentIconByName}
                               actions={blockActions}
-                              feedback
+                              feedback={!onConnection}
                               fork={forkable}
                               variant={variant}
                               unreadFrom={unread?.firstId ?? null}
@@ -3530,6 +3610,19 @@ export function Chat({
                           {t("archived.unarchive")}
                         </Button>
                       </div>
+                    ) : connection ? (
+                      // Its people speak on their platform: no composer here.
+                      <div
+                        data-connection-chat-note
+                        className="rounded-16 border border-border bg-surface/95 px-4 py-3 text-ui text-muted-foreground shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80"
+                      >
+                        {connection.reachable === false
+                          ? t("connectionChat.readOnlyUnreachable")
+                          : t("connectionChat.readOnly", {
+                              platform:
+                                platformName(connection.platform) || t("connectionChat.platform"),
+                            })}
+                      </div>
                     ) : concierge ? (
                       <ConciergeComposer
                         ref={composerRef}
@@ -3626,6 +3719,8 @@ export function Chat({
           <TraceDrawer
             target={traceDrawerTarget}
             onClose={closeTraceDrawer}
+            // A chat on a connection's raw trace is not served.
+            readOnly={onConnection}
             outlet={toolTrace.outlet}
             actions={toolTrace.actions}
             renderInlineBlock={(block, key) =>
@@ -3667,6 +3762,7 @@ export function Chat({
               open={settingsOpen}
               main={isMainChat}
               {...(appMainChat ? { appName: appChatName } : {})}
+              {...(connection ? { connectionPlatform: connection.platform } : {})}
               chatId={mainSessionId}
               onClose={() => setSettingsOpen(false)}
             />
@@ -3699,14 +3795,14 @@ export function Chat({
   );
 
   return (
-    <ReplyDraftProvider value={replyDraft}>
-      <MessageSharingContext.Provider value={shareMessageTurn}>
+    <ReplyDraftProvider value={onConnection ? null : replyDraft}>
+      <MessageSharingContext.Provider value={onConnection ? null : shareMessageTurn}>
         <LiveReactionsProvider value={liveReactions}>
           <LiveMessageStatusesProvider value={liveStatuses}>
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
                 <PinnedMessagesProvider value={pinnedMessages}>
-                  <FileAskRomeContext.Provider value={ownFileAskRome}>
+                  <FileAskRomeContext.Provider value={onConnection ? null : ownFileAskRome}>
                     {page}
                     {outputsPane.sheet}
                   </FileAskRomeContext.Provider>

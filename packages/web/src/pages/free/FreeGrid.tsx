@@ -105,11 +105,14 @@ function WidgetContent({
   dragging,
   sessionId,
   interaction,
+  readOnlyChat = false,
 }: {
   widget: WidgetPlacement;
   dragging: boolean;
   sessionId?: string;
   interaction?: boolean;
+  /** The chat is read only, as a chat on a connection: its tabs add no comments to it. */
+  readOnlyChat?: boolean;
 }) {
   switch (widget.type) {
     case "desktop":
@@ -129,6 +132,7 @@ function WidgetContent({
           placementId={widget.id}
           sessionId={sessionId}
           interaction={interaction}
+          takesComments={!readOnlyChat}
           route={widget.route}
           params={widget.params}
           dragging={dragging}
@@ -450,6 +454,9 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   const isConcierge = openKind ? isConciergeChatKind(openKind.kind) : false;
   // The main chat goes by the guardian's name for the agent, not the session name the server stores.
   const isMainConcierge = openKind?.kind === "main";
+  // A chat on a connection is read only: nothing beside it comments on it,
+  // and it is never shared or deleted here.
+  const onConnection = openKind?.connection !== undefined;
   const chatName = isMainConcierge ? conciergeName : sessionName;
   // The chat a guardian names is the one they keep a tab on, so the name
   // outranks the route's own title. Claimed here rather than in FreePage so it
@@ -475,10 +482,10 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   // chat's composer, as an app's tab does. A chat not made yet takes none.
   const fileAskRome = useMemo<FileAskRomeTarget | null>(
     () =>
-      chatSessionId
+      chatSessionId && !onConnection
         ? { add: (comment) => eventBus.emit<AskRomeComment>(ASK_ROME_COMMENT_EVENT, comment) }
         : null,
-    [chatSessionId, eventBus],
+    [chatSessionId, eventBus, onConnection],
   );
 
   return (
@@ -498,7 +505,12 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
               label={widgetLabel}
               icon={(widget) => <WidgetIcon widget={widget} />}
               content={(widget, dragging) => (
-                <WidgetContent widget={widget} dragging={dragging} sessionId={chatSessionId} />
+                <WidgetContent
+                  widget={widget}
+                  dragging={dragging}
+                  sessionId={chatSessionId}
+                  readOnlyChat={onConnection}
+                />
               )}
               fullHref={getWidgetFullHref}
               // App tiles navigate inside a frozen iframe, so persist the live
@@ -556,13 +568,15 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
                     )}
                   </div>
                 )}
-                <MobileChatMenu
-                  chatSessionId={chatSessionId}
-                  // The main chat is never deleted.
-                  deletable={!isMainConcierge}
-                  onShare={() => eventBus.emit("share:start", {})}
-                  onDelete={() => void handleDeleteSession()}
-                />
+                {onConnection ? null : (
+                  <MobileChatMenu
+                    chatSessionId={chatSessionId}
+                    // The main chat is never deleted.
+                    deletable={!isMainConcierge}
+                    onShare={() => eventBus.emit("share:start", {})}
+                    onDelete={() => void handleDeleteSession()}
+                  />
+                )}
                 <ToolsToggle unread={toolView.unreadIds.length > 0} />
               </SlotContent>
             </ToolWorkspace>

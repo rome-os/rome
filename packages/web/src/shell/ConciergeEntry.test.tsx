@@ -62,15 +62,24 @@ function topic(id: string, extra: Partial<ConciergeChatDto> = {}): void {
 
 function mount(active: string | null = null, status: "all" | "active" | "archived" = "active") {
   const queryClient = new QueryClient();
+  let open = active;
   const tree = () => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ConciergeChats mainChatId="main" activeSessionId={active} statusFilter={status} />
+        <ConciergeChats mainChatId="main" activeSessionId={open} statusFilter={status} />
       </MemoryRouter>
     </QueryClientProvider>
   );
   const result = render(tree());
-  return { ...result, update: () => result.rerender(tree()) };
+  return {
+    ...result,
+    update: () => result.rerender(tree()),
+    /** Opens another chat, as a click on its row or a link would. */
+    openChat: (id: string | null) => {
+      open = id;
+      result.rerender(tree());
+    },
+  };
 }
 
 const ids = (root: ParentNode = document) =>
@@ -123,15 +132,32 @@ describe("Older topic chats", () => {
     expect(screen.queryByRole("link", { name: "old" })).toBeNull();
   });
 
-  it("keeps only the open older chat outside the group, in its place in the list", () => {
+  it("keeps an older chat opened from a link in the group, and opens the group", () => {
     topic("recent");
     topic("old", { older: true });
     topic("open", { older: true });
     mount("open");
-    expect(ids()).toEqual(["recent", "open"]);
-    expect(screen.getByRole("button", { name: "Older · 1" }).getAttribute("aria-expanded")).toBe(
-      "false",
+    expect(ids()).toEqual(["recent", "old", "open"]);
+    expect(screen.getByRole("button", { name: "Older · 2" }).getAttribute("aria-expanded")).toBe(
+      "true",
     );
+  });
+
+  it("keeps a chat that was outside the group when it opened outside while it is open", () => {
+    topic("recent");
+    topic("unread", { unread: 2 });
+    topic("old", { older: true });
+    const view = mount("unread");
+    expect(ids()).toEqual(["recent", "unread"]);
+    // Reading it makes the server mark it older.
+    state.chats[1] = { ...state.chats[1]!, unread: 0, older: true };
+    view.update();
+    expect(ids()).toEqual(["recent", "unread"]);
+    expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
+    // Once another chat opens, it goes where the server puts it.
+    view.openChat(null);
+    expect(ids()).toEqual(["recent"]);
+    expect(screen.getByRole("button", { name: "Older · 2" })).toBeTruthy();
   });
 
   it("still toggles when browser storage is blocked", async () => {
@@ -193,10 +219,12 @@ describe("Older topic chats", () => {
     for (let n = 0; n < 65; n++) topic(`recent-${n}`);
     for (let n = 0; n < 65; n++) topic(`old-${n}`, { older: true });
     mount("old-64");
-    expect(ids()).toHaveLength(31);
+    // The open chat opens its group and shows past the group's page.
+    expect(ids()).toHaveLength(61);
     expect(ids()).toContain("old-64");
     expect(ids()).not.toContain("recent-30");
-    expect(screen.getByRole("button", { name: "Older · 64" })).toBeTruthy();
+    expect(ids()).not.toContain("old-30");
+    expect(screen.getByRole("button", { name: "Older · 65" })).toBeTruthy();
     const reach = (selector: string) =>
       act(() => {
         const observer = observers.find((item) => item.target?.matches(selector));
@@ -204,19 +232,21 @@ describe("Older topic chats", () => {
         observer!.notify([{ isIntersecting: true }]);
       });
     reach("[data-topic-chats-end]");
-    expect(ids()).toHaveLength(61);
+    expect(ids()).toHaveLength(91);
     reach("[data-topic-chats-end]");
-    expect(ids()).toHaveLength(66);
-    await user.click(screen.getByRole("button", { name: "Older · 64" }));
-    const group = document.getElementById(
-      screen.getByRole("button", { name: "Older · 64" }).getAttribute("aria-controls")!,
-    )!;
-    expect(ids(group)).toHaveLength(30);
+    expect(ids()).toHaveLength(96);
+    const toggle = screen.getByRole("button", { name: "Older · 65" });
+    const group = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(ids(group)).toHaveLength(31);
     reach("[data-older-topic-chats-end]");
-    expect(ids(group)).toHaveLength(60);
+    expect(ids(group)).toHaveLength(61);
     reach("[data-older-topic-chats-end]");
-    expect(ids(group)).toHaveLength(64);
+    expect(ids(group)).toHaveLength(65);
     expect(ids()).toHaveLength(130);
+    // Closing the group keeps it closed while the chat stays open.
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(ids()).toHaveLength(65);
     expect(document.querySelector("[data-older-topic-chats-end]")).toBeNull();
     // 130 rows take seconds to draw on a busy machine.
   }, 15_000);
@@ -286,13 +316,29 @@ describe("Chats on connections", () => {
     expect(ids()).toEqual(["channel"]);
   });
 
-  it("keep only the open one outside the group", () => {
+  it("keep the one opened from its row in its place in the group", async () => {
+    const user = userEvent.setup();
+    topic("recent");
+    topic("first", { connection: on, channels: true });
+    topic("open", { connection: on, channels: true });
+    const view = mount();
+    await user.click(screen.getByRole("button", { name: "Channels · 2" }));
+    expect(ids()).toEqual(["recent", "first", "open"]);
+    view.openChat("open");
+    expect(ids()).toEqual(["recent", "first", "open"]);
+    expect(screen.getByRole("button", { name: "Channels · 2" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "open" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("open the group for one opened from a link while it is closed", () => {
     topic("recent");
     topic("open", { connection: on, channels: true });
     topic("other", { connection: on, channels: true });
     mount("open");
-    expect(ids()).toEqual(["recent", "open"]);
-    expect(screen.getByRole("button", { name: "Channels · 1" })).toBeTruthy();
+    expect(ids()).toEqual(["recent", "open", "other"]);
+    expect(screen.getByRole("button", { name: "Channels · 2" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
   });
 
   it("label the group in Chinese", async () => {

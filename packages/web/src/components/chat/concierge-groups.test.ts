@@ -46,14 +46,23 @@ const agentRow = (...messages: ChatMessage[]): ChatRow =>
     messages,
   }) as ChatRow;
 
-/** Compact shape: `sep`, `notice`, or `G:a,b` / `A:a,b` for a guardian / agent group. */
+/** Someone's message on a chat on a connection's platform. */
+function participant(id: string, offsetMs: number, accountId: string): ChatMessage {
+  return {
+    ...guardian(id, offsetMs),
+    sender: { kind: "participant", accountId, name: accountId, avatarUrl: null },
+  } as ChatMessage;
+}
+
+/** Compact shape: `sep`, `notice`, or `G:a,b` / `A:a,b` / `P:a,b` for a guardian / agent / participant group. */
 function shape(items: ConciergeItem[]): string[] {
   return items.map((item) => {
     if (item.kind === "separator") return "sep";
     if (item.kind === "notice") return "notice";
     if (item.kind === "unread") return "new";
     const ids = item.entries.map((e) => e.message.id).join(",");
-    return `${item.sender === "guardian" ? "G" : "A"}:${ids}${item.typing ? "+typing" : ""}`;
+    const who = item.sender === "guardian" ? "G" : item.sender === "participant" ? "P" : "A";
+    return `${who}:${ids}${item.typing ? "+typing" : ""}`;
   });
 }
 
@@ -130,6 +139,17 @@ describe("buildConciergeItems", () => {
   it("groups consecutive guardian messages", () => {
     const rows = [userRow(guardian("u1", 0)), userRow(guardian("u2", 30_000))];
     expect(shape(build(rows))).toEqual(["sep", "G:u1,u2"]);
+  });
+
+  it("groups each person's messages on a connection's platform apart from the owner's and each other's", () => {
+    const rows = [
+      userRow(participant("p1", 0, "discord:ann")),
+      userRow(participant("p2", 10_000, "discord:ann")),
+      userRow(participant("p3", 20_000, "discord:ben")),
+      userRow(guardian("u1", 30_000)),
+      agentRow(say("a1", 40_000)),
+    ];
+    expect(shape(build(rows))).toEqual(["sep", "P:p1,p2", "P:p3", "G:u1", "A:a1"]);
   });
 
   it("groups the bubbles of one agent turn", () => {

@@ -261,6 +261,27 @@ describe("Ask Rome on an app's page in the side panel", () => {
     ]);
   });
 
+  it("is not offered beside a chat that takes no comments, as a chat on a connection", () => {
+    const bus = createWorkspaceEventBus();
+    const heard: AskRomeComment[] = [];
+    bus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (event) => heard.push(event));
+    render(
+      <WorkspaceEventBusContext.Provider value={bus}>
+        <AppWidget appId="mirror" sessionId="s1" takesComments={false} dragging={false} />
+      </WorkspaceEventBusContext.Provider>,
+    );
+    const frame = (screen.getByTitle("Mirror") as HTMLIFrameElement).contentWindow!;
+    const answered = rs.spyOn(frame, "postMessage").mockImplementation(() => {});
+    const send = (data: unknown) =>
+      window.dispatchEvent(
+        new MessageEvent("message", { data, origin: window.location.origin, source: frame }),
+      );
+    send({ type: APP_ASK_ROME_READY });
+    send({ type: APP_ASK_ROME_ADD, quote: "12 this week", note: "" });
+    expect(answered).not.toHaveBeenCalledWith({ type: APP_ASK_ROME_ON }, expect.anything());
+    expect(heard).toEqual([]);
+  });
+
   it("is offered once the chat's first message makes it, not before", () => {
     const bus = createWorkspaceEventBus();
     const heard: AskRomeComment[] = [];

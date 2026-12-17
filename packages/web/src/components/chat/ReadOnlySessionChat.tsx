@@ -1,6 +1,4 @@
-// A session's messages, read only: what the sessions explorer shows of any
-// session, and what the dashboard shows of a chat on a connection, which its
-// people speak in on their platform (docs/domains/chats.md#chat-on-a-connection).
+// A session's messages, read only: what the sessions explorer shows of any session.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TraceSegment, TraceSnapshot } from "@rome/api-types/trace-segments";
 import {
