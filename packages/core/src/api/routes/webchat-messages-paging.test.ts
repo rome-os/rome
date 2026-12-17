@@ -244,6 +244,60 @@ describe("GET /chat/sessions/:id/messages paging", () => {
     expect(page.messages.find((m) => m.id === "t-2")?.traceSummary).toEqual(fullSummary);
   });
 
+  it("keeps an ended turn's summary on first read and serves it from then on", async () => {
+    await seedTurn(0, BASE_SECONDS);
+    const storedSummary = () =>
+      testDb.db.get<{ trace_summary: string | null }>(
+        sql`SELECT trace_summary FROM rome_agent_messages WHERE id = 't-0'`,
+      )?.trace_summary ?? null;
+    expect(storedSummary()).toBeNull();
+
+    // The first read of an old turn makes its summary and keeps it.
+    const first = (await getPage("?limit=10")).messages.find((m) => m.id === "t-0");
+    expect(first?.traceSummary).toMatchObject({ totalSteps: 1, turnStatus: "completed" });
+    expect(JSON.parse(storedSummary() ?? "null")).toEqual(first?.traceSummary);
+
+    // Later reads take the stored summary and parse no blocks: a changed
+    // stored value is what comes back.
+    testDb.db.run(sql`UPDATE rome_agent_messages
+      SET trace_summary = json_set(trace_summary, '$.totalSteps', 99) WHERE id = 't-0'`);
+    const second = (await getPage("?limit=10")).messages.find((m) => m.id === "t-0");
+    expect(second?.traceSummary).toMatchObject({ totalSteps: 99 });
+
+    // A block written to the trace afterwards counts on the next read.
+    await deps.webchatRepo.appendTraceBlocks({
+      messageId: "t-0",
+      sessionId: SESSION_ID,
+      turnId: "turn-0",
+      startSeq: 3,
+      blocks: [{ type: "tool_use", id: "tool-late", tool: "Read", input: {} }],
+    });
+    const third = (await getPage("?limit=10")).messages.find((m) => m.id === "t-0");
+    expect(third?.traceSummary).toMatchObject({ totalSteps: 2 });
+  });
+
+  it("keeps no summary for a turn that is still running", async () => {
+    await deps.webchatRepo.addMessage("u-run", SESSION_ID, "user", "still going", "turn-run");
+    await deps.webchatRepo.appendTraceBlocks({
+      messageId: "t-run",
+      sessionId: SESSION_ID,
+      turnId: "turn-run",
+      startSeq: 0,
+      blocks: [{ type: "tool_use", id: "tool-run", tool: "Read", input: {} }],
+    });
+
+    const page = await getPage("?limit=10");
+
+    expect(page.messages.find((m) => m.id === "t-run")?.traceSummary).toMatchObject({
+      totalSteps: 1,
+    });
+    expect(
+      testDb.db.get<{ trace_summary: string | null }>(
+        sql`SELECT trace_summary FROM rome_agent_messages WHERE id = 't-run'`,
+      )?.trace_summary,
+    ).toBeNull();
+  });
+
   it("reads trace blocks only for the turns in the page", async () => {
     for (let i = 0; i < 6; i += 1) await seedTurn(i, BASE_SECONDS + i * 10);
     const traceReads = rs.spyOn(deps.webchatRepo, "getTraceContents");

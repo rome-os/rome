@@ -318,6 +318,11 @@ interface TraceReadOptions {
   sessionActivityCutoff?: Date;
   /** Reads only these trace messages (stub and blocks). Other traces of the session stay unread. */
   messageIds?: readonly string[];
+  /**
+   * A trace with a stored summary comes back with it as `summary` and none of
+   * its blocks, which only a read that needs its summary may ask for.
+   */
+  withStoredSummaries?: boolean;
 }
 
 /**
@@ -398,15 +403,35 @@ function traceReadFields(archivedSessionIds: string[]) {
     id: romeAgentMessages.id,
     traceArchived: archived,
     content: sql<string>`CASE WHEN ${archived} THEN '[]' ELSE ${romeAgentMessages.content} END`,
+    traceSummary: romeAgentMessages.traceSummary,
   };
 }
 
-function traceContentResult(row: { id: string; content: string; traceArchived: boolean }) {
+/**
+ * A trace as a read returns it. A read with stored summaries also returns the
+ * stored `summary`, or `blockCount`, how many block rows `content` was merged
+ * from, which {@link WebChatRepository.storeTraceSummary} checks.
+ */
+function traceContentResult(
+  row: { id: string; content: string; traceArchived: boolean; traceSummary: string | null },
+  blocks: readonly string[] = [],
+  withStoredSummaries = false,
+): { id: string; content: string; summary?: string; blockCount?: number; traceArchived?: true } {
+  const summary = withStoredSummaries && !row.traceArchived ? row.traceSummary : null;
   return {
     id: row.id,
-    content: row.content,
+    content: summary === null ? mergeTraceContent(row.content, blocks) : "[]",
+    ...(summary !== null ? { summary } : withStoredSummaries ? { blockCount: blocks.length } : {}),
     ...(row.traceArchived ? { traceArchived: true } : {}),
   };
+}
+
+/** Whether a read leaves out the blocks of this trace: archived, or summed up already. */
+function skipsTraceBlocks(
+  stub: { traceArchived: boolean; traceSummary: string | null },
+  withStoredSummaries = false,
+): boolean {
+  return stub.traceArchived || (withStoredSummaries && stub.traceSummary !== null);
 }
 
 const webchatMessageSelectFields = {
@@ -714,9 +739,20 @@ function extractTraceAccountingTotals(content: string): TraceAccountingTotals {
  * no block rows (persisted before `rome_agent_trace_blocks` existed) the stub
  * content — the full legacy array — is returned untouched.
  */
-function mergeTraceContent(stubContent: string, blockContents: string[]): string {
+function mergeTraceContent(stubContent: string, blockContents: readonly string[]): string {
   if (blockContents.length === 0) return stubContent;
   return `[${blockContents.join(",")}]`;
+}
+
+/** Block contents by trace message, in the order the rows come. */
+function groupTraceBlocks(rows: readonly { messageId: string; content: string }[]) {
+  const byMessage = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = byMessage.get(row.messageId);
+    if (list) list.push(row.content);
+    else byMessage.set(row.messageId, [row.content]);
+  }
+  return byMessage;
 }
 
 /** Max rows per INSERT batch, keeping bound parameters well under SQLite limits. */
@@ -2752,6 +2788,13 @@ export class WebChatRepository {
           .values(blockRows.slice(i, i + TRACE_BLOCK_INSERT_CHUNK))
           .run();
       }
+      // The trace changed, so its stored summary no longer says what it holds.
+      tx.update(romeAgentMessages)
+        .set({ traceSummary: null })
+        .where(
+          and(eq(romeAgentMessages.id, input.messageId), isNotNull(romeAgentMessages.traceSummary)),
+        )
+        .run();
       if (hasProjectionDelta) {
         tx.update(romeAgentMessages)
           .set({
@@ -2822,6 +2865,8 @@ export class WebChatRepository {
       .update(romeAgentMessages)
       .set({
         content,
+        // A rewritten trace is summed up again on its next read.
+        traceSummary: null,
         cacheReadTokens: accounting?.hasAccounting ? accounting.cacheReadTokens : null,
         cacheWriteTokens: accounting?.hasAccounting ? accounting.cacheWriteTokens : null,
         costUsd: accounting?.hasCost ? accounting.costUsd : null,
@@ -3096,6 +3141,7 @@ export class WebChatRepository {
       : [];
     const onlyIds = options.messageIds;
     if (onlyIds && onlyIds.length === 0) return [];
+    const withSummaries = options.withStoredSummaries ?? false;
     const stubs = await this.db
       .select(traceReadFields(archivedSessionIds))
       .from(romeAgentMessages)
@@ -3106,9 +3152,13 @@ export class WebChatRepository {
           onlyIds ? inArray(romeAgentMessages.id, [...onlyIds]) : undefined,
         ),
       );
-    if (stubs.length === 0 || archivedSessionIds.length > 0) return stubs.map(traceContentResult);
-
-    if (!stubs.some((stub) => !stub.traceArchived)) return stubs.map(traceContentResult);
+    const unread = stubs.filter((stub) => !skipsTraceBlocks(stub, withSummaries));
+    const result = (blocksByMessage: Map<string, string[]>) =>
+      stubs.map((stub) =>
+        traceContentResult(stub, blocksByMessage.get(stub.id) ?? [], withSummaries),
+      );
+    if (unread.length === 0) return result(new Map());
+    const readIds = onlyIds || withSummaries ? unread.map((stub) => stub.id) : undefined;
     const blockRows = await this.db
       .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
       .from(romeAgentTraceBlocks)
@@ -3117,27 +3167,11 @@ export class WebChatRepository {
         and(
           eq(romeAgentTraceBlocks.sessionId, sessionId),
           isNull(romeAgentMessages.traceArchiveId),
-          onlyIds ? inArray(romeAgentTraceBlocks.messageId, [...onlyIds]) : undefined,
+          readIds ? inArray(romeAgentTraceBlocks.messageId, readIds) : undefined,
         ),
       )
       .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
-    if (blockRows.length === 0) return stubs.map(traceContentResult);
-
-    const blocksByMessage = new Map<string, string[]>();
-    for (const row of blockRows) {
-      const list = blocksByMessage.get(row.messageId);
-      if (list) {
-        list.push(row.content);
-      } else {
-        blocksByMessage.set(row.messageId, [row.content]);
-      }
-    }
-    return stubs.map((stub) => ({
-      ...traceContentResult(stub),
-      content: stub.traceArchived
-        ? "[]"
-        : mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
-    }));
+    return result(groupTraceBlocks(blockRows));
   }
 
   async getTraceContentsByTurns(
@@ -3182,6 +3216,7 @@ export class WebChatRepository {
         sessionId: romeAgentMessages.sessionId,
         turnId: romeAgentMessages.turnId,
         content: romeAgentMessages.content,
+        traceSummary: romeAgentMessages.traceSummary,
       })
       .from(romeAgentMessages)
       .where(
@@ -3202,41 +3237,60 @@ export class WebChatRepository {
         stub.turnId !== null && refsByKey.has(traceTurnKey(stub.sessionId, stub.turnId)),
     );
     if (stubs.length === 0) return [];
+    // Archived stubs are filtered out above, so only a stored summary skips blocks.
+    const withSummaries = !accountingOnly && (options.withStoredSummaries ?? false);
+    const unread = stubs.filter(
+      (stub) => !skipsTraceBlocks({ ...stub, traceArchived: false }, withSummaries),
+    );
 
-    const blockRows = await this.db
-      .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
-      .from(romeAgentTraceBlocks)
-      .where(
-        and(
-          inArray(
-            romeAgentTraceBlocks.messageId,
-            stubs.map((stub) => stub.id),
-          ),
-          accountingOnly
-            ? inArray(
-                sql`json_extract(${romeAgentTraceBlocks.content}, '$.type')`,
-                ARCHIVE_KEEP_BLOCK_TYPES,
-              )
-            : undefined,
-        ),
-      )
-      .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
-    const blocksByMessage = new Map<string, string[]>();
-    for (const row of blockRows) {
-      const list = blocksByMessage.get(row.messageId);
-      if (list) {
-        list.push(row.content);
-      } else {
-        blocksByMessage.set(row.messageId, [row.content]);
-      }
-    }
+    const blockRows =
+      unread.length === 0
+        ? []
+        : await this.db
+            .select({
+              messageId: romeAgentTraceBlocks.messageId,
+              content: romeAgentTraceBlocks.content,
+            })
+            .from(romeAgentTraceBlocks)
+            .where(
+              and(
+                inArray(
+                  romeAgentTraceBlocks.messageId,
+                  unread.map((stub) => stub.id),
+                ),
+                accountingOnly
+                  ? inArray(
+                      sql`json_extract(${romeAgentTraceBlocks.content}, '$.type')`,
+                      ARCHIVE_KEEP_BLOCK_TYPES,
+                    )
+                  : undefined,
+              ),
+            )
+            .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
+    const blocksByMessage = groupTraceBlocks(blockRows);
 
     return stubs.map((stub) => ({
-      id: stub.id,
+      ...traceContentResult(
+        { ...stub, traceArchived: false },
+        blocksByMessage.get(stub.id) ?? [],
+        withSummaries,
+      ),
       sessionId: stub.sessionId,
       turnId: stub.turnId,
-      content: mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
     }));
+  }
+
+  /**
+   * Keeps the summary of trace `messageId`, made from its `blockCount` blocks,
+   * so a read of it reads no blocks. Kept only while the trace still has those
+   * blocks: one written since the read makes the summary out of date.
+   */
+  async storeTraceSummary(messageId: string, summary: string, blockCount: number): Promise<void> {
+    await this.db.run(sql`
+      UPDATE ${romeAgentMessages} SET trace_summary = ${summary}
+      WHERE id = ${messageId} AND role = 'trace'
+        AND (SELECT count(*) FROM ${romeAgentTraceBlocks} WHERE message_id = ${messageId}) = ${blockCount}
+    `);
   }
 
   /** Ordered block contents for one trace message; empty for legacy traces. */
