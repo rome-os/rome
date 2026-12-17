@@ -192,12 +192,10 @@ function isMailEvent(value: unknown): value is RomeMailEvent {
 }
 
 /**
- * Email as a first-class channel. Inbound is push-driven by Rome Cloud: the
- * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
- * deposit, which this adapter verifies (HMAC), gates (authentication + From),
- * pulls the body for, and hands to `onInbound` as a Connections message whose
- * `raw` is the `RomeMailEvent`. The Connection integration delivers it as it
- * is.
+ * Rome's own email inbox. Rome Cloud's mail service posts each inbound mail to
+ * the relay mailbox, and `read()` verifies it (HMAC), gates it (authentication
+ * + From), pulls its body, and gives it back as a Connections message whose
+ * `raw` is the `RomeMailEvent`; Connections delivers it.
  */
 export class EmailAdapter {
   private readonly provider: MailProvider;
@@ -218,7 +216,7 @@ export class EmailAdapter {
   private readonly threadReplyTarget = new Map<string, EmailReplyTarget>();
 
   // Per-inbound attachment manifest (provider message id → downloadable body
-  // parts), set in ingestInbound and consumed by saveIncomingAttachments to pull
+  // parts), set when a mail is read and consumed by saveIncomingAttachments to pull
   // bytes via presigned URLs. Bounded by the number of unsaved inbound emails in
   // flight within one process lifetime.
   private readonly pendingAttachments = new Map<string, EmailBodyPart[]>();

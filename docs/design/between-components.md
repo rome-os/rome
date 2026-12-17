@@ -18,7 +18,7 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 | Email kind of connection | Connections' receiver | None | Rome Cloud's mail service |
 | Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
 
-Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, which reaches the Connector app.
+Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, where the headers pick the owner.
 
 1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook.
 2. The outside service posts a request to that URL `mailbox.post`.
