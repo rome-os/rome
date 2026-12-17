@@ -25,7 +25,7 @@ import {
   REPLY_LOOKUP_BUDGET_MS,
   resolveEmailReplyTarget,
 } from "./email-reply-target.js";
-import type { MailProvider, SendMailResult, EmailAddress } from "./rome-cloud-mail.js";
+import type { MailProvider, SendMailResult } from "./rome-cloud-mail.js";
 import { MailProviderError } from "./rome-cloud-mail.js";
 import {
   inboundBodyToMarkdown,
@@ -98,8 +98,18 @@ function normalizeAddress(value: string | undefined): string {
   return raw.trim().toLowerCase();
 }
 
-function firstAddress(list: EmailAddress[] | undefined): EmailAddress | undefined {
-  return list && list.length > 0 ? list[0] : undefined;
+/** Who sent a mail, or null when its first From entry holds no address: none
+ *  at all, a malformed entry, or a bare display name such as `John Doe`. Only
+ *  the first entry counts, so a bad later one cannot refuse the mail. Rome
+ *  Cloud leaves `from` out only when the From header holds no address, which
+ *  RFC 5322 forbids, so such mail has no sender to gate or answer and is
+ *  refused rather than given a blank identity. */
+function senderOf(list: unknown[] | undefined): { address: string; name: string } | null {
+  const entry = mailAddressSchema.safeParse(list?.[0]);
+  if (!entry.success) return null;
+  const address = normalizeAddress(entry.data.email);
+  if (!address.includes("@")) return null;
+  return { address, name: entry.data.name?.trim() || address };
 }
 
 const REPLY_TARGET_CACHE_SIZE = 2000;
@@ -135,7 +145,7 @@ const text = z.string().regex(/\S/);
 const nullAsAbsent = <T>(schema: z.ZodType<T>) => schema.nullish().transform((v) => v ?? undefined);
 const optionalString = nullAsAbsent(z.string());
 
-const mailAddressSchema = z.looseObject({ email: text, name: optionalString });
+const mailAddressSchema = z.looseObject({ email: optionalString, name: optionalString });
 
 // Rome Cloud sends optional metadata as absent or JSON null. A part without
 // `blobId` cannot be downloaded and is skipped, but the mail still goes through.
@@ -155,21 +165,26 @@ const mailEventSchema = z.looseObject({
   type: z.literal("message.received"),
   providerMessageId: text,
   threadId: text,
-  from: nullAsAbsent(z.array(mailAddressSchema)),
+  // Only the first entry names the sender; `senderOf` reads it.
+  from: nullAsAbsent(z.array(z.unknown())),
   attachments: nullAsAbsent(z.array(mailPartSchema)),
   preview: optionalString,
   subject: optionalString,
-  receivedAt: nullAsAbsent(
-    z.string().refine((value) => Number.isFinite(Date.parse(value)), "not a date"),
+  // A time that is empty or no date reads as absent, so the mail still goes
+  // through and is dated when it arrives.
+  receivedAt: optionalString.transform((value) =>
+    value !== undefined && Number.isFinite(Date.parse(value)) ? value : undefined,
   ),
   authentication: z.looseObject({ authenticated: z.boolean(), blocked: z.boolean() }),
 });
 type MailEvent = z.infer<typeof mailEventSchema>;
 
-/** The mail event a signed body holds, with the JSON it was read from, or null
- *  when it holds none: no JSON, or JSON without the fields a message is built
- *  from. */
-function parseMailEvent(rawBody: string): { event: MailEvent; json: unknown } | null {
+/** The mail event a signed body holds, with the JSON it was read from, or why
+ *  it holds none: `invalid_json` when the body is no JSON, `not_mail_event`
+ *  when the JSON lacks the fields a message is built from. */
+function parseMailEvent(
+  rawBody: string,
+): { event: MailEvent; json: unknown } | "invalid_json" | "not_mail_event" {
   let value: unknown;
   try {
     value = JSON.parse(rawBody);
@@ -177,12 +192,12 @@ function parseMailEvent(rawBody: string): { event: MailEvent; json: unknown } | 
     log.warn("inbound email dropped: invalid JSON", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return null;
+    return "invalid_json";
   }
   const parsed = mailEventSchema.safeParse(value);
   if (!parsed.success) {
     log.warn("inbound email dropped: not a mail event", { error: parsed.error.message });
-    return null;
+    return "not_mail_event";
   }
   return { event: parsed.data, json: value };
 }
@@ -630,7 +645,7 @@ export class EmailAdapter {
     }
 
     const parsed = parseMailEvent(rawBody);
-    if (!parsed) return { status: "rejected", reason: "invalid_json" };
+    if (typeof parsed === "string") return { status: "rejected", reason: parsed };
     const { event } = parsed;
 
     if (!this.messageHandler) {
@@ -638,16 +653,13 @@ export class EmailAdapter {
       return { status: "skipped", reason: "no_handler" };
     }
 
-    // Rome Cloud leaves `from` out only when the mail's From header holds no
-    // address, which RFC 5322 forbids. Such mail has no sender to gate or
-    // answer, so it is refused rather than given a blank identity.
-    const fromContact = firstAddress(event.from);
-    const fromAddress = normalizeAddress(fromContact?.email);
-    if (!fromAddress) {
+    const sender = senderOf(event.from);
+    if (!sender) {
       log.warn("inbound email dropped: no sender address");
       return { status: "rejected", reason: "no_sender" };
     }
-    const fromName = fromContact?.name?.trim() || fromAddress;
+    const fromAddress = sender.address;
+    const fromName = sender.name;
 
     // Idempotency: the relay drainer is at-least-once, so an ack lost across a
     // reconnect redelivers the same deposit. Skip a providerMessageId we've

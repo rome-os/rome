@@ -235,8 +235,15 @@ describe("EmailAdapter.ingestInbound", () => {
     adapter.onInbound(async (m) => {
       received.push(channelMessageOf(m, "email"));
     });
+    const notJson = ["not json", "{"];
+    for (const raw of notJson) {
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
+        status: "rejected",
+        reason: "invalid_json",
+      });
+    }
+
     const bodies = [
-      "not json",
       "{}",
       "null",
       JSON.stringify({ ...buildEvent(), threadId: "" }),
@@ -244,24 +251,19 @@ describe("EmailAdapter.ingestInbound", () => {
       JSON.stringify({ ...buildEvent(), providerMessageId: "", id: "" }),
       JSON.stringify({ ...buildEvent(), providerMessageId: 7 }),
       JSON.stringify({ ...buildEvent(), attachments: [null] }),
-      JSON.stringify({ ...buildEvent(), from: [{ email: 42 }] }),
-      JSON.stringify({ ...buildEvent(), receivedAt: "yesterday" }),
+      JSON.stringify({ ...buildEvent(), from: { email: GUARDIAN } }),
       JSON.stringify({ ...buildEvent(), receivedAt: 0 }),
       // An event id is no provider message id: the body pull needs the latter.
       JSON.stringify({ ...buildEvent(), providerMessageId: undefined }),
       // A verdict whose flags are not booleans can never make a sender trusted.
       JSON.stringify({ ...buildEvent(), authentication: { authenticated: true, blocked: 0 } }),
       JSON.stringify({ ...buildEvent(), authentication: undefined }),
-      // An address without an email would dispatch with an empty sender.
-      JSON.stringify({ ...buildEvent(), from: [{}] }),
-      JSON.stringify({ ...buildEvent(), from: [{ name: "Guardian" }] }),
-      JSON.stringify({ ...buildEvent(), from: [{ email: " " }] }),
     ];
 
     for (const raw of bodies) {
       expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
         status: "rejected",
-        reason: "invalid_json",
+        reason: "not_mail_event",
       });
     }
     expect(received).toHaveLength(0);
@@ -283,9 +285,20 @@ describe("EmailAdapter.ingestInbound", () => {
       // Empty brackets hold no address either.
       buildEvent({ from: [{ email: "Name <>" }] }),
       buildEvent({ from: [{ email: "<>" }] }),
+      // A bare display name holds no address.
+      buildEvent({ from: [{ email: "John Doe" }] }),
+      buildEvent({ from: [{ name: "John Doe", email: "" }] }),
+    ];
+    const malformed = [
+      // A first entry without a usable email names no sender.
+      { ...buildEvent(), from: [{}] },
+      { ...buildEvent(), from: [{ name: "Guardian" }] },
+      { ...buildEvent(), from: [{ email: " " }] },
+      { ...buildEvent(), from: [{ email: 42 }] },
+      { ...buildEvent(), from: [null] },
     ];
 
-    for (const event of senderless) {
+    for (const event of [...senderless, ...malformed]) {
       const raw = JSON.stringify(event);
       expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
         status: "rejected",
@@ -301,6 +314,42 @@ describe("EmailAdapter.ingestInbound", () => {
     expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
     expect(received).toHaveLength(1);
     expect(received[0].senderId).toBe(GUARDIAN);
+  });
+
+  it("takes mail whose first sender is fine though a later From entry is not", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const raw = JSON.stringify({
+      ...buildEvent(),
+      from: [{ name: "Guardian", email: GUARDIAN }, { email: 42 }],
+    });
+
+    expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+    expect(received.map((m) => m.senderId)).toEqual([GUARDIAN]);
+  });
+
+  it("dates mail whose receivedAt is empty or no date when it arrives", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+
+    const before = Date.now();
+    for (const [i, receivedAt] of ["", "yesterday"].entries()) {
+      const raw = JSON.stringify({ ...buildEvent({ providerMessageId: `msg_${i}` }), receivedAt });
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+    }
+
+    expect(received).toHaveLength(2);
+    for (const message of received) {
+      expect(message.timestamp.getTime()).toBeGreaterThanOrEqual(before);
+    }
   });
 
   it("reads an optional field sent as null as absent", async () => {
