@@ -633,6 +633,17 @@ export class EmailAdapter {
       return { status: "skipped", reason: "no_handler" };
     }
 
+    // Rome Cloud leaves `from` out only when the mail's From header holds no
+    // address, which RFC 5322 forbids. Such mail has no sender to gate or
+    // answer, so it is refused rather than given a blank identity.
+    const fromContact = firstAddress(event.from);
+    const fromAddress = normalizeAddress(fromContact?.email);
+    if (!fromAddress) {
+      log.warn("inbound email dropped: no sender address");
+      return { status: "rejected", reason: "no_sender" };
+    }
+    const fromName = fromContact?.name?.trim() || fromAddress;
+
     // Idempotency: the relay drainer is at-least-once, so an ack lost across a
     // reconnect redelivers the same deposit. Skip a providerMessageId we've
     // already handled rather than re-dispatching (and possibly re-replying).
@@ -641,10 +652,6 @@ export class EmailAdapter {
       log.info("inbound email skipped: duplicate redelivery", { dedupKey });
       return { status: "skipped", reason: "duplicate" };
     }
-
-    const fromContact = firstAddress(event.from);
-    const fromAddress = normalizeAddress(fromContact?.email);
-    const fromName = fromContact?.name?.trim() || fromAddress;
 
     // Auth gate: only authenticated mail (SPF/DKIM/DMARC passed — AgentMail
     // strips the `unauthenticated` label) is honored at face value. Because the

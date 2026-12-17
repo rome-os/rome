@@ -268,6 +268,38 @@ describe("EmailAdapter.ingestInbound", () => {
     expect(provider.getMessage).not.toHaveBeenCalled();
   });
 
+  it("rejects mail with no sender address, and still takes the same mail with one", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const senderless = [
+      buildEvent({ from: undefined }),
+      buildEvent({ from: [] }),
+      // Rome Cloud parses `Name < >` into an email of spaces inside brackets.
+      buildEvent({ from: [{ email: "Name < >" }] }),
+    ];
+
+    for (const event of senderless) {
+      const raw = JSON.stringify(event);
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
+        status: "rejected",
+        reason: "no_sender",
+      });
+    }
+    expect(received).toHaveLength(0);
+    expect(provider.getMessage).not.toHaveBeenCalled();
+
+    // A refused deposit is not recorded as seen, so a corrected one with the
+    // same provider message id is no duplicate.
+    const raw = JSON.stringify(buildEvent());
+    expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+    expect(received).toHaveLength(1);
+    expect(received[0].senderId).toBe(GUARDIAN);
+  });
+
   it("reads an optional field sent as null as absent", async () => {
     const provider = makeProvider();
     const adapter = makeAdapter(provider);
