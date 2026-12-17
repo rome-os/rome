@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -121,6 +122,8 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
                     SettingsPage.Feedback -> FeedbackPage(workspace)
+                    SettingsPage.AiTools -> AiToolsPage(workspace)
+                    SettingsPage.ChatGptLogin -> ChatGptLoginPage(workspace)
                 }
             }
         },
@@ -139,6 +142,9 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             line = listOfNotNull(release?.let { if (it.startsWith("v")) it else "v$it" }, workspace.api.originUrl.host).joinToString(" · "),
             onClick = { workspace.openSettingsPage(SettingsPage.Instances) },
         )
+        FormSection(header = stringResource(R.string.settings_rome)) {
+            AiToolsRow(workspace) { workspace.openSettingsPage(SettingsPage.AiTools) }
+        }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()
             FormDivider(start = RowTextStart)
@@ -189,14 +195,18 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
     }
 }
 
-/** The page frame of Settings and its pages: a title bar with Close (Settings) or Back (a page), the rows scrolling under it. */
+/**
+ * The page frame of Settings and its pages: a title bar with Close (Settings) or Back (a page),
+ * the rows scrolling under it. A page that [fills] the screen can push its last rows to the bottom
+ * with a weighted spacer.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsPageScaffold(
+internal fun SettingsPageScaffold(
     title: String,
     onClose: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
-    scrolls: Boolean = true,
+    fills: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
@@ -214,15 +224,19 @@ private fun SettingsPageScaffold(
             )
         },
     ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-                .let { if (scrolls) it.verticalScroll(rememberScrollState()) else it }
-                .padding(horizontal = 16.dp),
-            content = content,
-        )
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            // A page that fills the screen (`fills`) keeps its buttons at the bottom, and still
+            // scrolls when the screen is shorter than it, as in landscape.
+            val page = maxHeight
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .let { if (fills) it.heightIn(min = page) else it }
+                    .padding(horizontal = 16.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -259,7 +273,7 @@ private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
 }
 
 /** Where a row's title starts, after its icon: the hairlines between rows start there, as on iOS. */
-private val RowTextStart = 54.dp
+internal val RowTextStart = 54.dp
 
 /**
  * One row of a Settings group: an icon, the title, and at its end a value and › (a page of
@@ -363,14 +377,19 @@ private fun openLanguageSettings(context: Context) {
 }
 
 /** A page of Rome Cloud (`privacy`, `terms`, the account page) in a Custom Tab, which shares the sign-in's browser. */
-private fun openCloudPage(context: Context, path: String) {
+internal fun openCloudPage(context: Context, path: String) {
     val url = BuildConfig.CLOUD_ORIGIN.toHttpUrlOrNull()?.newBuilder()?.addPathSegments(path)?.build() ?: return
+    openInTab(context, url.toString())
+}
+
+/** A web page in a Custom Tab, in the app's appearance. */
+internal fun openInTab(context: Context, url: String) {
     val scheme = when (Appearance.read(context)) {
         Appearance.Automatic -> CustomTabsIntent.COLOR_SCHEME_SYSTEM
         Appearance.Light -> CustomTabsIntent.COLOR_SCHEME_LIGHT
         Appearance.Dark -> CustomTabsIntent.COLOR_SCHEME_DARK
     }
-    runCatching { CustomTabsIntent.Builder().setShowTitle(true).setColorScheme(scheme).build().launchUrl(context, url.toString().toUri()) }
+    runCatching { CustomTabsIntent.Builder().setShowTitle(true).setColorScheme(scheme).build().launchUrl(context, url.toUri()) }
 }
 
 /** Switch instance: every Rome of the account, the open one ticked. A stopped one says so and stays. */
@@ -466,10 +485,10 @@ private fun FeedbackPage(workspace: Workspace) {
     var sent by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    SettingsPageScaffold(title = stringResource(R.string.send_feedback), onBack = workspace::settingsBack, scrolls = false) {
+    SettingsPageScaffold(title = stringResource(R.string.send_feedback), onBack = workspace::settingsBack, fills = true) {
         if (sent) {
             Column(
-                Modifier.fillMaxSize().semantics(mergeDescendants = true) {},
+                Modifier.fillMaxWidth().weight(1f).semantics(mergeDescendants = true) {},
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

@@ -9,4 +9,10 @@ enum class SettingsPage {
 
     /** Send feedback. */
     Feedback,
+
+    /** AI Tools: the accounts chats run on, their logins and the default. */
+    AiTools,
+
+    /** Log in to ChatGPT with a device code, over AI Tools. */
+    ChatGptLogin,
 }

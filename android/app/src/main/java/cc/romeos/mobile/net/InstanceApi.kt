@@ -392,6 +392,34 @@ class InstanceApi(
         call("/feedback", "POST", JsonObject(mapOf("body" to JsonPrimitive(text), "client" to client)))
     }
 
+    /** The AI accounts and the default model (`GET /ai-tools/status`). */
+    suspend fun aiTools(): AiToolsStatus = RomeJson.decodeFromString(call("/ai-tools/status"))
+
+    /** Whether usage shows beside each AI account: the guardian's `showAiToolUsage`, on unless turned off. */
+    suspend fun showsAiToolUsage(): Boolean =
+        ((RomeJson.parseToJsonElement(call("/settings")) as? JsonObject)?.get("showAiToolUsage") as? JsonPrimitive)?.booleanOrNull ?: true
+
+    /** The Rome credits of the account; null when the instance has none. */
+    suspend fun romeCredits(): RomeCreditsResponse.Credits? = RomeJson.decodeFromString<RomeCreditsResponse>(call("/ai-tools/rome-credits")).credits
+
+    /** Makes `provider` (`anthropic`, `openai`, `rome_credits`) the default; `moveExisting` moves the chats that follow it. */
+    suspend fun setDefaultProvider(provider: String, moveExisting: Boolean) {
+        call("/ai-tools/default", "PUT", JsonObject(mapOf("provider" to JsonPrimitive(provider), "moveExisting" to JsonPrimitive(moveExisting))))
+    }
+
+    /** Logs out of `account` on this server; the default may move, with the chats that follow it when `moveExisting`. */
+    suspend fun logOutAi(account: AiAccount, moveExisting: Boolean) {
+        call("/ai-tools/${account.route}/logout", "POST", JsonObject(mapOf("moveExisting" to JsonPrimitive(moveExisting))))
+    }
+
+    /** Starts a ChatGPT device-code login: the code to enter on OpenAI's page. */
+    suspend fun startChatGptLogin(): DeviceLoginCode = RomeJson.decodeFromString(call("/ai-tools/codex/device-login/start", "POST"))
+
+    /** Stops a ChatGPT login the guardian left. */
+    suspend fun cancelChatGptLogin() {
+        call("/ai-tools/codex/device-login/cancel", "POST")
+    }
+
     /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */
     suspend fun setGuardianLanguage(code: String) {
         call("/settings", "PUT", JsonObject(mapOf("guardianLanguage" to JsonPrimitive(code))))

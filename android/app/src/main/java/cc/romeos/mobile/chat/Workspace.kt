@@ -14,6 +14,8 @@ import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.WorkingFolder
+import cc.romeos.mobile.settings.AiModelStore
+import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -257,22 +259,53 @@ class Workspace(
     /** The release the Rome runs, for Settings' account card; null until read, or for a build that names none. */
     val release: StateFlow<String?> = _release.asStateFlow()
 
+    /** The AI accounts and default model, for Settings' AI Tools row and page. */
+    val aiModel = AiModelStore(api, scope)
+
+    private val _chatGptLogin = MutableStateFlow<ChatGptLogin?>(null)
+    /** A ChatGPT login in progress on Settings' page; kept here, so turning the phone keeps its code. */
+    val chatGptLogin: StateFlow<ChatGptLogin?> = _chatGptLogin.asStateFlow()
+
     fun openSettings() {
-        _settings.value = listOf(SettingsPage.Main)
+        setSettings(listOf(SettingsPage.Main))
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
+        aiModel.refreshSoon()
     }
 
     fun openSettingsPage(page: SettingsPage) {
-        if (_settings.value.isNotEmpty() && _settings.value.last() != page) _settings.value += page
+        if (_settings.value.isEmpty() || _settings.value.last() == page) return
+        if (page == SettingsPage.ChatGptLogin) {
+            lateinit var login: ChatGptLogin
+            login = ChatGptLogin(api, scope) { status ->
+                aiModel.update(status)
+                aiModel.refreshSoon()
+                // The success shows a moment, then the page goes back to AI Tools.
+                scope.launch {
+                    delay(LOGIN_DONE_HOLD)
+                    if (_chatGptLogin.value === login && _settings.value.lastOrNull() == SettingsPage.ChatGptLogin) settingsBack()
+                }
+            }
+            _chatGptLogin.value = login.also { it.start() }
+        }
+        setSettings(_settings.value + page)
     }
 
     /** Back from Settings' page on top; from Settings itself, it closes. */
     fun settingsBack() {
-        _settings.value = _settings.value.dropLast(1)
+        setSettings(_settings.value.dropLast(1))
     }
 
     fun closeSettings() {
-        _settings.value = emptyList()
+        setSettings(emptyList())
+    }
+
+    /** A ChatGPT login whose page left the stack stops, on the server too. */
+    private fun setSettings(pages: List<SettingsPage>) {
+        _settings.value = pages
+        if (SettingsPage.ChatGptLogin !in pages) {
+            _chatGptLogin.value?.cancel()
+            _chatGptLogin.value = null
+        }
     }
 
     fun openTask(chatId: String) {
@@ -366,6 +399,7 @@ class Workspace(
     }
 
     fun close() {
+        _chatGptLogin.value?.cancel()
         _current.value?.stop()
         _task.value?.stop()
         _tasks.value?.stop()
@@ -404,6 +438,9 @@ class Workspace(
     companion object {
         /** The blank page's key, for its draft, before its chat exists. */
         const val NEW_CHAT = "new-chat"
+
+        /** How long a login's success shows before its page goes back, as on iOS. */
+        const val LOGIN_DONE_HOLD = 1_400L
     }
 
     private fun setChats(chats: List<ConciergeChat>) {
