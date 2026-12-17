@@ -81,9 +81,18 @@ const GUARDIAN_TIMEZONE_SETTING_KEY = "guardianTimezone";
 // by `agent/application/turn-spans.ts` from the message stream instead.
 // CLAUDE_CODE_ENABLE_TASKS=false keeps TodoWrite, which Rome turns into plan
 // updates. Since Claude Code 2.1.251 the default swaps it for TaskCreate.
+// CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 removes Bash's `run_in_background`
+// and stops a command at its timeout instead of moving it to the background.
+// A background command's result reaches no one in Rome: the idle sweep closes
+// the CLI process seconds after the turn, killing the command, and the turn
+// the SDK starts when one finishes is not routed to any Rome turn. Without
+// the background, BASH_MAX_TIMEOUT_MS bounds the whole command, so it is
+// raised from 10 minutes to 1 hour for long jobs such as rendering a video.
 export const CLAUDE_AGENT_SDK_ENV = {
   IS_SANDBOX: "1",
   CLAUDE_CODE_ENABLE_TASKS: "false",
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  BASH_MAX_TIMEOUT_MS: "3600000",
 } as const;
 
 export const CLAUDE_AGENT_SDK_SETTINGS = {
