@@ -375,10 +375,13 @@ export default function CallbackPage() {
   if (connectionFailed) {
     return (
       <AuthScreen title={t("callback.connectionFailedTitle")}>
-        <p role="alert" className="self-stretch text-left text-ui text-destructive-fg">
+        <p
+          role="alert"
+          className="self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+        >
           {readable(connectionFailed)}
         </p>
-        <p className="mt-3 self-stretch text-left text-ui text-muted-foreground">
+        <p className="mt-2 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground">
           {t("callback.connectionFailedBody")}
         </p>
       </AuthScreen>
@@ -388,7 +391,10 @@ export default function CallbackPage() {
   if (setupFailed) {
     return (
       <AuthScreen title={t("callback.connectionFailedTitle")}>
-        <p role="alert" className="mb-6 self-stretch text-left text-ui text-destructive-fg">
+        <p
+          role="alert"
+          className="mb-6 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+        >
           {readable(setupFailed.reason)}
         </p>
         <Button asChild size="lg" className="w-full">
@@ -403,7 +409,10 @@ export default function CallbackPage() {
       <AuthScreen
         title={setupCancelled ? t("callback.cancelledTitle") : t("callback.deliveredTitle")}
       >
-        <p role="status" className="self-stretch text-left text-ui text-muted-foreground">
+        <p
+          role="status"
+          className="self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+        >
           {setupCancelled ? t("callback.cancelledBody") : t("callback.deliveredBody")}
         </p>
       </AuthScreen>
@@ -413,7 +422,10 @@ export default function CallbackPage() {
   if (error !== null) {
     return (
       <AuthScreen title={t("callback.failedTitle")}>
-        <p role="alert" className="mb-6 self-stretch text-left text-ui text-destructive-fg">
+        <p
+          role="alert"
+          className="mb-6 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+        >
           {readable(error || "redeem_failed")}
         </p>
         <Button asChild size="lg" className="w-full">

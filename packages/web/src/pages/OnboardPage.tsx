@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 
-import { AuthActionButton, AuthError, AuthScreen } from "@/components/auth-screen";
+import { AuthActionButton, AuthScreen } from "@/components/auth-screen";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
@@ -62,6 +62,11 @@ function AccountStep() {
   const schema = accountSchema;
   const translated = (errors: ({ message?: string } | undefined)[] | undefined) =>
     errors?.map((error) => (error?.message ? { message: t(error.message) } : error));
+  const serverMessage = serverError
+    ? "text" in serverError
+      ? serverError.text
+      : t(serverError.key)
+    : null;
 
   const form = useForm({
     defaultValues: { userId: "", password: "" },
@@ -115,7 +120,10 @@ function AccountStep() {
                   type="text"
                   autoComplete="username"
                   value={field.state.value}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    setServerError(null);
+                    field.handleChange(event.target.value);
+                  }}
                   onBlur={field.handleBlur}
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
@@ -131,7 +139,10 @@ function AccountStep() {
 
         <form.Field name="password">
           {(field) => {
-            const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            const fieldInvalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            // A refused account belongs to what the reader just typed, so it
+            // shows under the last field, not under the button.
+            const invalid = fieldInvalid || serverMessage !== null;
             const hintId = `${field.name}-hint`;
             const errorId = `${field.name}-error`;
             return (
@@ -144,7 +155,10 @@ function AccountStep() {
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     value={field.state.value}
-                    onChange={(event) => field.handleChange(event.target.value)}
+                    onChange={(event) => {
+                      setServerError(null);
+                      field.handleChange(event.target.value);
+                    }}
                     onBlur={field.handleBlur}
                     aria-invalid={invalid || undefined}
                     aria-describedby={invalid ? errorId : hintId}
@@ -167,7 +181,14 @@ function AccountStep() {
                   </button>
                 </div>
                 {invalid ? (
-                  <FieldError id={errorId} errors={translated(field.state.meta.errors)} />
+                  <FieldError
+                    id={errorId}
+                    errors={
+                      fieldInvalid
+                        ? translated(field.state.meta.errors)
+                        : [{ message: serverMessage ?? "" }]
+                    }
+                  />
                 ) : (
                   <p id={hintId} className="text-ui text-muted-foreground">
                     {t("account.passwordHint")}
@@ -185,9 +206,6 @@ function AccountStep() {
             </AuthActionButton>
           )}
         </form.Subscribe>
-        {serverError && (
-          <AuthError>{"text" in serverError ? serverError.text : t(serverError.key)}</AuthError>
-        )}
       </FieldGroup>
     </form>
   );

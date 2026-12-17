@@ -29,6 +29,16 @@ const showGoogleOAuth = envFlagEnabled(import.meta.env.SHOW_GOOGLE_OAUTH);
 // How long an automatic start may show nothing but "Signing in…".
 const QUIET_START_MS = 8_000;
 
+// Messages are translation keys, translated where they show, so an error
+// already on screen follows a change of language.
+const loginSchema = z.object({
+  userId: z.string().min(1, "login.errorUsernameRequired"),
+  password: z.string().min(1, "login.errorPasswordRequired"),
+});
+
+/** A server's own sentence shows as sent; a known refusal is a key. */
+type ServerError = { text: string } | { key: string } | null;
+
 export default function LoginPage() {
   const [account] = useState(desktopAccount);
   return account ? <MacAppLogin account={account} /> : <WebLogin />;
@@ -89,7 +99,7 @@ function WebLogin() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { hash } = useLocation();
   const { bootstrap } = useAuthStateSnapshot();
-  const [serverError, setServerError] = useState("");
+  const [serverError, setServerError] = useState<ServerError>(null);
   const [cloudError, setCloudError] = useState("");
   const [visitorError, setVisitorError] = useState("");
   const [visitorStarting, setVisitorStarting] = useState(false);
@@ -183,16 +193,20 @@ function WebLogin() {
   }, [waitingQuietly]);
   const quiet = waitingQuietly && !cloudErrorMessage;
 
-  const schema = z.object({
-    userId: z.string().min(1, t("login.errorUsernameRequired")),
-    password: z.string().min(1, t("login.errorPasswordRequired")),
-  });
+  const schema = loginSchema;
+  const translated = (errors: ({ message?: string } | undefined)[] | undefined) =>
+    errors?.map((error) => (error?.message ? { message: t(error.message) } : error));
+  const serverMessage = serverError
+    ? "text" in serverError
+      ? serverError.text
+      : t(serverError.key)
+    : null;
 
   const form = useForm({
     defaultValues: { userId: "", password: "" },
     validators: { onChange: schema, onSubmit: schema },
     onSubmit: async ({ value }) => {
-      setServerError("");
+      setServerError(null);
       try {
         const res = await fetch("/api/auth/login", {
           method: "POST",
@@ -203,7 +217,15 @@ function WebLogin() {
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
-          setServerError(data.error || t("login.errorFallback"));
+          setServerError(
+            res.status === 401
+              ? { key: "login.errorInvalidCredentials" }
+              : res.status === 429
+                ? { key: "login.errorTooManyAttempts" }
+                : data.error
+                  ? { text: data.error }
+                  : { key: "login.errorFallback" },
+          );
           return;
         }
 
@@ -211,7 +233,7 @@ function WebLogin() {
         await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
         navigate(takeLoginReturn());
       } catch {
-        setServerError(t("networkError"));
+        setServerError({ key: "networkError" });
       }
     },
   });
@@ -262,14 +284,17 @@ function WebLogin() {
                   type="text"
                   autoComplete="username"
                   value={field.state.value}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    setServerError(null);
+                    field.handleChange(event.target.value);
+                  }}
                   onBlur={field.handleBlur}
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
                 />
                 <FieldError
                   id={`${field.name}-error`}
-                  errors={invalid ? field.state.meta.errors : undefined}
+                  errors={invalid ? translated(field.state.meta.errors) : undefined}
                 />
               </Field>
             );
@@ -278,7 +303,8 @@ function WebLogin() {
 
         <form.Field name="password">
           {(field) => {
-            const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            const fieldInvalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+            const invalid = fieldInvalid || serverMessage !== null;
             return (
               <Field data-invalid={invalid || undefined}>
                 <FieldLabel htmlFor={field.name}>{t("login.password")}</FieldLabel>
@@ -289,14 +315,25 @@ function WebLogin() {
                   type="password"
                   autoComplete="current-password"
                   value={field.state.value}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    setServerError(null);
+                    field.handleChange(event.target.value);
+                  }}
                   onBlur={field.handleBlur}
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
                 />
+                {/* A refused sign-in belongs to the password the reader just
+                    typed, so it shows here, not under the button. */}
                 <FieldError
                   id={`${field.name}-error`}
-                  errors={invalid ? field.state.meta.errors : undefined}
+                  errors={
+                    fieldInvalid
+                      ? translated(field.state.meta.errors)
+                      : serverMessage
+                        ? [{ message: serverMessage }]
+                        : undefined
+                  }
                 />
               </Field>
             );
@@ -310,7 +347,6 @@ function WebLogin() {
             </AuthActionButton>
           )}
         </form.Subscribe>
-        {serverError && <AuthError>{serverError}</AuthError>}
       </FieldGroup>
     </form>
   );

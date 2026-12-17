@@ -10,9 +10,10 @@ import { cn } from "@/lib/utils";
  * /callback): the Rome mark, one title, the page's actions in a narrow centred
  * column on the bright app canvas, and the language picker at the foot of the
  * page. No card: the page holds one action, so a box around it would frame
- * nothing else. Only the mark, the title, buttons and one-line links centre;
- * a paragraph, a form or an error starts at the column's left edge, because a
- * centred line that wraps makes the reader hunt for where each line begins.
+ * nothing else. An error sits next to what failed: under its field, at the
+ * field's left edge, in a form; centred under the button of a button-only
+ * step; and as the centred lead under the title when the whole page is the
+ * failure. A form's labels and fields start at the column's left edge.
  */
 export function AuthScreen({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -77,12 +78,13 @@ export function AuthActionButton({
   );
 }
 
-/** A sign-in failure: one line under the action it belongs to. */
+/** A failure of a button-only step: one short line right under that button,
+ *  centered like it. A form puts its errors under the field instead. */
 export function AuthError({ children }: { children: ReactNode }) {
   return (
     <p
       role="alert"
-      className="mt-3 self-stretch break-words text-left text-ui [text-wrap:pretty] text-destructive-fg"
+      className="mt-2 self-stretch break-words text-center text-ui [text-wrap:pretty] text-destructive-fg"
     >
       {children}
     </p>
