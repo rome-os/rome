@@ -82,7 +82,7 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
   const hasFailures = failures.length > 0;
   const kinds = useQuery({
     queryKey: ["relay", "connection-kinds"] as const,
-    queryFn: fetchConnectionsView,
+    queryFn: () => fetchConnectionsView(),
     enabled: hasFailures,
     select: (view) => view.kinds,
   });

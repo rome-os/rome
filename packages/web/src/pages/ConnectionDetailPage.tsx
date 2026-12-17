@@ -2,14 +2,18 @@ import { useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { fetchJson } from "@/lib/fetch-json";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { ComposioDetailPane, KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
-import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
+import {
+  connectionsRefreshInterval,
+  fetchComposioStatus,
+  fetchConnectionsView,
+} from "@/lib/connections-api";
+import { useActiveLocale } from "@/hooks/use-active-locale";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
@@ -34,25 +38,23 @@ const CONNECTIONS_QUERY_KEY = ["connection-detail", "connections"] as const;
 const COMPOSIO_ROUTE = "composio";
 const COMPOSIO_QUERY_KEY = ["connection-detail", "composio"] as const;
 
-function useConnections() {
+// Each read names the language the dashboard shows, which core writes each
+// kind's `about` in, so switching it reads them again.
+function useConnections(language: string) {
   const [refreshInterval] = useState(() => connectionsRefreshInterval());
   return useQuery({
-    queryKey: CONNECTIONS_QUERY_KEY,
-    queryFn: fetchConnectionsView,
+    queryKey: [...CONNECTIONS_QUERY_KEY, language],
+    queryFn: () => fetchConnectionsView(language),
+    placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
   });
 }
 
-function useComposioStatus() {
+function useComposioStatus(language: string) {
   return useQuery<ComposioCliStatus | null>({
-    queryKey: COMPOSIO_QUERY_KEY,
-    queryFn: async () => {
-      const payload = await fetchJson<{ composio?: ComposioCliStatus | null }>(
-        "/api/integrations/composio/status",
-        { fallback: "Failed to load Composio status." },
-      );
-      return payload.composio ?? null;
-    },
+    queryKey: [...COMPOSIO_QUERY_KEY, language],
+    queryFn: () => fetchComposioStatus(language),
+    placeholderData: (previous) => previous,
   });
 }
 
@@ -61,8 +63,9 @@ export default function ConnectionDetailPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const connectionsQuery = useConnections();
-  const composioQuery = useComposioStatus();
+  const language = useActiveLocale();
+  const connectionsQuery = useConnections(language);
+  const composioQuery = useComposioStatus(language);
 
   const loading = connectionsQuery.isLoading || composioQuery.isLoading;
   const backToList = () => navigate(BACK_TO_LIST);

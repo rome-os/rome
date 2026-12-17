@@ -6,6 +6,7 @@ import { ConnectionDetailBody } from "../src/components/ConnectionDetail";
 import { ConnectionHeaderStatus } from "../src/components/connections/connection-header-status";
 import { DetailPane } from "../src/components/connections/detail-pane";
 import type { ConnectionCard } from "../src/lib/connection-cards";
+import { accountAbout, kindAbout } from "@rome/api-types/connection-about";
 
 const notConnected: ConnectionCard = {
   service: "discord",
@@ -23,6 +24,8 @@ const notConnected: ConnectionCard = {
       identity: null,
       activeSetupCid: null,
       link: "own_account",
+      // What core says the kind does, as `GET /api/connections` answers it.
+      about: kindAbout("discord", "en"),
     },
   ],
   connect: { url: "/api/connections/discord/start", available: true, unavailableReason: null },
@@ -41,6 +44,7 @@ const connected: ConnectionCard = {
       state: "working",
       status: { state: "working" },
       identity: "Rome Bot",
+      about: accountAbout("discord", { name: "Rome Bot", handle: null }, "en"),
     },
   ],
 };

@@ -557,6 +557,11 @@ struct ServiceConnectionScreen: View {
                             }
                         }
                     }
+                    // What it lets the agent do, as the instance writes it:
+                    // the account's own lines where they name it, else the kind's.
+                    if let about = account?.about ?? kind.about {
+                        ServiceAbout(about: about, connected: account != nil || !kind.accounts.isEmpty)
+                    }
                     ServiceDataFlow(name: kind.name)
                 }
                 .padding(.horizontal, 16)
@@ -809,6 +814,51 @@ private struct NeededSettingsGroup: View {
         case "github-app.permissions.personal" where !login.isEmpty: return String(localized: "Approve the new permissions for \(login)")
         case "github-app.permissions.organization" where !login.isEmpty: return String(localized: "An owner of \(login) approves the new permissions")
         default: return setting.text
+        }
+    }
+}
+
+/// What a connection lets the agent do, as the instance writes it in the
+/// app's language, with its note on how the access is given and taken back.
+struct ServiceAbout: View {
+    let about: ConnectionAbout
+    /// Whether the kind has an account, which the header's tense follows.
+    let connected: Bool
+
+    var body: some View {
+        let header: LocalizedStringKey = connected ? "This connection lets your agent" : "This connection will let your agent"
+        SettingsGroup(header: header) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(about.lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(verbatim: "•")
+                            .foregroundStyle(Palette.sub)
+                            .accessibilityHidden(true)
+                        Text(verbatim: line)
+                            .foregroundStyle(Palette.fg)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .romeFont(15)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            if let note = about.note {
+                Rectangle().fill(Palette.hair).frame(height: 0.5)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "lock")
+                        .romeFont(13)
+                        .accessibilityHidden(true)
+                    Text(verbatim: note)
+                        .romeFont(15)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
         }
     }
 }

@@ -11,6 +11,8 @@
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
 import { composioKindEntries, kindEntries } from "./connection-kinds.js";
+import { withAbout } from "@rome/api-types/connection-about";
+import { readerLanguage } from "../reader-language.js";
 import { disconnectComposioConnection, readComposioAccounts } from "./composio-connections.js";
 import { isComposioId } from "../../connections/composio/index.js";
 import { Hono } from "hono";
@@ -540,7 +542,10 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(composio ? composioKindEntries(composio) : []),
     ];
-    return c.json({ kinds, connections });
+    // What each kind does is written here, in the reader's language, so no
+    // client keeps its own copy of the words.
+    const language = await readerLanguage(c.req.header("accept-language"), deps.settingsRepo);
+    return c.json({ kinds: withAbout(kinds, language), connections });
   });
 
   app.get("/connections/:id", async (c) => {

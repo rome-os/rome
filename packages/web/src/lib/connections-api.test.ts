@@ -1,5 +1,8 @@
-import { describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import {
+  composioStatusOf,
+  fetchComposioStatus,
+  fetchConnectionsView,
   CONNECTIONS_REFRESH_INTERVAL_MS,
   INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS,
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
@@ -93,5 +96,45 @@ describe("connectionsRefreshInterval", () => {
     const { interval } = clocked();
     expect(interval(githubApp("none"))).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
     expect(interval(undefined)).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
+  });
+});
+
+describe("reading in the dashboard's language", () => {
+  afterEach(() => rs.unstubAllGlobals());
+
+  /** The `Accept-Language` each read sends, whatever the browser's own is. */
+  function capture() {
+    const sent: (string | null)[] = [];
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async (_url: string, init?: RequestInit) => {
+        sent.push(new Headers(init?.headers).get("accept-language"));
+        return Response.json({ kinds: [], connections: [], composio: null });
+      }),
+    );
+    return sent;
+  }
+
+  it("asks core for the language the dashboard shows", async () => {
+    const sent = capture();
+    await fetchConnectionsView("zh-TW");
+    await fetchComposioStatus("zh-CN");
+    expect(sent).toEqual(["zh-TW", "zh-CN"]);
+  });
+
+  it("puts what the Composio account does on its status", () => {
+    const composio = {
+      installed: true,
+      loggedIn: true,
+      loginPending: false,
+      webUrl: null,
+      orgId: null,
+      testUserId: null,
+      error: null,
+    };
+    expect(composioStatusOf({ composio, about: { lines: ["Act"] } })?.about).toEqual({
+      lines: ["Act"],
+    });
+    expect(composioStatusOf({ composio: null, about: { lines: ["Act"] } })).toBeNull();
   });
 });

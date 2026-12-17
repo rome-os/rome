@@ -35,6 +35,13 @@ class InstanceApiTest {
         assertTrue(body.contains("\"priority\":\"now\""))
     }
 
+    @Test fun everyRequestNamesTheAppsLanguage() = runTest {
+        server.enqueue(ok("""{"kinds":[]}"""))
+        InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }), language = { "zh-CN" })
+            .call("/connections")
+        assertEquals("zh-CN", server.takeRequest().headers["Accept-Language"])
+    }
+
     @Test fun filesGoAsAForm() = runTest {
         server.enqueue(ok())
         api().send("c1", "look", "in-2", priority = "next", files = listOf(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3))))

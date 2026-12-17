@@ -391,7 +391,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private suspend fun start(name: String, session: InstanceSession, drafts: String, instanceId: String) {
         closeWorkspace()
         ImageAuth.session = session
-        val api = InstanceApi(session)
+        // The language the app's own strings resolved to, which a Traditional Chinese phone, with
+        // no strings of its own, sees as English.
+        val app = getApplication<Application>()
+        val api = InstanceApi(session, language = { app.getString(R.string.instance_language) })
         // The release is checked while Chat loads: a Rome below the app's minimum gets the update
         // page instead of Chat, one only behind gets the drawer's row. A slow check holds the app
         // only briefly: the page covers Chat when the answer comes.

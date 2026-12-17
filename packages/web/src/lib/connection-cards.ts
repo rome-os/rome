@@ -25,6 +25,7 @@ import type {
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import type { ChatSettingField } from "@rome/api-types/chat-settings";
+import type { KindAbout } from "@rome/api-types/connection-kinds";
 
 /** The copy key a slot renders under (`connections.cards.<service>.<key>`). */
 export type SlotKey = "bot" | "user";
@@ -56,6 +57,9 @@ export interface ConnectionSlot {
   /** The chat rules this slot's kind offers on its group chats. Empty or
    *  absent where it offers none, and the slot then shows no chat rules. */
   chatRules?: ChatSettingField[];
+  /** What the slot lets the agent do, as core writes it: its account's
+   *  `about`, else its kind's. Absent where core says nothing of it. */
+  about?: KindAbout;
 }
 
 export interface ConnectionCard {
@@ -153,7 +157,7 @@ export function slotKeyOf(connectsThrough: ApiConnection["connectsThrough"]): Sl
   return connectsThrough === "sign-in" ? "user" : "bot";
 }
 
-function toSlots(connection: ApiConnection): ConnectionSlot[] {
+function toSlots(connection: ApiConnection, about?: KindAbout): ConnectionSlot[] {
   return Object.keys(connection.grants).map((grant) => {
     const display = connection.display[grant] ?? null;
     return {
@@ -168,19 +172,25 @@ function toSlots(connection: ApiConnection): ConnectionSlot[] {
       link: connection.link ?? null,
       account: connection.account ?? null,
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
+      ...(about ? { about } : {}),
     };
   });
 }
 
-/** One connection as a card: an account, or a kind's placeholder. */
-export function accountCard(connection: ApiConnection, route: string): ConnectionCard {
+/** One connection as a card: an account, or a kind's placeholder. `about` is
+ *  what core says it lets the agent do. */
+export function accountCard(
+  connection: ApiConnection,
+  route: string,
+  about?: KindAbout,
+): ConnectionCard {
   return {
     route,
     service: connection.connectionKind,
     kindLabel: connection.kindLabel,
     label: connection.kindLabel,
     kind: connection.connectsThrough === "sign-in" ? "oauth" : "channel",
-    slots: toSlots(connection),
+    slots: toSlots(connection, about),
     connect: connection.connect,
     agent: connection.agent ?? null,
     linkReported: connection.agent !== undefined,
@@ -208,7 +218,8 @@ function kindConnection(
 export function kindCard(kind: Kind, connections: readonly ApiConnection[]): ConnectionCard | null {
   const connection = kindConnection(kind, connections);
   if (!connection) return null;
-  const card = { ...accountCard(connection, kind.kind), label: kind.name };
+  const about = kind.accounts[0]?.about ?? kind.about;
+  const card = { ...accountCard(connection, kind.kind, about), label: kind.name };
   const advanced = (kind.otherWays ?? []).flatMap((way) => {
     const other = kindCard(way, connections);
     return other ? [other] : [];
@@ -225,7 +236,7 @@ export function listedAccountCard(
   if (!connection) return null;
   const line = view.account.name ?? view.account.handle;
   return {
-    ...accountCard(connection, view.account.id),
+    ...accountCard(connection, view.account.id, view.account.about ?? view.kind.about),
     label: line ? `${view.kind.name} · ${line}` : view.kind.name,
   };
 }
@@ -252,6 +263,7 @@ export function composioCard(status: ComposioCliStatus | null): ConnectionCard {
         identity: null,
         activeSetupCid: null,
         link: null,
+        ...(status?.about ? { about: status.about } : {}),
       },
     ],
     connect: null,

@@ -21,8 +21,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { slotCardCopy } from "@/lib/connection-capability-copy";
-import { composioCard, resolveRoute, slotKeyOf, viewRoute } from "@/lib/connection-cards";
+import { composioCard, resolveRoute, viewRoute } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
@@ -101,14 +100,7 @@ export function ConnectionsSection({
   const needle = query.trim().toLocaleLowerCase();
   // What a kind does, as its detail lists it. The tile's tooltip shows the
   // first line; search reads every line.
-  const bulletsOf = (kind: Kind): string[] => {
-    if (kind.origin !== "rome") return [];
-    const view = connections.find((entry) => entry.connectionKind === kind.kind);
-    const key = slotKeyOf(view?.connectsThrough ?? "setup");
-    return slotCardCopy(kind.kind, { key, identity: null }, false).bullets.map((bullet) =>
-      t(bullet.key, bullet.params),
-    );
-  };
+  const bulletsOf = (kind: Kind): string[] => kind.about?.lines ?? [];
   const describe = (kind: Kind): string => bulletsOf(kind)[0] ?? "";
   // A kind's name includes its accounts' and its other ways'.
   const matches = (kind: Kind, withDescription: boolean) =>

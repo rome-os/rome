@@ -2,10 +2,13 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
+  composioStatusOf,
   connectionsRefreshInterval,
   fetchConnectionsView,
+  readerLanguageHeaders,
   type ConnectionsView,
 } from "@/lib/connections-api";
+import { useActiveLocale } from "@/hooks/use-active-locale";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 interface SettingsConnections extends ConnectionsView {
@@ -28,21 +31,27 @@ export function useSettingsConnections(enabled: boolean) {
   const { t } = useTranslation("settings");
   const client = useQueryClient();
   const [refreshInterval] = useState(() => connectionsRefreshInterval());
+  // Core writes each kind's `about` in the language the dashboard shows, so
+  // the lists are read again when the guardian switches it.
+  const language = useActiveLocale();
+  const queryKey = [...SETTINGS_CONNECTIONS_QUERY_KEY, language];
   const query = useQuery({
-    queryKey: SETTINGS_CONNECTIONS_QUERY_KEY,
+    queryKey,
     queryFn: async (): Promise<SettingsConnections> => {
       try {
         const [view, composioRes] = await Promise.all([
-          fetchConnectionsView(),
-          fetch("/api/integrations/composio/status", { cache: "no-store" }),
+          fetchConnectionsView(language),
+          fetch("/api/integrations/composio/status", {
+            cache: "no-store",
+            headers: readerLanguageHeaders(language),
+          }),
         ]);
         // A failed status read keeps the last status.
-        let composio =
-          client.getQueryData<SettingsConnections>(SETTINGS_CONNECTIONS_QUERY_KEY)?.composio ??
-          null;
+        let composio = client.getQueryData<SettingsConnections>(queryKey)?.composio ?? null;
         if (composioRes.ok) {
-          const payload = (await composioRes.json()) as { composio?: ComposioCliStatus };
-          composio = payload.composio ?? null;
+          composio = composioStatusOf(
+            (await composioRes.json()) as Parameters<typeof composioStatusOf>[0],
+          );
         }
         return { ...view, composio };
       } catch (err) {
@@ -52,6 +61,7 @@ export function useSettingsConnections(enabled: boolean) {
     },
     enabled,
     staleTime: 0,
+    placeholderData: (previous) => previous,
     refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
     retry: false,
   });
