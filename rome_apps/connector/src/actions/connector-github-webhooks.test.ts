@@ -292,7 +292,7 @@ describe("subscribeGithubWebhook", () => {
         requestedEvents: ["push"],
         secret: "secret",
       }),
-    ).rejects.toThrow(/kept legacy hook 9.*create refused/);
+    ).rejects.toThrow(/kept hook 9.*create refused/);
     expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "create"]);
     expect(await client.listHooks()).toEqual([legacy]);
   });
