@@ -163,7 +163,7 @@ export async function subscribeGithubWebhook(
  * Where Rome's hooks deliver: `hookUrl`, the Connector app's GitHub path in the
  * relay mailbox, and `legacyUrls`, where they delivered before. A hook on a
  * legacy URL is Rome's own and still delivers, so it is moved to `hookUrl` when
- * its subscription is next ensured, and removed by an unsubscribe.
+ * Rome next makes sure of its subscription, and removed by an unsubscribe.
  */
 export interface GithubHookUrls {
   /** Null when this Rome has no mailbox. */

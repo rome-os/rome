@@ -101,7 +101,7 @@ export async function ensureGithubEvent(
     );
   }
   const hooks = await input.client.listHooks();
-  // A hook on a legacy URL still delivers, so it counts; ensuring moves it to
+  // A hook on a legacy URL still delivers, so it counts; making sure of the event moves it to
   // `hookUrl`, which also drops a second hook that would deliver every event twice.
   const delivering = hooksDeliver(hooks, [input.hookUrl, ...input.legacyUrls], input.event);
   if (input.dryRun) return delivering ? "active" : "inactive";
