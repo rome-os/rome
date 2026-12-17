@@ -2387,6 +2387,12 @@ export async function buildConciergeTools(
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
+          // Whether the chat it changes is a chat on a connection, whose
+          // settings its keeper holds (found below).
+          const targetOnConnection =
+            chatId === here
+              ? onConnection
+              : (await webchatRepo.getSession(chatId))?.type === "channel";
           // A chat's instructions are its team's words, as its Settings are
           // (docs/domains/chats.md#chat-settings): only a turn a member of
           // this Rome started with their own message changes them, the
@@ -2429,12 +2435,21 @@ export async function buildConciergeTools(
               "Pass notes, addDecisions, removeDecisions, addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
             );
           }
-          if (!(await service.chatSettings(chatId, owner))) {
+          // A direct message on a connection is kept by the person who wrote
+          // there, while the guardian's Concierge answers in it: its settings
+          // are found by its keeper. From another chat, the guardian reaches
+          // any chat on a connection, and a member only one they keep.
+          const kept = targetOnConnection ? await service.ownerOfConciergeChat(chatId) : null;
+          const keeper =
+            kept !== null && (chatId === here || owner === GUARDIAN_OWNER || kept === owner)
+              ? kept
+              : owner;
+          if (!(await service.chatSettings(chatId, keeper))) {
             throw new Error(
               `No Concierge chat ${chatId} of yours. chat_list lists your main chat and topic chats.`,
             );
           }
-          const updated = await service.updateChatSettings(chatId, owner, {
+          const updated = await service.updateChatSettings(chatId, keeper, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,

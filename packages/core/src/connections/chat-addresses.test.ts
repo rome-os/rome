@@ -45,6 +45,21 @@ describe("ChatAddresses", () => {
     expect(addresses.addressOf(sales, "oc_launch")).toBeNull();
   });
 
+  it("give a chat taken for a direct message back to the guardian once it is a group", () => {
+    const discord = { platform: "discord", id: "bot-2" };
+    testDb.db.run(sql`INSERT INTO chats (id, platform, key, kind, started_at) VALUES
+      (2, 'discord', 'dm:bot-2:G', 'dm', 1)`);
+    testDb.db.run(sql`INSERT INTO rome_sessions (id, name, created_at, activity_at, chat_id,
+        account_id, owner_key) VALUES ('s2', 'G', 1, 1, 2, 'bot-2', 'visitor:ada')`);
+
+    addresses.rekey(discord, "dm:bot-2:G", "G", "group");
+
+    expect(
+      testDb.db.all(sql`SELECT c.key, c.kind, s.owner_key FROM chats c
+        JOIN rome_sessions s ON s.chat_id = c.id`),
+    ).toEqual([{ key: "G", kind: "group", owner_key: null }]);
+  });
+
   it("move a chat Rome took for a direct message into the group another account already heard", () => {
     const discord = { platform: "discord", id: "bot-2" };
     const run = (query: ReturnType<typeof sql>) => testDb.db.run(query);
@@ -64,6 +79,8 @@ describe("ChatAddresses", () => {
     run(sql`UPDATE chat_messages SET reply_to_message_id = 21, root_message_id = 20 WHERE id = 22`);
     run(sql`INSERT INTO rome_sessions (id, name, created_at, activity_at, chat_id, account_id)
       VALUES ('s1', 'G', 1, 1, 1, 'bot-1'), ('s2', 'G', 1, 1, 2, 'bot-2')`);
+    // Taken for a direct message, the chat took its first person as owner.
+    run(sql`UPDATE rome_sessions SET owner_key = 'visitor:ada' WHERE id = 's2'`);
     run(sql`INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role) VALUES
       (20, 's2', 't1', 'answer'), (21, 's2', 't2', 'answer')`);
     addresses.bind(discord, "dm:bot-2:G", "G");
@@ -91,9 +108,10 @@ describe("ChatAddresses", () => {
       { id: 21, chat_id: 1, reply: 11, root: 11, agent: "support", text: "later" },
       { id: 22, chat_id: 1, reply: 21, root: 11, agent: null, text: "and then" },
     ]);
-    expect(all(sql`SELECT id, chat_id FROM rome_sessions ORDER BY id`)).toEqual([
-      { id: "s1", chat_id: 1 },
-      { id: "s2", chat_id: 1 },
+    // A group is the guardian's: the owner the direct message took is gone.
+    expect(all(sql`SELECT id, chat_id, owner_key FROM rome_sessions ORDER BY id`)).toEqual([
+      { id: "s1", chat_id: 1, owner_key: null },
+      { id: "s2", chat_id: 1, owner_key: null },
     ]);
     expect(
       all(sql`SELECT message_id, turn_id FROM agent_turn_messages ORDER BY message_id`),

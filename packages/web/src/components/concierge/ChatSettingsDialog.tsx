@@ -158,6 +158,8 @@ export function ChatSettingsDialog({
     if (!open) return;
     let cancelled = false;
     setLoaded(false);
+    setOwner(null);
+    setCanEdit(true);
     setError(null);
     setPickerOpen(false);
     setRemoved([]);

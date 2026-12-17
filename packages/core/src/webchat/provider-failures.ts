@@ -44,7 +44,7 @@ import type { SessionActor } from "../access/session-actor.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import type { ChatProviders } from "./chat-providers.js";
-import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf } from "./owner.js";
+import { type ConciergeOwner, conciergeOwnerOf, GUARDIAN_OWNER } from "./owner.js";
 import { isConciergeChat, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import type { WebChatRepository } from "./repository.js";
 import type { ContinuationRunner } from "./restart-continuation.js";
@@ -719,7 +719,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   const groupIn = (turn: ChatTurnFailure, part: ProviderFailurePart) =>
     serial(async () => {
       const chat = await deps.webchatRepo.getSession(turn.chatId);
-      const owner = chat ? ownerOf(chat) : GUARDIAN_OWNER;
+      const owner = chat ? conciergeOwnerOf(chat) : GUARDIAN_OWNER;
       const noticeChatId = await deps.mainChatId(owner);
       if (!noticeChatId) return;
       const outages = await readOutages();

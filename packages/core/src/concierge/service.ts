@@ -86,7 +86,13 @@ import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
 import { ConciergeBadge } from "./badge.js";
 import { ConciergePush, type ConciergePushDeps, type SaidInTurn } from "./push.js";
-import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, storedChatId } from "../webchat/owner.js";
+import {
+  type ConciergeOwner,
+  conciergeOwnerOf,
+  GUARDIAN_OWNER,
+  ownerOf,
+  storedChatId,
+} from "../webchat/owner.js";
 import {
   appMainChatIdOf,
   isAppMainChat,
@@ -1384,14 +1390,15 @@ export class ConciergeService {
   }
 
   /**
-   * Whose Concierge a chat is: the owner it records. No chat, and the
-   * guardian's main chat's id, name the guardian. Null for a chat that no
-   * longer exists, whose owner only what still names it can tell.
+   * Whose Concierge a chat is: the owner it records, and the guardian's for
+   * a chat on a connection, whoever keeps it (`conciergeOwnerOf`). No chat,
+   * and the guardian's main chat's id, name the guardian. Null for a chat
+   * that no longer exists, whose owner only what still names it can tell.
    */
   async ownerOfChat(chatId: string | null | undefined): Promise<ConciergeOwner | null> {
     if (!chatId || chatId === CONCIERGE_CHAT_ID) return GUARDIAN_OWNER;
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat ? ownerOf(chat) : null;
+    return chat ? conciergeOwnerOf(chat) : null;
   }
 
   /**
@@ -1423,15 +1430,15 @@ export class ConciergeService {
 
   /**
    * Whose task list chat `chatId` has: a live Concierge chat's owner's, and
-   * a chat on a connection's, the owner who keeps it, whose people's tasks
-   * started there it lists (docs/domains/chats.md#chat-on-a-connection).
-   * Null for any other chat.
+   * a chat on a connection's, the guardian's, whose Concierge answers there
+   * and holds what is followed from it, and which lists every person's tasks
+   * started there (docs/domains/chats.md#chat-on-a-connection). Null for any
+   * other chat.
    */
   async ownerOfTaskList(chatId: string): Promise<ConciergeOwner | null> {
     return (
       (await this.ownerOfLiveChat(chatId)) ??
-      (await this.conciergeConnectionChat(chatId))?.owner ??
-      null
+      ((await this.conciergeConnectionChat(chatId)) ? GUARDIAN_OWNER : null)
     );
   }
 

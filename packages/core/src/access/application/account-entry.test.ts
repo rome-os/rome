@@ -129,7 +129,7 @@ describe("accountEntry", () => {
 
     it("refuses when whether the installation is trusted cannot be read", async () => {
       testDb.db.run(sql`DROP TABLE trusted_installations`);
-      expect(await enter(TAO)).toEqual({ kind: "refused" });
+      expect(await enter(TAO)).toEqual({ kind: "refused", failed: true });
     });
   });
 
@@ -150,7 +150,7 @@ describe("accountEntry", () => {
     }
   });
 
-  it("refuses when no answer can be had", async () => {
+  it("refuses, marked failed, when no answer can be had", async () => {
     // A database whose reads fail.
     const db = new Proxy(testDb.db, {
       get: (target, name) =>
@@ -161,7 +161,10 @@ describe("accountEntry", () => {
           : Reflect.get(target, name),
     });
     const asked = accountEntry({ db });
-    expect(await asked({ platform: "slack", id: "T1:U9" })).toEqual({ kind: "refused" });
+    expect(await asked({ platform: "slack", id: "T1:U9" })).toEqual({
+      kind: "refused",
+      failed: true,
+    });
   });
 });
 

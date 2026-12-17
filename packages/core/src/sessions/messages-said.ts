@@ -8,7 +8,11 @@
 // once the hook that heard it says the wake is decided. Nothing hears through it until the Chats switch.
 
 import type { InboundEvent, MessagesSaid, SaidInboundEvent } from "@rome-os/app-runtime";
-import { runWithSessionActor, type SessionActor } from "../access/session-actor.js";
+import {
+  runWithSessionActor,
+  type SessionActor,
+  sessionOwnerKey,
+} from "../access/session-actor.js";
 import type { ChatRepository } from "../chats/storage/chat-repository.js";
 import type { ChatEvents, MessageSaid } from "../chats/storage/events.js";
 import type { InboundRecording } from "../connections/inbound-recording.js";
@@ -26,6 +30,10 @@ export interface MessagesSaidDeps {
   events: ChatEvents;
   /** Holds a message out of every catch-up until its wake is decided. */
   wakes: Pick<TurnLinks, "wakeUndecided" | "wakeDecided">;
+  /** Whether `channel` speaks as one of Rome's own accounts, such as Rome's
+   *  Discord app, not as a person's own account. Only a direct message with
+   *  one of Rome's own accounts takes an owner; none does when left out. */
+  ownAccount?: (channel: string) => boolean;
 }
 
 /**
@@ -99,7 +107,7 @@ export function messagesSaid(deps: MessagesSaidDeps): MessagesSaid {
         }
         let speaker: string;
         try {
-          speaker = await speakerOf(deps, event, heard);
+          speaker = await speakerOf(deps, event, heard, person);
         } catch (error) {
           // Never handed over, so nothing else will decide its wake.
           settle(event, hearer);
@@ -157,16 +165,30 @@ function handedKey(recorded: SaidInboundEvent["recorded"]): string {
 /**
  * The session of the account that heard `event`'s message, in its chat,
  * opened when it holds none, by its id. A chat starts answered by main; its
- * own agent, when it has one, was set through its settings.
+ * own agent, when it has one, was set through its settings. A direct
+ * message's owner is the first person of this Rome heard in it: `person`
+ * when it has none yet.
  */
 async function speakerOf(
   deps: MessagesSaidDeps,
   event: MessageSaid,
   heard: InboundEvent,
+  person: SessionActor,
 ): Promise<string> {
   const { place, at } = event.message;
   const kind = deps.chats.find(place.chat.id)?.kind ?? "group";
   const threadName = heard.message.thread?.name;
+  // A direct message with one of Rome's own accounts is the person's who
+  // wrote to Rome there: the first one of this Rome heard in it. A group, a
+  // channel, a thread, a direct message on a person's own account, such as
+  // the guardian's Telegram, and the dashboard's chats keep their owner, and
+  // a community account, which is nobody, leaves it as it is.
+  const owner =
+    kind === "dm" &&
+    heard.message.parentChatId === undefined &&
+    deps.ownAccount?.(event.via.channel) === true
+      ? sessionOwnerKey(person)
+      : null;
   const session = await deps.sessions.ensureChannelChat({
     channel: event.via.channel,
     threadId: heard.message.chatId,
@@ -177,6 +199,7 @@ async function speakerOf(
     threadType: kind === "dm" ? "private" : "group",
     agentName: "main",
     speaker: { chat: place.chat, accountId: event.via.account.id, at },
+    ...(owner ? { owner } : {}),
   });
   return session.id;
 }

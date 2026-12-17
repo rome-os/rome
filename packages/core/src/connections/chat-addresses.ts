@@ -12,7 +12,7 @@
 import type { Account } from "@rome-os/app-runtime";
 import { and, eq, ne, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { chatAddresses, chats } from "../db/schema/system.js";
+import { chatAddresses, chats, romeSessions } from "../db/schema/system.js";
 
 /** The thread a chat's own address is kept under. */
 const CHAT = "";
@@ -105,6 +105,15 @@ export class ChatAddresses {
         } else if (moving !== undefined) {
           joinChat(tx, moving, taken);
           if (kind) tx.update(chats).set({ kind }).where(eq(chats.id, taken)).run();
+        }
+        // Only a direct message has an owner of its own: a chat taken for one
+        // that is a group is the guardian's again (docs/domains/chats.md#chat-on-a-connection).
+        const chatId = taken ?? moving;
+        if (kind === "group" && chatId !== undefined) {
+          tx.update(romeSessions)
+            .set({ ownerKey: null })
+            .where(eq(romeSessions.chatId, chatId))
+            .run();
         }
         tx.run(sql`
         UPDATE OR REPLACE chat_addresses SET chat_key = ${to}

@@ -178,6 +178,8 @@ import { ownPlatforms } from "./webchat/send.js";
 import { claimChannels, recordChannelAccounts } from "./wiring/boot.js";
 import { backfillLegacyChats, backfillLegacyChatsIn } from "./db/chats-backfill.js";
 import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
+import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js";
+import { accountEntry } from "./access/application/account-entry.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
 import { runningSendersOn } from "./connections/send.js";
 import {
@@ -329,7 +331,12 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
+import {
+  type ConciergeOwner,
+  conciergeOwnerOf,
+  GUARDIAN_OWNER,
+  ownerOfChat,
+} from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -903,6 +910,14 @@ async function main() {
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
+  // Whether a channel speaks as one of Rome's own accounts, such as Rome's
+  // Discord app, and not as a person's own, such as the guardian's Telegram.
+  const speaksAsRomesOwnAccount = (channel: string): boolean => {
+    const record = channelRecords.byId(channel);
+    return (
+      !!record && connectionRegistry.getDescriptor(record.connectionKind)?.link === "own_account"
+    );
+  };
   const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
   // What people say or press on a connection passes this before it starts
   // anything (docs/domains/participation.md#entry).
@@ -2000,7 +2015,7 @@ async function main() {
     // A recovery turn acts for the chat's owner, as a continuation does for its turn's.
     actorOf: async (chatId) => {
       const chat = await webchatRepo.getSession(chatId);
-      return chat ? actorOfOwner(db, ownerOf(chat)) : undefined;
+      return chat ? actorOfOwner(db, conciergeOwnerOf(chat)) : undefined;
     },
     // A newer message in the chat answers instead of a card's resumed turn.
     movedOnSince: (chatId, since) => webchatRepo.chatMovedOnSince(chatId, since),
@@ -2951,6 +2966,7 @@ async function main() {
     recording: inboundRecorder,
     events: chatsEvents,
     wakes: chatsWired.links,
+    ownAccount: speaksAsRomesOwnAccount,
   });
   // A hook may also hear a channel itself. The host appends to this list too.
   const hookHeardChannels = enteredChannels(hookChannels);
@@ -3104,9 +3120,28 @@ async function main() {
   // and when an older build saved a list the run did not read, no member gets
   // in (src/access/application/backfill-members.ts). The run is retried only at
   // the next start.
-  await backfillMembers(db).catch((err: unknown) => {
-    log.error("members backfill failed", { error: err instanceof Error ? err.name : "unknown" });
-  });
+  const membersKnown = await backfillMembers(db).then(
+    () => true,
+    (err: unknown) => {
+      log.error("members backfill failed", { error: err instanceof Error ? err.name : "unknown" });
+      return false;
+    },
+  );
+  // A direct message stored before Rome recorded who wrote there gets that
+  // person as its owner, once the members are known
+  // (src/sessions/direct-message-owners.ts).
+  if (membersKnown) {
+    const enter = accountEntry({ db });
+    await backfillDirectMessageOwners(db, {
+      // An account whose lookup failed is asked again at the next start.
+      personOf: async (account) => {
+        const entry = await enter(account);
+        if (entry.kind === "entered") return entry.person;
+        return entry.kind === "refused" && entry.failed ? "unsure" : null;
+      },
+      ownAccount: speaksAsRomesOwnAccount,
+    }).catch(logStepFailure("direct message owners backfill failed"));
+  }
   await repairGuardianName({
     db,
     settingsRepo,

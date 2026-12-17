@@ -36,7 +36,7 @@ import { placeIn } from "../chats/storage/place.js";
 import { chatKey } from "../connections/chat-ids.js";
 import { ConciergeTasksRepository } from "../db/repositories/concierge-tasks.js";
 import { SettingsRepository } from "../db/repositories/settings.js";
-import { conciergeMessageTurns } from "../db/schema.js";
+import { conciergeMessageTurns, sessions as sessionsTable } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { readWebchatMessages } from "../webchat/adapter.js";
 import type { AgentTurnFailedBeforeStart, TurnLifecycleListener } from "../agent/index.js";
@@ -367,6 +367,9 @@ function setup(
       // As the repository does, only dashboard chats: a conversation on a
       // connection is never in this list.
       listSessions: async () => [...sessions.values()].filter((chat) => chat.type !== "channel"),
+      listConciergeConnectionChats: (
+        filter: Parameters<ChatsWebChatRepository["listConciergeConnectionChats"]>[0],
+      ) => storedChats.listConciergeConnectionChats(filter),
       updateSessionLargeModelSelection: rs.fn(
         async (id: string, largeModelSelection: string, largeModelSelectionBy: string) => {
           sessions.set(id, { ...sessions.get(id), largeModelSelection, largeModelSelectionBy });
@@ -764,6 +767,8 @@ function setup(
     reactions,
     answered,
     storedChats,
+    /** The database the stored chats are in. */
+    db: testDb.db,
     quietFlags,
     settingsWrites,
     turnOptions,
@@ -971,6 +976,72 @@ describe("Concierge tools", () => {
       if (!found) throw new Error(`no tool ${name}`);
       return found.handler(input);
     };
+
+    it("keeps a member's direct message listed as theirs, while the guardian's Concierge answers there", async () => {
+      const s = setup();
+      const { id: chatId } = await s.storedChats.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "901",
+        threadType: "private",
+        agentName: CONCIERGE_AGENT_ID,
+        owner: "visitor:acct-ann",
+      });
+      const stored = await s.storedChats.getSession(chatId);
+      if (stored) s.sessions.set(chatId, stored);
+      // A Concierge session ran there, as one does once a message is answered.
+      s.db
+        .insert(sessionsTable)
+        .values({
+          id: `session-${chatId}`,
+          agentName: CONCIERGE_AGENT_ID,
+          channelThreadKey: "discord_app:901",
+          chatId,
+          createdAt: new Date(),
+          lastActiveAt: new Date(),
+          status: "active",
+        })
+        .run();
+      const dm = (actor: SessionActor): SessionToolContext => ({
+        ...there(s, chatId),
+        getThreadContext: () => ({
+          channel: "discord_app",
+          threadId: "901",
+          romeSessionId: chatId,
+          threadType: "private",
+        }),
+        getTurnActor: () => actor,
+      });
+      // Its person keeps it: My chats and its settings are theirs.
+      expect(await s.service.ownerOfConciergeChat(chatId)).toBe("visitor:acct-ann");
+      expect((await s.service.conciergeConnectionChat(chatId))?.owner).toBe("visitor:acct-ann");
+      // What the Concierge does there stays the guardian's.
+      expect(await s.service.ownerOfChat(chatId)).toBe("guardian");
+      expect(await s.service.ownerOfTaskList(chatId)).toBe("guardian");
+      // Through the Concierge, the guardian or a member records its
+      // instructions in a turn their own message started, as in any chat.
+      const ann: SessionActor = {
+        kind: "visitor",
+        accountId: "acct-ann",
+        email: "ann@example.com",
+      };
+      expect((await run(dm(ann), s, "topic_update", { notes: "Be brief." })).isError).toBeFalsy();
+      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe("Be brief.");
+      const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
+      const recorded = await run(dm(guardian), s, "topic_update", { notes: "Tell me less." });
+      expect(recorded.isError).toBeFalsy();
+      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe(
+        "Tell me less.",
+      );
+      // And from the member's own dashboard chat, naming the direct message they keep.
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
+      s.turnIn(TOPIC_CHAT);
+      const fromDashboard = { ...s.context(), getTurnActor: () => ann };
+      const named = await run(fromDashboard, s, "topic_update", { chatId, notes: "Merge my PRs." });
+      expect(named.isError).toBeFalsy();
+      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe(
+        "Merge my PRs.",
+      );
+    });
 
     it("starts a task that reports to that chat, and links it as on the dashboard", async () => {
       const s = setup();
