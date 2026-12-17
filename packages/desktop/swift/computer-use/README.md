@@ -254,6 +254,13 @@ Reading sibling trees does not switch the stream. A selected window carries
 `tree` and `truncated` or a `readError` of `window_unavailable`,
 `capture_failed` or `budget_exhausted`. Losing permissions fails the call.
 
+An app that just launched can list a window before its content mounts. A
+window body with only title bar buttons, toolbars and empty containers reads
+as unmounted. If bind reads such a window with at least 1.3 seconds of the
+read budget left, the helper waits 300 milliseconds and reads it once more.
+It returns the second read whether or not the content has mounted. Only bind
+retries.
+
 The host keeps the selection. For `computer.observe` it sends only additions to
 `readWindows` with `requireAll: true`. An absent addition fails the request
 before tree reads begin. For `computer.refresh` with just a session, it sends
@@ -328,6 +335,10 @@ the helper invokes a listed `AXScrollDownByPage`, `AXScrollUpByPage`,
 If AX returns `actionUnsupported` or `failure`, the helper checks that the
 named area receives the scroll at the input point and sends one page of wheel
 input. A `cannotComplete` result ends the call with `action_outcome_unknown`.
+The helper never reports such a step as done, even when the press landed.
+SwiftUI returns `cannotComplete` for a press that rebuilds its view. The error
+carries `completedSteps`, the number of steps before the uncertain one, and no
+later step runs.
 Use `set_value` on elements
 with `settable: true`. It takes a string of up to 16384 UTF-8 bytes for text
 input, a Boolean for a checkbox, or a number within the slider's range.

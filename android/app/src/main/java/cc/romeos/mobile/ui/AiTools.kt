@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,6 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +57,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +74,7 @@ import cc.romeos.mobile.settings.AiSummary
 import cc.romeos.mobile.settings.AiTone
 import cc.romeos.mobile.settings.AiUsed
 import cc.romeos.mobile.settings.ChatGptLogin
+import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.SettingsPage
 import java.text.NumberFormat
 import java.time.Instant
@@ -113,8 +121,7 @@ internal fun AiToolsRow(workspace: Workspace, onClick: () -> Unit) {
 /**
  * Settings › AI Tools: one list of what chats can run on, each account with its login and the
  * default tagged, and Set as default on the others. Rome credits show while they are the
- * default, or while no account is logged in and they could run chats. Claude's Log in comes in
- * a later change; its other actions are here.
+ * default, or while no account is logged in and they could run chats.
  */
 @Composable
 internal fun AiToolsPage(workspace: Workspace) {
@@ -156,7 +163,7 @@ internal fun AiToolsPage(workspace: Workspace) {
                     isDefault = summary.named == account.wire,
                     busy = state.loggingOut == account || state.settingDefault == account.wire,
                     defaultLabel = if (state.offersDefault(account)) stringResource(R.string.ai_set_as_default) else null,
-                    onLogIn = if (account == AiAccount.ChatGpt) ({ workspace.openSettingsPage(SettingsPage.ChatGptLogin) }) else null,
+                    onLogIn = { workspace.openSettingsPage(if (account == AiAccount.ChatGpt) SettingsPage.ChatGptLogin else SettingsPage.ClaudeLogin) },
                     onLogOut = { dialog = state.logOutDialog(account) },
                     onSetDefault = { dialog = state.setDefaultDialog(account.wire) },
                 )
@@ -177,13 +184,6 @@ internal fun AiToolsPage(workspace: Workspace) {
         }
     }
 }
-
-/**
- * A two-line row's title and the line under it, set close as iOS sets them (2 pt apart, each line
- * its own height): a 13 sp line would otherwise take the body style's 24 sp line height.
- */
-private val RowTitle @Composable get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp)
-private val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
 
 /** Where an account row's name starts, after its mark: the hairlines between rows start there. */
 private val AccountTextStart = 58.dp
@@ -366,6 +366,113 @@ internal fun ChatGptLoginPage(workspace: Workspace) {
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+}
+
+/**
+ * Log in to Claude, over AI Tools, in two steps as iOS: open the sign-in page and approve, then
+ * paste the code it shows. The login runs on the Rome's terminal socket, which the workspace
+ * holds, so a trip to the browser keeps it. Once in, it says so and goes back.
+ */
+@Composable
+internal fun ClaudeLoginPage(workspace: Workspace) {
+    val login by workspace.claudeLogin.collectAsStateWithLifecycle()
+    val state = login?.state?.collectAsStateWithLifecycle()?.value ?: ClaudeLogin.State()
+    val phase = state.phase
+    val context = LocalContext.current
+    var code by rememberSaveable { mutableStateOf("") }
+    SettingsPageScaffold(title = stringResource(R.string.claude_log_in_title), onBack = workspace::settingsBack, fills = true) {
+        when (phase) {
+            ClaudeLogin.Phase.Connected -> Done(stringResource(R.string.claude_logged_in))
+            is ClaudeLogin.Phase.Failed -> {
+                Spacer(Modifier.height(8.dp))
+                Problem(
+                    when (val failure = phase.failure) {
+                        ClaudeLogin.Failure.TimedOut -> stringResource(R.string.claude_timed_out)
+                        ClaudeLogin.Failure.Closed -> stringResource(R.string.claude_closed)
+                        is ClaudeLogin.Failure.Server -> failure.message.ifEmpty { stringResource(R.string.claude_closed) }
+                    },
+                )
+                Spacer(Modifier.weight(1f))
+                WideButton(stringResource(R.string.try_again), primary = true) {
+                    code = ""
+                    login?.start()
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            else -> {
+                val url = state.url
+                Spacer(Modifier.height(8.dp))
+                Step(1, stringResource(R.string.claude_step_open))
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { url?.let { openInTab(context, it) } },
+                    enabled = url != null,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (url == null) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Icon(RomeIcons.OpenOutside, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(if (url == null) R.string.claude_preparing else R.string.claude_open_sign_in))
+                }
+                Spacer(Modifier.height(20.dp))
+                Step(2, stringResource(R.string.claude_step_paste))
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(settingsColors().card)) {
+                    TextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        placeholder = { Text(stringResource(R.string.claude_code)) },
+                        enabled = phase != ClaudeLogin.Phase.Preparing,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { login?.submit(code) }),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (state.codeRejected) ErrorLine(stringResource(R.string.claude_code_rejected))
+                Spacer(Modifier.weight(1f))
+                val submitting = phase is ClaudeLogin.Phase.Submitting
+                Button(
+                    onClick = { login?.submit(code) },
+                    enabled = !submitting && code.isNotBlank() && phase != ClaudeLogin.Phase.Preparing,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    if (submitting) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
+                    } else {
+                        Text(stringResource(R.string.connection_connect))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+/** One numbered step of a login, its number in a small disc. */
+@Composable
+private fun Step(number: Int, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+        ) {
+            Text("$number", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp), color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

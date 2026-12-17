@@ -182,7 +182,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
     return row?.id ?? null;
   }
 
-  async heldWithoutAccount(exceptId: ConnectionId): Promise<GrantRecord[]> {
+  async heldWithoutAccount(exceptId?: ConnectionId): Promise<GrantRecord[]> {
     const rows = await this.db
       .select()
       .from(connectionGrants)
@@ -191,7 +191,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
           isNull(connectionGrants.accountId),
           isNotNull(connectionGrants.profile),
           ne(connectionGrants.state, "unauthorized"),
-          ne(connectionGrants.custody, exceptId),
+          exceptId === undefined ? undefined : ne(connectionGrants.custody, exceptId),
         ),
       );
     return rows.map(rowToGrant);

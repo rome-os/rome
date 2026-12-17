@@ -164,17 +164,16 @@ it("lists the platforms to link in the empty list, with the ones Rome lacks as c
     ["macOS", DOWNLOAD_URL],
     ["iOS", DOWNLOAD_URL],
     ["Linux", ROME_NODE_DOCS_URL],
+    ["Windows", DOWNLOAD_URL],
   ] as const) {
     const link = setup.getByRole("link", { name });
     expect(link.getAttribute("href")).toBe(href);
     expect(link.getAttribute("target")).toBe("_blank");
   }
-  for (const name of ["Windows", "Android"]) {
-    expect(setup.queryByRole("link", { name: new RegExp(name) })).toBeNull();
-    expect(setup.getByText(name).closest("[aria-disabled]")?.textContent).toBe(
-      `${name}Coming soon`,
-    );
-  }
+  expect(setup.queryByRole("link", { name: /Android/ })).toBeNull();
+  expect(setup.getByText("Android").closest("[aria-disabled]")?.textContent).toBe(
+    "AndroidComing soon",
+  );
   expect(screen.queryByRole("button", { name: "Link device" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Start service" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -195,18 +194,18 @@ it("opens the platforms from Link device without asking the backend", async () =
     "macOS",
     "iOS",
     "Linux",
-    "WindowsComing soon",
+    "Windows",
     "AndroidComing soon",
   ]);
   expect(items.map((item) => item.getAttribute("href"))).toEqual([
     DOWNLOAD_URL,
     DOWNLOAD_URL,
     ROME_NODE_DOCS_URL,
-    null,
+    DOWNLOAD_URL,
     null,
   ]);
-  expect(items[2]?.getAttribute("target")).toBe("_blank");
-  expect(items.slice(3).every((item) => item.hasAttribute("data-disabled"))).toBe(true);
+  expect(items[3]?.getAttribute("target")).toBe("_blank");
+  expect(items[4]?.hasAttribute("data-disabled")).toBe(true);
   expect(rs.mocked(fetch)).toHaveBeenCalledTimes(callsBefore);
 });
 
@@ -284,7 +283,7 @@ it("localizes the service recovery and device setup in Chinese", async () => {
     expect(setup.getByRole("link", { name: "Linux" }).getAttribute("href")).toBe(
       ROME_NODE_DOCS_URL,
     );
-    expect(setup.getAllByText("即将推出")).toHaveLength(2);
+    expect(setup.getAllByText("即将推出")).toHaveLength(1);
   } finally {
     cleanup();
     await i18n.changeLanguage("en");
