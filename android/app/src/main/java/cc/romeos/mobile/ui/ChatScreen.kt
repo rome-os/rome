@@ -162,6 +162,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                 workspace.openChatSettings(ChatSettingsRequest(chat.id, appMain = chat.appMain))
                 closeDrawer()
             },
+            romeUpdate = app.romeUpdate,
         )
     }
     // How far the pinned list has slid in: the page gives up that much of its width.
@@ -222,6 +223,14 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                                     onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                                 )
                                             },
+                                            // Once, over the composer of the chat in front: a background upgrade just landed.
+                                            notice = {
+                                                RomeUpdatedNotice(
+                                                    updater = app.romeUpdate,
+                                                    agentName = agentName,
+                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen,
+                                                )
+                                            },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
                                             footer = if (chat?.archived == true) {
                                                 { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
@@ -278,6 +287,8 @@ fun ChatScreen(
     header: (@Composable (Modifier, (() -> Unit)?) -> Unit)? = null,
     /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
     footer: (@Composable () -> Unit)? = null,
+    /** A line just above the composer, part of its bar: the "updated" notice. */
+    notice: (@Composable () -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     // Where the transcript stands, kept by this screen's place on the back stack while it is covered.
@@ -414,25 +425,28 @@ fun ChatScreen(
             }
             Box(Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    if (footer != null) footer() else Composer(
-                        store = store,
-                        workspace = workspace,
-                        running = state.running,
-                        loaded = state.loaded,
-                        replyTo = replyTo,
-                        inThread = layer != null,
-                        onCancelReply = { replyTo = null },
-                        onRestoreReply = { replyTo = it },
-                        onSent = {
-                            replyTo = null
-                            // The guardian's own message brings the list to it. Under a reply chain the
-                            // chat stays where it is; the chain shows the send at its end.
-                            if (layer == null) {
-                                scroll.follow(true)
-                                scope.launch { list.animateScrollToItem(0) }
-                            }
-                        },
-                    )
+                    Column {
+                        notice?.invoke()
+                        if (footer != null) footer() else Composer(
+                            store = store,
+                            workspace = workspace,
+                            running = state.running,
+                            loaded = state.loaded,
+                            replyTo = replyTo,
+                            inThread = layer != null,
+                            onCancelReply = { replyTo = null },
+                            onRestoreReply = { replyTo = it },
+                            onSent = {
+                                replyTo = null
+                                // The guardian's own message brings the list to it. Under a reply chain the
+                                // chat stays where it is; the chain shows the send at its end.
+                                if (layer == null) {
+                                    scroll.follow(true)
+                                    scope.launch { list.animateScrollToItem(0) }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

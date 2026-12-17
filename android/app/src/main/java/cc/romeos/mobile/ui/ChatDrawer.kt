@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import cc.romeos.mobile.romeupdate.InstanceUpdater
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -102,6 +103,8 @@ fun ChatDrawer(
     onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
     onSettings: (ConciergeChat) -> Unit = {},
+    /** The open Rome's release: its row offers a newer one, and shows a background upgrade. */
+    romeUpdate: InstanceUpdater? = null,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -210,6 +213,12 @@ fun ChatDrawer(
                         }
                     }
                 }
+            }
+            // The open Rome behind its latest release, or updating in the background.
+            romeUpdate?.let { updater ->
+                val updateRow = updater.status.collectAsStateWithLifecycle().value.rowState
+                val agentName by workspace.agentName.collectAsStateWithLifecycle()
+                updateRow?.let { DrawerUpdateRow(updater, it, agentName) }
             }
             AccountRow(name = workspace.name, host = workspace.api.originUrl.host, onClick = onAppSettings)
         }
