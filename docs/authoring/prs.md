@@ -8,6 +8,14 @@ Try to keep a PR under 400 changed lines, not counting lockfiles, generated file
 
 Each PR leaves `main` working once it and the PRs below it have landed. A PR that only works once a later one lands is not finished.
 
+## Tracking
+
+Work that takes more than one PR starts with a tracking issue that lists its work items, in the form [github-issues-task-spec.md](github-issues-task-spec.md#tracking-issue) gives. Each item names the doc line it moves the code toward, so a reviewer can check direction as well as code.
+
+Each PR names the work items it delivers. It says "Part of #123, W1 and W2", and the last one says "Closes #123".
+
+A change of plan goes into the issue before it goes into the code. A reviewer flags any change in the diff that no named work item covers.
+
 ## Title
 
 Every PR title is a Conventional Commit — `<type>[(<scope>)][!]: <subject>`, with a lower-case type and scope. Allowed types: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`.

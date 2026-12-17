@@ -41,3 +41,30 @@ A task spec carries the `task` label. A task spec ready for pickup also carries 
 
 > Prefer: a body carrying Scope, Acceptance, and its Blocked by line.
 > Over: a body that says "as discussed" or links a chat transcript as the spec.
+
+## Tracking issue
+
+A **tracking issue** is a task spec for work that takes more than one PR. It holds the plan for that work, and closes when the work is done. The docs say what the code should be; the issue says how this work gets it there.
+
+Required sections: Situation, Target, Work items. Not in this change names what stays out. Target takes the place of Acceptance: it lists the doc lines the work makes true, and the issue closes when each holds in the code.
+
+Work items are a checklist in the one issue. An item moves to its own sub-issue only when it needs a discussion of its own. Each item carries the PR that delivers it, and is ticked when that PR merges.
+
+An item keeps its number, and a number is never used again. Write it as text, such as `W3`, because a Markdown list renumbers itself.
+
+```markdown
+## Situation
+What is going on, in plain words, before any code is named.
+
+## Target
+The doc lines this work makes true, each linked:
+- sessions.md S3: a user has one session at a time.
+
+## Work items
+- [ ] W1: key sessions by user, not by device (S3) — #PR
+- [ ] W2: merge existing sessions per user (S3) — #PR
+- [ ] W3: delete the per-device session path (S3) — #PR
+
+## Not in this change
+- Session expiry stays as it is; tracked in #456.
+```
