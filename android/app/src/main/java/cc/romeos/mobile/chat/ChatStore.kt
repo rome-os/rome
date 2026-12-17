@@ -126,7 +126,7 @@ class ChatStore(
     private var thread: ThreadFocus? = null
     /** The blank page's chat being made; the sends meanwhile go to it too. */
     private var making: Job? = null
-    /** The read of the kept messages [showCached] started, until it lands. */
+    /** The read of the kept messages [showCached] started; one per store. */
     private var cacheRead: Job? = null
     /** The messages shown came from [cache]: the first read sets the paging and replaces what it covers. */
     private var fromCache = false
@@ -189,7 +189,6 @@ class ChatStore(
         if (_state.value.loaded || messages.isNotEmpty() || cacheRead != null) return
         cacheRead = scope.launch {
             val found = cache.messages(sessionId)
-            cacheRead = null
             if (found == null || stopped || _state.value.loaded || messages.isNotEmpty()) return@launch
             messages = found
             kept = found
