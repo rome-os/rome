@@ -30,7 +30,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "google",
     // Named for what it connects: Gmail, through Rome's Google app.
     label: "Gmail",
-    description: "Read Gmail and send messages you approve.",
+    description:
+      "Find and read your mail, send mail and replies you approve, and tell you when important mail arrives.",
     suggestion: GMAIL_SUGGESTION,
     intro: GMAIL_INTRO,
   },

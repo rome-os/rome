@@ -660,8 +660,8 @@
     "zhTW": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
   },
   "settings:connections.cards.google.user.privacyNote": {
-    "zhCN": "你在 Google 上授权访问，随时可以在这里断开。",
-    "zhTW": "你在 Google 上授權存取，隨時可以在這裡中斷連線。"
+    "zhCN": "你在 Google 上授权访问。Rome 不会修改、加标签或删除你的邮件，你随时可以在这里断开。",
+    "zhTW": "你在 Google 上授權存取。Rome 不會修改、加標籤或刪除你的郵件，你隨時可以在這裡中斷連線。"
   },
   "settings:connections.cards.linkedin.bot.bullets.read": {
     "zhCN": "保持同步你的领英收件箱副本",

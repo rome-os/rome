@@ -69,7 +69,7 @@ const BULLET_KEYS: Record<string, string[]> = {
   "agents.bot": ["reply", "start"],
   "github.user": ["work", "watch"],
   "github_app.user": ["work", "watch", "install"],
-  "google.user": ["work"],
+  "google.user": ["read", "send", "watch", "learn"],
   "microsoft.user": ["work"],
   "notion.user": ["work"],
   "shopify.user": ["work"],

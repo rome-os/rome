@@ -390,9 +390,12 @@
         "user": {
           "title": "Your Gmail account",
           "bullets": {
-            "work": "Read your Gmail, and send messages only after you approve each one"
+            "read": "Find and read any of your mail, older and sent mail included, and save attachments",
+            "send": "Send new mail and replies, with Cc, Bcc and attachments, only after you approve each exact message",
+            "watch": "Tell you right away when important mail reaches your inbox, and put other worthwhile mail in your briefs when they are on",
+            "learn": "Learn from the mail that reaches your inbox, to keep what it knows about you current"
           },
-          "privacyNote": "You approve access on Google; you can disconnect here anytime."
+          "privacyNote": "You approve access on Google. Rome never changes, labels or deletes your mail, and you can disconnect here anytime."
         }
       },
       "microsoft": {
