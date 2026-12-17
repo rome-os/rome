@@ -1590,22 +1590,36 @@ final class Windows: @unchecked Sendable {
         }
         if let requestedText {
             // Safari web inputs accept the AX write but can leave the page's value unchanged.
-            Thread.sleep(forTimeInterval: max(0, min(requestDeadline, ProcessInfo.processInfo.systemUptime + 0.03) -
-                ProcessInfo.processInfo.systemUptime))
-            try live()
-            let after = attribute(node, kAXValueAttribute) as? String
-            guard Self.textWriteApplied(requestedText, before: before, after: after, subrole: subrole) else {
-                throw Failure("action_rejected")
-            }
+            let applied = try Self.confirmTextWrite(
+                requestedText, before: before, subrole: subrole, until: requestDeadline,
+                now: { ProcessInfo.processInfo.systemUptime },
+                sleep: Thread.sleep(forTimeInterval:),
+                live: live,
+                read: { attribute(node, kAXValueAttribute) as? String }
+            )
+            guard applied else { throw Failure("action_rejected") }
         }
         return result
     }
 
-    /// False when a text write reported success but left a different value unchanged.
-    /// A changed value passes even if the field reformatted it.
-    static func textWriteApplied(_ requested: String, before: String?, after: String?, subrole: String?) -> Bool {
-        guard subrole != kAXSecureTextFieldSubrole, let before, let after else { return true }
-        return requested == before || after != before
+    /// Polls `read` until a text write applies or the short readback window ends.
+    /// Fast native fields pass on the first read; async AX trees get up to 200 ms.
+    static func confirmTextWrite(_ requested: String, before: String?, subrole: String?,
+                                 until limit: TimeInterval,
+                                 now: () -> TimeInterval,
+                                 sleep: (TimeInterval) -> Void,
+                                 live: () throws -> Void,
+                                 read: () -> String?) throws -> Bool {
+        guard subrole != kAXSecureTextFieldSubrole, let before, requested != before else { return true }
+        let deadline = min(limit, now() + 0.2)
+        while true {
+            try live()
+            guard let after = read() else { return true }
+            if after != before { return true }
+            let remaining = deadline - now()
+            guard remaining > 1e-6 else { return false }
+            sleep(min(0.02, remaining))
+        }
     }
 
     static func accessibilityPointerFeedback(action: String, elementBounds: CGRect?,
@@ -1886,13 +1900,12 @@ final class Windows: @unchecked Sendable {
 
     private func batch(_ id: String, steps: [ActionStep], element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         _ = try resume(id)
-        var previous: ActionStep?
+        var keyDrain = ActionStep.KeyDrain()
         try ActionStep.run(steps) { step in
             try live()
-            if let previous, let delay = ActionStep.drainDelay(after: previous, before: step) {
+            if let delay = keyDrain.delay(before: step) {
                 try drainKeys(id, for: delay)
             }
-            previous = step
             switch step {
             case .element(let ref, let action, let value, let native):
                 _ = try act(id, element: ref, action: action, input: value, native: native)

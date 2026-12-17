@@ -110,11 +110,25 @@ enum ActionStep: Decodable {
         }
     }
 
-    /// How long to let posted keys drain before the next step, or nil when it need not wait.
+    /// Tracks queued keyboard input across steps until a focus-moving step drains it.
     /// Keys are posted asynchronously, while an AX action runs at once and can move focus mid-text.
-    static func drainDelay(after previous: Self, before next: Self) -> TimeInterval? {
-        guard let keys = previous.queuedKeys, next.movesFocus else { return nil }
-        return min(0.25, 0.04 + Double(keys) * 0.004)
+    struct KeyDrain {
+        private(set) var pendingKeys = 0
+
+        /// How long to let earlier posted keys drain before `step`, or nil when it need not wait.
+        mutating func delay(before step: ActionStep) -> TimeInterval? {
+            let wait: TimeInterval?
+            if pendingKeys > 0, step.movesFocus {
+                wait = min(0.25, 0.04 + Double(pendingKeys) * 0.004)
+                pendingKeys = 0
+            } else {
+                wait = nil
+            }
+            if let keys = step.queuedKeys {
+                pendingKeys += keys
+            }
+            return wait
+        }
     }
 
     static func run(_ steps: [Self], execute: (Self) throws -> Void) throws {
