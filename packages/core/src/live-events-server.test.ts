@@ -151,6 +151,7 @@ describe("live events WebSocket", () => {
     deps = await buildTestDeps(testDb.db);
     nameListeners.clear();
     deps.agentNameEvents = {
+      renamed: () => {},
       subscribe(emit) {
         nameListeners.add(emit);
         return () => {

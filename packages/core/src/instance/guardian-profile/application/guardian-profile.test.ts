@@ -32,6 +32,7 @@ import { GUARDIAN_TIMEZONE_SETTING_KEY } from "../../timezone.js";
 import { createTestDb } from "../../../test/db.js";
 import { guardianAuth } from "../../../db/schema.js";
 import {
+  repairGuardianName,
   applyGuardianName,
   applyAgentName,
   applyGuardianProfile,
@@ -85,6 +86,21 @@ describe("applySetupDefaults", () => {
       .insert(guardianAuth)
       .values({ id: "g1", userId: "u", passwordHash: "x", createdAt: new Date() })
       .run();
+  });
+
+  it("repairs a stored account ID once and leaves later names alone", async () => {
+    testDb.db.update(guardianAuth).set({ accountId: "old-id" }).run();
+    await settingsRepo.set("guardianName", "old-id");
+    writeNotes("relationship/GUARDIAN.md", "# Guardian Profile\n**Name:** old-id\nKeep this");
+    await repairGuardianName(deps());
+    expect(await settingsRepo.get("guardianName")).toBe("Guardian");
+    expect(readFileSync(join(state.memoryDir, "relationship/GUARDIAN.md"), "utf8")).toContain(
+      "**Name:** Guardian\nKeep this",
+    );
+    await settingsRepo.set("guardianName", "Alice");
+    await repairGuardianName(deps());
+    expect(renamed).toEqual(["Guardian"]);
+    expect(await settingsRepo.get("guardianName")).toBe("Alice");
   });
 
   it("gives the agent a random preset's name and purpose by default", async () => {

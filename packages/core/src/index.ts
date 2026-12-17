@@ -189,9 +189,11 @@ import {
 import { ChannelRecordsRepository } from "./db/repositories/channel-records.js";
 import { ConnectedAccountsRepository } from "./db/repositories/connected-accounts.js";
 import { accountEntryPort } from "./wiring/entry.js";
+import { repairGuardianName } from "./instance/guardian-profile/index.js";
 import { backfillMembers } from "./access/application/backfill-members.js";
 import { ownAccountConnected } from "./access/application/own-account-connect.js";
 import {
+  guardianRenamed,
   guardianWithAccounts,
   logStepFailure,
   memberContext,
@@ -3055,6 +3057,11 @@ async function main() {
   await backfillMembers(db).catch((err: unknown) => {
     log.error("members backfill failed", { error: err instanceof Error ? err.name : "unknown" });
   });
+  await repairGuardianName({
+    db,
+    settingsRepo,
+    renameGuardian: (name) => guardianRenamed(memberContext(db), name),
+  }).catch(logStepFailure("guardian name repair failed"));
   connectionRegistry.startCapabilities();
   // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
   // token the connector reads from its custody file as rejected.

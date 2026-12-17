@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, it, expect, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import { DASHBOARD_IDENTITY_QUERY_KEY } from "@/hooks/use-dashboard-identity";
+import { toast } from "sonner";
 import { ProfileNames } from "./profile-names";
 
 beforeAll(async () => {
@@ -15,7 +16,7 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-function setup(kind: string) {
+function setup(kind: string, fail = false) {
   const client = new QueryClient();
   const settings = { agentName: "Nova", guardianName: "Alex" };
   const writes: unknown[] = [];
@@ -23,6 +24,7 @@ function setup(kind: string) {
     if (String(input) === "/api/auth/me")
       return Response.json({ kind, displayName: settings.guardianName });
     if (init?.method === "PUT") {
+      if (fail) return Response.json({ error: "Guardian session required" }, { status: 403 });
       const patch = JSON.parse(String(init.body));
       writes.push(patch);
       Object.assign(settings, patch);
@@ -59,6 +61,17 @@ it("updates the greeting identity and saves only the names that changed", async 
   await waitFor(() =>
     expect(writes).toEqual([{ guardianName: "Alice Jones" }, { agentName: "Luna" }]),
   );
+});
+
+it("shows the server error and keeps the unsaved draft", async () => {
+  const show = rs.spyOn(toast, "error");
+  setup("guardian", true);
+  const user = userEvent.setup();
+  const agent = await screen.findByLabelText("Agent name");
+  await user.type(agent, "2");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(show).toHaveBeenCalledWith("Guardian session required"));
+  expect(screen.getByDisplayValue("Nova2")).toBeTruthy();
 });
 
 it("keeps the profile fields hidden from members", async () => {

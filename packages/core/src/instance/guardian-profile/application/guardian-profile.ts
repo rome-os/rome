@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { z } from "zod";
 import { join } from "node:path";
 import type { DrizzleDb } from "../../../db/index.js";
 import { guardianAuth } from "../../../db/schema.js";
@@ -129,6 +130,15 @@ export async function applySetupDefaults(
   await deps.db.update(guardianAuth).set({ onboardingComplete: true });
 }
 
+export const agentNameSchema = z
+  .string()
+  .regex(/^[^\r\n\u2028\u2029]*$/u, "Agent name must be a single line of text.")
+  .trim()
+  .refine(
+    (name) => name.length > 0 && Array.from(name).length <= 60,
+    "Agent name must contain 1 to 60 characters after trimming.",
+  );
+
 /**
  * Rename the agent: the `Agent Name` line in `IDENTITY.md`, then the `agentName`
  * setting, and nothing else. Unlike `applyGuardianProfile`, it does not replay
@@ -159,6 +169,18 @@ export async function applyGuardianName(
   );
   await deps.renameGuardian(name);
   await deps.settingsRepo.set("guardianName", name);
+}
+
+/** Older prepared Romes saved the account ID from a temporary email at first sign-in. */
+export async function repairGuardianName(
+  deps: Pick<GuardianProfileDeps, "db" | "settingsRepo" | "renameGuardian">,
+) {
+  const [seat] = await deps.db
+    .select({ accountId: guardianAuth.accountId })
+    .from(guardianAuth)
+    .limit(1);
+  if (!seat?.accountId || (await deps.settingsRepo.get("guardianName")) !== seat.accountId) return;
+  await applyGuardianName("Guardian", deps);
 }
 
 const BACKGROUND_HEADING = "## Background";

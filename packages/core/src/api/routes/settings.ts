@@ -1,7 +1,11 @@
 import { canonicalModelSelection } from "@rome/api-types/models";
 import { AGENT_REPORTS_ENABLED_KEY } from "../../instance/feedback-client.js";
 import { renameGuardianIn } from "../../access/application/members.js";
-import { applyAgentName, applyGuardianName } from "../../instance/guardian-profile/index.js";
+import {
+  agentNameSchema,
+  applyAgentName,
+  applyGuardianName,
+} from "../../instance/guardian-profile/index.js";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { ApiDeps } from "../deps.js";
@@ -98,7 +102,7 @@ const displayName = (max: number) =>
     .regex(/^[^\r\n\u2028\u2029]+$/u);
 const names = z.object({
   guardianName: displayName(100).optional(),
-  agentName: displayName(60).optional(),
+  agentName: agentNameSchema.optional(),
 });
 
 export function settingsRoutes(deps: ApiDeps): Hono {
@@ -236,6 +240,7 @@ export function settingsRoutes(deps: ApiDeps): Hono {
     }
     if (profile.data.agentName) {
       await applyAgentName(profile.data.agentName, deps.settingsRepo);
+      deps.agentNameEvents?.renamed(profile.data.agentName);
       delete body.agentName;
     }
 

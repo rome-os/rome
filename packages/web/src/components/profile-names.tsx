@@ -47,7 +47,7 @@ export function ProfileNames() {
       setDraft({});
       toast.success(t("page.savedFlash"));
     },
-    onError: () => toast.error(t("page.saveFailedFallback")),
+    onError: (error) => toast.error(error.message || t("page.saveFailedFallback")),
   });
   if (identity?.kind !== "guardian" || !settings) return null;
   const saved = {
@@ -93,10 +93,15 @@ export function ProfileNames() {
                 <Input
                   id={id + key}
                   autoComplete="off"
-                  maxLength={max}
+                  maxLength={key === "guardianName" ? max : undefined}
                   disabled={save.isPending}
                   value={draft[key] ?? saved[key]}
-                  onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      [key]: Array.from(event.target.value).slice(0, max).join(""),
+                    })
+                  }
                 />
               </FormRowControl>
             </FormRow>
