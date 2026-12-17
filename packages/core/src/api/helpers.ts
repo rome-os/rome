@@ -10,6 +10,8 @@ import { isValidAppId } from "../apps/packaging/app-id.js";
 import type { AccountedProviderId, TransientDeltaType } from "../agent/index.js";
 import { pinnedModelOf } from "../webchat/chat-providers.js";
 import { timestampToMillis } from "../lib/timestamp.js";
+import { chatKindOf } from "../concierge/chat-kind.js";
+import { isAppMainChat } from "../concierge/main-chat.js";
 
 /** Connections and channels are owned by the ConnectionRegistry. The
  *  daemon always injects `connectionRegistry`; a missing one is a wiring bug,
@@ -111,7 +113,13 @@ export function toWebchatSessionResponse(
     projectPath?: string | null;
     deviceFolder?: StoredDeviceFolder | null;
     agentName?: string | null;
-    parentSessionId?: string | null;
+    // Required, as `parentSessionId` is, so every caller hands what `kind`
+    // needs: the owner for a member's main chat, the parent for a fork.
+    ownerKey: string | null;
+    // The session's kind as `sessionKindOf` reads it. A list row leaves it
+    // out: every list holds dashboard chats only.
+    type?: string;
+    parentSessionId: string | null;
     triggerKind?: string | null;
     archivedAt?: Date | null;
     pinnedAt?: Date | null;
@@ -144,6 +152,10 @@ export function toWebchatSessionResponse(
     // The rules file read from the folder is the agent's, not the client's.
     deviceFolder: session.deviceFolder ? publicDeviceFolder(session.deviceFolder) : null,
     agentName: session.agentName ?? null,
+    // The one answer to what kind the chat is: clients read it and never
+    // work it out from the fields beside it.
+    kind: chatKindOf(session),
+    ...(isAppMainChat(session) ? { appMain: true as const } : {}),
     parentSessionId: session.parentSessionId ?? null,
     triggerKind: session.triggerKind ?? null,
     archivedAt: session.archivedAt ? session.archivedAt.toISOString() : null,

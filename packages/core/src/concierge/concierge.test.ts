@@ -364,7 +364,9 @@ function setup(
     webchatRepo: {
       setAskingDevice: rs.fn(async () => {}),
       getSession: async (id: string) => sessions.get(id) ?? null,
-      listSessions: async () => [...sessions.values()],
+      // As the repository does, only dashboard chats: a conversation on a
+      // connection is never in this list.
+      listSessions: async () => [...sessions.values()].filter((chat) => chat.type !== "channel"),
       updateSessionLargeModelSelection: rs.fn(
         async (id: string, largeModelSelection: string, largeModelSelectionBy: string) => {
           sessions.set(id, { ...sessions.get(id), largeModelSelection, largeModelSelectionBy });

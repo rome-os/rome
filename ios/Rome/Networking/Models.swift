@@ -14,6 +14,10 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     var name: String
     var agentName: String?
     var triggerKind: String?
+    /// What kind the chat is, as core decides it (docs/domains/chats.md#chat-kind):
+    /// `main`, `topic`, `task`, `fork`, `common` or `visitor`. Absent from an
+    /// older server; read ``chatKind``.
+    var kind: String?
     var archivedAt: String?
     var activityAt: String?
     var unread: Bool?
@@ -44,10 +48,19 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     /// What a task chat is started by.
     static let taskChatTrigger = "concierge"
 
-    /// An archived Concierge topic chat, as the web's chat list tells one:
-    /// the Concierge's agent, and not a task chat.
+    /// The chat's kind: what the server says, else, from an older server that
+    /// says none, what its own dashboard worked out from the chat's agent and
+    /// trigger. The only place the app tells kinds apart.
+    var chatKind: String {
+        if let kind { return kind }
+        if triggerKind == Self.taskChatTrigger { return "task" }
+        if id == conciergeChatID { return "main" }
+        return agentName == Self.conciergeAgent ? "topic" : "other"
+    }
+
+    /// An archived Concierge topic chat.
     var isArchivedTopicChat: Bool {
-        archivedAt != nil && agentName == Self.conciergeAgent && triggerKind != Self.taskChatTrigger && id != conciergeChatID
+        archivedAt != nil && chatKind == "topic"
     }
 }
 

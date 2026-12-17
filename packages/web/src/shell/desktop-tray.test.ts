@@ -3,7 +3,6 @@ import { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import type { ConciergeChatDto } from "@rome/api-types/concierge";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
-import { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "@/lib/chat-session";
 import { recountAfterTurn, recountTrayChats, trayChats } from "./desktop-tray";
 
 const t = ((key: string) => key) as TFunction<"common">;
@@ -97,8 +96,8 @@ describe("recountAfterTurn", () => {
     const { queryClient, invalidate } = client(
       [chat({ id: "main", main: true })],
       [
-        { id: "task", agentName: CONCIERGE_AGENT_ID, triggerKind: TASK_CHAT_TRIGGER_KIND },
-        { id: "project", agentName: "main", triggerKind: null },
+        { id: "task", kind: "task" },
+        { id: "project", kind: "common" },
       ],
     );
     recountAfterTurn(queryClient, "task", new Set());

@@ -87,6 +87,7 @@ interface MockSession {
   pinnedAt?: string | null;
   agentName?: string;
   triggerKind?: string;
+  kind?: string;
   /** What `GET /chat/sessions/:id` adds for a task chat: the Concierge chat it reports to. */
   taskOf?: { conciergeChatId: string; conciergeChatName: string; main: boolean };
   deviceFolder?: { deviceId: string; deviceName: string; platform: string | null; path: string };
@@ -102,6 +103,7 @@ function sessionRow(id: string, name: string, extra: Partial<MockSession> = {}):
     unread: false,
     projectName: "default",
     projectPath: "default",
+    kind: "common",
     ...extra,
   };
 }
@@ -218,8 +220,8 @@ describe("RecentChats", () => {
     concierge.chatId = "concierge";
     mockSessions(
       [
-        { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
-        { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge" },
+        { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge", kind: "main" },
+        { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge", kind: "task" },
         sessionRow("mine", "My own chat"),
       ],
       { agentName: "Milo" },
@@ -244,11 +246,12 @@ describe("RecentChats", () => {
       { id: "topic-1", name: "Trips", main: false, unread: 0 },
     ];
     mockSessions([
-      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
-      { ...sessionRow("topic-1", "Trips"), agentName: "core:concierge" },
+      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge", kind: "main" },
+      { ...sessionRow("topic-1", "Trips"), agentName: "core:concierge", kind: "topic" },
       {
         ...sessionRow("task-1", "Find flights"),
         triggerKind: "concierge",
+        kind: "task",
         taskOf: { conciergeChatId: "topic-1", conciergeChatName: "Trips", main: false },
       },
     ]);
@@ -262,9 +265,9 @@ describe("RecentChats", () => {
     concierge.chatId = "concierge";
     seedChatListMode({ mode: "chat" });
     mockSessions([
-      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
-      { ...sessionRow("topic-1", "Calendar"), agentName: "core:concierge" },
-      { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge" },
+      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge", kind: "main" },
+      { ...sessionRow("topic-1", "Calendar"), agentName: "core:concierge", kind: "topic" },
+      { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge", kind: "task" },
       sessionRow("mine", "My own chat"),
       { ...sessionRow("fork-1", "A fork"), parentSessionId: "mine" },
     ]);
@@ -293,7 +296,7 @@ describe("RecentChats", () => {
         ...extra,
       }) as MockSession;
     mockSessions([
-      row("task-1", "Find flights", { triggerKind: "concierge" }),
+      row("task-1", "Find flights", { triggerKind: "concierge", kind: "task" }),
       row("mine", "My own chat"),
     ]);
     renderRecentChats();
@@ -327,7 +330,7 @@ describe("RecentChats", () => {
             unread: false,
             projectName: "default",
             projectPath: "default",
-            ...(id === "task-1" ? { triggerKind: "concierge" } : {}),
+            ...(id === "task-1" ? { triggerKind: "concierge", kind: "task" } : {}),
           }) as MockSession,
       ),
     );
@@ -398,6 +401,7 @@ describe("RecentChats", () => {
         projectPath: "default",
         archivedAt: "2026-07-09T13:00:00.000Z",
         triggerKind: "concierge",
+        kind: "task",
       } as MockSession,
       {
         id: "old",
@@ -603,6 +607,7 @@ describe("RecentChats", () => {
     const topic = (id: string, name: string, extra: Partial<MockSession> = {}) => ({
       ...sessionRow(id, name),
       agentName: "core:concierge",
+      kind: "topic",
       ...extra,
     });
 
@@ -861,6 +866,7 @@ describe("RecentChats", () => {
               ? [
                   sessionRow("old-topic", "Old topic", {
                     agentName: "core:concierge",
+                    kind: "topic",
                     archivedAt: "2026-07-08T12:00:00.000Z",
                   }),
                 ]
@@ -1205,6 +1211,7 @@ describe("RecentChats", () => {
           id: "foreign",
           name: title,
           agentName: "core:concierge",
+          kind: "topic",
           createdAt: "2026-07-01T00:00:00.000Z",
           activityAt: "2026-07-02T00:00:00.000Z",
         });
@@ -2220,6 +2227,7 @@ describe("RecentChats", () => {
       id,
       name,
       agentName: "core:concierge",
+      kind: "topic",
       createdAt: "2026-07-01T00:00:00.000Z",
       activityAt: "2026-07-08T10:00:00.000Z",
       lastSeenActivityAt: null,
@@ -2312,6 +2320,7 @@ describe("RecentChats", () => {
       id: `topic-${index + 1}`,
       name: `Topic ${index + 1}`,
       agentName: "core:concierge",
+      kind: "topic",
       createdAt: "2026-07-01T00:00:00.000Z",
       activityAt: new Date(Date.UTC(2026, 6, 2 + index)).toISOString(),
       lastSeenActivityAt: null,
@@ -2386,9 +2395,9 @@ describe("RecentChats", () => {
       ...extra,
     });
     const chats = [
-      chat("concierge", { agentName: "core:concierge" }),
-      chat("topic-1", { agentName: "core:concierge" }),
-      chat("task-1", { agentName: "core:concierge", triggerKind: "concierge" }),
+      chat("concierge", { agentName: "core:concierge", kind: "main" }),
+      chat("topic-1", { agentName: "core:concierge", kind: "topic" }),
+      chat("task-1", { agentName: "core:concierge", triggerKind: "concierge", kind: "task" }),
       chat("chat-1"),
     ];
     const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (

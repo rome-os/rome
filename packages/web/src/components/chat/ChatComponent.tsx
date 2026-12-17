@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import type { DraftDeviceFolder } from "@/lib/device-folder";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,7 +28,8 @@ import {
 } from "@/lib/chat-draft-storage";
 import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
-import { MAIN_CHAT_PATH } from "@/lib/chat-session";
+import { isConciergeChatKind, MAIN_CHAT_PATH } from "@/lib/chat-session";
+import { useChatKind } from "@/hooks/use-chat-kind";
 import type { AppChatState } from "@/lib/app-chat";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { useSettings } from "@/hooks/use-settings";
@@ -110,13 +111,6 @@ export function ChatComponent({
   const concierge = useConciergeChat();
   const conciergeChats = useConciergeChats();
   const conciergeName = useConciergeName();
-  const isListedConcierge =
-    sessionId === concierge.chatId ||
-    // The guardian's main chat, opened by its fixed id before it is loaded.
-    (concierge.chatId === null && sessionId === CONCIERGE_CHAT_ID) ||
-    conciergeChats.some((chat) => chat.id === sessionId);
-  const isMainConcierge =
-    sessionId != null && sessionId === (concierge.chatId ?? CONCIERGE_CHAT_ID);
   const coarsePointer = useCoarsePointer();
   const { data: identity } = useDashboardIdentity();
   const signedInName =
@@ -202,21 +196,12 @@ export function ChatComponent({
     ? (location.state as AppChatState | null)?.appChat || undefined
     : undefined;
   const listedChat = conciergeChats.find((chat) => chat.id === sessionId);
-  // A chat on a connection is read here and never spoken in
-  // (docs/domains/chats.md#chat-on-a-connection): one the list holds says so,
-  // and one opened by its link says so in its own read.
-  const unlistedId =
-    sessionId && !listedChat && sessionId !== concierge.chatId && sessionId !== CONCIERGE_CHAT_ID
-      ? sessionId
-      : null;
-  const unlistedRead = useQuery({
-    queryKey: ["chat-connection-of", unlistedId],
-    queryFn: () => getSession(unlistedId as string),
-    enabled: unlistedId !== null,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-  const onConnection = listedChat?.connection ?? unlistedRead.data?.connection;
-  const appId = listedChat?.appId ?? (topicDraft ? (draftAppId ?? createdAppId) : undefined);
+  // What kind the open chat is, as core says: a Concierge chat of any owner,
+  // archived or not, opens as one. A chat on a connection is read here and
+  // never spoken in (docs/domains/chats.md#chat-on-a-connection).
+  const openKind = useChatKind(sessionId);
+  const onConnection = openKind?.connection;
+  const appId = openKind?.appId ?? (topicDraft ? (draftAppId ?? createdAppId) : undefined);
   const pickDraftApp = useCallback(
     (picked: string | null) => {
       const { appChat: _app, ...rest } = (location.state ?? {}) as AppChatState &
@@ -399,11 +384,12 @@ export function ChatComponent({
   // that creates it. The first load of a new instance can reach the server
   // first and 404; the chat waits for the creation and asks again.
   const queryClient = useQueryClient();
-  const isConcierge = isListedConcierge || topicDraft;
-  // A Concierge topic chat opened from a cold start is not in the list yet, so
-  // until the list loads any chat might be one. A loaded list rules every
-  // other chat out, and those do no pre-read work.
-  const mayBeConcierge = isConcierge || conciergeChats.length === 0;
+  // A chat whose kind is not known yet, opened by its link, shows as an
+  // ordinary chat until its read says otherwise.
+  const isConcierge = topicDraft || (openKind ? isConciergeChatKind(openKind.kind) : false);
+  // Until its kind is known any chat might be a Concierge chat. A known kind
+  // rules every other chat out, and those do no pre-read work.
+  const mayBeConcierge = isConcierge || openKind === undefined;
   const startTopicChat = useCallback(async () => {
     setStartingTopic(true);
     const handed = loadChatDraft(NEW_TOPIC_DRAFT);
@@ -477,7 +463,7 @@ export function ChatComponent({
         conciergeMainChatId={concierge.chatId ?? CONCIERGE_CHAT_ID}
         conciergeName={conciergeName}
         appChatId={isConcierge ? appId : undefined}
-        appMainChat={isConcierge && listedChat?.appMain === true}
+        appMainChat={isConcierge && openKind?.appMain === true}
         startSession={topicDraft ? startTopicChat : undefined}
         draftFolders={
           topicDraft ? (
@@ -503,11 +489,11 @@ export function ChatComponent({
             <DraftGreeting
               name={signedInName}
               headline={
-                listedChat?.appMain
+                openKind?.appMain
                   ? t("empty.appMainHeadline", { name: appName })
-                  : t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")
+                  : t(openKind?.kind === "main" ? "empty.mainHeadline" : "empty.topicHeadline")
               }
-              {...(listedChat?.appMain ? { iconUrl: appIcon ?? null } : {})}
+              {...(openKind?.appMain ? { iconUrl: appIcon ?? null } : {})}
             />
           ) : undefined
         }

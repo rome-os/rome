@@ -1,30 +1,14 @@
+import type { ChatKind } from "@rome/api-types/chat";
 import type { ChatSession } from "@/lib/chat-types";
 
 /** The canonical id of the agent behind every Concierge chat. */
 export const CONCIERGE_AGENT_ID = "core:concierge";
-/** `triggerKind` of a task chat the Concierge started. */
-export const TASK_CHAT_TRIGGER_KIND = "concierge";
 
-/**
- * What a dashboard chat is, in the words of docs/domains/chats.md. A fork of
- * a Concierge chat still runs on the Concierge, so it is a topic chat. Only a
- * fork of a common chat or of a fork chat is a fork chat.
- */
-export type ChatKind = "main" | "topic" | "task" | "fork" | "common";
+export type { ChatKind };
 
-/**
- * Classifies a chat. Without `mainChatId`, the main chat reads as a topic
- * chat, which every caller treats the same way except to name it.
- */
-export function chatKind(
-  session: Pick<ChatSession, "id" | "agentName" | "triggerKind" | "parentSessionId">,
-  mainChatId?: string | null,
-): ChatKind {
-  if (mainChatId && session.id === mainChatId) return "main";
-  if (session.triggerKind === TASK_CHAT_TRIGGER_KIND) return "task";
-  if (session.agentName === CONCIERGE_AGENT_ID) return "topic";
-  if (session.parentSessionId) return "fork";
-  return "common";
+/** Whether a chat of this kind is a Concierge chat: a main chat, a topic chat or a visitor chat. */
+export function isConciergeChatKind(kind: ChatKind): boolean {
+  return kind === "main" || kind === "topic" || kind === "visitor";
 }
 
 /**
