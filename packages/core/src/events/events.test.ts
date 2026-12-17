@@ -1,4 +1,4 @@
-import { ne } from "drizzle-orm";
+import { ne, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eventDeliveries } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
@@ -130,6 +130,28 @@ describe("Events", () => {
     await settle();
     expect(heard).toEqual([]);
     expect(owedRows()).toEqual([]);
+    expect(events.publish(MAIL, mail("1"))).toBe("kept");
+  });
+
+  it("keeps nothing of a publish whose write fails partway, even when the caller catches it and commits", async () => {
+    const heard: string[] = [];
+    events.listen(MAIL, (e) => {
+      heard.push(e.id);
+    });
+    events.subscribe(MAIL, "mail:store");
+    events.subscribe(MAIL, "mail:broken");
+    testDb.db.run(
+      sql.raw(
+        "CREATE TRIGGER fail_one BEFORE INSERT ON event_deliveries WHEN NEW.consumer = 'mail:broken' BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+      ),
+    );
+    testDb.db.transaction(() => {
+      expect(() => events.publish(MAIL, mail("1"))).toThrow("disk full");
+    });
+    await settle();
+    expect(heard).toEqual([]);
+    expect(testDb.db.select().from(eventDeliveries).all()).toEqual([]);
+    testDb.db.run(sql.raw("DROP TRIGGER fail_one"));
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
