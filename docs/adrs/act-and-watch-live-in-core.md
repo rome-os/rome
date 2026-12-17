@@ -6,30 +6,34 @@
 
 ## Context
 
-Every external service is one [connection](../design/connections.md), with up to three capabilities: Talk, Act and Watch ([one connection](channels-and-connectors-are-one-connection.md)). Talk lives in core's Connections. Act and Watch for GitHub, Gmail, Outlook and the services through Composio live in the Connector app, because the watch decision named that app as "the connection".
+Each [connection](../design/connections.md) reaches one external account and offers up to three capabilities: Talk, Act and Watch ([one connection](channels-and-connectors-are-one-connection.md)). Talk lives in core's Connections. Act for every Rome-managed service (GitHub, Slack, Gmail, Outlook, Notion, Shopify) and for the services through Composio, and Watch for GitHub, Gmail, Outlook and Composio's triggers, live in the Connector app, because the watch decision named that app as "the connection".
 
-So one connection has two owners. For GitHub, core signs in and asks Rome Cloud for a repository's events, while the app makes, keeps and checks the secret those events are signed with, receives them and puts them in the common shape. Gmail and Outlook split the same way: core subscribes and holds the token, the app keeps the secret and the read position and reads what changed. Act splits too: core holds every token, and the app holds each service's call rules. A change to one connection touches both, and neither side can test the whole.
+So one connection has two owners. For GitHub, core signs in and asks Rome Cloud for a repository's events, while the app makes, keeps and checks the secret those events are signed with, receives them and puts them in the common shape. Gmail and Outlook split the same way: core subscribes and holds the token, the app keeps the secret and the read position and reads what changed. Act splits too: core holds the grants, while the app holds each service's call rules and reads the GitHub and Shopify tokens that grant custody projects for it. A change to one connection touches both, and neither side can test the whole.
 
 ## Decision
 
 Everything a connection does, Talk, Act and Watch, lives in core's Connections. No app holds a connection's credential, signing secret, read position or call rules.
 
-The rest of the watch decision stands: each service's differences stay inside its kind, followers read one common event shape, and the event bus keeps the raw event. What changes is who the provider is. Following and `defer` ask Connections, not an app that declares `watchProvider` or `eventSources`.
+Each service's differences stay inside its kind, followers read one common event shape, and the event bus keeps the raw event, as the watch decision says. This decision replaces three parts of it:
+
+- No app declares a watch provider for a connection. Following and `defer` ask Connections for what a connection can watch. Apps may still declare `eventSources` for events they produce themselves.
+- The rule "a watch provider names only its own app's actions" retires with the app provider.
+- The watch decision rejected a per-service adapter in core because adding a service would change core. Adding a service now changes core by design, inside the service's kind and nowhere else.
 
 ## Alternatives
 
 - **Keep the split, and move only the secret into core.** Rejected because the receipt, the read position and the normalizer would still sit in the app, so a change to one service would still touch both sides.
-- **Move Talk out to apps instead.** Rejected because Talk needs core's chats, access checks and mailbox receiver, which apps cannot reach.
+- **Make the Connector app the whole owner, credentials included.** Rejected because core needs each grant for the connection's state, for `gh` and `git`, and for sends that ask the guardian first, such as `core:gmail_send`.
 
 ## Consequences
 
-Core takes the Connector app's two tables: its event outbox, because core's event bus keeps nothing, and the watch secrets and read positions, kept in a table of their own rather than in `settings`, which every app can write.
+Core takes the Connector app's two tables: its event outbox, because core's event bus keeps nothing, and the watch secrets and read positions, kept in a table of their own rather than in `settings`, which every app can write. The Connector app stops reading tokens through grant custody, so custody serves only the `gh` and `git` shell wrappers.
 
-Event names `provider:event:*` stay. The `connector:*` actions that other apps call keep working as forwarders, marked deprecated and counted, and the Connector app is deleted once nothing calls them. Hooks and subscriptions move to their connection's mailbox path when they are next renewed; the app's old paths keep delivering until then.
+Event names `provider:event:*` stay. The `connector:*` actions that other apps call keep working as forwarders, marked deprecated and counted. Core serves the app's old mailbox paths `…/apps/connector/*` itself before the app is removed, and keeps serving each one until that service's hook or subscription moves to its connection's own path at its next subscribe or renewal. The Connector app is deleted once nothing calls its actions.
 
 Future diffs must respect:
 
-- No app holds a connection's credential, secret, read position or call rules.
+- No app holds a connection's credential, signing secret, read position or call rules.
 - No branch on a service name outside its kind, in following, triage, delivery or a client.
 
 The work is tracked in rome-os/rome#3552.
