@@ -152,7 +152,8 @@ final class HelperHub: @unchecked Sendable {
             return
         }
         if let desktop, let failure = DispatchQueue.main.sync(execute: { desktop.consoleFailure() }) {
-            try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode))
+            try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode,
+                                                 coverCode: hello.coverCode, occluder: failure.occluder))
             connection.end()
             return
         }
@@ -178,7 +179,7 @@ final class HelperHub: @unchecked Sendable {
             permissions?.monitor()
         } catch {
             try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error",
-                                                 promptCode: hello.promptCode))
+                                                 promptCode: hello.promptCode, coverCode: hello.coverCode))
             return
         }
         let watchdog = repeating(.milliseconds(100)) { try? connection.verify() }
@@ -242,7 +243,8 @@ final class HelperHub: @unchecked Sendable {
                 }
             } catch let failure as Failure {
                 if failure.code == "connection_closed" || failure.code == "process_identity_changed" { return }
-                try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode))
+                try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode,
+                                                  coverCode: link.hello.coverCode))
             } catch { return }
         }
     }
@@ -254,6 +256,7 @@ final class HelperHub: @unchecked Sendable {
         }
         object["owner"] = String(link.id)
         object["promptCode"] = link.hello.promptCode
+        object["coverCode"] = link.hello.coverCode
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped
