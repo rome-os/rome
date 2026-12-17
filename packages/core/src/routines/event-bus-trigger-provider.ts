@@ -15,6 +15,8 @@ interface Registration {
   stopListening: () => void;
   /** Ends a `once` wait with a deadline when no event came by then. */
   deadline?: Cron;
+  /** When that wait ends: an event published later does not settle it. */
+  deadlineAt?: Date;
 }
 
 /** The deadline a `once` wait from `defer` carries in its args, and what it waits for. */
@@ -70,15 +72,24 @@ export class EventBusTriggerProvider implements TriggerProvider {
         ...(deadline.waitingFor ? { waitingFor: deadline.waitingFor } : {}),
         deadline: deadline.at.toISOString(),
       };
+      registration.deadlineAt = deadline.at;
+      // An event published before the deadline is handed on at the next turn
+      // of the loop; it goes first, and the wait is then over. Only this
+      // activation's wait ends here, not one the routine got from activating
+      // again in between.
+      const endWait = (): void => {
+        setImmediate(() => {
+          if (this.registrations.get(routine.id) === registration) {
+            this.fireOnce(routine.id, payload);
+          }
+        });
+      };
       if (deadline.at.getTime() <= Date.now()) {
-        this.fireOnce(routine.id, payload);
+        endWait();
       } else {
         // Like a schedule's timer, the deadline's fire acts for no session.
         registration.deadline = withoutSessionActor(
-          () =>
-            new Cron(deadline.at, { maxRuns: 1 }, () => {
-              this.fireOnce(routine.id, payload);
-            }),
+          () => new Cron(deadline.at, { maxRuns: 1 }, endWait),
         );
       }
     }
@@ -139,6 +150,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) return;
     if (trigger.filter && !matchesFilter(trigger.filter, event.data)) return;
     if (trigger.once) {
+      if (registration.deadlineAt && event.publishedAt > registration.deadlineAt) return;
       this.fireOnce(routine.id, event.data);
       return;
     }

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, asc, eq, gt, inArray, lt, ne, notExists } from "drizzle-orm";
-import { z } from "zod";
 import type { DrizzleDb } from "../db/index.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createLogger } from "../logger.js";
@@ -61,8 +60,6 @@ export class EventsError extends Error {
   }
 }
 
-const jsonObject = z.record(z.string(), z.json());
-
 // ---- Fixed numbers (events.md, Decisions) ----
 
 /** At least one character, and no control characters. */
@@ -89,7 +86,17 @@ export function retryDelayMs(attempts: number, random: () => number = Math.rando
   return Math.min(Math.round(base * (0.8 + 0.4 * random())), MAX_RETRY_MS);
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** Seqs read per query when checking which publishes were committed. */
+const COMMITTED_CHUNK = 500;
+
+/** Never throws: a thrown value may have no usable string form. */
+function messageOf(error: unknown): string {
+  try {
+    return error instanceof Error ? String(error.message) : String(error);
+  } catch {
+    return "(error with no message)";
+  }
+}
 /** A key for an event with no ordering key: its own, so it waits for nothing. */
 const ownKey = (seq: number) => `\0${seq}`;
 
@@ -117,6 +124,9 @@ interface KeyState {
  * every subscription of its topic until a handler answers, and hands it to
  * listeners at most once. Publishing is synchronous, so it joins a
  * transaction the caller has open.
+ *
+ * Rome makes one per database. Telling a rolled-back publish from a later
+ * one that took its seq relies on every publish going through this instance.
  */
 export class Events {
   private readonly subscriptionsByTopic = new Map<string, Set<string>>();
@@ -126,13 +136,18 @@ export class Events {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly keys = new Map<string, KeyState>();
   private readonly toldStuck = new Set<string>();
-  /** Published events not yet handed to listeners and subscriptions, in publish order. */
-  private pending: {
-    seq: number;
-    event: Event;
-    inContext: <R>(fn: () => R) => R;
-    listeners: Listener[];
-  }[] = [];
+  /**
+   * Publishes since the last flush, in publish order. One that no listener or
+   * subscription waits for keeps only its seq: it is there to mark an earlier
+   * publish with that seq as rolled back, and holds no data.
+   */
+  private pending: (
+    | { seq: number; handOn?: undefined }
+    | {
+        seq: number;
+        handOn: { event: Event; inContext: <R>(fn: () => R) => R; listeners: Listener[] };
+      }
+  )[] = [];
   private flushing = false;
   private readonly outside = AsyncLocalStorage.snapshot();
   private stopped = false;
@@ -193,7 +208,13 @@ export class Events {
     let data: EventData;
     try {
       written = JSON.stringify(event.data);
-      data = jsonObject.parse(JSON.parse(written)) as EventData;
+      // The JSON round trip is the value listeners get, own keys such as
+      // `__proto__` included.
+      const parsed: unknown = JSON.parse(written);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("not an object");
+      }
+      data = parsed as EventData;
     } catch (error) {
       throw new EventsError("invalid_event", `data must be a JSON object: ${messageOf(error)}`);
     }
@@ -255,22 +276,29 @@ export class Events {
         skipped: subscriptions,
       });
     }
-    this.pending.push({
-      seq,
-      // Only listeners attached at publish time get the event.
-      listeners: [...(this.listeners.get(topic) ?? [])],
-      // Listeners run in the publisher's context, so a trace started by the
-      // publish carries on into what they start.
-      inContext: AsyncLocalStorage.snapshot(),
-      event: {
-        id,
-        topic,
-        publisher,
-        publishedAt: at,
-        ...(orderingKey ? { orderingKey } : {}),
-        data,
-      },
-    });
+    // Only listeners there at publish time get the event.
+    const listeners = [...(this.listeners.get(topic) ?? [])];
+    this.pending.push(
+      listeners.length === 0 && owed.length === 0
+        ? { seq }
+        : {
+            seq,
+            handOn: {
+              listeners,
+              // Listeners run in the publisher's context, so a trace started by
+              // the publish carries on into what they start.
+              inContext: AsyncLocalStorage.snapshot(),
+              event: {
+                id,
+                topic,
+                publisher,
+                publishedAt: at,
+                ...(orderingKey ? { orderingKey } : {}),
+                data,
+              },
+            },
+          },
+    );
     this.flushSoon();
     return "kept";
   }
@@ -296,8 +324,21 @@ export class Events {
         // were committed is read before any listener runs: a listener may
         // publish, and that publish can take a rolled-back seq of this batch.
         const last = new Map(batch.map((entry, i) => [entry.seq, i]));
-        const mayHandOn = batch.filter((entry, i) => last.get(entry.seq) === i);
-        const committed = this.committed(mayHandOn.map((entry) => entry.seq));
+        const mayHandOn = batch.flatMap((entry, i) =>
+          last.get(entry.seq) === i && entry.handOn ? [{ seq: entry.seq, ...entry.handOn }] : [],
+        );
+        let committed: Set<number>;
+        try {
+          committed = this.committed(mayHandOn.map((entry) => entry.seq));
+        } catch (error) {
+          // Listeners get an event at most once, so an unreadable batch is
+          // dropped rather than handed on unchecked.
+          log.error("events not handed on: could not read which were kept", {
+            events: mayHandOn.length,
+            error: messageOf(error),
+          });
+          return;
+        }
         for (const { seq, event, inContext, listeners } of mayHandOn) {
           if (committed.has(seq)) this.handOn(seq, event, inContext, listeners);
         }
@@ -305,16 +346,18 @@ export class Events {
     );
   }
 
+  /** The seqs among these whose publish was committed. */
   private committed(seqs: number[]): Set<number> {
-    if (seqs.length === 0) return new Set();
-    return new Set(
-      this.db
+    const kept = new Set<number>();
+    for (let i = 0; i < seqs.length; i += COMMITTED_CHUNK) {
+      const rows = this.db
         .select({ seq: eventsTable.seq })
         .from(eventsTable)
-        .where(inArray(eventsTable.seq, seqs))
-        .all()
-        .map((row) => row.seq),
-    );
+        .where(inArray(eventsTable.seq, seqs.slice(i, i + COMMITTED_CHUNK)))
+        .all();
+      for (const row of rows) kept.add(row.seq);
+    }
+    return kept;
   }
 
   private handOn(
@@ -324,6 +367,8 @@ export class Events {
     listeners: Listener[],
   ): void {
     for (const listener of listeners) {
+      // A listener may call stop; no listener runs after it.
+      if (this.stopped) return;
       try {
         const done = inContext(() => listener(event));
         if (done instanceof Promise) {
@@ -425,6 +470,7 @@ export class Events {
     set.add(listener);
     return () => {
       set.delete(listener);
+      if (set.size === 0 && this.listeners.get(topic) === set) this.listeners.delete(topic);
     };
   }
 

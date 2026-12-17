@@ -102,3 +102,24 @@ describe("EventService.search", () => {
     expect(run).not.toHaveBeenCalled();
   });
 });
+
+describe("EventService.publish", () => {
+  it("keeps the observed schema of the first publish when a repeat brings other data", async () => {
+    const catalog = new EventCatalog();
+    const service = new EventService(testEvents().events, catalog);
+    await service.publish({
+      name: "test.ci.done",
+      source: "tests",
+      id: "run-1",
+      payload: { a: 1 },
+    });
+    const before = JSON.stringify(catalog.get("test.ci.done"));
+    await service.publish({
+      name: "test.ci.done",
+      source: "tests",
+      id: "run-1",
+      payload: { b: "other" },
+    });
+    expect(JSON.stringify(catalog.get("test.ci.done"))).toBe(before);
+  });
+});

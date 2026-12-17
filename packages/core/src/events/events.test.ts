@@ -319,6 +319,69 @@ describe("Events", () => {
     expect(heard).toEqual(["Y"]);
   });
 
+  it("hands nothing of a rolled-back publish on when a publish nobody listens to takes its seq", async () => {
+    const heard: string[] = [];
+    events.listen("b", (e) => {
+      heard.push(String(e.data.subject));
+    });
+    expect(() =>
+      testDb.db.transaction(() => {
+        events.publish("b", { publisher: "test", data: { subject: "X rolled back" } });
+        throw new Error("caller failed");
+      }),
+    ).toThrow("caller failed");
+    events.publish("unheard", { publisher: "test", data: {} });
+    await settle();
+    expect(heard).toEqual([]);
+  });
+
+  it("forgets a topic once its last listener stops", () => {
+    const stop = events.listen("a", () => {});
+    const listeners = (events as unknown as { listeners: Map<string, Set<unknown>> }).listeners;
+    expect(listeners.has("a")).toBe(true);
+    stop();
+    expect(listeners.has("a")).toBe(false);
+  });
+
+  it("survives a listener that throws or rejects with a value that has no string form", async () => {
+    const heard: string[] = [];
+    events.listen("a", () => {
+      throw Object.create(null);
+    });
+    events.listen("a", async () => {
+      throw { toString: 0 };
+    });
+    events.listen("a", (e) => {
+      heard.push(e.topic);
+    });
+    events.publish("a", { publisher: "test", data: {} });
+    await settle();
+    await Promise.resolve();
+    expect(heard).toEqual(["a"]);
+  });
+
+  it("hands on a `__proto__` key in the data as it was published", async () => {
+    const heard: unknown[] = [];
+    events.listen("a", (e) => {
+      heard.push(e.data);
+    });
+    events.publish("a", {
+      publisher: "test",
+      data: JSON.parse('{"nested":{"__proto__":"value"}}'),
+    });
+    await settle();
+    expect(JSON.stringify(heard[0])).toBe('{"nested":{"__proto__":"value"}}');
+  });
+
+  it("refuses data that is not a JSON object", () => {
+    expect(() => events.publish("a", { publisher: "test", data: [] as never })).toThrow(
+      EventsError,
+    );
+    expect(() => events.publish("a", { publisher: "test", data: null as never })).toThrow(
+      EventsError,
+    );
+  });
+
   it("hands on only after the caller's transaction commits", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {
@@ -407,6 +470,31 @@ describe("Events", () => {
     testDb.db.run(sql.raw("DROP TRIGGER fail_prune"));
     await rs.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(keptRows()).toEqual([]);
+  });
+
+  it("calls no listener after one calls stop", async () => {
+    const heard: string[] = [];
+    events.listen(MAIL, (e) => {
+      heard.push(`first ${e.id}`);
+      events.stop();
+    });
+    events.listen(MAIL, (e) => {
+      heard.push(`second ${e.id}`);
+    });
+    events.publish(MAIL, mail("1"));
+    events.publish(MAIL, mail("2"));
+    await settle();
+    expect(heard).toEqual(["first 1"]);
+  });
+
+  it("hands on every event of a batch larger than one commit check", async () => {
+    let heard = 0;
+    events.listen(MAIL, () => {
+      heard += 1;
+    });
+    for (let i = 0; i < 1_200; i++) events.publish(MAIL, mail(String(i)));
+    await settle();
+    expect(heard).toBe(1_200);
   });
 
   it("hands nothing to listeners once stopped", async () => {

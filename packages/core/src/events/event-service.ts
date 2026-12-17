@@ -41,12 +41,14 @@ export class EventService implements EventPublisher, EventCatalogReader {
     orderingKey?: string;
   }): Promise<{ accepted: true }> {
     const payload = event.payload ?? {};
-    this.events.publish(event.name, {
+    const result = this.events.publish(event.name, {
       ...(event.id !== undefined ? { id: event.id } : {}),
       ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
       publisher: event.source,
       data: payload,
     });
+    // A repeat reaches nobody, so its data says nothing about the type.
+    if (result === "repeat") return { accepted: true };
     // A producer declares a watchable event type by emitting it: record it so
     // routine creation can discover what's subscribable. A namespace collision
     // (two sources claiming one type) must not break the publish — log and move
