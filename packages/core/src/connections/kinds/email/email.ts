@@ -92,7 +92,8 @@ async function resolveOwnerEmailFromCloud(): Promise<string | undefined> {
 // name/email for us in the structured `from[]`, but we normalize defensively.
 function normalizeAddress(value: string | undefined): string {
   if (!value) return "";
-  const match = value.match(/<([^>]+)>/u);
+  // Empty brackets, as in `Name <>`, hold no address, so they read as missing.
+  const match = value.match(/<([^>]*)>/u);
   const raw = match ? match[1] : value;
   return raw.trim().toLowerCase();
 }
@@ -136,24 +137,26 @@ const optionalString = nullAsAbsent(z.string());
 
 const mailAddressSchema = z.looseObject({ email: text, name: optionalString });
 
+// Rome Cloud sends optional metadata as absent or JSON null. A part without
+// `blobId` cannot be downloaded and is skipped, but the mail still goes through.
 const mailPartSchema = z.looseObject({
-  type: z.string().optional(),
-  blobId: z.string().optional(),
+  type: optionalString,
+  blobId: optionalString,
   name: optionalString,
   cid: optionalString,
   disposition: optionalString,
 });
 type MailPart = z.infer<typeof mailPartSchema>;
 
-/** The fields of a Rome Cloud mail event that a message is built from. Unknown
- *  fields pass through, so `raw` carries the event as Rome Cloud sent it. */
+/** The fields of a Rome Cloud mail event that a message is built from. Every
+ *  optional field may be absent or JSON null; fields the adapter does not read
+ *  are left unchecked, so they cannot refuse a mail. */
 const mailEventSchema = z.looseObject({
   type: z.literal("message.received"),
-  id: z.string(),
   providerMessageId: text,
   threadId: text,
-  from: z.array(mailAddressSchema).optional(),
-  attachments: z.array(mailPartSchema).optional(),
+  from: nullAsAbsent(z.array(mailAddressSchema)),
+  attachments: nullAsAbsent(z.array(mailPartSchema)),
   preview: optionalString,
   subject: optionalString,
   receivedAt: nullAsAbsent(
@@ -163,9 +166,10 @@ const mailEventSchema = z.looseObject({
 });
 type MailEvent = z.infer<typeof mailEventSchema>;
 
-/** The mail event a signed body holds, or null when it holds none: no JSON,
- *  or JSON without the fields a message is built from. */
-function parseMailEvent(rawBody: string): MailEvent | null {
+/** The mail event a signed body holds, with the JSON it was read from, or null
+ *  when it holds none: no JSON, or JSON without the fields a message is built
+ *  from. */
+function parseMailEvent(rawBody: string): { event: MailEvent; json: unknown } | null {
   let value: unknown;
   try {
     value = JSON.parse(rawBody);
@@ -180,7 +184,7 @@ function parseMailEvent(rawBody: string): MailEvent | null {
     log.warn("inbound email dropped: not a mail event", { error: parsed.error.message });
     return null;
   }
-  return parsed.data;
+  return { event: parsed.data, json: value };
 }
 
 /**
@@ -188,7 +192,7 @@ function parseMailEvent(rawBody: string): MailEvent | null {
  * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
  * deposit, which this adapter verifies (HMAC), gates (authentication + From),
  * pulls the body for, and hands to `onInbound` as a Connections message whose
- * `raw` is the validated mail event, unknown fields kept. The Connection
+ * `raw` is the event JSON exactly as Rome Cloud sent it. The Connection
  * integration delivers it as it is.
  */
 export class EmailAdapter {
@@ -625,8 +629,9 @@ export class EmailAdapter {
       return { status: "rejected", reason: "bad_signature" };
     }
 
-    const event = parseMailEvent(rawBody);
-    if (!event) return { status: "rejected", reason: "invalid_json" };
+    const parsed = parseMailEvent(rawBody);
+    if (!parsed) return { status: "rejected", reason: "invalid_json" };
+    const { event } = parsed;
 
     if (!this.messageHandler) {
       log.warn("inbound email dropped: no message handler registered");
@@ -706,7 +711,7 @@ export class EmailAdapter {
       content: { text, attachments },
       receivedBy: this.address,
       saidAt: new Date(event.receivedAt ?? Date.now()),
-      raw: event,
+      raw: parsed.json,
     };
 
     await this.messageHandler(message);

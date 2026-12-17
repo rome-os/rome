@@ -280,6 +280,9 @@ describe("EmailAdapter.ingestInbound", () => {
       buildEvent({ from: [] }),
       // Rome Cloud parses `Name < >` into an email of spaces inside brackets.
       buildEvent({ from: [{ email: "Name < >" }] }),
+      // Empty brackets hold no address either.
+      buildEvent({ from: [{ email: "Name <>" }] }),
+      buildEvent({ from: [{ email: "<>" }] }),
     ];
 
     for (const event of senderless) {
@@ -304,7 +307,9 @@ describe("EmailAdapter.ingestInbound", () => {
     const provider = makeProvider();
     const adapter = makeAdapter(provider);
     const received: ChannelMessage[] = [];
+    const raws: unknown[] = [];
     adapter.onInbound(async (m) => {
+      raws.push(m.raw);
       received.push(channelMessageOf(m, "email"));
     });
     const raw = JSON.stringify({
@@ -313,7 +318,11 @@ describe("EmailAdapter.ingestInbound", () => {
       preview: null,
       receivedAt: null,
       from: [{ email: GUARDIAN, name: null }],
-      attachments: [{ blobId: "b1", type: "text/plain", name: null, cid: null, disposition: null }],
+      attachments: [
+        { blobId: "b1", type: "text/plain", name: null, cid: null, disposition: null },
+        // A part with no blob or type cannot be downloaded, so only it is skipped.
+        { blobId: null, type: null },
+      ],
     });
 
     const before = Date.now();
@@ -329,6 +338,38 @@ describe("EmailAdapter.ingestInbound", () => {
     });
     expect(received[0].thread).not.toHaveProperty("name");
     expect(received[0].timestamp.getTime()).toBeGreaterThanOrEqual(before);
+    // `raw` keeps the nulls Rome Cloud sent.
+    expect(raws).toEqual([JSON.parse(raw)]);
+  });
+
+  it("takes mail whose lists and unread fields are null", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    adapter.onInbound(async () => {});
+    const raw = JSON.stringify({
+      ...buildEvent(),
+      id: null,
+      provider: null,
+      mailboxAddress: null,
+      to: null,
+      cc: null,
+      sentAt: null,
+      hasAttachment: null,
+      attachments: null,
+      labels: null,
+    });
+
+    expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+
+    // A null `from` is no sender.
+    const senderless = JSON.stringify({
+      ...buildEvent({ providerMessageId: "msg_2" }),
+      from: null,
+    });
+    expect(await adapter.ingestInbound(senderless, sign(senderless))).toEqual({
+      status: "rejected",
+      reason: "no_sender",
+    });
   });
 });
 
