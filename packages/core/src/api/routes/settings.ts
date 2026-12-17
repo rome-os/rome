@@ -63,7 +63,7 @@ const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
 
 // The repositories Rome receives through its GitHub App, and the key their
 // deliveries are signed with. Only core:github_app_watch sends the key, and
-// only core and the Connector, which mints it, write either.
+// core writes the repositories, and the Connector, which mints the key, writes the key.
 const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY, GITHUB_APP_DEPOSIT_SECRET_KEY];
 
 // The Gmail mailbox Rome receives announcements for, with the secret the
