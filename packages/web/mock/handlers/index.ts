@@ -2293,6 +2293,7 @@ export const handlers = [
   // write on every load.
   http.put("/api/settings", async ({ request }) => {
     Object.assign(settings, (await request.json()) as SettingsMap);
+    if (typeof settings.guardianName === "string") identity.displayName = settings.guardianName;
     return HttpResponse.json(settings);
   }),
   // Pins or unpins one app and keeps every other pin, as core does.

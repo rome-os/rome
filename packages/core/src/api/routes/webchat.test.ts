@@ -9534,6 +9534,7 @@ describe("Webchat API", () => {
     it("carries agent renames on both status transports and removes listeners on close", async () => {
       const listeners = new Set<(event: string, data: unknown) => void>();
       deps.agentNameEvents = {
+        renamed: () => {},
         subscribe(emit) {
           listeners.add(emit);
           return () => {
