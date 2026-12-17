@@ -1,0 +1,122 @@
+---
+status: draft
+---
+
+# Events
+
+## Purpose
+
+Events carries word that something happened from the part of Rome that saw it to every part that wants it. It keeps each event until each subscriber that must not miss it has handled it, and hands it at once to those that may miss it.
+
+## Concepts
+
+**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `gmail:message:received`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic is a **repeat**, and nothing new is kept.
+
+**Which events must be handled in order?** Events that share an **ordering key** on one topic, such as the mail of one mailbox, are handled one at a time, in the order they were published. Events with different keys, or with none, have no order between them.
+
+**How does a part get every event, even across restarts?** It makes a **subscription** on one topic, under a **subscription name** that is unique in Rome. From then on each event of the topic is **owed** to the subscription. The part **attaches** a **handler**, which gets each owed event and gives an **answer**: **taken** (done with it), **rejected** (it can never be taken), or **not yet** (give it again later). An owed event waits while no handler is attached, also while Rome is stopped.
+
+**How does a part get events when missing one is fine?** It **listens** on a topic. Its **listener** is called once with each event published while it listens, and nothing is kept for it. Case: a routine that fires on a received mail listens, because firing it twice could send a message twice.
+
+| Word | What it is |
+| --- | --- |
+| Topic | One kind of happening, named by a string such as `gmail:message:received`. |
+| Event | One happening on a topic, with its data, its publisher, the time it was published, and its event id and ordering key when it has them. |
+| Data | What an event carries: a JSON object of at most 256 KB. |
+| Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |
+| Event id | The publisher's name for one happening, the same each time it publishes that happening again, such as a mailbox and a message id. An event published without one is new each time. |
+| Repeat | A publish with an event id that the topic already had in the last eight days. Nothing is kept for it. |
+| Ordering key | A name for a group of events on one topic that are handled in the order published, such as one mailbox. It is not tied to the publisher. |
+| Subscription | A kept place on one topic where each event published after it was made waits until a handler takes or rejects it. Only Rome itself makes one; apps listen. |
+| Subscription name | The name that finds a subscription again after a restart. |
+| Handler | The function that gets a subscription's owed events and answers each one. A subscription has at most one at a time, and may have none. |
+| Answer | What a handler says about one event: taken, rejected, or not yet. |
+| Owed | Kept for a subscription and not yet taken or rejected. |
+| Listener | A function called with each event of one topic published while it listens. |
+
+## Constraints
+
+- **Events never drops an owed event.** It is owed until a handler takes or rejects it, however long that takes. Case: mail owed while a Gmail connection is broken for a week is still owed when it is reconnected.
+- **One happening is one event.** A publish with an id the topic already had in the last eight days keeps nothing and reaches nobody.
+- **Events of one ordering key reach a subscription one at a time, in the order published.** A later event of the key waits while an earlier one is owed.
+- **A publish that is rolled back reaches nobody.** Nothing of it is kept, and no handler or listener sees it.
+- **A listener gets an event at most once, and only if it was listening when the event was published.**
+
+## Behavior at the edges
+
+1. **`publish` keeps an event on its topic and answers whether it was new or a repeat. Trying again with the same event id is always safe.**
+   - Data is kept as JSON writes it: a date becomes its string and an undefined field is left out.
+   - Data that is not a JSON object or is over 256 KB, an event id, ordering key or publisher that is empty or over 200 characters, or a topic or key with control characters, is refused with an error, and nothing is kept.
+   - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
+   - A repeat keeps the first event's data.
+   - A repeat is owed to each subscription made since the first publish, and to no other. Case: the first mail of a newly connected mailbox is published before its topic has a subscription; Gmail delivering it again gives it to the new subscription.
+   - A repeat published more than eight days after the first is kept as new; a subscription that still owes the first is owed it once.
+
+2. **`subscribe` makes the named subscription on a topic, or finds it again.**
+   - It owes each event published after the call, and whatever it was still owed when Rome last stopped. An event published in this run before the call is not owed to it.
+   - Requires: the code makes its subscriptions when Rome boots, before anything publishes.
+   - The same name on the same topic gives the same subscription. A name already used on another topic is refused.
+   - Case: a part whose handler can only run once Rome's connections are loaded makes its subscription when Rome boots, and so misses no event published in between.
+
+3. **Attaching a handler gives it the subscription's owed events, from then on.**
+   - Not yet, or a thrown error, gives the event again after 30 seconds, doubling each time up to an hour. A thrown error is logged; not yet is not.
+   - A rejected event is logged and owed no more.
+   - At most ten events of one subscription are with its handler at once.
+   - A second handler while one is attached is refused.
+   - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked: no test covers either log.
+   - Requires: the handler is safe to run twice for one event, since Rome may stop after the handler finished and before its answer was kept.
+
+4. **`retryNow` gives the subscription's owed events again at once, without waiting out the delay.** It works with no handler attached too: the events go as soon as one is. An event whose handler is running when it is called, and that answers not yet, is given again at once. Case: mail owed while a Gmail connection was broken goes again as soon as the connection is fixed, not up to an hour later.
+
+5. **Detaching a handler stops giving it events and keeps what the subscription owes.** An answer the handler gives afterwards changes nothing, and a handler attached later gets that event.
+
+6. **`listen` calls a listener with each event of one topic, until the listener is removed.**
+   - The listener is called after the event is committed, in the order events were published. Events does not wait for one call to end before the next.
+   - An event not yet handed on when Rome stops never reaches it.
+   - A listener that fails is logged, and harms neither the publisher nor any other listener.
+   - A listener may be called before any subscription has taken the event. Case: a routine on a received mail cannot count on the mail being stored yet.
+
+7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`. Partly checked: no test covers the 30 seconds.
+
+## What it uses
+
+It uses no other part of Rome.
+
+## Design decisions
+
+### Chosen
+
+- **`publish` is synchronous and joins the caller's transaction.** better-sqlite3 runs a transaction without waiting, so only a synchronous call can join one. A reader can then save where it read up to and publish what it read in one step, and never publish twice or lose an event between the two.
+- **Events adds no table.** It keeps owed events in the delivery table that mail already used. Each publish also writes one record row there, owed to nobody and kept eight days: it is what catches repeats and tells a committed publish from a rolled-back one. Subscriptions are not stored; code makes them at boot.
+- **Events lives inside Rome, not in a separate broker.** Rome is one process on SQLite, and only a write in the same database can join the caller's transaction.
+- **Making a subscription and attaching its handler are two steps.** A subscriber whose work must wait makes its subscription at boot and misses nothing.
+- **`subscribe` and `listen` are two calls, not one call with an option.** They differ in whether Events keeps anything, and an option would allow combinations that mean nothing.
+- **The publisher sets the event id and the ordering key.** Only the publisher knows which deliveries are one happening and which happenings must stay in order. Pub/Sub, Kafka and SQS FIFO take the ordering key from the publisher too.
+- **One topic per subscription.** Each topic keeps its own order and its own owed events.
+- **Rejected is its own answer**, so that Events, not every handler, logs what can never be taken.
+- **Repeats are caught for eight days, when published.** GitHub, Gmail and Outlook may deliver one happening again for up to seven days. SQS FIFO catches repeats for five minutes, and Pub/Sub and Kafka not at publish.
+- **The publisher is a name per event, with no owner of a topic.** An owner taken from a topic prefix would rename the topics that apps and saved routines use today. An owner set by the first publish could be taken by whoever publishes first, for good.
+- **The fixed numbers stay in the code** (8 days, 30 seconds doubling to an hour, 10 at once, 200 characters, 256 KB, 30 seconds for `stop`) until a caller needs another value.
+- **Only what has a caller.** Typed topics with data schemas, a declare step, and reading or deleting subscriptions come back with their first caller. Typed topics come back when core publishes mail itself.
+
+### Decided against
+
+- **Dropping an owed event after some days, as Pub/Sub and SQS do.** Mail held back by a broken connection or by Rome being switched off would be lost.
+- **Offsets and seeking, as in Kafka.** No part of Rome replays a topic from a point.
+- **Filters on data.** A subscription that skips some events of its topic would need its own order and its own owed events, so it would be a second subscription in disguise.
+- **A history of published events.** No part of Rome reads one. An event is deleted once every subscription has taken or rejected it, and only its id is kept, for eight days.
+- **A dead-letter topic.** A handler that can never take an event rejects it. A handler that keeps failing has a bug, which the log shows.
+- **A delay chosen by the handler.** One schedule, plus `retryNow` when the subscriber knows its wait is over, serves every subscriber.
+
+### Accepted limits
+
+- **A handler may get one event twice**, when Rome stops after the handler finished and before its answer was kept.
+- **A listener misses events published while Rome restarts or while it is not listening.**
+- **One event a handler keeps failing on holds back every later event of its ordering key** until the handler is fixed.
+- **An event that waits behind its ordering key is not logged as owed for over a day**, because it is not tried.
+- **Two publishers that use the same ordering key on one topic are ordered together**, and one's stuck event holds back the other's.
+- **Any app can publish on any topic under any publisher name**, as before Events.
+- **A topic with no subscription and an event with no id still cost a record row each, for eight days.**
+- **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
+- **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change (an Outlook id over 200 characters is now hashed; mail with no message id or no mailbox now uses its delivery id). A redelivery of such a mail is kept as new.
+- **A subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.

@@ -12,7 +12,8 @@ import { IpcRpc, type IpcMessage, type IpcTransport } from "../apps/actions/ipc.
 import { ActionEngine } from "../apps/actions/engine.js";
 import { replayContext, type ReplayStore } from "../apps/actions/replay.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
-import { EventBus, type BusEvent } from "../events/event-bus.js";
+import type { Event, EventData, Events } from "../events/events.js";
+import { eventsHandedOn, testEvents } from "../test/events.js";
 import { EventCatalog } from "../event-catalog.js";
 import { EventService } from "../events/event-service.js";
 import { AppLifecycleService } from "../apps/lifecycle-service.js";
@@ -83,7 +84,7 @@ async function rpc(
 // AppManager was driven) rather than on the handler internals.
 function makeServer(
   overrides: {
-    eventBus?: EventBus;
+    eventBus?: Events;
     eventCatalog?: EventCatalog;
     eventService?: EventService;
     appManager?: { setEnabled: ReturnType<typeof rs.fn>; install?: ReturnType<typeof rs.fn> };
@@ -104,7 +105,7 @@ function makeServer(
     sendApprovalCard?: WorkerRpcServices["sendApprovalCard"];
   } = {},
 ) {
-  const eventBus = overrides.eventBus ?? new EventBus();
+  const eventBus = overrides.eventBus ?? testEvents().events;
   const eventCatalog = overrides.eventCatalog ?? new EventCatalog();
   const appManager = overrides.appManager ?? { setEnabled: rs.fn(async () => {}) };
   const appStore = overrides.appStore ?? {
@@ -790,9 +791,11 @@ describe("WorkerRpcServer calls from other contexts", () => {
 
 describe("WorkerRpcServer events.publish", () => {
   it("publishes a well-formed BusEvent and acks", async () => {
-    const bus = new EventBus();
-    const received: BusEvent[] = [];
-    bus.subscribe((e) => received.push(e));
+    const bus = testEvents().events;
+    const received: Event[] = [];
+    bus.listen("order.created", (e) => {
+      received.push(e);
+    });
     const { server } = makeServer({ eventBus: bus });
     const fake = connect(server);
 
@@ -802,38 +805,45 @@ describe("WorkerRpcServer events.publish", () => {
       payload: { orderId: 1 },
     });
 
+    await eventsHandedOn();
     expect(received).toHaveLength(1);
-    expect(received[0].name).toBe("order.created");
-    expect(received[0].source).toBe("connector");
-    expect(received[0].payload).toEqual({ orderId: 1 });
-    expect(typeof received[0].emittedAt).toBe("string");
+    expect(received[0].topic).toBe("order.created");
+    expect(received[0].publisher).toBe("connector");
+    expect(received[0].data).toEqual({ orderId: 1 });
+    expect(received[0].publishedAt).toBeInstanceOf(Date);
     expect(response.result).toEqual({ accepted: true });
     expect(response.error).toBeUndefined();
   });
 
   it("defaults payload to an empty object when omitted", async () => {
-    const bus = new EventBus();
-    const received: BusEvent[] = [];
-    bus.subscribe((e) => received.push(e));
+    const bus = testEvents().events;
+    const received: Event[] = [];
+    bus.listen("ping", (e) => {
+      received.push(e);
+    });
     const { server } = makeServer({ eventBus: bus });
     const fake = connect(server);
 
     await rpc(fake, "events.publish", { name: "ping", source: "sys" });
+    await eventsHandedOn();
 
-    expect(received[0].payload).toEqual({});
+    expect(received[0].data).toEqual({});
   });
 
   it("rejects a publish missing name or source and emits nothing", async () => {
-    const bus = new EventBus();
-    let published = 0;
-    bus.subscribe(() => published++);
+    const bus = testEvents().events;
+    const heard: string[] = [];
+    bus.listen("x", (event) => {
+      heard.push(event.topic);
+    });
     const { server } = makeServer({ eventBus: bus });
     const fake = connect(server);
 
     const missingName = await rpc(fake, "events.publish", { source: "sys" });
     const missingSource = await rpc(fake, "events.publish", { name: "x" });
 
-    expect(published).toBe(0);
+    await eventsHandedOn();
+    expect(heard).toEqual([]);
     expect(missingName.error).toContain("events.publish: invalid params");
     expect(missingName.error).toContain("name");
     expect(missingSource.error).toContain("events.publish: invalid params");
@@ -841,7 +851,7 @@ describe("WorkerRpcServer events.publish", () => {
   });
 
   it("starts event-triggered actions outside the pooled worker's stale replay context", async () => {
-    const bus = new EventBus();
+    const bus = testEvents().events;
     const { server } = makeServer({ eventBus: bus });
     class PooledWorker extends EventEmitter {
       pid = 345_678;
@@ -875,7 +885,7 @@ describe("WorkerRpcServer events.publish", () => {
       .mockResolvedValue({ status: "ok" });
     let routineRun: Promise<unknown> | undefined;
     let observedReplayRoot: string | undefined;
-    bus.subscribe(() => {
+    bus.listen("github.pull_request", () => {
       observedReplayRoot = replayContext.getStore()?.rootExecutionId;
       routineRun = actionEngine.run("routine_action", {}, { rootExecutionId: "fresh-root" });
     });
@@ -981,12 +991,12 @@ describe("WorkerRpcServer trace context", () => {
   it("parents an event-triggered action span to the publishing worker's span", async () => {
     const harness = installTestSpanHarness("node");
     try {
-      const bus = new EventBus();
+      const bus = testEvents().events;
       const { server } = makeServer({ eventBus: bus });
       const { worker, engine } = mainWithPooledWorker("routine_action");
       engine.setWorkerRpcServer(server);
       let routineRun: Promise<unknown> | undefined;
-      bus.subscribe(() => {
+      bus.listen("github.pull_request", () => {
         routineRun = engine.run("routine_action", {}, { rootExecutionId: "fresh-root" });
       });
       const { forkContext, workerSpan, traceCarrier } = forkAndWorkerSpans();
@@ -1071,7 +1081,7 @@ describe("WorkerRpcServer trace context", () => {
 
 describe("WorkerRpcServer event discovery", () => {
   it("registers an event type on publish and surfaces it via events.searchCatalog", async () => {
-    const bus = new EventBus();
+    const bus = testEvents().events;
     const catalog = new EventCatalog();
     const { server } = makeServer({ eventBus: bus, eventCatalog: catalog });
     const fake = connect(server);
@@ -1109,7 +1119,7 @@ describe("WorkerRpcServer event discovery", () => {
   });
 
   it("passes events.searchCatalog's match through to the event service", async () => {
-    const eventService = new EventService(new EventBus(), new EventCatalog());
+    const eventService = new EventService(testEvents().events, new EventCatalog());
     const search = rs
       .spyOn(eventService, "search")
       .mockResolvedValue({ entries: [], total: 0, matchError: "not connected" });
@@ -1129,7 +1139,7 @@ describe("WorkerRpcServer event discovery", () => {
 
   it("rejects events.searchCatalog with a non-positive limit", async () => {
     const catalog = new EventCatalog();
-    const { server } = makeServer({ eventBus: new EventBus(), eventCatalog: catalog });
+    const { server } = makeServer({ eventBus: testEvents().events, eventCatalog: catalog });
     const fake = connect(server);
 
     const response = await rpc(fake, "events.searchCatalog", { query: "x", limit: 0 });
@@ -1139,11 +1149,13 @@ describe("WorkerRpcServer event discovery", () => {
   });
 
   it("does not fail a publish when a colliding event type is already owned by another app", async () => {
-    const bus = new EventBus();
+    const bus = testEvents().events;
     const catalog = new EventCatalog();
     catalog.register({ eventType: "order.created", appId: "shop" });
     let published = 0;
-    bus.subscribe(() => published++);
+    bus.listen("order.created", () => {
+      published++;
+    });
     const { server } = makeServer({ eventBus: bus, eventCatalog: catalog });
     const fake = connect(server);
 
@@ -1156,6 +1168,7 @@ describe("WorkerRpcServer event discovery", () => {
     });
 
     expect(response.result).toEqual({ accepted: true });
+    await eventsHandedOn();
     expect(published).toBe(1);
     expect(catalog.get("order.created")?.appId).toBe("shop");
   });

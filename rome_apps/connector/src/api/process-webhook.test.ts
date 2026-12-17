@@ -274,6 +274,7 @@ describe("publishPendingEvents", () => {
         args: {
           name: "provider:event:gmail.gmail_new_gmail_message",
           source: "connector",
+          id: expect.any(String),
           payload: { number: 42, _deliveryId: "evt-pub" },
         },
       },
@@ -536,6 +537,7 @@ describe("processGithubWebhook", () => {
         args: {
           name: "provider:event:github.issues",
           source: "connector",
+          id: expect.any(String),
           payload: { action: "labeled" },
         },
       },

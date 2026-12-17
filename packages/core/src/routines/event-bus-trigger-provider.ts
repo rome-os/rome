@@ -3,7 +3,7 @@ import { withoutSessionActor } from "../access/session-actor.js";
 import type { TriggerProvider } from "./trigger-provider.js";
 import type { EventBusTrigger, EventFilterCondition, Routine } from "./types.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
-import type { BusEvent, EventBus } from "../events/event-bus.js";
+import type { Event, Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("event-bus-trigger");
@@ -21,13 +21,16 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
   if (!args || typeof args !== "object" || typeof args.deadline !== "string") return null;
   const at = new Date(args.deadline);
   if (Number.isNaN(at.getTime())) return null;
-  return { at, waitingFor: typeof args.waitingFor === "string" ? args.waitingFor : null };
+  return {
+    at,
+    waitingFor: typeof args.waitingFor === "string" ? args.waitingFor : null,
+  };
 }
 
 /**
- * Fires routines whose `event-bus` trigger matches a published {@link BusEvent}.
- * Subscribes to the bus once (on first activate) and routes each event to the
- * registered routines — the bus itself does no matching.
+ * Fires routines whose `event-bus` trigger matches a published event. Listens
+ * to each topic some active routine names, best effort: a routine never fires
+ * twice for one event, and misses events published while Rome restarts.
  *
  * A matching routine's action is fired without awaiting completion: a slow
  * downstream action must not stall the publisher's `events.publish` RPC. The
@@ -42,10 +45,11 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
 export class EventBusTriggerProvider implements TriggerProvider {
   readonly type = "event-bus";
   private registrations = new Map<string, Registration>();
-  private unsubscribe: (() => void) | null = null;
+  /** One listener per topic some registered routine names. */
+  private listening = new Map<string, () => void>();
 
   constructor(
-    private bus: EventBus,
+    private events: Pick<Events, "listen">,
     private routinesRepo: Pick<RoutinesRepository, "update">,
   ) {}
 
@@ -53,9 +57,9 @@ export class EventBusTriggerProvider implements TriggerProvider {
     routine: Routine,
     fire: (payload: Record<string, unknown>) => Promise<void>,
   ): Promise<void> {
-    this.ensureSubscribed();
     this.deactivate(routine.id);
     const trigger = routine.trigger as EventBusTrigger;
+    this.ensureListening(trigger.eventName);
     const registration: Registration = { routine, fire };
     this.registrations.set(routine.id, registration);
     const deadline = trigger.once ? deadlineOf(routine) : null;
@@ -86,8 +90,11 @@ export class EventBusTriggerProvider implements TriggerProvider {
   }
 
   deactivate(routineId: string): void {
-    this.registrations.get(routineId)?.deadline?.stop();
+    const registration = this.registrations.get(routineId);
+    registration?.deadline?.stop();
     this.registrations.delete(routineId);
+    if (registration)
+      this.dropListenerIfUnused((registration.routine.trigger as EventBusTrigger).eventName);
   }
 
   isActive(routineId: string): boolean {
@@ -97,35 +104,46 @@ export class EventBusTriggerProvider implements TriggerProvider {
   stop(): void {
     for (const registration of this.registrations.values()) registration.deadline?.stop();
     this.registrations.clear();
-    this.unsubscribe?.();
-    this.unsubscribe = null;
+    for (const stop of this.listening.values()) stop();
+    this.listening.clear();
   }
 
-  private ensureSubscribed(): void {
-    if (this.unsubscribe) return;
-    this.unsubscribe = this.bus.subscribe((event) => this.onEvent(event));
+  private ensureListening(topic: string): void {
+    if (this.listening.has(topic)) return;
+    this.listening.set(
+      topic,
+      this.events.listen(topic, (event) => this.onEvent(event)),
+    );
   }
 
-  private onEvent(event: BusEvent): void {
+  private dropListenerIfUnused(topic: string): void {
+    for (const { routine } of this.registrations.values()) {
+      if ((routine.trigger as EventBusTrigger).eventName === topic) return;
+    }
+    this.listening.get(topic)?.();
+    this.listening.delete(topic);
+  }
+
+  private onEvent(event: Event): void {
     for (const { routine, fire } of this.registrations.values()) {
       const trigger = routine.trigger as EventBusTrigger;
-      if (trigger.eventName !== event.name) continue;
-      if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.source)) {
+      if (trigger.eventName !== event.topic) continue;
+      if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) {
         continue;
       }
-      if (trigger.filter && !matchesFilter(trigger.filter, event.payload)) {
+      if (trigger.filter && !matchesFilter(trigger.filter, event.data)) {
         continue;
       }
       if (trigger.once) {
-        this.fireOnce(routine.id, event.payload);
+        this.fireOnce(routine.id, event.data);
         continue;
       }
       // Fire-and-forget: the engine records the run and retries on failure.
-      void fire(event.payload).catch((err) => {
+      void fire(event.data).catch((err) => {
         log.error("event-bus routine fire failed", {
           routineId: routine.id,
           name: routine.name,
-          eventName: event.name,
+          eventName: event.topic,
           error: err instanceof Error ? err.message : String(err),
         });
       });

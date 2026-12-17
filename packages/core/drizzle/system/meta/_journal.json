@@ -1226,6 +1226,13 @@
       "when": 1797497431380,
       "tag": "0175_material_tyrannus",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "6",
+      "when": 1797518597349,
+      "tag": "0176_tidy_master_chief",
+      "breakpoints": true
     }
   ]
 }

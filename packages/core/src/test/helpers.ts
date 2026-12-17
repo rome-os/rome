@@ -69,7 +69,7 @@ import { DashboardAccessStore } from "../access/dashboard-access-store.js";
 import { VisitorAllowListSync } from "../access/visitor-allowlist-sync.js";
 import { ScheduleTriggerProvider } from "../routines/schedule-trigger-provider.js";
 import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
-import { EventBus } from "../events/event-bus.js";
+import { Events } from "../events/events.js";
 import { RelayDrainer } from "../relay/drainer.js";
 import { ReleaseNotes } from "../instance/system-upgrade/release-notes.js";
 import { SystemUpgradeService } from "../instance/system-upgrade/service.js";
@@ -750,7 +750,7 @@ export async function buildTestDeps(
   routineEngine.registerProvider("schedule", new ScheduleTriggerProvider(routinesRepo));
   routineEngine.registerProvider(
     "event-bus",
-    new EventBusTriggerProvider(new EventBus(), routinesRepo),
+    new EventBusTriggerProvider(new Events(db), routinesRepo),
   );
 
   // Mirror daemon boot: the auth-edge snapshot is loaded from the persisted
