@@ -20,6 +20,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
+import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
@@ -34,6 +35,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -52,11 +54,36 @@ sealed interface Phase {
     data class SignedOut(val error: AuthError? = null) : Phase
     data object SigningIn : Phase
     data class Choosing(val instances: List<CloudInstance>) : Phase
-    /**
-     * No running Rome on the account: `stopped` when there are Romes, all stopped. `updating`: the
-     * one this phone opened last is down for the upgrade it started, and opens once it is back.
-     */
-    data class NoRome(val stopped: Boolean, val updating: Boolean = false) : Phase
+    /** No running Rome on the account, and what the page waits on. */
+    data class NoRome(val wait: Wait) : Phase {
+        enum class Wait {
+            /** None on the account. */
+            None,
+            /** Stopped, or another state that is not running. */
+            Stopped,
+            /** The one this phone opened last is down for the upgrade it started, and opens once it is back. */
+            Updating,
+            /** Rome Cloud is setting it up; it opens once it runs. */
+            SettingUp,
+            /** Its setup failed: Rome Cloud's dashboard tries it again. */
+            SetupFailed,
+        }
+
+        companion object {
+            /** The page for a list with no running Rome: the one opened last decides, else the owner's first. */
+            fun of(instances: List<CloudInstance>, lastInstanceId: String?): NoRome {
+                val shown = instances.firstOrNull { it.id == lastInstanceId } ?: instances.firstOrNull { !it.isVisitor } ?: instances.firstOrNull()
+                return NoRome(
+                    when {
+                        shown == null -> Wait.None
+                        shown.isSettingUp -> Wait.SettingUp
+                        shown.setupFailed -> Wait.SetupFailed
+                        else -> Wait.Stopped
+                    },
+                )
+            }
+        }
+    }
     data object Connecting : Phase
     data class Failed(val error: AuthError?) : Phase
     data class Ready(val workspace: Workspace) : Phase
@@ -93,8 +120,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The app's language, as last told to each Rome; kept with the sign-in, so sign-out forgets it. */
     private val language = LanguageSync(store)
 
+    /**
+     * Whether the account agreed to send its data to the AI companies: until it does, the consent
+     * page shows instead of Chat, and Chat sends nothing.
+     */
+    val aiConsent = AiConsent(store)
+
     /** Rome Cloud's account page is open in a Custom Tab, from a signed-in account: coming back checks it still exists. */
     private var accountPageOpen = false
+
+    /** Rome Cloud's dashboard is open in a Custom Tab, from a failed setup's page. */
+    private var cloudPageOpen = false
 
     /**
      * Updates of the app from its GitHub releases. Not in a debug build: it is another app
@@ -149,11 +185,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // One from the drawer refreshes the Chat on screen in place; one from the page, or one that
         // landed while no Chat could open, opens the Rome again.
         romeUpdate.onFinished = { background -> if (background && _phase.value is Phase.Ready) refreshAfterUpgrade() else reopen?.invoke() }
-        // While the update page covers Chat, nothing in it is marked read.
+        // While the update page or the consent page covers Chat, nothing in it is marked read.
         viewModelScope.launch {
-            romeUpdate.status.map { it.blocking }.distinctUntilChanged().collect { blocking ->
-                (_phase.value as? Phase.Ready)?.workspace?.cover(blocking)
-            }
+            combine(romeUpdate.status.map { it.blocking }, aiConsent.given) { blocking, given -> blocking || !given }
+                .distinctUntilChanged()
+                .collect { covered -> (_phase.value as? Phase.Ready)?.workspace?.cover(covered) }
         }
         if (auth.hasCredential) loadInstances() else _phase.value = Phase.SignedOut()
         update?.checkAtStart()
@@ -177,8 +213,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 auth.completeSignIn(callback)
-                // A new sign-in may be another account's: nothing of the last one stays.
+                // A new sign-in may be another account's: nothing of the last one stays. That
+                // includes the AI data consent, as on iOS: a sign-in Rome Cloud ended with a 401
+                // never went through signOut().
                 DraftStore.removeAll(draftRoot, draftPictures)
+                aiConsent.forget()
                 loadInstances()
             } catch (e: AuthException) {
                 _phase.value = Phase.SignedOut(e.error)
@@ -197,6 +236,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         romeUpdate.reset()
         // The upgrades and answers kept were that guardian's.
         romeUpdatePrefs.edit { clear() }
+        // The consent was this account's: the next one agrees again.
+        aiConsent.forget()
         local = null
         DraftStore.removeAll(draftRoot, draftPictures)
         _phase.value = Phase.SignedOut()
@@ -220,18 +261,39 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
                 return@opening
             }
-            // Drafts of a Rome that is gone go with it.
-            DraftStore.removeInstances(draftRoot, keeping = instances.mapNotNull { hostOf(it.origin) }.toSet())
-            // Down for the upgrade this phone started: its wait shows, and it opens once it runs.
-            instances.firstOrNull { it.id == lastInstanceId && !it.isRunning }?.let { if (waitForUpgrade(it)) return@opening }
-            val running = instances.filter { it.isRunning && !it.isVisitor }
-            val last = running.firstOrNull { it.id == lastInstanceId }
-            when {
-                last != null -> open(last)
-                running.size == 1 -> open(running.single())
-                running.isNotEmpty() -> _phase.value = Phase.Choosing(instances.filter { !it.isVisitor })
-                else -> _phase.value = Phase.NoRome(stopped = instances.isNotEmpty())
-            }
+            take(instances)
+        }
+    }
+
+    /**
+     * The page waiting for a Rome reads Rome Cloud's list again, with no opening screen: one that
+     * runs now opens, and the page follows any other change. A read that fails leaves the page.
+     */
+    suspend fun checkQuietly() {
+        val instances = try {
+            auth.listInstances()
+        } catch (e: AuthException) {
+            if (e.error == AuthError.CloudUnauthorized && _phase.value is Phase.NoRome) _phase.value = Phase.SignedOut(e.error)
+            return
+        }
+        // Signed out, or opened another way, meanwhile.
+        if (_phase.value !is Phase.NoRome) return
+        take(instances)
+    }
+
+    /** Opens a Rome from Rome Cloud's list, or shows what the account waits on. */
+    private fun take(instances: List<CloudInstance>) {
+        // Drafts of a Rome that is gone go with it.
+        DraftStore.removeInstances(draftRoot, keeping = instances.mapNotNull { hostOf(it.origin) }.toSet())
+        // Down for the upgrade this phone started: its wait shows, and it opens once it runs.
+        instances.firstOrNull { it.id == lastInstanceId && !it.isRunning }?.let { if (waitForUpgrade(it)) return }
+        val running = instances.filter { it.isRunning && !it.isVisitor }
+        val last = running.firstOrNull { it.id == lastInstanceId }
+        when {
+            last != null -> open(last)
+            running.size == 1 -> open(running.single())
+            running.isNotEmpty() -> _phase.value = Phase.Choosing(instances.filter { !it.isVisitor })
+            else -> _phase.value = Phase.NoRome.of(instances, lastInstanceId)
         }
     }
 
@@ -280,20 +342,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
         if (waiting) {
             lastInstanceId = instance.id
-            _phase.value = Phase.NoRome(stopped = true, updating = true)
+            _phase.value = Phase.NoRome(Phase.NoRome.Wait.Updating)
         }
         return waiting
     }
 
     // Debug: a local Rome
 
-    data class LocalLogin(val origin: String, val user: String, val password: String)
+    /** `askConsent`: show the AI data consent page; otherwise the test guardian starts agreed. */
+    data class LocalLogin(val origin: String, val user: String, val password: String, val askConsent: Boolean = false)
 
     /** Debug builds only: signs in to a local Rome with its test guardian, past Rome Cloud. */
     fun openLocal(login: LocalLogin, keepUpdate: Boolean = false) {
         if (!BuildConfig.DEBUG) return
         if (!keepUpdate) romeUpdate.reset()
         local = login
+        if (!keepUpdate) aiConsent.assume(!login.askConsent)
         _phase.value = Phase.Connecting
         opening {
             val token = localSession(login)
@@ -341,14 +405,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             romeUpdate.waitForFirstAnswer(UPDATE_CHECK_HOLD_MILLIS)
             // Replaced meanwhile (a sign-out, another Rome, a reopen): this one never shows.
             currentCoroutineContext().ensureActive()
-            workspace.cover(romeUpdate.status.value.blocking)
+            workspace.cover(romeUpdate.status.value.blocking || !aiConsent.given.value)
             _phase.value = Phase.Ready(workspace)
             shown = true
             syncLanguage()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             // Restarting into the upgrade this phone started: it opens again once the upgrade lands.
-            _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(stopped = true, updating = true) else Phase.Failed(null)
+            _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(Phase.NoRome.Wait.Updating) else Phase.Failed(null)
         } finally {
             if (!shown) workspace.close()
         }
@@ -364,6 +428,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // The account deleted there ends the sign-in here too.
             viewModelScope.launch { if (auth.accountExists() == false) signOut() }
         }
+        if (cloudPageOpen) {
+            cloudPageOpen = false
+            // The setup may have been tried again there.
+            viewModelScope.launch { checkQuietly() }
+        }
     }
 
     /**
@@ -378,9 +447,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Settings
 
-    /** Settings' Delete account opens Rome Cloud's account page; coming back checks the account. */
+    /** Delete account opens Rome Cloud's account page; coming back checks the account. */
     fun accountPageOpened() {
         accountPageOpen = auth.hasCredential
+    }
+
+    /** A failed setup's page opens Rome Cloud's dashboard; coming back checks the list again. */
+    fun cloudPageOpened() {
+        cloudPageOpen = auth.hasCredential
     }
 
     /** Tells the open Rome the app's language when it changed since the last time it was told. */

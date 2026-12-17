@@ -26,6 +26,10 @@ struct CloudInstance: Codable, Identifiable, Hashable, Sendable {
     var ownerName: String? = nil
 
     var isRunning: Bool { status == "running" }
+    /// Rome Cloud is setting it up: a new Rome, or one starting again.
+    var isSettingUp: Bool { status == "provisioning" || status == "starting" }
+    /// Its setup failed: Rome Cloud's dashboard tries it again.
+    var setupFailed: Bool { status == "failed" }
     var isVisitor: Bool { role == "visitor" }
     var host: String { URL(string: origin)?.host() ?? origin }
 }
@@ -91,6 +95,8 @@ enum AuthError: Error, Equatable, LocalizedError {
 enum CloudPages {
     /// The account page, with Delete account.
     static func account(origin: URL) -> URL { origin.appending(path: "dashboard/account") }
+    /// The dashboard, where a failed setup is tried again.
+    static func dashboard(origin: URL) -> URL { origin.appending(path: "dashboard") }
     static func privacy(origin: URL) -> URL { origin.appending(path: "privacy") }
     static func terms(origin: URL) -> URL { origin.appending(path: "terms") }
 }

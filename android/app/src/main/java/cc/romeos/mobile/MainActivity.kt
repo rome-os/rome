@@ -31,9 +31,6 @@ class MainActivity : ComponentActivity() {
         Appearance.read(newBase).over(newBase.resources.configuration)?.let(::applyOverrideConfiguration)
     }
 
-    /** A sign-in page is open in a Custom Tab; coming back without its callback leaves it. */
-    private var signInOpen = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android's launch screen stays while the app first opens the Rome it used, so the
         // phone shows one launch screen, not that and then the app's own "Opening" page.
@@ -100,10 +97,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (signInOpen) {
-            signInOpen = false
-            model.signInLeft()
-        }
+        // Back in front without the sign-in callback (it arrives in onNewIntent, before this):
+        // a sign-in page left open is left. The model holds the sign-in, so it holds across a restart.
+        model.signInLeft()
     }
 
     override fun onStop() {
@@ -113,24 +109,22 @@ class MainActivity : ComponentActivity() {
 
     private fun signIn(provider: LoginProvider) {
         val page = model.beginSignIn(provider)
-        signInOpen = true
         CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this, page)
     }
 
     private fun handle(intent: Intent?) {
         val data = intent?.data
         if (intent?.action == Intent.ACTION_VIEW && data?.scheme == CloudAuth.CALLBACK_SCHEME) {
-            signInOpen = false
             model.completeSignIn(data)
             return
         }
         // Debug builds: `adb shell am start ... --es localOrigin <url> --es localUser <id> --es localPassword <pw>`
-        // opens a local Rome with its test guardian.
+        // opens a local Rome with its test guardian, agreed to the AI data consent unless `--es aiConsent ask`.
         if (BuildConfig.DEBUG) {
             val origin = intent?.getStringExtra("localOrigin")
             val user = intent?.getStringExtra("localUser")
             val password = intent?.getStringExtra("localPassword")
-            if (origin != null && user != null && password != null) model.openLocal(AppModel.LocalLogin(origin.trimEnd('/'), user, password))
+            if (origin != null && user != null && password != null) model.openLocal(AppModel.LocalLogin(origin.trimEnd('/'), user, password, askConsent = intent.getStringExtra("aiConsent") == "ask"))
         }
     }
 }
