@@ -58,6 +58,17 @@ export type FinishesOn = "web" | "computer";
  *  value it does not know as no mark. */
 export type ConnectStart = { start: string; finishesOn?: FinishesOn } | { unavailable: string };
 
+/** What a kind of connection lets the agent do, as its page says it, in the
+ *  reader's language: the request's `Accept-Language`, else the guardian's
+ *  language, else English. */
+export interface KindAbout {
+  /** One thing it lets the agent do per line, in order. */
+  lines: string[];
+  /** How the guardian gives the access and takes it back, and what Rome
+   *  never does with it, for a kind that says so. */
+  note?: string;
+}
+
 export interface AccountEntry {
   id: string;
   /** The account as the platform names it, such as "Rome". */
@@ -77,6 +88,10 @@ export interface AccountEntry {
   settingsToCheck?: NeededSetting[];
   /** How to open a chat with the account, where its platform has a link. */
   chatLink?: ChatLink;
+  /** What the account lets the agent do, for a kind whose lines name the
+   *  account, as "Reply when people message @rome_bot". A client shows it
+   *  on the account's page instead of the kind's `about`. */
+  about?: KindAbout;
 }
 
 export interface KindEntry {
@@ -97,4 +112,7 @@ export interface KindEntry {
    *  there. Absent, any client does both. */
   finishesOn?: FinishesOn;
   accounts: AccountEntry[];
+  /** What a connection of the kind lets the agent do; absent for a kind
+   *  Rome says nothing of, such as a service through Composio. */
+  about?: KindAbout;
 }

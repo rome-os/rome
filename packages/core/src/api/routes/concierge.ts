@@ -14,7 +14,8 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { enteredOwnerKey } from "../../access/require-entry.js";
+import { enteredOwnerKey, enteredPerson } from "../../access/require-entry.js";
+import { bySignedInSession } from "../../access/team.js";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { timestampToMillis } from "../../lib/timestamp.js";
 import { timestampToIso } from "../helpers.js";
@@ -149,9 +150,7 @@ export function conciergeRoutes(
     const ownerName = (key: string) => {
       let name = ownerNames.get(key);
       if (!name) {
-        name = concierge.owners
-          .profileOf(key)
-          .then((profile) => profile.name || profile.email || key);
+        name = ownerLabel(concierge, key);
         ownerNames.set(key, name);
       }
       return name;
@@ -254,37 +253,51 @@ export function conciergeRoutes(
     }
   });
 
+  // Another owner's name, as All chats labels their chats and Settings name
+  // whose chat it is.
+  const ownerLabel = (concierge: NonNullable<ApiDeps["concierge"]>, key: string) =>
+    concierge.owners.profileOf(key).then((profile) => profile.name || profile.email || key);
+
+  // Who edits a chat's Settings, every one of them alike: everyone on the
+  // team who opens the chat, the guardian and every member, whoever owns it,
+  // from their own signed-in session; never Rome's loopback work, such as an
+  // agent's shell, so no text a task read becomes a chat's rule
+  // (docs/domains/chats.md#chat-settings). One field for clients to follow;
+  // the old one carries the same for app builds from before `canEdit`.
+  const editRights = (c: Context) => {
+    const canEdit = bySignedInSession(enteredPerson(c));
+    return { canEdit, canChangeInstructions: canEdit };
+  };
+
   // A Concierge chat's settings, the main chat's, a topic chat's or a chat on
-  // a connection's: its name, working folders and instructions (notes and decisions;
-  // docs/domains/chats.md#chat-instructions). Every member reads and changes
-  // them, as for the chat's follows and tasks, and `canChangeInstructions`
-  // says whether the caller is the chat's own person, the only one who
-  // changes its instructions. 404 without the Concierge service.
+  // a connection's: its name, working folders and instructions (notes and
+  // decisions; docs/domains/chats.md#chat-instructions), with its owner's
+  // name when it is not the caller's. 404 without the Concierge service.
   app.get("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
     const chatId = c.req.param("chatId");
     const owner = await concierge.ownerOfConciergeChat(chatId);
     const settings = owner === null ? null : await concierge.chatSettings(chatId, owner);
-    if (!settings) return c.json({ error: "No such Concierge chat" }, 404);
+    if (owner === null || !settings) return c.json({ error: "No such Concierge chat" }, 404);
     return c.json({
       name: settings.name,
       workingFolders: settings.workingFolders,
       notes: settings.notes ?? "",
       decisions: settings.decisions ?? [],
-      canChangeInstructions: enteredOwnerKey(c) === owner,
+      ...editRights(c),
+      ...(owner !== enteredOwnerKey(c) ? { owner: await ownerLabel(concierge, owner) } : {}),
       ...(fixedName(settings) ? { fixedName: true as const } : {}),
     } satisfies ConciergeChatSettings);
   });
 
   // Changes a Concierge chat's settings, as the Concierge's topic_update does:
   // fields left out stay, workingFolders replaces the whole list, notes
-  // replaces the notes and removeDecisions takes decisions out by id. 409
-  // while it is archived, or when expectedWorkingFolders or expectedNotes is
-  // no longer what is stored (code "conflict"); 400 with the reason for a
-  // value that fails its check, a new name for the main chat included; 403
-  // when someone other than the chat's own person changes its notes or
-  // decisions.
+  // replaces the notes and removeDecisions takes decisions out by id. 403
+  // (code "forbidden") for Rome's loopback work; 409 while it is archived, or when expectedWorkingFolders or
+  // expectedNotes is no longer what is stored (code "conflict"); 400 with the
+  // reason for a value that fails its check, a new name for the main chat
+  // included.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -296,12 +309,10 @@ export function conciergeRoutes(
     const chatId = c.req.param("chatId");
     const owner = await concierge.ownerOfConciergeChat(chatId);
     if (owner === null) return c.json({ error: "No such Concierge chat" }, 404);
-    // A chat's instructions are its own person's words, as topic_update has
-    // it: another member never changes its notes or takes out a decision.
-    const own = enteredOwnerKey(c) === owner;
-    if ((update.notes !== undefined || update.removeDecisions !== undefined) && !own) {
+    const rights = editRights(c);
+    if (!rights.canEdit) {
       return c.json(
-        { error: "Only the chat's own person changes its notes or decisions", code: "forbidden" },
+        { error: "Settings change only from a person's own session", code: "forbidden" },
         403,
       );
     }
@@ -314,7 +325,11 @@ export function conciergeRoutes(
         expectedNotes: update.expectedNotes,
         removeDecisions: update.removeDecisions,
       });
-      return c.json({ ...settings, canChangeInstructions: own } satisfies ConciergeChatSettings);
+      return c.json({
+        ...settings,
+        ...rights,
+        ...(owner !== enteredOwnerKey(c) ? { owner: await ownerLabel(concierge, owner) } : {}),
+      } satisfies ConciergeChatSettings);
     } catch (error) {
       if (!(error instanceof ChatSettingsError)) throw error;
       const status = error.code === "not_found" ? 404 : error.code === "invalid" ? 400 : 409;

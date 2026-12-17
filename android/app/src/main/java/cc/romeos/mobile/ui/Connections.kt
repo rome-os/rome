@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -56,6 +57,7 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ConnectAction
 import cc.romeos.mobile.net.ConnectionAccount
+import cc.romeos.mobile.net.ConnectionAbout
 import cc.romeos.mobile.net.ConnectionKind
 import cc.romeos.mobile.net.ConnectionStatus
 import cc.romeos.mobile.settings.ConnectPhase
@@ -267,6 +269,8 @@ internal fun ServicePage(workspace: Workspace, key: String) {
                         }
                     }
                 }
+                // What it lets the agent do, as the instance writes it: the account's own lines where they name it, else the kind's.
+                (account?.about ?: kind.about)?.let { ServiceAbout(it, connected = account != null || kind.accounts.isNotEmpty()) }
                 DataFlow(kind.name)
             }
             state.kinds == null -> Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
@@ -430,6 +434,29 @@ private fun neededSettingWords(setting: ConnectionStatus.NeededSetting): String 
         setting.id == "github-app.permissions.personal" && login.isNotEmpty() -> stringResource(R.string.github_approve_personal, login)
         setting.id == "github-app.permissions.organization" && login.isNotEmpty() -> stringResource(R.string.github_approve_org, login)
         else -> setting.text
+    }
+}
+
+/** What a connection lets the agent do, as the instance writes it in the app's language, with its note on how the access is given and taken back. */
+@Composable
+private fun ServiceAbout(about: ConnectionAbout, connected: Boolean) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    FormSection(header = stringResource(if (connected) R.string.connection_about_connected else R.string.connection_about_unconnected)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            about.lines.forEach { line ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("•", style = MaterialTheme.typography.bodyMedium, color = muted, modifier = Modifier.clearAndSetSemantics {})
+                    Text(line, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        about.note?.let { note ->
+            FormDivider(start = 0.dp)
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(RomeIcons.Lock, contentDescription = null, tint = muted, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+                Text(note, style = MaterialTheme.typography.bodyMedium, color = muted)
+            }
+        }
     }
 }
 

@@ -53,6 +53,7 @@ const settings = (over: Partial<ConciergeChatSettings> = {}): ConciergeChatSetti
       at: `${thisYear}-12-03T12:00:00.000Z`,
     },
   ],
+  canEdit: true,
   canChangeInstructions: true,
   ...over,
 });
@@ -105,12 +106,12 @@ describe("ChatSettingsDialog", () => {
     ]);
   });
 
-  it("says where decisions show up when there are none", async () => {
+  it("shows no decisions block when the chat keeps none", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ decisions: [] }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
-    expect(
-      await screen.findByText("Decisions you hand over in this chat show up here."),
-    ).toBeTruthy();
+    const notes = (await notesField()) as HTMLTextAreaElement;
+    await waitFor(() => expect(notes.value).not.toBe(""));
+    expect(screen.queryByText("Saved from this chat")).toBeNull();
   });
 
   it("takes a decision out at once and removes it only on Save", async () => {
@@ -170,13 +171,30 @@ describe("ChatSettingsDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("shows another member the instructions read-only", async () => {
-    rs.mocked(getChatSettings).mockResolvedValue(settings({ canChangeInstructions: false }));
+  it("shows another owner's chat read-only to someone who may not edit it, and names its owner", async () => {
+    rs.mocked(getChatSettings).mockResolvedValue(settings({ canEdit: false, owner: "Ada" }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
-    expect(await screen.findByText("Only the chat's owner changes these.")).toBeTruthy();
+    expect(await screen.findByText("Owner: Ada")).toBeTruthy();
+    expect(screen.getByText("These settings can't be changed from here.")).toBeTruthy();
     expect(((await notesField()) as HTMLTextAreaElement).readOnly).toBe(true);
     await screen.findByText("Use metric units");
-    expect(screen.queryByRole("button", { name: /^Remove “/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add folder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true);
+    await waitFor(() =>
+      expect(
+        (document.querySelector("[data-chat-settings-model] button") as HTMLButtonElement)
+          ?.disabled,
+      ).toBe(true),
+    );
+  });
+
+  it("names nobody on the caller's own chat", async () => {
+    render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
+    await notesField();
+    await screen.findByText("Use metric units");
+    expect(document.querySelector("[data-chat-settings-owner]")).toBeNull();
   });
 
   it("counts long notes and refuses notes over the limit", async () => {
@@ -205,16 +223,16 @@ describe("ChatSettingsDialog", () => {
     expect(await screen.findByText("This chat keeps 20. Remove one to make room.")).toBeTruthy();
   });
 
-  it("shows the chat's model, and lets only a chat on a connection's owner pick it", async () => {
+  it("shows the chat's model, and lets the team pick a chat on a connection's", async () => {
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
     expect(await screen.findByText("Model")).toBeTruthy();
     const picker = () =>
       document.querySelector("[data-chat-settings-model] button") as HTMLButtonElement;
     await waitFor(() => expect(picker()?.disabled).toBe(false));
     cleanup();
-    rs.mocked(getChatSettings).mockResolvedValue(
-      settings({ fixedName: true, canChangeInstructions: false }),
-    );
+    // Another owner's chat on a connection is the team's to edit, its
+    // model included, and still names its owner.
+    rs.mocked(getChatSettings).mockResolvedValue(settings({ fixedName: true, owner: "Eric" }));
     render(
       <ChatSettingsDialog
         open
@@ -223,8 +241,10 @@ describe("ChatSettingsDialog", () => {
         onClose={() => {}}
       />,
     );
-    expect(await screen.findByText("Only the chat's owner picks its model.")).toBeTruthy();
-    expect(picker()?.disabled).toBe(true);
+    expect(await screen.findByText("Owner: Eric")).toBeTruthy();
+    await waitFor(() => expect(picker()?.disabled).toBe(false));
+    expect(screen.queryByText("These settings can't be changed from here.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });
 
   it("shows Auto while the chat follows the default, though Rome stored the model it runs", async () => {
@@ -238,7 +258,7 @@ describe("ChatSettingsDialog", () => {
     await waitFor(() => expect(picker()?.textContent).toBe("Auto"));
   });
 
-  it("keeps a chat on a connection's name, and says its settings are everyone's in it", async () => {
+  it("keeps a chat on a connection's name", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ name: "plans", fixedName: true }));
     render(
       <ChatSettingsDialog
@@ -251,11 +271,6 @@ describe("ChatSettingsDialog", () => {
     const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     await waitFor(() => expect(name.value).toBe("plans"));
     expect(name.disabled).toBe(true);
-    expect(
-      screen.getByText(
-        "Everyone in this Discord chat shares these settings. Its name stays as Discord has it.",
-      ),
-    ).toBeTruthy();
     // A save sends no name.
     fireEvent.change(await notesField(), { target: { value: "Tell me less." } });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));

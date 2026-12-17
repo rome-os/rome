@@ -18,6 +18,8 @@ enum DebugCommand: Equatable {
     case section(MainSection)
     /// The Settings sheet with these pages pushed in it; nil closes it.
     case settings([SettingsRoute]?)
+    /// A Concierge chat's Settings sheet, drawn over the page; nil closes it.
+    case chatSettings(String?)
     /// Puts sample photos in Chat's composer.
     case composerPhotos(Int)
     /// The photo viewer on a demo image, or closed.
@@ -373,6 +375,17 @@ enum SnapshotRunner {
                 await capture("24c-topic-connection", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic(DemoBackend.discordChatID)) }
                 model.debugCommand = .section(.chat)
                 try? await Task.sleep(for: .seconds(0.6))
+            }
+            // Its Settings, kept by another member: they name their owner,
+            // and the team edits them.
+            if only.isEmpty || only.contains("24d-topic-connection-settings") {
+                model.debugCommand = .section(.topic(DemoBackend.discordChatID))
+                try? await Task.sleep(for: .seconds(1.5))
+                await capture("24d-topic-connection-settings", style: styleName, in: directory, wait: 2) { model.debugCommand = .chatSettings(DemoBackend.discordChatID) }
+                model.debugCommand = .chatSettings(nil)
+                try? await Task.sleep(for: .seconds(0.4))
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.8))
             }
             // An archived chat, read only with its Restore banner.
             if only.isEmpty || only.contains("24b-topic-archived") {

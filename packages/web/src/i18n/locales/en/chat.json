@@ -1023,18 +1023,16 @@
     "nameRequired": "Enter a name.",
     "mainTitle": "Settings",
     "instructions": "Instructions",
-    "ownerOnly": "Only the chat's owner changes these.",
+    "readOnly": "These settings can't be changed from here.",
+    "ownerName": "Owner: {{owner}}",
     "notes": "Your instructions",
     "notesPlaceholder": "Check with me before changing code.",
     "notesTooLong": "Keep it under {{max}} characters.",
     "decisions": "Saved from this chat",
-    "noDecisions": "Decisions you hand over in this chat show up here.",
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”",
-    "model": "Model",
-    "modelOwnerOnly": "Only the chat's owner picks its model.",
-    "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
+    "model": "Model"
   },
   "connectionChat": {
     "platform": "its platform",

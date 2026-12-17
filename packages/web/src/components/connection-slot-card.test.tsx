@@ -10,12 +10,15 @@ import {
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import type { GrantState } from "@/lib/connections-api";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
+import { aboutOf } from "@/test/kinds";
 
 const slot = (
   key: ConnectionSlot["key"],
   state: GrantState,
   identity: string | null = null,
+  service?: string,
 ): ConnectionSlot => ({
+  ...(service ? { about: aboutOf(service, identity) } : {}),
   key,
   connectionId: "conn-1",
   grant: "bot",
@@ -87,7 +90,7 @@ describe("ConnectionSlotCard", () => {
     render(
       <ConnectionSlotCard
         service="telegram"
-        slot={slot("bot", "authorized", "@fujian_helper_bot")}
+        slot={slot("bot", "authorized", "@fujian_helper_bot", "telegram")}
         state="connected"
         role="primary"
         icon={<span data-testid="icon" />}
@@ -114,7 +117,7 @@ describe("ConnectionSlotCard", () => {
     render(
       <ConnectionSlotCard
         service="telegram"
-        slot={slot("bot", "unauthorized")}
+        slot={slot("bot", "unauthorized", null, "telegram")}
         state="unconnected"
         role="primary"
         icon={<span data-testid="icon" />}
@@ -137,7 +140,7 @@ describe("ConnectionSlotCard", () => {
     render(
       <ConnectionSlotCard
         service="telegram_user"
-        slot={slot("bot", "unauthorized")}
+        slot={slot("bot", "unauthorized", null, "telegram_user")}
         state="unconnected"
         role="secondary"
         icon={<span data-testid="icon" />}
@@ -154,7 +157,7 @@ describe("ConnectionSlotCard", () => {
     const { container } = render(
       <ConnectionSlotCard
         service="telegram_user"
-        slot={slot("bot", "unauthorized")}
+        slot={slot("bot", "unauthorized", null, "telegram_user")}
         state="unconnected"
         role="secondary"
         icon={<span data-testid="setup-icon" />}
@@ -169,7 +172,7 @@ describe("ConnectionSlotCard", () => {
     const { rerender } = render(
       <ConnectionSlotCard
         service="telegram_user"
-        slot={slot("bot", "unauthorized")}
+        slot={slot("bot", "unauthorized", null, "telegram_user")}
         state="unconnected"
         role="secondary"
         icon={<span />}
@@ -187,7 +190,7 @@ describe("ConnectionSlotCard", () => {
     rerender(
       <ConnectionSlotCard
         service="telegram"
-        slot={slot("bot", "unauthorized")}
+        slot={slot("bot", "unauthorized", null, "telegram")}
         state="unconnected"
         role="primary"
         icon={<span />}
@@ -212,7 +215,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
       <SoleSlotScope>
         <ConnectionSlotCard
           service="telegram"
-          slot={slot("bot", "unauthorized")}
+          slot={slot("bot", "unauthorized", null, "telegram")}
           state="unconnected"
           role="primary"
           icon={<span data-testid="icon" />}
@@ -239,7 +242,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
       <SoleSlotScope>
         <ConnectionSlotCard
           service="whatsapp"
-          slot={slot("bot", "authorized", "rome_user")}
+          slot={slot("bot", "authorized", "rome_user", "whatsapp")}
           state="connected"
           role="primary"
           icon={<span data-testid="icon" />}

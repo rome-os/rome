@@ -1,3 +1,4 @@
+import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
@@ -1546,7 +1547,10 @@ function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSett
     workingFolders: topicWorkingFolders[chat.id] ?? [],
     notes: instructions.notes,
     decisions: instructions.decisions,
+    canEdit: true,
     canChangeInstructions: true,
+    // Ada's topic chat, listed under All chats, names her.
+    ...(chat.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
     // The main chat and a chat on a connection keep their names.
     ...(chat.id === CONCIERGE_CHAT_ID || mockConnectionChats.some((c) => c.id === chat.id)
       ? { fixedName: true as const }
@@ -2614,7 +2618,12 @@ export const handlers = [
     }
     return HttpResponse.json({ ok: true, connection: null });
   }),
-  http.get("/api/integrations/composio/status", () => HttpResponse.json(composioStatus)),
+  http.get("/api/integrations/composio/status", ({ request }) =>
+    HttpResponse.json({
+      ...composioStatus,
+      about: composioAbout(aboutLanguageFromHeader(request.headers.get("accept-language")) ?? "en"),
+    }),
+  ),
   http.get("/api/chat-settings", ({ request }) => {
     const search = new URL(request.url).searchParams;
     const connectionId = search.get("connectionId");

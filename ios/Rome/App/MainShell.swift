@@ -119,6 +119,7 @@ struct MainShell: View {
     @State private var appPreview: InstalledApp?
     @State private var connectPreview: String?
     @State private var folderPickerPreview: [FolderPickerRoute]?
+    @State private var chatSettingsPreview: String?
     @State private var loginPreview: AIAccount?
     #endif
 
@@ -229,6 +230,8 @@ struct MainShell: View {
                 loginPreview = account
             case .folderPicker(let routes):
                 folderPickerPreview = routes
+            case .chatSettings(let id):
+                chatSettingsPreview = id
             case .composerPhotos, .appIdeas, nil: break
             }
         }
@@ -364,6 +367,15 @@ struct MainShell: View {
                         .padding(.top, 12)
                 }
                 .id(folderPickerPreview)
+            }
+            if let chatSettingsPreview {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.4).ignoresSafeArea()
+                    ChatSettingsSheet(workspace: workspace, chatId: chatSettingsPreview, appMain: workspace.topicChat(chatSettingsPreview)?.appMain == true, connection: workspace.topicChat(chatSettingsPreview)?.connection)
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous))
+                        .padding(.top, 12)
+                }
+                .id(chatSettingsPreview)
             }
         }
         #endif

@@ -243,10 +243,23 @@ export interface ConciergeChatSettings {
   /** The chat's instructions' decisions. Absent from servers before them. */
   decisions?: ChatDecision[];
   /**
-   * Whether the caller is the chat's own person, the only one who changes
-   * its notes and removes its decisions. Absent from older servers.
+   * Whether the caller edits these settings, every one of them alike: name,
+   * model, working folders and instructions. Everyone on the team does
+   * (docs/domains/chats.md#chat-settings). Absent from older servers, which
+   * send only `canChangeInstructions`.
+   */
+  canEdit?: boolean;
+  /**
+   * @deprecated Read `canEdit`; this carries the same for app builds from
+   * before it. An older server answers it alone, false to anyone but the
+   * chat's own person, and then refuses only notes and decisions.
    */
   canChangeInstructions?: boolean;
+  /**
+   * The owner's name or email, as All chats labels their chats, when the
+   * chat is not the caller's own. Absent from older servers.
+   */
+  owner?: string;
   /**
    * The chat keeps its name: a chat on a connection keeps its platform's.
    * Absent for a chat its Settings may rename, and from older servers.

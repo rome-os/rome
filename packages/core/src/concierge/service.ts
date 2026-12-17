@@ -1145,7 +1145,7 @@ export class ConciergeService {
     // A follow-up after the instructions were cleared says so.
     const section =
       taskInstructionsSection(instructions) ??
-      "## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.";
+      "## Instructions of the chat this task came from\n\nThey were cleared: none apply now.";
     return { section, given };
   }
 

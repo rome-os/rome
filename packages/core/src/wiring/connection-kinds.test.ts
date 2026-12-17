@@ -8,6 +8,7 @@ import {
   ACCOUNT_KINDS,
   GUARDIAN_OWN_KINDS,
 } from "../../../../rome_apps/dream/src/lib/chat-activity.js";
+import { kindAbout } from "@rome/api-types/connection-about";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
@@ -231,6 +232,23 @@ describe("registerBuiltinConnections", () => {
       .filter((descriptor) => !descriptor.accountIdOf)
       .map((descriptor) => descriptor.connectionKind);
     expect(unnamed).toEqual([]);
+  });
+});
+
+// Every kind's page says what it lets the agent do, and core writes it, so
+// a kind added without its words shows a bare page on every client.
+describe("connection about", () => {
+  it("says what every kind lets the agent do", () => {
+    const registered = new Map<string, ConnectionDescriptor>();
+    const registry = {
+      register: (descriptor: ConnectionDescriptor) =>
+        registered.set(descriptor.connectionKind, descriptor),
+    } as unknown as ConnectionRegistry;
+
+    registerEveryKind(registry);
+
+    const unsaid = [...registered.keys()].filter((kind) => !kindAbout(kind, "en")?.lines.length);
+    expect(unsaid).toEqual([]);
   });
 });
 

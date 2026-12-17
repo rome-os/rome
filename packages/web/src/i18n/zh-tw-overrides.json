@@ -631,61 +631,9 @@
     "zhCN": "高级",
     "zhTW": "進階"
   },
-  "settings:connections.cards.github.user.bullets.watch": {
-    "zhCN": "你的仓库里发生变化时作出响应",
-    "zhTW": "你的儲存庫裡發生變化時做出回應"
-  },
-  "settings:connections.cards.github.user.bullets.work": {
-    "zhCN": "以你的身份处理你的仓库、issue、pull request 和项目看板",
-    "zhTW": "以你的身分處理你的儲存庫、issue、pull request 和專案看板"
-  },
-  "settings:connections.cards.github.user.privacyNote": {
-    "zhCN": "你在 GitHub 上授权访问，随时可以在这里断开。",
-    "zhTW": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
-  },
-  "settings:connections.cards.github_app.user.bullets.install": {
-    "zhCN": "连接后接着在 GitHub 上选好仓库；访问权限每 8 小时自动续期",
-    "zhTW": "連線後接著在 GitHub 上選好儲存庫；存取權限每 8 小時自動續期"
-  },
-  "settings:connections.cards.github_app.user.bullets.watch": {
-    "zhCN": "这些仓库里发生变化时作出响应，不需要你是仓库管理员",
-    "zhTW": "這些儲存庫裡發生變化時做出回應，不需要你是儲存庫管理員"
-  },
-  "settings:connections.cards.github_app.user.bullets.work": {
-    "zhCN": "以你的身份处理装了 Rome GitHub App 的仓库",
-    "zhTW": "以你的身分處理裝了 Rome GitHub App 的儲存庫"
-  },
-  "settings:connections.cards.github_app.user.privacyNote": {
-    "zhCN": "你在 GitHub 上授权访问，随时可以在这里断开。",
-    "zhTW": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
-  },
-  "settings:connections.cards.google.user.bullets.send": {
-    "zhCN": "发送新邮件和回复，可以带抄送、密送和附件；每封都要你批准原文后才发出",
-    "zhTW": "傳送新郵件和回覆，可以帶副本、密件副本和附件；每封都要你核准原文後才發出"
-  },
-  "settings:connections.cards.google.user.privacyNote": {
-    "zhCN": "你在 Google 上授权访问。Rome 不会修改、加标签或删除你的邮件，你随时可以在这里断开。",
-    "zhTW": "你在 Google 上授權存取。Rome 不會修改、加標籤或刪除你的郵件，你隨時可以在這裡中斷連線。"
-  },
-  "settings:connections.cards.linkedin.bot.bullets.read": {
-    "zhCN": "保持同步你的领英收件箱副本",
-    "zhTW": "保持同步你的LinkedIn收件匣副本"
-  },
-  "settings:connections.cards.linkedin.bot.bullets.recap": {
-    "zhCN": "阅读并总结你的领英聊天",
-    "zhTW": "閱讀並總結你的LinkedIn聊天"
-  },
   "settings:connections.cards.linkedin.bot.title": {
     "zhCN": "你的领英",
     "zhTW": "你的LinkedIn"
-  },
-  "settings:connections.cards.microsoft.user.privacyNote": {
-    "zhCN": "你在 Microsoft 上授权访问。Rome 不会修改、移动或删除你的邮件，你随时可以在这里断开。",
-    "zhTW": "你在 Microsoft 上授權存取。Rome 不會修改、移動或刪除你的郵件，你隨時可以在這裡中斷連線。"
-  },
-  "settings:connections.cards.shopify.user.privacyNote": {
-    "zhCN": "你在 Shopify 上授权访问，随时可以在这里断开。",
-    "zhTW": "你在 Shopify 上授權存取，隨時可以在這裡中斷連線。"
   },
   "settings:connections.oauth.advanced.github": {
     "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",

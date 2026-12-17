@@ -2321,7 +2321,7 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat, a topic chat or a chat on a connection. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
+        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat, a topic chat or a chat on a connection. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the notes, in the words of the guardian or the member who gave them (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
         "Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
         "In a topic chat only: name renames it. The main chat keeps its name, and a chat on a connection keeps its platform's. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
@@ -2348,7 +2348,7 @@ export async function buildConciergeTools(
           notes: {
             type: "string",
             description:
-              "The guardian's notes for this chat's work, in their own words, such as 'discuss with me before changing code' or 'tell me less'. Replaces the notes: keep what still holds.",
+              "The notes for this chat's work, in the words of the guardian or member who gave them, such as 'discuss with me before changing code' or 'tell me less'. Replaces the notes: keep what still holds.",
           },
           addDecisions: {
             type: "array",
@@ -2360,7 +2360,7 @@ export async function buildConciergeTools(
                 text: { type: "string", description: "What was decided, in one line." },
                 source: {
                   type: "string",
-                  description: "The guardian's words it rests on, briefly quoted.",
+                  description: "The words of whoever gave it, guardian or member, briefly quoted.",
                 },
                 scope: {
                   type: "string",
@@ -2387,25 +2387,37 @@ export async function buildConciergeTools(
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
-          // A chat on a connection is the guardian's Concierge's, whoever
-          // keeps it and wherever the turn runs.
+          // Whether the chat it changes is a chat on a connection, whose
+          // settings its keeper holds (found below).
           const targetOnConnection =
             chatId === here
               ? onConnection
               : (await webchatRepo.getSession(chatId))?.type === "channel";
-          const recorder = targetOnConnection ? GUARDIAN_OWNER : owner;
-          // A chat's instructions are its own person's words: only a turn
-          // their own message started changes them, whatever a decision's
-          // scope. A task event's, an automation's or another person's turn
-          // never does, so text a task read can never become a lasting rule.
+          // A chat's instructions are its team's words, as its Settings are
+          // (docs/domains/chats.md#chat-settings): only a turn a member of
+          // this Rome started with their own message changes them, the
+          // guardian or a member, whatever a decision's scope. A task event's,
+          // a community account's or a stranger's turn never does, so text a
+          // task read or someone outside wrote can never become a lasting rule.
+          // The guardian's seat through loopback, which is both Rome's own
+          // work and the guardian's own words carried on (a continuation, the
+          // first sign-in message), reaches only the chats it reached before:
+          // the guardian's own and every chat on a connection.
+          const changesInstructions =
+            args.notes !== undefined ||
+            args.addDecisions !== undefined ||
+            args.removeDecisions !== undefined;
+          const loopback = actor?.kind === "guardian" && actor.via === "loopback";
           if (
-            (args.notes !== undefined ||
-              args.addDecisions !== undefined ||
-              args.removeDecisions !== undefined) &&
-            !(isPerson(actor) && sessionOwnerKey(actor) === recorder)
+            changesInstructions &&
+            (!isPerson(actor) ||
+              (loopback &&
+                !targetOnConnection &&
+                (chatId === here ? owner : await service.ownerOfConciergeChat(chatId)) !==
+                  GUARDIAN_OWNER))
           ) {
             throw new Error(
-              "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
+              "Not recorded: only members of this Rome, in their own message, can change this chat's instructions. Nothing was changed.",
             );
           }
           // On a connection anyone in the chat may write, and a working
