@@ -467,7 +467,6 @@ function TimelineView({
                       variant="ghost"
                       onClick={() => onToggle(routine.id, !routine.enabled)}
                       disabled={!!routine.system}
-                      title={routine.system ? t("system.readOnly") : undefined}
                       className={
                         routine.enabled
                           ? "text-muted-foreground"
@@ -482,13 +481,11 @@ function TimelineView({
                       onClick={() => onDelete(routine.id)}
                       disabled={!!routine.managedBy || !!routine.system}
                       title={
-                        routine.system
-                          ? t("system.readOnly")
-                          : routine.managedBy
-                            ? t("managed.deleteDisabled", {
-                                app: routine.managedBy,
-                              })
-                            : undefined
+                        routine.managedBy
+                          ? t("managed.deleteDisabled", {
+                              app: routine.managedBy,
+                            })
+                          : undefined
                       }
                       className="text-destructive hover:bg-destructive-bg"
                     >
@@ -1133,7 +1130,6 @@ function RoutineCard({
               <span> · {t("done.ranAt", { when: relativeTime(routine.lastFiredAt) })}</span>
             )}
             {managedBy && <span> · {t("managed.badge", { app: managedBy })}</span>}
-            {readOnly && <span> · {t("system.badge")}</span>}
           </p>
         </div>
       </Link>
@@ -1153,7 +1149,6 @@ function RoutineCard({
         <Switch
           checked={routine.enabled}
           disabled={readOnly}
-          title={readOnly ? t("system.readOnly") : undefined}
           onCheckedChange={(checked) => onToggle(routine.id, checked)}
           aria-label={t("toggle.ariaLabel", { name: accessibleName })}
         />
@@ -1181,11 +1176,7 @@ function RoutineCard({
                 if (!managedBy && !readOnly) onDelete(routine.id);
               }}
             >
-              {readOnly
-                ? t("system.readOnly")
-                : managedBy
-                  ? t("managed.deleteDisabled", { app: managedBy })
-                  : t("delete.menuItem")}
+              {managedBy ? t("managed.deleteDisabled", { app: managedBy }) : t("delete.menuItem")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

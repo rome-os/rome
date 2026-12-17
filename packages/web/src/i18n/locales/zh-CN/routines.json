@@ -264,10 +264,6 @@
     "confirm": "删除",
     "cancel": "保留"
   },
-  "system": {
-    "badge": "Rome 自带 · 在任务中修改",
-    "readOnly": "这是 Rome 自带的例程。在任务里的「每日简报」行暂停或修改，或者直接告诉 Concierge。"
-  },
   "managed": {
     "badge": "由 {{app}} 管理",
     "deleteDisabled": "由 {{app}} 管理 — 请在该应用中删除"

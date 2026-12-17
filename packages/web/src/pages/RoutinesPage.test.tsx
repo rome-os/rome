@@ -366,7 +366,7 @@ describe("RoutinesPage", () => {
     );
   });
 
-  it("shows Rome's own daily briefs read-only: no switch, Run now or delete", async () => {
+  it("shows Rome's own daily briefs read-only, greyed with no words: no switch, Run now or delete", async () => {
     mockBackend({
       routines: [
         scheduleRoutine({
@@ -382,12 +382,12 @@ describe("RoutinesPage", () => {
 
     const toggle = await screen.findByRole("switch", { name: /Daily briefs/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/Rome's own · change it in Tasks/)).toBeTruthy();
+    expect(screen.queryByText(/Rome's own/)).toBeNull();
     expect(
       screen.getByRole("button", { name: /Run Daily briefs now/ }).hasAttribute("disabled"),
     ).toBe(true);
     await user.click(screen.getByRole("button", { name: "Routine options" }));
-    const item = await screen.findByRole("menuitem", { name: /Rome's own routine/ });
+    const item = await screen.findByRole("menuitem", { name: "Delete" });
     expect(item.getAttribute("aria-disabled")).toBe("true");
   });
 
