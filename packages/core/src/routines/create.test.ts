@@ -1532,7 +1532,6 @@ describe("create_routine — key dedup", () => {
   });
 
   it.each([
-    "source-collector:google",
     "concierge-follow:github:repo:push",
     "concierge-brief:x",
     "concierge-brief-held:x",

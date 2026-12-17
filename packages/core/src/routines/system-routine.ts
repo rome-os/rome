@@ -1,28 +1,36 @@
-// Rome's own routines: the ones core makes to collect a connection's mail,
-// watch a follow's events, and run each owner's daily briefs. Each carries
-// out a record kept elsewhere, so none is the guardian's to pause, rename or
-// delete as a routine. A digest routine is not one of them: an owner whose
-// custom schedule stayed on the digest path when briefs came in pauses and
-// resumes it as a routine, since brief_configure only turns it off. The Routines page leaves them out, and the
-// Tasks list shows a follow and the daily briefs as what they are.
+// Rome's own routines: the ones core makes to watch a follow's events and
+// run each owner's daily briefs. Each carries out a record kept elsewhere, so
+// none is the guardian's to pause, rename or delete as a routine. A digest
+// routine is not one of them: an owner whose custom schedule stayed on the
+// digest path when briefs came in pauses and resumes it as a routine, since
+// brief_configure only turns it off. The Routines page shows the daily briefs,
+// read-only, and leaves a follow's routines out. The Tasks list shows a follow
+// and the daily briefs as what they are.
 // docs/domains/chats.md#task-list
 
 import {
   BRIEF_KEY_PREFIX,
   FOLLOW_KEY_PREFIX,
   HELD_BRIEF_KEY_PREFIX,
-  SOURCE_COLLECTOR_KEY_PREFIX,
 } from "./synced-routine-key.js";
 
 /** What a routine of Rome's own carries out. */
-export type SystemRoutineKind = "collector" | "follow" | "brief";
+export type SystemRoutineKind = "follow" | "brief";
 
 const KINDS: ReadonlyArray<readonly [string, SystemRoutineKind]> = [
-  [SOURCE_COLLECTOR_KEY_PREFIX, "collector"],
   [FOLLOW_KEY_PREFIX, "follow"],
   [BRIEF_KEY_PREFIX, "brief"],
   [HELD_BRIEF_KEY_PREFIX, "brief"],
 ];
+
+/**
+ * Whether the Routines page lists Rome's own routines of a kind. Listed ones
+ * are read-only there; a follow's are left out, since its routine is how one
+ * raw event reaches it.
+ */
+export function listedOnRoutinesPage(kind: SystemRoutineKind): boolean {
+  return kind === "brief";
+}
 
 /** What the routine with this key carries out, or null when it is no routine of Rome's own. */
 export function systemRoutineOf(key: string | null | undefined): SystemRoutineKind | null {
@@ -31,8 +39,6 @@ export function systemRoutineOf(key: string | null | undefined): SystemRoutineKi
 }
 
 const WHERE: Record<SystemRoutineKind, string> = {
-  collector:
-    "It collects a connected mailbox's mail for as long as the connection lasts: disconnect the account in Settings → Connections to stop it.",
   follow:
     "It watches what someone follows: change or end the follow with core:concierge_following_configure, or Unfollow on its row in the chat's Tasks.",
   brief:

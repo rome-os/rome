@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +93,8 @@ fun ChatDrawer(
     currentId: String?,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
-    onSignOut: () -> Unit,
+    /** The account row: the app's Settings. */
+    onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
     onSettings: (ConciergeChat) -> Unit = {},
 ) {
@@ -204,14 +206,7 @@ fun ChatDrawer(
                     }
                 }
             }
-            AccountRow(
-                name = workspace.name,
-                host = workspace.api.originUrl.host,
-                onSignOut = {
-                    TopicFold.removeAll(context)
-                    onSignOut()
-                },
-            )
+            AccountRow(name = workspace.name, host = workspace.api.originUrl.host, onClick = onAppSettings)
         }
     }
     RetireDialogs(retire, scope)
@@ -438,11 +433,11 @@ private fun GroupRow(title: String, count: Int, open: Boolean, modifier: Modifie
     }
 }
 
-/** The open Rome's name and address, with the gear whose menu signs out. */
+/** The open Rome's name and address, with a gear: the row opens Settings, as on iOS. */
 @Composable
-private fun AccountRow(name: String, host: String, onSignOut: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
     val colors = drawerColors()
+    val label = stringResource(R.string.account_row_label, name)
     Box(Modifier.padding(top = 8.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -451,7 +446,8 @@ private fun AccountRow(name: String, host: String, onSignOut: () -> Unit) {
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .clickable(role = Role.Button) { menu = true }
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics(mergeDescendants = true) { contentDescription = label }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             Box(
@@ -465,11 +461,8 @@ private fun AccountRow(name: String, host: String, onSignOut: () -> Unit) {
                 Text(host, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp).clip(CircleShape).background(colors.field)) {
-                Icon(RomeIcons.Settings, contentDescription = stringResource(R.string.settings), tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                Icon(RomeIcons.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
             }
-        }
-        Box(Modifier.align(Alignment.TopEnd)) {
-            RomeMenu(menu, { menu = false }, listOf(MenuAction(stringResource(R.string.sign_out), RomeIcons.Logout, onClick = onSignOut)))
         }
     }
 }

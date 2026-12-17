@@ -62,7 +62,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 onSignOut = model::signOut,
             )
             is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
-            is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, onSignOut = model::signOut) }
+            is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
         }
     }
 }

@@ -194,12 +194,16 @@ export function collectMailRecord(
   source: string,
   account: string,
   event: Record<string, unknown>,
-): string {
+  publishedAt?: Date,
+): string | null {
   if (source !== "google" && source !== "microsoft") throw new Error("Unsupported mail source");
   const connectionId = String(event.connectionId ?? "");
   const connection = connections.get(connectionId);
   if (connection.connectionKind !== source || !connection.state())
     throw new Error("Mail connection ended before collection");
+  // Published before this connection was made: an earlier connection's mail,
+  // whose records went when it was disconnected.
+  if (publishedAt && connection.createdAt.getTime() > publishedAt.getTime()) return null;
   const messageId = String(event.messageId ?? "");
   if (!messageId) throw new Error("Mail metadata has no message id");
   records.put({

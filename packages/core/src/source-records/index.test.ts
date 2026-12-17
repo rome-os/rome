@@ -35,6 +35,25 @@ describe("unified mail reads", () => {
       }),
     }) as unknown as Pick<ConnectionRegistry, "get">;
 
+  it("stores no mail published before its connection was made", () => {
+    const made = new Date("2026-12-16T12:00:00Z");
+    const connections = {
+      get: () => ({
+        connectionKind: "google",
+        state: () => "working",
+        createdAt: made,
+      }),
+    } as unknown as Pick<ConnectionRegistry, "get">;
+    const before = new Date(made.getTime() - 1);
+    expect(
+      collectMailRecord(records, connections, "google", "me@example.test", event, before),
+    ).toBeNull();
+    expect(records.query().records).toEqual([]);
+    expect(
+      collectMailRecord(records, connections, "google", "me@example.test", event, made),
+    ).not.toBeNull();
+  });
+
   it("fetches only the exact connection and does not cache or overwrite metadata", async () => {
     const invoke = rs.fn(async () => ({
       status: 200,
@@ -46,7 +65,7 @@ describe("unified mail reads", () => {
       },
     }));
     const connections = connection(invoke);
-    const key = collectMailRecord(records, connections, "google", "me@example.test", event);
+    const key = collectMailRecord(records, connections, "google", "me@example.test", event)!;
     const before = records.get(key);
     const actions: Action[] = [];
     registerSourceRecordActions(
@@ -100,7 +119,7 @@ describe("unified mail reads", () => {
 
   it("reports gone and never falls back to another connection", async () => {
     const connections = connection(rs.fn(async () => ({ status: 404 })));
-    const key = collectMailRecord(records, connections, "google", "me@example.test", event);
+    const key = collectMailRecord(records, connections, "google", "me@example.test", event)!;
     const actions: Action[] = [];
     registerSourceRecordActions(
       {
@@ -168,7 +187,7 @@ describe("unified mail reads", () => {
 
   it("does not fall back after the record's connection disconnects", async () => {
     const connections = connection(rs.fn());
-    const key = collectMailRecord(records, connections, "google", "me@example.test", event);
+    const key = collectMailRecord(records, connections, "google", "me@example.test", event)!;
     const actions: Action[] = [];
     registerSourceRecordActions(
       {
@@ -214,7 +233,7 @@ describe("unified mail reads", () => {
       const key = collectMailRecord(records, connections, "microsoft", "me@example.test", {
         ...event,
         messageId: "immutable",
-      });
+      })!;
       moved = true;
       const actions: Action[] = [];
       registerSourceRecordActions(

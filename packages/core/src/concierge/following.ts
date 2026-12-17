@@ -40,11 +40,9 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { RoutineEngine } from "../routines/engine.js";
 // Digest keys are `concierge-digest:<HH:mm>`; follow keys are
 // `concierge-follow:<source>:<target>:<eventName>`.
-import {
-  DIGEST_KEY_PREFIX,
-  FOLLOW_KEY_PREFIX,
-  SOURCE_COLLECTOR_KEY_PREFIX,
-} from "../routines/synced-routine-key.js";
+import { DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
+import type { BusEvent } from "../events/event-bus.js";
+import { payloadEventId, type DeliveryAnswer, type EventDeliveries } from "../events/deliveries.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import {
@@ -103,6 +101,13 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
 } as const;
 /** The guardian setting that holds the rules and the follows. */
 export const CONCIERGE_FOLLOWING_SETTING_KEY = "conciergeFollowing";
+/** The consumer that collects mail: it answers each mail event once it is stored. */
+export const MAIL_CONSUMER = "core:mail";
+/**
+ * The mail event types read from the sources so far, kept so that mail
+ * published after a restart, before the sources are read again, is taken.
+ */
+export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
 /** Who claims a shared subscription, for the connector's release (rome-os/rome#1658). */
 const CONSUMER = "core:concierge";
 /** Sources change with connections, so their list is reused for at most this long. */
@@ -258,7 +263,21 @@ interface StoredFollowing extends ConciergeFollowRules {
 
 export interface ConciergeFollowingDeps {
   onCollectorReady?(reconcile: () => void): void;
-  collectMail?(source: string, account: string, event: Record<string, unknown>): string;
+  /**
+   * Stores a mail's metadata and answers its record key, or null when the
+   * mail was published before its connection was made: an earlier connection's,
+   * whose records went when it was disconnected.
+   */
+  collectMail?(
+    source: string,
+    account: string,
+    event: Record<string, unknown>,
+    publishedAt?: Date,
+  ): string | null;
+  /** Where mail is taken from the bus: each mail event is owed to {@link MAIL_CONSUMER} until stored. */
+  deliveries?: Pick<EventDeliveries, "register" | "kick">;
+  /** The mail event types kept under {@link MAIL_TOPICS_SETTING_KEY} before this boot. */
+  mailTopics?: readonly string[];
 
   routines: Pick<
     RoutinesRepository,
@@ -275,7 +294,7 @@ export interface ConciergeFollowingDeps {
   runAction(
     name: string,
     args: Record<string, unknown>,
-    options?: { omitFromRecord?: readonly string[] },
+    options?: { omitFromRecord?: readonly string[]; whenWorkersBusy?: "queue" },
   ): Promise<ActionOutcome>;
   settings: Pick<SettingsRepository, "get" | "set">;
   /** Rome's connections and placeholders, as `GET /connections` lists them. */
@@ -617,8 +636,34 @@ export function startConciergeFollowing(
     provider: WatchProvider,
     action: keyof WatchProvider["actions"],
     args: Record<string, unknown>,
-    options?: { omitFromRecord?: readonly string[] },
+    options?: { omitFromRecord?: readonly string[]; whenWorkersBusy?: "queue" },
   ) => outsideAction(() => deps.runAction(provider.actions[action], args, options));
+
+  /** A mailbox source Rome collects: one a provider shipped with Rome declares for collection. */
+  const mailSource = (source: WatchSource) =>
+    deps.collectMail !== undefined &&
+    deps.deliveries !== undefined &&
+    source.provider.firstParty === true &&
+    source.collection === "mail";
+  /**
+   * The event types of mail sources. They only grow: a provider that fails to
+   * answer lists no sources, and mail published meanwhile must still be taken.
+   */
+  const mailTopics = new Set(deps.mailTopics ?? []);
+  const learnMailTopics = (watch: WatchSource[]) => {
+    const before = mailTopics.size;
+    for (const source of watch.filter(mailSource)) {
+      for (const kind of source.kinds) {
+        for (const trigger of kind.triggers) mailTopics.add(trigger.eventName);
+      }
+    }
+    if (mailTopics.size === before) return;
+    void deps.settings
+      .set(MAIL_TOPICS_SETTING_KEY, [...mailTopics])
+      .catch((error: unknown) =>
+        log.warn("mail event types not kept", { error: messageOf(error) }),
+      );
+  };
 
   const readStored = async (): Promise<StoredFollowing> => {
     const value = await deps.settings.get(CONCIERGE_FOLLOWING_SETTING_KEY);
@@ -685,13 +730,15 @@ export function startConciergeFollowing(
   };
   let sourcesCache: SourcesRead | null = null;
   /** Every provider's services and watch sections, the first provider winning a shared service. */
-  const readProviders = async (fresh = false) => {
+  const readProviders = async (fresh = false, waitForWorker = false) => {
     if (!fresh && sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS) return sourcesCache;
     const services: ProviderService[] = [];
     const watch: WatchSource[] = [];
     const retired: RetiredSource[] = [];
     for (const provider of deps.providers()) {
-      const outcome = await run(provider, "sources", {}).catch((error: unknown) => ({
+      // Only a caller outside any action may wait for a worker, as the mail collector is.
+      const options = waitForWorker ? { whenWorkersBusy: "queue" as const } : undefined;
+      const outcome = await run(provider, "sources", {}, options).catch((error: unknown) => ({
         status: "error",
         error: messageOf(error),
       }));
@@ -721,6 +768,7 @@ export function startConciergeFollowing(
         });
       }
     }
+    learnMailTopics(watch);
     const previous = sourcesCache;
     sourcesCache = { at: now(), services, watch, retired };
     void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
@@ -1315,38 +1363,11 @@ export function startConciergeFollowing(
     await deps.routineEngine.deactivate(id);
   };
 
-  const mailSource = (source: WatchSource) =>
-    deps.collectMail !== undefined &&
-    source.provider.firstParty === true &&
-    source.collection === "mail";
-
-  const syncMailCollector = async (source: WatchSource) => {
-    if (!source.account) return;
-    const trigger = source.kinds.flatMap((k) => k.triggers)[0];
-    if (!trigger) return;
-    const key = SOURCE_COLLECTOR_KEY_PREFIX + source.source;
-    const args = { source: source.source, target: source.account, eventName: trigger.eventName };
-    const existing = await deps.routines.findByKey(key);
-    const id = existing
-      ? existing.id
-      : await deps.routines.create({
-          name: "Collect " + source.label,
-          key,
-          chatId: null,
-          trigger: { type: "event-bus", eventName: trigger.eventName },
-          actionName: CONCIERGE_FOLLOW_ACTION,
-          args,
-          keepTriggerPayload: false,
-          createdBy: { kind: "anonymous" },
-        });
-    if (existing)
-      await deps.routines.update(id, {
-        args,
-        enabled: true,
-        keepTriggerPayload: false,
-        trigger: { type: "event-bus", eventName: trigger.eventName },
-      });
-    await reactivate(id);
+  /**
+   * Mail follows have no routines: {@link MAIL_CONSUMER} collects each mail
+   * and hands it to them. Removes the ones made before it did.
+   */
+  const removeMailFollowRoutines = async (source: WatchSource) => {
     for (const routine of await deps.routines.listRoutines()) {
       if (routine.key?.startsWith(FOLLOW_KEY_PREFIX + source.source + ":"))
         await removeRoutine(routine.id);
@@ -1364,7 +1385,7 @@ export function startConciergeFollowing(
     follows: FollowRecord[],
   ) => {
     if (mailSource(source)) {
-      await syncMailCollector(source);
+      await removeMailFollowRoutines(source);
       return;
     }
     const kindsOn = new Set(follows.flatMap((f) => f.kinds));
@@ -2064,10 +2085,12 @@ export function startConciergeFollowing(
       if ((await readStored()).follows.length === 0 && !deps.collectMail) return;
       const read = await readProviders(true);
       const sources = read.watch;
+      // Mail owed while a connection was broken is asked for again now.
+      if (deps.deliveries) deps.deliveries.kick(MAIL_CONSUMER);
       for (const source of sources.filter(mailSource)) {
         if (source.status !== "ready" || !source.account) continue;
         try {
-          await exclusive(() => syncMailCollector(source));
+          await exclusive(() => removeMailFollowRoutines(source));
           const outcome = await run(source.provider, "ensure", {
             source: source.source,
             target: source.account,
@@ -2168,6 +2191,123 @@ export function startConciergeFollowing(
   };
   service.attachFollowing(following);
 
+  /** Hands a normalized event to one follow's owner, through the batch. */
+  const queueForFollow = (
+    follow: FollowRecord,
+    raw: NormalizedEvent,
+    recordKey?: string,
+  ): Record<string, string> => {
+    const event: FollowEvent = {
+      id: String(raw.id),
+      ...(recordKey ? { recordKey } : {}),
+      source: follow.source,
+      kind: String(raw.kind),
+      target: follow.target,
+      account: follow.account,
+      ...(typeof raw.actor === "string" ? { actor: raw.actor } : {}),
+      ...(typeof raw.subject === "string" ? { subject: raw.subject } : {}),
+      ...(typeof raw.url === "string" ? { url: raw.url } : {}),
+      ...(typeof raw.excerpt === "string" ? { excerpt: raw.excerpt } : {}),
+      byYou: raw.byYou === true,
+      addressedTo: addressedToOf(raw.addressedTo),
+      labels: cleanLabels(raw.labels),
+      at: now(),
+      owner: ownerOfFollow(follow),
+    };
+    const queued = outsideAction(() => batcher.add(event));
+    return queued ? { queued: event.kind } : { ignored: "already queued" };
+  };
+
+  /** The mailbox a mail event names, in lower case. */
+  const mailboxOf = (event: BusEvent) =>
+    typeof event.payload.emailAddress === "string" ? event.payload.emailAddress.toLowerCase() : "";
+  /** A mailbox that must be connected or reconnected, in the words core's mail reads use. */
+  const NEEDS_CONNECTION = /\b[a-z_]+_(not_connected|connection_broken):/;
+
+  /**
+   * Collects one mail: the connection normalizes it, its metadata is stored,
+   * then each follow of the mailbox gets it. Taken only once stored; a failure
+   * throws, and the event is delivered again later.
+   */
+  const collectMailEvent = async (event: BusEvent): Promise<DeliveryAnswer> => {
+    const readsIt = (s: WatchSource) =>
+      mailSource(s) && s.kinds.some((k) => k.triggers.some((t) => t.eventName === event.name));
+    const read = async (fresh: boolean) => (await readProviders(fresh, true)).watch.find(readsIt);
+    const source = (await read(false)) ?? (await read(true));
+    // Also when the provider did not answer: the event waits for it.
+    if (!source) throw new Error(`No mail source reads ${event.name} now`);
+    const account = source.account ?? mailboxOf(event);
+    if (!account) return "rejected";
+    // Not connected: the mail waits without reading anything, and a
+    // connection change asks again (reconcile's kick).
+    if (source.status === "not_connected") return "not_yet";
+    // A read that fails throws out of the connection's action, or answers an error.
+    const outcome = await run(
+      source.provider,
+      "normalize",
+      {
+        source: source.source,
+        eventName: event.name,
+        payload: event.payload,
+        account,
+        kinds: source.kinds.map((k) => k.kind),
+      },
+      // Delivered outside any action, one mail of a mailbox at a time, so it may wait for a worker.
+      { omitFromRecord: ["payload"], whenWorkersBusy: "queue" },
+    ).catch((error: unknown): ActionOutcome => ({ status: "error", error: messageOf(error) }));
+    if (outcome.status !== "ok") {
+      const error = failure(source.provider.actions.normalize, outcome);
+      // The mailbox's mail waits until it is connected again, without counting a failure.
+      if (NEEDS_CONNECTION.test(error)) {
+        log.info("mail waits for its connection", { source: source.source });
+        return "not_yet";
+      }
+      throw new Error(error);
+    }
+    const normalized = outcome.data as
+      | { keep: false; reason: string }
+      | { keep: true; event: NormalizedEvent }
+      | undefined;
+    if (!normalized?.keep) {
+      log.info("mail not collected", {
+        source: source.source,
+        reason: normalized?.reason ?? "dropped",
+      });
+      return "rejected";
+    }
+    const recordKey = deps.collectMail!(
+      source.source,
+      account,
+      normalized.event,
+      new Date(event.emittedAt),
+    );
+    if (recordKey === null) {
+      log.info("mail of an earlier connection not collected", { source: source.source });
+      return "rejected";
+    }
+    const kind = String(normalized.event.kind);
+    // Each person who follows the mailbox hears it once, through their own follow.
+    for (const follow of (await readStored()).follows) {
+      if (follow.source !== source.source) continue;
+      if (follow.target.toLowerCase() !== account.toLowerCase()) continue;
+      if (!follow.kinds.includes(kind)) continue;
+      queueForFollow(follow, normalized.event, recordKey);
+    }
+    return "taken";
+  };
+  if (deps.deliveries && deps.collectMail) {
+    deps.deliveries.register({
+      name: MAIL_CONSUMER,
+      takes: (event) => mailTopics.has(event.name),
+      keyOf: (event) => JSON.stringify([event.name, mailboxOf(event)]),
+      idOf: (event) =>
+        typeof event.payload.messageId === "string"
+          ? JSON.stringify([event.name, mailboxOf(event), event.payload.messageId])
+          : payloadEventId(event),
+      handle: collectMailEvent,
+    });
+  }
+
   deps.actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOW_ACTION,
@@ -2193,63 +2333,23 @@ export function startConciergeFollowing(
       const follows = (await readStored()).follows.filter(
         (f) => f.source === source && f.target === target,
       );
+      if (follows.length === 0) return { status: "ok", data: { ignored: "not followed" } };
       const watchedSource = (await readSources()).find((s) => s.source === source);
-      const collectingMail = watchedSource !== undefined && mailSource(watchedSource);
-      if (follows.length === 0 && !collectingMail)
-        return { status: "ok", data: { ignored: "not followed" } };
       const provider = watchedSource?.provider;
       if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
+      // A follow routine of a mailbox made before mail was collected: core:mail hands its mail on.
+      if (mailSource(watchedSource)) {
+        return { status: "ok", data: { ignored: "mail reaches its follows when collected" } };
+      }
       const results: Record<string, string>[] = [];
-      let collected:
-        | { keep: true; event: NormalizedEvent }
-        | { keep: false; reason: string }
-        | undefined;
-      let recordKey: string | undefined;
-      let collectionError: unknown;
-      if (collectingMail) {
+      for (const follow of follows) {
+        // The event itself (a whole mail, say) stays out of the execution record.
         const outcome = await run(
           provider,
           "normalize",
-          {
-            source,
-            eventName,
-            payload,
-            account: target,
-            kinds: watchedSource!.kinds.map((k) => k.kind),
-          },
+          { source, eventName, payload, account: follow.account, kinds: follow.kinds },
           { omitFromRecord: ["payload"] },
         );
-        if (outcome.status !== "ok") throw new Error(failure(provider.actions.normalize, outcome));
-        collected = outcome.data as typeof collected;
-        if (collected?.keep) {
-          try {
-            recordKey = deps.collectMail!(source, target, collected.event);
-          } catch (error) {
-            collectionError = error;
-            log.warn("mail metadata write failed, dispatching alerts before retry", {
-              source,
-              error: messageOf(error),
-            });
-          }
-        }
-      }
-      for (const follow of follows) {
-        if (
-          collectingMail &&
-          collected?.keep &&
-          !follow.kinds.includes(String(collected.event.kind))
-        )
-          continue;
-        const owner = ownerOfFollow(follow);
-        // The event itself (a whole mail, say) stays out of the execution record.
-        const outcome = collectingMail
-          ? { status: "ok", data: collected }
-          : await run(
-              provider,
-              "normalize",
-              { source, eventName, payload, account: follow.account, kinds: follow.kinds },
-              { omitFromRecord: ["payload"] },
-            );
         if (outcome.status !== "ok") {
           return { status: "error", error: failure(provider.actions.normalize, outcome) };
         }
@@ -2261,28 +2361,8 @@ export function startConciergeFollowing(
           results.push({ ignored: normalized?.reason ?? "dropped" });
           continue;
         }
-        const raw = normalized.event;
-        const event: FollowEvent = {
-          id: String(raw.id),
-          ...(recordKey ? { recordKey } : {}),
-          source: follow.source,
-          kind: String(raw.kind),
-          target: follow.target,
-          account: follow.account,
-          ...(typeof raw.actor === "string" ? { actor: raw.actor } : {}),
-          ...(typeof raw.subject === "string" ? { subject: raw.subject } : {}),
-          ...(typeof raw.url === "string" ? { url: raw.url } : {}),
-          ...(typeof raw.excerpt === "string" ? { excerpt: raw.excerpt } : {}),
-          byYou: raw.byYou === true,
-          addressedTo: addressedToOf(raw.addressedTo),
-          labels: cleanLabels(raw.labels),
-          at: now(),
-          owner,
-        };
-        const queued = outsideAction(() => batcher.add(event));
-        results.push(queued ? { queued: event.kind } : { ignored: "already queued" });
+        results.push(queueForFollow(follow, normalized.event));
       }
-      if (collectionError) throw collectionError;
       return { status: "ok", data: results.length === 1 ? results[0] : { results } };
     },
   });

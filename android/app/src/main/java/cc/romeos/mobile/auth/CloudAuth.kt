@@ -136,6 +136,18 @@ class CloudAuth(
         }
     }
 
+    /**
+     * Whether the signed-in account still exists, after its account page closed: false once Rome
+     * Cloud turns the credential down, true when it answers, null when it cannot be reached.
+     */
+    suspend fun accountExists(): Boolean? =
+        try {
+            cloudRequest("v1/instances")
+            true
+        } catch (e: AuthException) {
+            if (e.error == AuthError.CloudUnauthorized) false else null
+        }
+
     /** An instance origin the app opens: https, never Rome Cloud's own host. */
     fun opens(instanceOrigin: String): Boolean {
         val url = runCatching { instanceOrigin.toHttpUrl() }.getOrNull() ?: return false
