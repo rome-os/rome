@@ -227,6 +227,68 @@ describe("EmailAdapter.ingestInbound", () => {
     // The duplicate is dropped before the body pull, so no second provider hit.
     expect(provider.getMessage).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects a signed body that is no mail event, before asking the provider", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const bodies = [
+      "not json",
+      "{}",
+      "null",
+      JSON.stringify({ ...buildEvent(), threadId: "" }),
+      JSON.stringify({ ...buildEvent(), attachments: {} }),
+      JSON.stringify({ ...buildEvent(), providerMessageId: "", id: "" }),
+      JSON.stringify({ ...buildEvent(), providerMessageId: 7 }),
+      JSON.stringify({ ...buildEvent(), attachments: [null] }),
+      JSON.stringify({ ...buildEvent(), from: [{ email: 42 }] }),
+      JSON.stringify({ ...buildEvent(), receivedAt: "yesterday" }),
+      JSON.stringify({ ...buildEvent(), receivedAt: 0 }),
+    ];
+
+    for (const raw of bodies) {
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
+        status: "rejected",
+        reason: "invalid_json",
+      });
+    }
+    expect(received).toHaveLength(0);
+    expect(provider.getMessage).not.toHaveBeenCalled();
+  });
+
+  it("reads an optional field sent as null as absent", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const raw = JSON.stringify({
+      ...buildEvent(),
+      subject: null,
+      preview: null,
+      receivedAt: null,
+      from: [{ email: GUARDIAN, name: null }],
+      attachments: [{ blobId: "b1", type: "text/plain", name: null, cid: null, disposition: null }],
+    });
+
+    const before = Date.now();
+    const result = await adapter.ingestInbound(raw, sign(raw));
+
+    expect(result.status).toBe("dispatched");
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      senderDisplayName: GUARDIAN,
+      text: "hello from the full body",
+      thread: { kind: "dm" },
+      attachments: [{ type: "document", mimeType: "text/plain" }],
+    });
+    expect(received[0].thread).not.toHaveProperty("name");
+    expect(received[0].timestamp.getTime()).toBeGreaterThanOrEqual(before);
+  });
 });
 
 describe("EmailAdapter.send", () => {

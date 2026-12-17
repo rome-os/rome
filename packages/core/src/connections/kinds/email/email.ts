@@ -134,6 +134,68 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
   }));
 }
 
+/** Optional fields Rome Cloud may send as JSON null: null counts as absent. */
+const NULLABLE_FIELDS = new Set(["subject", "preview", "name", "cid", "disposition", "receivedAt"]);
+
+/** The mail event a signed body holds, or null when it holds none: no JSON,
+ *  or JSON without the fields a message is built from. */
+function parseMailEvent(rawBody: string): RomeMailEvent | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(rawBody, (key, field) =>
+      field === null && NULLABLE_FIELDS.has(key) ? undefined : field,
+    );
+  } catch (err) {
+    log.warn("inbound email dropped: invalid JSON", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+  if (!isMailEvent(value)) {
+    log.warn("inbound email dropped: not a mail event");
+    return null;
+  }
+  return value;
+}
+
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** Absent, or a value of the kind `test` checks. */
+const absentOr = (value: unknown, test: (v: unknown) => boolean) =>
+  value === undefined || test(value);
+const isString = (value: unknown) => typeof value === "string";
+const isDate = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
+const listOf = (test: (v: unknown) => boolean) => (value: unknown) =>
+  Array.isArray(value) && value.every(test);
+const isAddress = (value: unknown) =>
+  isObject(value) && absentOr(value.email, isString) && absentOr(value.name, isString);
+const isPart = (value: unknown) =>
+  isObject(value) &&
+  absentOr(value.type, isString) &&
+  absentOr(value.blobId, isString) &&
+  absentOr(value.name, isString) &&
+  absentOr(value.cid, isString) &&
+  absentOr(value.disposition, isString);
+
+/** Whether `value` has every field a message is read from, of the right kind. */
+function isMailEvent(value: unknown): value is RomeMailEvent {
+  if (!isObject(value)) return false;
+  return (
+    value.type === "message.received" &&
+    isText(value.threadId) &&
+    absentOr(value.providerMessageId, isString) &&
+    absentOr(value.id, isString) &&
+    (isText(value.providerMessageId) || isText(value.id)) &&
+    absentOr(value.from, listOf(isAddress)) &&
+    absentOr(value.attachments, listOf(isPart)) &&
+    absentOr(value.preview, isString) &&
+    absentOr(value.subject, isString) &&
+    absentOr(value.receivedAt, isDate) &&
+    absentOr(value.authentication, isObject)
+  );
+}
+
 /**
  * Email as a first-class channel. Inbound is push-driven by Rome Cloud: the
  * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
@@ -576,15 +638,8 @@ export class EmailAdapter {
       return { status: "rejected", reason: "bad_signature" };
     }
 
-    let event: RomeMailEvent;
-    try {
-      event = JSON.parse(rawBody) as RomeMailEvent;
-    } catch (err) {
-      log.warn("inbound email dropped: invalid JSON", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return { status: "rejected", reason: "invalid_json" };
-    }
+    const event = parseMailEvent(rawBody);
+    if (!event) return { status: "rejected", reason: "invalid_json" };
 
     if (!this.messageHandler) {
       log.warn("inbound email dropped: no message handler registered");
