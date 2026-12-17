@@ -115,11 +115,13 @@ A numbered requirement says why the lines under it exist. The lines under it say
 - <A case the person has not decided, and what the product does until then.>
 ````
 
+## Folders
+
+**Each area of the product has its own folder, with its own README and concept docs, and a `between-concepts.md` once it has two or more concepts.** Rome is too large for one set, so an area such as Connections or Access stands alone, and its README says what that area is for.
+
 ## The README
 
-**Each area of the product has its own folder, with its own README, concept docs and `between-concepts.md`.** Rome is too large for one set, so an area such as Connections or Access stands alone, and its README says what that area is for.
-
-**It is the first doc a newcomer reads, and it says where the weight of the product is.**
+**The README is the first doc a newcomer reads, and it says where the weight of the product is.**
 
 **The purpose sentence, the core concepts, and the requirements the product cannot lose come from the person.** The docs alone do not show them, so ask.
 
