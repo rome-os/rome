@@ -133,6 +133,7 @@ internal fun FormField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = false,
     minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     enabled: Boolean = true,
 ) {
     val clear = Color.Transparent
@@ -142,6 +143,7 @@ internal fun FormField(
         placeholder = { Text(placeholder) },
         singleLine = singleLine,
         minLines = minLines,
+        maxLines = maxLines,
         enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge,
         keyboardOptions = KeyboardOptions(

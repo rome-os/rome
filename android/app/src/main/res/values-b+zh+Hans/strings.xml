@@ -104,6 +104,11 @@
     <string name="cancel_reply">取消回复</string>
     <string name="copy">复制</string>
     <string name="select_text">选择文字</string>
+    <string name="report">举报</string>
+    <string name="report_reply">举报回复</string>
+    <string name="report_note_placeholder">有什么问题？（选填）</string>
+    <string name="report_who_gets_it">Rome 团队会收到这条回复和你的说明。</string>
+    <string name="report_sent">已举报，谢谢。</string>
     <string name="today_at">今天 %1$s</string>
     <string name="yesterday_at">昨天 %1$s</string>
 
