@@ -109,16 +109,6 @@ describe("a chat on a connection on the chat routes", () => {
     await expect(thread.json()).resolves.toMatchObject({ id: threadId, kind: "topic" });
   });
 
-  it("is followed live, as a topic chat is", async () => {
-    const { runtime, routes } = createWebchatRuntime(deps);
-    await expect(runtime.hasStoredSession(chatId)).resolves.toBe(true);
-    await expect(runtime.hasStoredSession(threadId)).resolves.toBe(true);
-    await expect(runtime.hasStoredSession("no-such-chat")).resolves.toBe(false);
-    const events = await runWithSessionActor(guardian, () => routes.request(at("/events")));
-    expect(events.status).toBe(200);
-    await events.body?.cancel();
-  });
-
   it("refuses a message from the dashboard", async () => {
     const sent = await request(guardian, at("/turns"), json("POST", { message: "Hi" }));
     expect(sent.status).toBe(409);

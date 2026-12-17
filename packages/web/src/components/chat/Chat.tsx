@@ -141,6 +141,7 @@ import { runningTurnIdOf, useStreamingSessions } from "@/hooks/use-streaming-ses
 import { useChatTabStatus } from "@/hooks/use-tab-status";
 import {
   type WidgetHost,
+  READ_ONLY_WIDGET_HOST,
   WidgetHostContext,
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
@@ -534,9 +535,9 @@ export interface ChatProps {
 }
 
 /**
- * How often an open chat on a connection reads itself again: its Concierge's
- * turns come live, but its people speak on their platform, which tells the
- * dashboard nothing. The iOS app reads it again as often.
+ * How often an open chat on a connection reads itself again: what is said in
+ * it, by its people on their platform and by the Concierge there, reaches no
+ * live topic of the dashboard's. The iOS app reads it again as often.
  */
 const CONNECTION_CHAT_REREAD_MS = 15_000;
 
@@ -589,6 +590,10 @@ export function Chat({
   connection,
 }: ChatProps) {
   const concierge = variant === "concierge";
+  // A chat on a connection is read here, never spoken in: nothing in it
+  // writes to the chat, so it offers no reply, comment, share, rating,
+  // dropped file or card answer.
+  const onConnection = connection !== undefined;
   const pageSize = concierge ? CONCIERGE_PAGE_SIZE : CHAT_PAGE_SIZE;
   const { t } = useTranslation("chat");
   const { apps: installedApps } = useAppsList({ enabled: appChatId !== undefined });
@@ -1292,9 +1297,9 @@ export function Chat({
   // The mobile "⋯" menu lives in FreeGrid's header, not here, so it kicks the
   // share flow over the workspace event bus.
   useEffect(() => {
-    if (!workspaceEventBus) return;
+    if (!workspaceEventBus || onConnection) return;
     return workspaceEventBus.on("share:start", () => enterShareMode());
-  }, [workspaceEventBus, enterShareMode]);
+  }, [workspaceEventBus, enterShareMode, onConnection]);
 
   // Leaving the chat drops any in-progress selection.
   useEffect(() => {
@@ -1672,7 +1677,11 @@ export function Chat({
   }, [mainSessionId, loadMessages]);
 
   // Subscribe to the main session's events through useLiveEvents.
-  const sessionEventIds = useMemo(() => (mainSessionId ? [mainSessionId] : []), [mainSessionId]);
+  // A chat on a connection has no live topic: it reads itself again on a timer.
+  const sessionEventIds = useMemo(
+    () => (mainSessionId && !onConnection ? [mainSessionId] : []),
+    [mainSessionId, onConnection],
+  );
   // Turns a provider card explains: their end shows no error banner.
   const cardedTurnsRef = useRef(new Set<string>());
   const handleMessageInsert = useCallback(
@@ -1710,7 +1719,6 @@ export function Chat({
     [loadMessages],
   );
 
-  const onConnection = connection !== undefined;
   useEffect(() => {
     if (!onConnection || !mainSessionId) return;
     const timer = window.setInterval(() => {
@@ -2690,7 +2698,8 @@ export function Chat({
   );
   // A pinned chat always says so in its last row, with one way back, an empty one too.
   const pinnedHint =
-    mainSessionId && pinnedModel && !isArchived ? (
+    // A chat on a connection changes its model in its Settings, by its owner.
+    mainSessionId && pinnedModel && !isArchived && !onConnection ? (
       <PinnedModelHint
         sessionId={mainSessionId}
         pinnedModel={pinnedModel}
@@ -2753,7 +2762,7 @@ export function Chat({
   // A shared chat takes no files: the composer is hidden while sharing.
   const fileDrop = useFileDropArea({
     onActiveChange: setIsDraggingFiles,
-    refuse: () => sharingRef.current,
+    refuse: () => sharingRef.current || onConnection,
     onDrop: (event) => {
       event.stopPropagation();
       const files = extractFilesFromDataTransfer(event.dataTransfer);
@@ -3288,7 +3297,7 @@ export function Chat({
   );
 
   const page = (
-    <WidgetHostContext.Provider value={widgetHost}>
+    <WidgetHostContext.Provider value={onConnection ? READ_ONLY_WIDGET_HOST : widgetHost}>
       <TooltipProvider delayDuration={150}>
         {sessionEventIds.map((sid) => (
           <ChatSessionEvents
@@ -3417,7 +3426,7 @@ export function Chat({
                               activeTraceTarget={traceDrawerTarget}
                               subagentIconByName={subagentIconByName}
                               actions={blockActions}
-                              feedback
+                              feedback={!onConnection}
                               fork={forkable}
                               variant={variant}
                               unreadFrom={unread?.firstId ?? null}
@@ -3757,14 +3766,14 @@ export function Chat({
   );
 
   return (
-    <ReplyDraftProvider value={replyDraft}>
-      <MessageSharingContext.Provider value={shareMessageTurn}>
+    <ReplyDraftProvider value={onConnection ? null : replyDraft}>
+      <MessageSharingContext.Provider value={onConnection ? null : shareMessageTurn}>
         <LiveReactionsProvider value={liveReactions}>
           <LiveMessageStatusesProvider value={liveStatuses}>
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
                 <PinnedMessagesProvider value={pinnedMessages}>
-                  <FileAskRomeContext.Provider value={ownFileAskRome}>
+                  <FileAskRomeContext.Provider value={onConnection ? null : ownFileAskRome}>
                     {page}
                     {outputsPane.sheet}
                   </FileAskRomeContext.Provider>

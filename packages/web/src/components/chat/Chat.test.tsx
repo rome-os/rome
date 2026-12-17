@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { forwardRef, memo, useImperativeHandle, type ReactNode } from "react";
+import { forwardRef, memo, useContext, useImperativeHandle, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -15,7 +15,8 @@ import { requestConciergeJump } from "@/components/concierge/concierge-jump";
 import { searchJumpState } from "@/lib/chat-search-jump";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
 import { useReplyDraft } from "@/components/chat/reply/reply-draft";
-import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
+import { MessageSharingContext, ShareMessageButton } from "@/components/chat/ShareMessageButton";
+import { WidgetHostContext } from "@/components/chat/entries/widget-ui/turn-fields";
 import type { ConciergeActivity } from "@rome/api-types/concierge-activity";
 import { taskLink } from "@rome/api-types/task-link";
 import { SlotOutlet, SlotProvider, useSlotOutlet } from "@/components/slot";
@@ -260,8 +261,10 @@ rs.mock("@/components/chat/MessageList", () => ({
     unreadFrom,
     contentRef,
     tail,
+    feedback,
   }: {
     tail?: ReactNode;
+    feedback?: boolean;
     unreadFrom?: string | null;
     contentRef: (node: HTMLElement | null) => void;
     onOpenStoredTrace: (target: unknown) => void;
@@ -287,6 +290,10 @@ rs.mock("@/components/chat/MessageList", () => ({
         data-output-links={useOutputLinks() ? "true" : ""}
         data-unread-from={unreadFrom ?? ""}
         data-writing={live.writing?.writing ? "true" : ""}
+        data-feedback={feedback ? "true" : ""}
+        data-reply={useReplyDraft() ? "true" : ""}
+        data-sharing={useContext(MessageSharingContext) ? "true" : ""}
+        data-widgets-read-only={useContext(WidgetHostContext)?.readOnly ? "true" : ""}
       >
         {live.identity.name}
       </div>
@@ -3453,7 +3460,12 @@ describe("Chat Concierge empty state", () => {
       />,
     );
     // The transcript, its jump to latest and the header are a topic chat's.
-    expect(await screen.findByTestId("message-list")).toBeTruthy();
+    const list = await screen.findByTestId("message-list");
+    // Nothing in it writes to the chat.
+    expect(list.getAttribute("data-feedback")).toBe("");
+    expect(list.getAttribute("data-reply")).toBe("");
+    expect(list.getAttribute("data-sharing")).toBe("");
+    expect(list.getAttribute("data-widgets-read-only")).toBe("true");
     expect(screen.getByRole("button", { name: "jumpToLatest" })).toBeTruthy();
     // Its people speak on their platform: a line stands where the composer would be.
     expect(document.querySelector("[data-connection-chat-note]")?.textContent).toBe(
