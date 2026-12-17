@@ -272,6 +272,31 @@ describe("trace archives (real SQLite and worker)", () => {
     expect(archiveRows()).toHaveLength(1);
   });
 
+  it("writes a session_init block with its system prompt, not the reference to it", async () => {
+    sqlite
+      .prepare(
+        "INSERT INTO rome_system_prompts(hash, content, created_at) VALUES ('prompt-hash', 'You are Rome.', 0)",
+      )
+      .run();
+    seed("session", [
+      { type: "session_init", sessionId: "agent", systemPromptRef: "prompt-hash" },
+      ...ARCHIVE_KEEP_BLOCK_TYPES.map((type) => ({ type })),
+    ]);
+
+    await archiver().runPass();
+
+    const file = traceArchiveFile(root, "session", archiveRows()[0]!.id);
+    const lines = gunzipSync(readFileSync(file)).toString().trim().split("\n");
+    const init = lines
+      .map((line) => JSON.parse(line) as { block?: { type?: string } })
+      .find((line) => line.block?.type === "session_init");
+    expect(init?.block).toEqual({
+      type: "session_init",
+      sessionId: "agent",
+      systemPrompt: "You are Rome.",
+    });
+  });
+
   it("streams more data than the worker heap without blocking the main event loop", async () => {
     seed("large", []);
     const insert = sqlite.prepare(

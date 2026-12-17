@@ -2252,6 +2252,52 @@ describe("WebChatRepository", () => {
       ]);
     });
 
+    it("stores each system prompt once and gives every read the whole block back", async () => {
+      await repo.createSession("sess-prompt", "Prompt");
+      const prompt = "You are Rome. ".repeat(1000);
+      const init = (n: number) => ({
+        type: "session_init",
+        sessionId: `agent-${n}`,
+        systemPrompt: prompt,
+        userPrompt: `question ${n}`,
+      });
+      for (const n of [1, 2]) {
+        await repo.appendTraceBlocks({
+          messageId: `msg-prompt-${n}`,
+          sessionId: "sess-prompt",
+          turnId: `turn-prompt-${n}`,
+          startSeq: 0,
+          blocks: [init(n), resultBlock],
+        });
+      }
+
+      // One stored prompt, and blocks that only name it.
+      const prompts = testDb.db.all<{ content: string }>(
+        sql`SELECT content FROM rome_system_prompts`,
+      );
+      expect(prompts).toEqual([{ content: prompt }]);
+      const stored = testDb.db.all<{ content: string }>(sql`
+        SELECT content FROM rome_agent_trace_blocks
+        WHERE session_id = 'sess-prompt' AND seq = 0 ORDER BY message_id`);
+      for (const row of stored) {
+        expect(row.content).not.toContain("You are Rome.");
+        expect(JSON.parse(row.content)).toMatchObject({
+          type: "session_init",
+          systemPromptRef: expect.any(String),
+        });
+      }
+
+      // Every read sees the block as it was written.
+      const whole = (n: number) => [init(n), resultBlock];
+      const contents = await repo.getTraceContents("sess-prompt");
+      expect(contents.map((trace) => JSON.parse(trace.content))).toEqual([whole(1), whole(2)]);
+      expect(JSON.parse((await repo.getMessageContent("msg-prompt-1"))!)).toEqual(whole(1));
+      const [byTurn] = await repo.getTraceContentsByTurns([
+        { sessionId: "sess-prompt", turnId: "turn-prompt-2" },
+      ]);
+      expect(JSON.parse(byTurn!.content)).toEqual(whole(2));
+    });
+
     it("updates accounting columns when the terminal block arrives in a later batch", async () => {
       await repo.createSession("sess-append-accounting", "Append Accounting");
       await repo.appendTraceBlocks({

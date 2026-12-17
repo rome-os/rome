@@ -10,6 +10,17 @@ import { createGunzip, createGzip } from "node:zlib";
 import Database from "better-sqlite3";
 import type { ArchiveManifest } from "../db/repositories/trace-archives.js";
 
+// A block's content as an archive keeps it: a session_init block's
+// systemPromptRef swapped back for the prompt, so the file needs no other
+// table. The same as traceBlockContentSql("b") in webchat/repository.ts,
+// repeated because this worker imports no other module.
+const blockContentSql = `CASE WHEN b.content LIKE '{"type":"session_init"%'
+    AND json_extract(b.content, '$.systemPromptRef') IS NOT NULL
+  THEN json_set(json_remove(b.content, '$.systemPromptRef'), '$.systemPrompt',
+    (SELECT p.content FROM rome_system_prompts p
+      WHERE p.hash = json_extract(b.content, '$.systemPromptRef')))
+  ELSE b.content END`;
+
 export interface ArchiveFile {
   manifest: ArchiveManifest;
   sha256: string;
@@ -142,7 +153,7 @@ async function exportFile(
       blockCount: messages.reduce((n, m) => n + m.blockCount + (m.legacyCount ?? 0), 0),
     };
     const blocks =
-      db.prepare(`SELECT b.message_id AS messageId, m.turn_id AS turnId, b.seq, b.content
+      db.prepare(`SELECT b.message_id AS messageId, m.turn_id AS turnId, b.seq, ${blockContentSql} AS content
       FROM rome_agent_messages m JOIN rome_agent_trace_blocks b ON b.message_id = m.id
       WHERE m.session_id = ? AND m.role = 'trace' AND m.trace_archive_id IS NULL ORDER BY m.id, b.seq`);
     const legacy =

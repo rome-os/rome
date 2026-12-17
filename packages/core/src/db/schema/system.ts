@@ -1279,6 +1279,17 @@ export const romeAgentTraceBlocks = sqliteTable(
   ],
 );
 
+// Each system prompt a trace's session_init block carried, once per content.
+// A turn's prompt is about 100 KB and most turns repeat one their chat already
+// ran with, so a block keeps `systemPromptRef` (this row's hash) instead, and
+// reads of the block put the prompt back. Not a FK, as with the blocks.
+export const romeSystemPrompts = sqliteTable("rome_system_prompts", {
+  // sha256 hex of `content`.
+  hash: text("hash").primaryKey(),
+  content: text("content").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
 // A chat's outputs: the files its agent wrote or showed, one row each time it
 // did. Vocabulary: docs/domains/chats.md#outputs. Not a FK, as with the trace
 // blocks above: rows are recorded with the trace, whose session row may not

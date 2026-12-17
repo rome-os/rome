@@ -48,6 +48,10 @@ const REQUIRED_SCHEMA_PROBES: readonly SchemaProbe[] = [
     query: sql`SELECT "message_id", "seq", "session_id", "content" FROM "rome_agent_trace_blocks" LIMIT 0`,
   },
   {
+    name: "rome_system_prompts",
+    query: sql`SELECT "hash", "content", "created_at" FROM "rome_system_prompts" LIMIT 0`,
+  },
+  {
     name: "webchat_workspace_layouts",
     query: sql`SELECT "session_id", "layout", "updated_at" FROM "webchat_workspace_layouts" LIMIT 0`,
   },
