@@ -239,7 +239,12 @@ export function registerGithubAppActions(
           const gone =
             result.status === "ok" ||
             (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
-          if (gone) await edit(without(repo));
+          if (gone) {
+            // Keep the newest watch's key first: when this is the newest watch,
+            // its key would otherwise leave with it.
+            await currentSecret();
+            await edit(without(repo));
+          }
           return result;
         });
       }

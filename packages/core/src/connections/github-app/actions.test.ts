@@ -303,6 +303,22 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(sent(s.fetchImpl).body).toMatchObject({ repo: "acme/a", depositSecret: LAST });
   });
 
+  it("keeps the newest watch's key when that watch stops before any renewal", async () => {
+    const FIRST = "f".repeat(64);
+    const LAST = "l".repeat(64);
+    const kept = [
+      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: FIRST },
+      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: LAST },
+    ];
+    const s = setup({ secret: null, kept, answer: { status: 200, body: {} } });
+    await s.run({ repo: "acme/b", stop: true });
+    expect(s.secret()).toBe(LAST);
+
+    s.fetchImpl.mockClear();
+    await s.renew();
+    expect(sent(s.fetchImpl).body).toMatchObject({ repo: "acme/a", depositSecret: LAST });
+  });
+
   it("refuses to follow when no key is kept", async () => {
     const s = setup({ secret: null });
     const result = await s.run({ repo: "acme/b", depositSecret: SECRET });
