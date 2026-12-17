@@ -47,6 +47,17 @@ class TaskListApiTest {
         assertEquals("error", (groups[1].items[1] as TaskRow.Routine).lastRun?.status)
     }
 
+    @Test fun leavesOutAGroupOfRowsItCannotReadButKeepsEnded() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(200).body(
+                """{"chatId":"c1","groups":[
+                {"key":"scheduled","items":[{"kind":"brief","times":["09:00"],"enabled":true,"nextAt":null}]},
+                {"key":"ended","items":[],"total":3,"nextCursor":null}]}""",
+            ).build(),
+        )
+        assertEquals(listOf("ended"), api().taskList("c1").map { it.key })
+    }
+
     @Test fun rowActionsUseTheListsRoutes() = runTest {
         repeat(3) { server.enqueue(MockResponse.Builder().code(200).body("""{"ok":true}""").build()) }
         val api = api()

@@ -444,6 +444,7 @@ final class FakeBackend: RomeBackend {
     func unfollowListed(chatId: String, source: String, target: String) async throws { try listAction("unfollow \(source):\(target)") }
     func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws { try listAction("\(enabled ? "resume" : "pause") \(routineId)") }
     func deleteListedRoutine(chatId: String, routineId: String) async throws { try listAction("delete \(routineId)") }
+    func setListedBriefEnabled(chatId: String, enabled: Bool) async throws { try listAction("\(enabled ? "resume" : "pause") brief") }
 
     /// Off, every send fails, as it always did here.
     var sendSucceeds = false

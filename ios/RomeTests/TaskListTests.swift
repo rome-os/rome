@@ -12,6 +12,7 @@ private let listJSON = #"""
  {"key":"scheduled","items":[
   {"kind":"follow","source":"github","label":"GitHub","target":"rome-os/rome","state":"active","digestTimes":["09:00"]},
   {"kind":"routine","id":"r1","name":"Old summary","trigger":{"type":"manual"},"enabled":false,"nextRunAt":null,"lastRun":{"status":"error","firedAt":1}},
+  {"kind":"brief","times":["09:00","18:00"],"enabled":true,"nextAt":1800010800000},
   {"kind":"portal","id":"x"}
  ]},
  {"key":"ended","items":[{"kind":"task","task":{"id":"t3","title":"Fix the bike","state":"done","status":"ended","endReason":"failed","createdAt":1,"updatedAt":1,"completedAt":1799992800000},"schedule":null,"check":null,"cardMessageId":null}]}
@@ -36,18 +37,27 @@ private let listJSON = #"""
     @Test func theListDecodesEveryKindAndDropsUnknownOnes() throws {
         let list = try decoded()
         #expect(list.groups.map(\.key) == [.needsYou, .later, .scheduled, .ended])
-        #expect(list.groups[2].items.map(\.id) == ["follow:github:rome-os/rome", "routine:r1"])
+        #expect(list.groups[2].items.map(\.id) == ["follow:github:rome-os/rome", "routine:r1", "brief"])
         guard case .task(let waiting) = list.groups[0].items[0] else { Issue.record("no task"); return }
         #expect(waiting.cardMessageId == "m9" && waiting.task.chat?.id == "c1")
     }
 
     /// The panel's groups: Scheduled reads, and a group this build does not
     /// know (the older views' Routines, `on_its_own`) is left out.
+    /// A group holding only rows this build cannot read is left out, not
+    /// drawn as a bare heading; an empty Ended page stays.
+    @Test func aGroupOfUnreadableRowsIsLeftOut() throws {
+        let json = #"{"chatId":"c","groups":[{"key":"scheduled","items":[{"kind":"portal","id":"x"}]},{"key":"ended","items":[],"total":3,"nextCursor":null}]}"#
+        let list = try JSONDecoder().decode(TaskListResponse.self, from: Data(json.utf8))
+        #expect(list.groups.map(\.key) == [.ended])
+    }
+
     @Test func thePanelGroupsDecodeAndUnknownOnesAreLeftOut() throws {
         let json = #"{"chatId":"c","groups":[{"key":"later","items":[]},{"key":"scheduled","items":[{"kind":"routine","id":"r","name":"R","trigger":{"type":"manual"},"enabled":true,"nextRunAt":null,"lastRun":null,"fromTask":{"id":"t","title":"Price watch"}}]},{"key":"on_its_own","items":[]},{"key":"someday","items":[]}]}"#
         let list = try JSONDecoder().decode(TaskListResponse.self, from: Data(json.utf8))
-        #expect(list.groups.map(\.key) == [.later, .scheduled])
-        guard case .routine(let routine)? = list.groups[1].items.first else { Issue.record("no routine"); return }
+        // The empty Later holds no row, so it is left out too.
+        #expect(list.groups.map(\.key) == [.scheduled])
+        guard case .routine(let routine)? = list.groups[0].items.first else { Issue.record("no routine"); return }
         #expect(routine.fromTask?.title == "Price watch")
         #expect(TaskListWords.routine(routine, now: now) == "Only when run by hand · From Price watch")
     }
@@ -68,6 +78,13 @@ private let listJSON = #"""
         #expect(TaskListWords.follow(follow).hasPrefix("GitHub · Digest daily at "))
         #expect(TaskListWords.routine(routine, now: now) == "Only when run by hand · Paused · Last run failed")
         #expect(TaskListWords.task(ended, now: now) == "Failed · 2 hr ago")
+        guard case .brief(let brief) = list.groups[2].items[2] else { Issue.record("no brief"); return }
+        #expect(TaskListWords.brief(brief, now: now).hasPrefix("Daily at "))
+        #expect(TaskListWords.brief(brief, now: now).hasSuffix(" · in 3 hr"))
+        var paused = brief
+        paused.enabled = false
+        paused.nextAt = nil
+        #expect(TaskListWords.brief(paused, now: now).hasSuffix(" · Paused"))
         #expect(TaskListWords.task(waiting, now: now, pending: .stop) == "Stopping…")
     }
 
@@ -256,6 +273,8 @@ private let listJSON = #"""
         #expect(menu("check:k2") == [.cancel])
         #expect(menu("follow:github:rome-os/rome") == [.unfollow])
         #expect(menu("routine:r1") == [.resume, .delete])
+        // The daily briefs only pause and resume: the Concierge changes their times.
+        #expect(menu("brief") == [.pause])
         guard case .routine(var routine)? = rows["routine:r1"] else { Issue.record("no routine"); return }
         routine.enabled = true
         #expect(TaskListAction.menu(for: .routine(routine)) == [.pause, .delete])
@@ -299,6 +318,25 @@ private let listJSON = #"""
         store.perform(.delete, on: .routine(routine))
         for _ in 0..<50 where store.pending["routine:r1"] != nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(backend.listActions == ["pause r1", "delete r1"])
+    }
+
+    /// The daily briefs pause and resume by their own route, and a failure
+    /// names them.
+    @Test func theDailyBriefsPauseAndResume() async throws {
+        let backend = FakeBackend()
+        backend.taskLists["concierge"] = try decoded()
+        let store = TaskListStore(chatId: "concierge", backend: backend)
+        await store.load()
+        let brief = try #require(item(store, "brief"))
+        store.perform(.pause, on: brief)
+        #expect(store.pending["brief"] == .pause)
+        for _ in 0..<50 where store.pending["brief"] != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.listActions == ["pause brief"])
+
+        backend.listActionError = .network
+        store.perform(.pause, on: brief)
+        for _ in 0..<50 where store.failure == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(store.failure == "Failed to pause the daily briefs")
     }
 
     /// An action the row does not offer, or a second press while one runs,

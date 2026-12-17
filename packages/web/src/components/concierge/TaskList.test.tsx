@@ -722,6 +722,32 @@ describe("TaskList", () => {
     expect(posts().at(-1)).toBe("DELETE /api/chats/concierge/tasks/routines/r1");
   });
 
+  it("shows the daily briefs under Scheduled with their times, and pauses and resumes them by the brief's route", async () => {
+    parts.briefs = [
+      { kind: "brief", times: ["09:00", "18:00"], enabled: true, nextAt: NOW + HOUR },
+    ];
+    renderList();
+    const scheduled = await screen.findByRole("region", { name: "Scheduled" });
+    const row = within(scheduled).getByText("Daily briefs").closest("li") as HTMLElement;
+    expect(row.textContent).toContain("Daily at 9:00 AM, 6:00 PM");
+    // One pause covers every time, and the Concierge changes them: no Delete.
+    expect(await openMenu("Daily briefs")).toEqual(["Pause"]);
+    choose("Pause");
+    expect(within(rowOf("Daily briefs")).getByText("Pausing…")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Pausing…")).toBeNull());
+    expect(posts()).toEqual(["POST /api/chats/concierge/tasks/brief/pause"]);
+
+    parts.briefs = [{ kind: "brief", times: ["09:00"], enabled: false, nextAt: null }];
+    cleanup();
+    renderList();
+    await screen.findByText("Daily briefs");
+    expect(rowOf("Daily briefs").textContent).toContain("Paused");
+    expect(await openMenu("Daily briefs")).toEqual(["Resume"]);
+    choose("Resume");
+    await waitFor(() => expect(screen.queryByText("Resuming…")).toBeNull());
+    expect(posts().at(-1)).toBe("POST /api/chats/concierge/tasks/brief/resume");
+  });
+
   it("acts on no menu item a press did not start on, such as the release of the press that opened the menu", async () => {
     parts.follows = [
       {

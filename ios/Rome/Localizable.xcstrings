@@ -10172,6 +10172,36 @@
           }
         }
       }
+    },
+    "Daily briefs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每日简报"
+          }
+        }
+      }
+    },
+    "Failed to pause the daily briefs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂停每日简报失败"
+          }
+        }
+      }
+    },
+    "Failed to resume the daily briefs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复每日简报失败"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
