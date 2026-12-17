@@ -84,6 +84,19 @@ type ReturnOutcome =
  * a dashboard session as a `guardian`, so this reads as a negative rather than
  * an enumeration of the kinds that count.
  */
+/** Unlike `hasDashboardSession`, an unknown answer counts as signed out, so a
+ *  sign-in that failed is never shown as a connection. */
+async function hasSignedInSession(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/auth/me", { credentials: "same-origin" });
+    if (!response.ok) return false;
+    const identity = (await response.json()) as { kind?: string };
+    return identity.kind !== undefined && identity.kind !== "anonymous";
+  } catch {
+    return false;
+  }
+}
+
 async function hasDashboardSession(): Promise<boolean> {
   try {
     const response = await fetch("/api/auth/me", { credentials: "same-origin" });
@@ -266,6 +279,19 @@ export default function CallbackPage() {
   // system browser the desktop shell handed off to. There is nowhere to
   // navigate it, so the page has to be the ending.
   const [delivered, setDelivered] = useState(false);
+  // Whether the browser that hit a failure already has a session: then the
+  // failed attempt was a connection, not a sign-in.
+  const [errorSignedIn, setErrorSignedIn] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (error === null) return;
+    let stale = false;
+    void hasSignedInSession().then((signedIn) => {
+      if (!stale) setErrorSignedIn(signedIn);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [error]);
 
   useEffect(() => {
     // The `state` is the return-leg correlation for BOTH features (connect-setup
@@ -425,6 +451,33 @@ export default function CallbackPage() {
         >
           {setupCancelled ? t("callback.cancelledBody") : t("callback.deliveredBody")}
         </p>
+      </AuthScreen>
+    );
+  }
+
+  if (error !== null && errorSignedIn === null) {
+    return (
+      <AuthScreen title={t("callback.title")}>
+        <Spinner label={t("callback.title")} />
+      </AuthScreen>
+    );
+  }
+
+  // A failure no setup claimed: a signed-in guardian was connecting an
+  // account (a chat card, an install prompt), not signing in, so the page
+  // says so and leads back to Rome instead of to /login.
+  if (error !== null && errorSignedIn) {
+    return (
+      <AuthScreen title={t("callback.connectionFailedTitle")}>
+        <p
+          role="alert"
+          className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
+        >
+          {readable(error || "redeem_failed", true)}
+        </p>
+        <Button asChild size="lg" className="w-full">
+          <a href="/">{t("callback.backToRome")}</a>
+        </Button>
       </AuthScreen>
     );
   }

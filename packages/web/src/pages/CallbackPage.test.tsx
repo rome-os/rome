@@ -90,6 +90,8 @@ function stubRedeemFailure(error: string) {
   // ambiguous and route to integrations instead; see the routing suite.)
   return stubFetch({
     setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 404 }),
+    // Signing in: this browser has no session yet.
+    identity: () => new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 }),
     redeem: () =>
       new Response(JSON.stringify({ error }), {
         status: 502,
@@ -121,7 +123,8 @@ describe("CallbackPage error display", () => {
     renderCallback("?error=invalid_grant");
 
     expect(await screen.findByText(/Rome Cloud rejected this sign-in link/i)).toBeTruthy();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    // Only the session check, never a redeem: there was no state to redeem.
+    expect(fetchSpy.mock.calls.every(([url]) => String(url).includes("/api/auth/me"))).toBe(true);
   });
 
   it("turns any other bare provider code into a sentence", async () => {
@@ -129,6 +132,18 @@ describe("CallbackPage error display", () => {
 
     expect(await screen.findByText("Sign-in did not finish. Try again.")).toBeTruthy();
     expect(screen.queryByText("temporarily_unavailable")).toBeNull();
+  });
+
+  it("calls an unclaimed failure in a signed-in browser a connection, not a sign-in", async () => {
+    stubFetch({
+      setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 200 }),
+      identity: () => new Response(JSON.stringify({ kind: "guardian" }), { status: 200 }),
+    });
+    renderCallback("?error=access_denied&state=s-direct");
+
+    expect(await screen.findByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to Rome" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("link", { name: "Return to sign-in" })).toBeNull();
   });
 
   it("translates a bare access_denied and offers the way back to sign-in", async () => {
