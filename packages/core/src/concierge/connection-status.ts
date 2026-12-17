@@ -78,13 +78,20 @@ export class ConnectionStatusMarks {
   ): Promise<void> {
     const was = this.shown.get(key);
     const want = status ? STATUS_REACTIONS[status] : undefined;
-    // A failure is said once; a message that has no status again may fail anew.
-    if (status === null) this.told.delete(key);
+    // A failure is said once; a message that leaves it may fail anew.
+    if (status !== "failed") this.told.delete(key);
     if (was === want || (status === "failed" && this.told.has(key))) return;
     const chat = await this.deps.chatOf(chatId);
     if (!chat) return;
     if (was) {
-      await this.deps.remove(chat, messageKey, was);
+      // A 👀 the platform will not take off never keeps a failure from showing.
+      await this.deps.remove(chat, messageKey, was).catch((error: unknown) => {
+        if (status !== "failed") throw error;
+        log.warn("working reaction not taken off a failed message", {
+          chatId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
       this.shown.delete(key);
     }
     if (!want) return;

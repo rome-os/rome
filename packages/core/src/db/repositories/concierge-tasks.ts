@@ -930,6 +930,31 @@ export class ConciergeTasksRepository {
   }
 
   /**
+   * Turn `turnId` of Concierge chat `chatId` failed before it started: the
+   * messages it took and left open are answered as failed, unless it reacted
+   * to them. No other message of the chat changes, such as one a turn queued
+   * behind it took. Answers how many changed.
+   */
+  async failUnstartedTurn(chatId: string, turnId: string, now = new Date()): Promise<number> {
+    const changed = await this.db
+      .update(conciergeMessageTurns)
+      .set({ answeredAt: now, turnFailed: sql`NOT ${conciergeMessageTurns.reacted}` })
+      .where(
+        and(
+          eq(conciergeMessageTurns.chatId, chatId),
+          eq(conciergeMessageTurns.turnId, turnId),
+          isNull(conciergeMessageTurns.answeredAt),
+        ),
+      )
+      .returning({
+        chatId: conciergeMessageTurns.chatId,
+        messageKey: conciergeMessageTurns.messageKey,
+      });
+    this.messageChanged(changed);
+    return changed.length;
+  }
+
+  /**
    * The guardian messages of Concierge chat `chatId` whose turn their owner
    * stopped before it answered them, and that no turn was told of yet. Told
    * once: answering clears them.

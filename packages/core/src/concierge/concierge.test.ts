@@ -1347,6 +1347,14 @@ describe("Concierge tools", () => {
         chatId,
         messageKey: "800000000000000003",
       });
+      // A turn queued behind it took the next message, and has not started yet.
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-queued",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000004",
+      });
       await new Promise((resolve) => setTimeout(resolve, 20));
       await s.failBeforeStart({
         turnId: "c-unstarted",
@@ -1362,6 +1370,41 @@ describe("Concierge tools", () => {
           ),
         ).toBe("failed"),
       );
+      // The queued turn's message waits for its own turn.
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000004"])).get(
+          "800000000000000004",
+        ),
+      ).toBeUndefined();
+      expect(await s.taskRepo.unansweredOf(chatId, "c-queued")).toEqual(["800000000000000004"]);
+    });
+
+    it("fails a message whose turn could not open its session", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      await s.service.connectionTurnUnopened({
+        agentName: CONCIERGE_AGENT_ID,
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000005",
+      });
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000005"])).get(
+          "800000000000000005",
+        ),
+      ).toBe("failed");
+      // Not a Concierge turn, or not on a connection: nothing changes.
+      await s.service.connectionTurnUnopened({
+        agentName: "core:main",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000006",
+      });
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000006"])).get(
+          "800000000000000006",
+        ),
+      ).toBeUndefined();
     });
 
     it("lists and reads every member's chats, the dashboard's other chats and every task (#2722 D12)", async () => {

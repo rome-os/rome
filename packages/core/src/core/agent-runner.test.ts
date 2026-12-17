@@ -8244,6 +8244,42 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("runs the selection a later open made while it joined a cold open", async () => {
+      const opened: ModelSessionParams[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const openai: ModelProvider = {
+        id: "openai",
+        builtinTools: new Set<string>(),
+        openSession: async (params) => {
+          opened.push(params);
+          if (opened.length === 1) await gate;
+          return createSessionFromRun(
+            "openai",
+            async function* () {
+              yield { type: "result", content: params.config.model };
+            },
+            params,
+          );
+        },
+      };
+      const manager = createSessions(managerDeps(createTestModelResolver({ providers: [openai] })));
+      const key = { agentName: "test-main", channelThreadKey: "webchat:joined-open" };
+      const first = manager.open(key, { selectionId: "openai/gpt-6.1-sol" });
+      await rs.waitFor(() => expect(opened).toHaveLength(1));
+      const second = manager.open(key, { selectionId: "openai/gpt-5.6-terra" });
+      release();
+      const [a, b] = await Promise.all([first, second]);
+      expect(a).toBe(b);
+      const messages = await collectMessages((await startAfter(b, { prompt: "Hi" })).events());
+      expect(messages.find((message) => message.type === "result")).toMatchObject({
+        content: "gpt-5.6-terra",
+      });
+      await manager.shutdown();
+    });
+
     it("restores the selected model from the session pin on explicit cold resume", async () => {
       const openAiSessions: ModelSessionParams[] = [];
       const openai: ModelProvider = {

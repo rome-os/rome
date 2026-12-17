@@ -39,7 +39,13 @@ import {
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import { modelOpening, readTurnSetup, type TurnOpening } from "./turn-opening.js";
+import {
+  modelOpening,
+  readTurnSetup,
+  threadChatOf,
+  type TurnOpening,
+  type TurnUnopened,
+} from "./turn-opening.js";
 import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
 import {
   findSessionChat,
@@ -134,7 +140,29 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
     private isTextPrivate?: (agentName: string) => boolean,
     /** What each turn's input opens with. Absent, only what the worker wrote. */
     private turnOpening?: TurnOpening,
+    /** Told when a platform message's turn fails before it is submitted. Absent, nobody is. */
+    private turnUnopened?: TurnUnopened,
   ) {}
+
+  /**
+   * A run for a message said on a connection failed before its turn was
+   * submitted, so no turn will tell of it: the message's chat hears it, best
+   * effort. The run still fails.
+   */
+  private async unopened(req: RunTurnRequest, namedChat: string | undefined): Promise<void> {
+    const thread = req.init?.threadContext;
+    if (!this.turnUnopened || !thread || !req.platformMessageId) return;
+    await this.turnUnopened({
+      agentName: req.key.agentName,
+      channel: thread.channel,
+      chatId: threadChatOf(thread, namedChat),
+      messageKey: req.platformMessageId,
+    }).catch((error: unknown) =>
+      log.warn("unopened turn not told to its chat", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
 
   attach(rpc: IpcRpc, child: ChildProcess): void {
     if (this.actionWorkerCoordinator) {
@@ -177,6 +205,9 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           agentName: req.key.agentName,
           namedChat,
           threadContext: sessionInit.threadContext,
+        }).catch(async (err: unknown) => {
+          await this.unopened(req, namedChat);
+          throw err;
         });
         const acquireStartedAt = Date.now();
         log.info("agent.session.manager.acquire started", baseLogFields);
@@ -225,6 +256,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             durationMs: Date.now() - acquireStartedAt,
             error: err instanceof Error ? err.message : String(err),
           });
+          await this.unopened(req, namedChat);
           throw err;
         }
 
@@ -260,8 +292,9 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             ? await runLines(this.runLineDeps.lines, romeSessionId, req)
             : null;
           return { conversation, romeSessionId, romeSession, lines };
-        })().catch((err: unknown) => {
+        })().catch(async (err: unknown) => {
           session.release();
+          await this.unopened(req, namedChat);
           throw err;
         });
         const { conversation, romeSessionId, romeSession, lines } = prepared;

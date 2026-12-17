@@ -253,6 +253,65 @@ describe("AgentSessionBridge turn setup", () => {
   });
 });
 
+describe("AgentSessionBridge when a turn cannot open", () => {
+  it("tells the chat of the platform message whose session failed to open", async () => {
+    const manager = {
+      open: async () => {
+        throw new Error("model_provider_unavailable");
+      },
+      find: () => undefined,
+    } as unknown as Sessions;
+    const told: unknown[] = [];
+    const child = new FakeChild();
+    new AgentSessionBridge(
+      manager,
+      undefined,
+      undefined,
+      createAgentTurnStreamRegistry(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (turn) => {
+        told.push(turn);
+      },
+    ).attach(
+      new IpcRpc(createChildProcessTransport(child as unknown as ChildProcess), "main"),
+      child as unknown as ChildProcess,
+    );
+    child.emit("message", {
+      type: "rpc_request",
+      reqId: "request-1",
+      method: "agent.session.runTurn",
+      params: {
+        key: { agentName: "core:concierge", channelThreadKey: "discord_app:900" },
+        input: { prompt: "hi" },
+        platformMessageId: "800000000000000001",
+        init: {
+          romeSessionId: "chat-900",
+          threadContext: { channel: "discord_app", threadId: "900", romeSessionId: "chat-900" },
+        },
+      },
+    });
+    await rs.waitFor(() =>
+      expect(child.sent).toContainEqual(expect.objectContaining({ type: "rpc_response" })),
+    );
+    expect(told).toEqual([
+      {
+        agentName: "core:concierge",
+        channel: "discord_app",
+        chatId: "chat-900",
+        messageKey: "800000000000000001",
+      },
+    ]);
+    expect(JSON.stringify(child.sent)).toContain("model_provider_unavailable");
+  });
+});
+
 describe("AgentSessionBridge conversation", () => {
   it("records a turn with no caller conversation in the one the session recorded", async () => {
     const testDb = createTestDb();

@@ -42,11 +42,26 @@ export async function readTurnSetup(
   if (!turnOpening || !thread) return null;
   return await turnOpening({
     agentName: turn.agentName,
-    romeSessionId:
-      turn.namedChat ?? thread.romeSessionId ?? channelChatId(thread.channel, thread.threadId),
+    romeSessionId: threadChatOf(thread, turn.namedChat),
     channel: thread.channel,
   });
 }
+
+/** The chat a turn on `thread` runs in: the one its caller names, else its thread's. */
+export function threadChatOf(thread: ThreadContext, namedChat?: string): string {
+  return namedChat ?? thread.romeSessionId ?? channelChatId(thread.channel, thread.threadId);
+}
+
+/**
+ * Told when a turn for a message said in a chat on a connection could not
+ * open its session, so no turn ever had the message.
+ */
+export type TurnUnopened = (turn: {
+  agentName: string;
+  channel: string;
+  chatId: string;
+  messageKey: string;
+}) => Promise<void>;
 
 /** What the session's open takes from `setup`: the model its next turn runs. */
 export function modelOpening(setup: TurnSetup | null): { selectionId?: ModelSelectionId | null } {

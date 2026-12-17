@@ -1938,6 +1938,8 @@ async function main() {
     ),
     isTextPrivate,
     conciergeConnectionOpening,
+    // A Concierge turn there that could not open fails its message.
+    (turn) => concierge.connectionTurnUnopened(turn),
   );
   actionEngine.setAgentSessionBridge(agentSessionBridge);
 

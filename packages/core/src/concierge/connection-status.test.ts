@@ -7,10 +7,13 @@ function marks({
   known = true,
   reacts = true,
   refuses = false,
+  keeps = false,
 }: {
   known?: boolean;
   reacts?: boolean;
   refuses?: boolean;
+  /** The platform will not take a reaction off. */
+  keeps?: boolean;
 } = {}) {
   const calls: string[] = [];
   const shown = new ConnectionStatusMarks({
@@ -22,6 +25,7 @@ function marks({
       return true;
     },
     remove: async (_chat, key, emoji) => {
+      if (keeps) throw new Error("Unknown Message");
       calls.push(`-${emoji} ${key}`);
     },
     say: async (_chat, key, text) => {
@@ -63,6 +67,21 @@ describe("a message's status on a platform", () => {
     await shown.statusChanged("chat-1", "m1", "failed");
     await shown.statusChanged("chat-1", "m1", "failed");
     expect(calls).toEqual([`say m1: ${FAILED_NOTICE}`]);
+  });
+
+  it("says a failure again once the message worked again in between", async () => {
+    const { shown, calls } = marks({ reacts: false });
+    await shown.statusChanged("chat-1", "m1", "failed");
+    await shown.statusChanged("chat-1", "m1", "working");
+    await shown.statusChanged("chat-1", "m1", "failed");
+    expect(calls).toEqual([`say m1: ${FAILED_NOTICE}`, `say m1: ${FAILED_NOTICE}`]);
+  });
+
+  it("shows a failure even when the platform will not take its 👀 off", async () => {
+    const { shown, calls } = marks({ keeps: true });
+    await shown.statusChanged("chat-1", "m1", "working");
+    await shown.statusChanged("chat-1", "m1", "failed");
+    expect(calls).toEqual(["+👀 m1", "+⚠️ m1"]);
   });
 
   it("says a failure whose reaction the platform refused", async () => {

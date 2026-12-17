@@ -948,13 +948,12 @@ export function startConciergeEvents(
   );
 
   // A Concierge turn in a chat on a connection that never started answers
-  // nothing: the messages it took settle as a failed turn's, which shows ⚠️
-  // on them there, unless a turn that does run carries them on.
+  // nothing: the messages it took fail, which shows ⚠️ on them there. A
+  // message a turn queued behind it took waits for its own turn.
   const onConnectionTurnFailed = async (turn: AgentTurnFailedBeforeStart["turn"]) => {
     const chatId = (await webchatRepo.chatOfSession(turn.sessionId))?.id;
     if (!chatId || !(await service.connectionChat(chatId))) return;
-    if (service.dashboard.chats.activeTurns(chatId).some((id) => id !== turn.turnId)) return;
-    await settleTurnMarks(chatId, turn.turnId, "error");
+    await service.connectionTurnFailed(chatId, turn.turnId);
   };
 
   // A turn that failed before it started fires no turn end, so it is told as a failed turn.
