@@ -452,3 +452,9 @@ An event source is an app's declaration, under `eventSources` in its manifest, t
 **Not to be confused with:**
 
 - **[Hook](#hooks)** — a hook is app code that reacts to a Rome event. An event source tells Rome which provider events an app can deliver onto the bus.
+
+## Watch providers
+
+Deprecated: Rome's connections are what the Concierge follows ([ADR](../adrs/act-and-watch-live-in-core.md)). An app made outside Rome may still declare `watchProvider` in its manifest: the four actions (`sources`, `ensure`, `normalize`, `release`) that let the Concierge follow a service through it. Core follows such an app only if it owns all four actions it names, since they run as the Concierge ([Following](../architecture/concierge-following.md)). Not yet true: the connector app still declares `watchProvider` until rome-os/rome#3552 moves its watch into Connections.
+
+`watchProvider` and [event sources](#event-sources) are separate: a watch provider serves the Concierge's follows, and an event source serves `defer` and the event catalog.
