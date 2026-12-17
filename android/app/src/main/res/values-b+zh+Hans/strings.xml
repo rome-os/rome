@@ -464,6 +464,7 @@
     <string name="ai_data_voice">你的语音</string>
     <string name="ai_data_intro">你的 Agent 的回复由其他公司运行的 AI 模型生成。为了回答你，Rome 会把你分享的内容发送到你的 Rome，再由它发送给下面这些公司。</string>
     <string name="ai_data_terms">你的 Rome 可以使用 %1$s 或 %2$s，具体见 AI 工具。适用其条款。绝不出售，也不用于广告。</string>
+    <string name="ai_consent_agree">同意并继续</string>
     <string name="claude_log_in_title">登录 Claude</string>
     <string name="claude_logged_in">已登录 Claude</string>
     <string name="claude_step_open">打开 Claude 登录页，授权访问。</string>

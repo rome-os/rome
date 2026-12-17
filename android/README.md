@@ -64,4 +64,4 @@ adb shell am start -n cc.romeos.mobile.dev/cc.romeos.mobile.MainActivity \
   --es localOrigin http://main.rome.localhost:3000 --es localUser dev --es localPassword rome-dev-default
 ```
 
-Release builds ignore these extras.
+The test guardian starts agreed to the AI data consent page that a signed-in account sees once before Chat. Add `--es aiConsent ask` to see that page. Release builds ignore these extras.

@@ -468,6 +468,7 @@
     <string name="ai_data_voice">Your voice</string>
     <string name="ai_data_intro">Your Agent\'s replies come from an AI model run by another company. To answer you, Rome sends what you share to your Rome, and from there to the companies below.</string>
     <string name="ai_data_terms">Your Rome can use %1$s or %2$s, as AI Tools shows. Their terms apply. Never sold or used for ads.</string>
+    <string name="ai_consent_agree">Agree and continue</string>
     <string name="claude_log_in_title">Log in to Claude</string>
     <string name="claude_logged_in">Logged in to Claude</string>
     <string name="claude_step_open">Open the Claude sign-in page and approve access.</string>
