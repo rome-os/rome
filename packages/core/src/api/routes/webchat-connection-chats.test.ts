@@ -13,7 +13,7 @@ describe("a chat on a connection on the chat routes", () => {
   let deps: TestDeps;
   let chatId: string;
   let threadId: string;
-  const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
+  const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "cookie" };
   const ann: SessionActor = { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" };
 
   beforeEach(async () => {
@@ -113,6 +113,31 @@ describe("a chat on a connection on the chat routes", () => {
     const sent = await request(guardian, at("/turns"), json("POST", { message: "Hi" }));
     expect(sent.status).toBe(409);
     await expect(sent.json()).resolves.toMatchObject({ code: "on_connection" });
+  });
+
+  it("lets no loopback caller rename a topic chat or reset its model", async () => {
+    const topic = "topic-loopback";
+    await deps.webchatRepo.createSession(
+      topic,
+      "Trip",
+      undefined,
+      undefined,
+      null,
+      undefined,
+      "core:concierge",
+    );
+    const loopback: SessionActor = { kind: "guardian", userId: "seat-1", via: "loopback" };
+    const route = (path: string) => `/chat/sessions/${topic}${path}`;
+    expect((await request(loopback, route("/name"), json("PATCH", { name: "Mine" }))).status).toBe(
+      403,
+    );
+    expect(
+      (await request(loopback, route("/model/follow-default"), { method: "POST" })).status,
+    ).toBe(403);
+    expect((await deps.webchatRepo.getSession(topic))?.name).toBe("Trip");
+    expect((await request(guardian, route("/name"), json("PATCH", { name: "Mine" }))).status).toBe(
+      200,
+    );
   });
 
   it("lets only the owner who keeps it pin it, and the whole team pick its model", async () => {

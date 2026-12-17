@@ -7,6 +7,7 @@ import {
   type TimedEvent,
 } from "../../concierge/turn-timing.js";
 import { madeForSomeoneElse } from "../../access/owner-actor.js";
+import { bySignedInSession } from "../../access/team.js";
 import { ownerOf } from "../../webchat/owner.js";
 import { mainChatIdOf } from "../../concierge/main-chat.js";
 import {
@@ -141,6 +142,7 @@ import {
   currentSessionActor,
   guardianActor,
   guardianSignedIn,
+  isPerson,
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
@@ -1689,6 +1691,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       };
     }
     return { session: found.session };
+  };
+
+  /**
+   * A Concierge chat's settings, its name and its model included, change
+   * only from a person's own signed-in session, never Rome's loopback work
+   * such as an agent's shell (docs/domains/chats.md#chat-settings): a 403
+   * for that, null for a person.
+   */
+  const settingsRefusal = async (c: Context): Promise<Response | null> => {
+    const actor = await currentSessionActor();
+    if (isPerson(actor) && bySignedInSession(actor)) return null;
+    return c.json(
+      { error: "Settings change only from a person's own session", code: "forbidden" },
+      403,
+    ) as Response;
   };
 
   /** Append a stream to the per-session FIFO queue and the turnId index. */
@@ -3656,20 +3673,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!onConnection && lookup.session.parentSessionId) {
       return c.json({ error: "A fork chat keeps the model it branched with" }, 409);
     }
-    // A Concierge chat's model is one of its Settings, which change only
-    // from a person's own session, never Rome's loopback work
-    // (docs/domains/chats.md#chat-settings).
-    const picker = await currentSessionActor();
-    if (
-      (onConnection || isConciergeChat(lookup.session)) &&
-      picker?.kind === "guardian" &&
-      picker.via === "loopback"
-    ) {
-      return c.json(
-        { error: "Settings change only from a person's own session", code: "forbidden" },
-        403,
-      );
-    }
+    const refused =
+      onConnection || isConciergeChat(lookup.session) ? await settingsRefusal(c) : null;
+    if (refused) return refused;
     const body = await c.req.json<unknown>().catch(() => undefined);
     let requested;
     try {
@@ -3714,6 +3720,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // A fork chat the guardian can keep talking to is held as any chat is.
     const lookup = await getContinuableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
+    const refused = isConciergeChat(lookup.session) ? await settingsRefusal(c) : null;
+    if (refused) return refused;
     if (!deps.chatProviders) return c.json({ error: "Not available" }, 404);
     await deps.chatProviders.follow(sessionId);
     const session = await deps.webchatRepo.getSession(sessionId);
@@ -3727,6 +3735,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getTopLevelWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
+    const refused = isConciergeChat(session) ? await settingsRefusal(c) : null;
+    if (refused) return refused;
     // `c.req.json()` resolves to `null` for a literal `null` body (and the
     // catch only handles malformed JSON), so guard for a non-null object
     // before reading `name` — otherwise the property access would 500.
