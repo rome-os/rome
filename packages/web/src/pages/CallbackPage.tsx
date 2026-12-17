@@ -365,17 +365,20 @@ export default function CallbackPage() {
     };
   }, [handoff, state, providerError, navigate]);
 
-  function readable(reason: string) {
+  // A code is said in the reader's language; a server's own sentence shows as
+  // sent. On a "Connection failed" page (`connection`) a code with no sentence
+  // of its own reads as a connection that did not finish, not a sign-in.
+  function readable(reason: string, connection = false) {
     if (reason === "missing_state") return t("callback.errorMissingState");
     if (reason === "missing_handoff") return t("callback.errorMissingHandoff");
-    if (reason === "redeem_failed") return t("callback.errorRedeemFailed");
     if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
     if (reason === "access_denied") return t("callback.errorAccessDenied");
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
     if (reason === "connection_unfinished") return t("callback.errorConnectionUnfinished");
-    // Any other bare code (server_error, temporarily_unavailable, …) means
-    // nothing to the reader; a server's own sentence still shows as sent.
-    if (/^[a-z_]+$/.test(reason)) return t("callback.errorRedeemFailed");
+    // Any other bare code (redeem_failed, server_error, …) means nothing to
+    // the reader.
+    if (/^[a-z_]*$/.test(reason))
+      return t(connection ? "callback.errorConnectionUnfinished" : "callback.errorRedeemFailed");
     return reason;
   }
 
@@ -386,7 +389,7 @@ export default function CallbackPage() {
           role="alert"
           className="self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
         >
-          {readable(connectionFailed)}
+          {readable(connectionFailed, true)}
         </p>
         <p className="mt-2 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground">
           {t("callback.connectionFailedBody")}
@@ -402,7 +405,7 @@ export default function CallbackPage() {
           role="alert"
           className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
         >
-          {readable(setupFailed.reason)}
+          {readable(setupFailed.reason, true)}
         </p>
         <Button asChild size="lg" className="w-full">
           <a href={setupFailed.redirect}>{t("callback.backToConnection")}</a>

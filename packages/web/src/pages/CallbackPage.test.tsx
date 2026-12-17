@@ -408,6 +408,25 @@ describe("CallbackPage return-leg routing", () => {
     expect(screen.queryByText(/server_error/)).toBeNull();
   });
 
+  it("says a matched setup's bare failure code as a connection, not a sign-in", async () => {
+    stubFetch({
+      setupReturn: () =>
+        new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-5",
+            accepted: true,
+            state: { status: "failed", reason: "server_error" },
+          }),
+          { status: 200 },
+        ),
+    });
+    renderCallback("?handoff=h-bare&state=s-bare");
+
+    expect(await screen.findByText("The connection did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText("Sign-in did not finish. Try again.")).toBeNull();
+  });
+
   it("says a declined consent on a matched setup in the reader's language", async () => {
     stubFetch({
       setupReturn: () =>
