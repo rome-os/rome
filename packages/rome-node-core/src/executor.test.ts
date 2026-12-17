@@ -17,6 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import * as osModule from "node:os" with { rstest: "importActual" };
 import { join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 import { AuditStore } from "./audit.js";
 import { createExecutor, FS_LIST_LIMIT, redactBytes } from "./executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, MAX_FRAME_BYTES, type Frame } from "./frame.js";
@@ -28,14 +29,20 @@ rs.mock("node:os", () => ({
   ...osModule,
   platform: () => (windows.on ? "win32" : osModule.platform()),
 }));
-rs.mock("node:child_process", () => ({
-  ...childProcessModule,
-  execFile: (...args: Parameters<typeof childProcessModule.execFile>) => {
+rs.mock("node:child_process", () => {
+  const execFile = (...args: Parameters<typeof childProcessModule.execFile>) => {
     if (!windows.on || args[0] !== "chcp.com") return childProcessModule.execFile(...args);
     const done = args.at(-1) as (error: Error | null, stdout: string, stderr: string) => void;
     queueMicrotask(() => done(null, "活动代码页: 936\r\n", ""));
-  },
-}));
+  };
+  // `promisify(execFile)` resolves `{ stdout, stderr }` only through the original's custom form.
+  // Without it, the audit folder setup on Windows reads `whoami` output as undefined.
+  const original = childProcessModule.execFile as unknown as Record<symbol, unknown>;
+  return {
+    ...childProcessModule,
+    execFile: Object.assign(execFile, { [promisify.custom]: original[promisify.custom] }),
+  };
+});
 
 /** Records nothing. Tests of the audit log itself use a real AuditStore. */
 const noAudit = {
