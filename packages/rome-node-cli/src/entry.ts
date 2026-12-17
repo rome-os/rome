@@ -441,9 +441,12 @@ async function main(): Promise<void> {
     output.write(JSON.stringify(response) + "\n");
     process.exitCode = 1;
   }
-  if (!listing && !validId(deviceId)) {
-    if (computer) return refuse("invalid_request", "Choose a device ID from rome-node device.");
-    throw new Error("Invalid device ID.");
+  const placeholder = deviceId === "undefined" || deviceId === "null";
+  if (!listing && (placeholder || !validId(deviceId))) {
+    const problem = placeholder ? `Invalid device ID "${deviceId}".` : "Invalid device ID.";
+    const message = `${problem} Run rome-node device and use the matching items[].id value.`;
+    if (computer) return refuse("invalid_request", message);
+    throw new Error(message);
   }
   let args: unknown = {};
   if (values.args) {
