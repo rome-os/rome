@@ -28,7 +28,7 @@ export const RISKY_PATHS = {
   ],
   "a view a person sees": [
     /^(ios|android)\//,
-    /^packages\/(ui|web|web-content|desktop-base-web|rome-node-ui|rome-node-web)\/.*\.(tsx|css|svg|png)$/,
+    /^packages\/(ui|web|web-content|desktop-base-web|rome-node-ui|rome-node-web)\/.*\.(tsx|css|html|svg|png)$/,
     /^rome_apps\/[^/]+\/src\/web\//,
   ],
   "an app SDK or the API types": [
@@ -37,7 +37,9 @@ export const RISKY_PATHS = {
   ],
   "the gate's own files": [
     /^\.github\//,
-    /^\.claude\//,
+    // What agents are told and allowed, including the rule on releasing a PR.
+    /^\.(claude|codex|cursor)\//,
+    /(^|\/)(AGENTS|CLAUDE)\.md$/,
     /^lint\//,
     /^infra\//,
     /^scripts\/merge-gate/,
@@ -140,14 +142,21 @@ export function reviewReasons({ author, headSha, reviews }) {
  * reviews change, and `human` holds it until its owner releases it.
  *
  * `writers` holds the logins with write access to the repository. Only their
- * reviews count, and a dismissed review counts for nothing. A writer releases
- * a PR by posting a review whose body is `human-approved`. GitHub ties a
- * review to the commit it was posted on, so a release covers that commit alone
- * and wins over every reason there: the owner's decision is final.
+ * reviews count, and a dismissed review counts for nothing. The owner releases
+ * a PR by posting a review whose body is `human-approved`. The owner is the
+ * author, or any writer when the author cannot write. GitHub ties a review to
+ * the commit it was posted on, so a release covers that commit alone and wins
+ * over every reason there: the owner's decision is final.
  */
 export function judge({ pr, files, reviews, writers }) {
+  const author = pr.user.login;
   const counted = reviews.filter((r) => r.state !== "DISMISSED" && writers.has(r.user.login));
-  const release = counted.find((r) => r.commit_id === pr.head.sha && RELEASE.test(r.body ?? ""));
+  const release = counted.find(
+    (r) =>
+      r.commit_id === pr.head.sha &&
+      RELEASE.test(r.body ?? "") &&
+      (r.user.login === author || !writers.has(author)),
+  );
   if (release) {
     return { verdict: "merge", reasons: [`was released by ${release.user.login} for this commit`] };
   }
@@ -159,11 +168,11 @@ export function judge({ pr, files, reviews, writers }) {
   if (added > MAX_ADDED_LINES) human.push(`adds ${added} lines, over ${MAX_ADDED_LINES}`);
   // GitHub lists at most 3,000 files, and an unlisted file may be a risky one.
   if (files.length !== pr.changed_files) human.push("changes more files than GitHub lists");
-  if (!writers.has(pr.user.login)) human.push("has an author without write access");
+  if (!writers.has(author)) human.push("has an author without write access");
   if (pr.labels.some((l) => l.name === "needs-human")) human.push("carries `needs-human`");
   if (human.length > 0) return { verdict: "human", reasons: human };
 
-  const wait = reviewReasons({ author: pr.user.login, headSha: pr.head.sha, reviews: counted });
+  const wait = reviewReasons({ author, headSha: pr.head.sha, reviews: counted });
   if (pr.draft) wait.push("is a draft");
   if (wait.length > 0) return { verdict: "wait", reasons: wait };
   return { verdict: "merge", reasons: [] };
@@ -180,7 +189,11 @@ async function github(path, init = {}) {
       },
     },
   );
-  if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(`${init.method ?? "GET"} ${path}: ${response.status}`), {
+      status: response.status,
+    });
+  }
   return response.status === 204 ? null : response.json();
 }
 
@@ -193,11 +206,19 @@ async function everyPage(path) {
   }
 }
 
-/** The logins among `logins` with write access. A lookup that fails counts as no access. */
-async function writersAmong(logins) {
+/**
+ * The logins among `logins` with write access. `lookup` resolves one login's
+ * permission and rejects with `status: 404` for an account GitHub does not
+ * know as a collaborator. Any other failure rejects the whole call: dropping
+ * an account whose access is unknown would drop its request for changes too.
+ */
+export async function writersAmong(logins, lookup) {
   const checked = await Promise.all(
     [...new Set(logins)].map(async (login) => {
-      const access = await github(`/collaborators/${login}/permission`).catch(() => null);
+      const access = await lookup(login).catch((error) => {
+        if (error.status === 404) return null;
+        throw error;
+      });
       return access?.permission === "admin" || access?.permission === "write" ? login : null;
     }),
   );
@@ -217,14 +238,17 @@ async function main() {
     everyPage(`/pulls/${number}/files`),
     everyPage(`/pulls/${number}/reviews`),
   ]);
-  const writers = await writersAmong([pr.user.login, ...reviews.map((r) => r.user.login)]);
+  const writers = await writersAmong(
+    [pr.user.login, ...reviews.map((r) => r.user.login)],
+    (login) => github(`/collaborators/${login}/permission`),
+  );
   const { verdict, reasons } = judge({ pr, files, reviews, writers });
 
   const headline = {
     merge: "This pull request may merge once CI is green.",
     wait: "This pull request waits for its reviews. Its owner can release it with a review that says `human-approved`.",
     human:
-      "This pull request waits for its owner. Post a review that says `human-approved` to release it.",
+      "This pull request waits for its owner. Post a review that says `human-approved` to release it. On a pull request from a fork, re-run this check afterwards.",
   }[verdict];
   const summary = [`### ${headline}`, ...reasons.map((r) => `- It ${r}.`)].join("\n");
   console.log(summary);

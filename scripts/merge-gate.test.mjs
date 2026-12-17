@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judge, MAX_ADDED_LINES, riskyPathReasons } from "./merge-gate.mjs";
+import { judge, MAX_ADDED_LINES, riskyPathReasons, writersAmong } from "./merge-gate.mjs";
 
 const HEAD = "abc123";
 const WRITERS = new Set(["author", "reviewer"]);
@@ -58,6 +58,8 @@ test("each risky group holds the PR for its owner", () => {
     "packages/app-runtime-sdk/src/index.ts",
     ".github/workflows/merge-gate.yml",
     "scripts/merge-gate.mjs",
+    "packages/web/AGENTS.md",
+    "packages/web/index.html",
   ]) {
     assert.equal(verdictOf({ files: [file(path)] }), "human", path);
   }
@@ -150,4 +152,27 @@ test("a PR whose author cannot write waits for a person", () => {
 
 test("a draft does not merge", () => {
   assert.equal(verdictOf({ draft: true }), "wait");
+});
+
+test("another writer cannot release a writer's PR, and any writer releases an outsider's", () => {
+  const files = [file("docs/design/a.md")];
+  const release = [review("reviewer", "human-approved")];
+  assert.equal(verdictOf({ files, reviews: release }), "human");
+  assert.equal(verdictOf({ files, reviews: release, author: "stranger" }), "merge");
+});
+
+test("an account GitHub does not know as a collaborator is not a writer", async () => {
+  const lookup = async (login) => {
+    if (login === "stranger") throw Object.assign(new Error("404"), { status: 404 });
+    return { permission: login === "reader" ? "read" : "write" };
+  };
+  const writers = await writersAmong(["author", "reader", "stranger", "author"], lookup);
+  assert.deepEqual([...writers], ["author"]);
+});
+
+test("a permission lookup that fails leaves no verdict", async () => {
+  const lookup = async () => {
+    throw Object.assign(new Error("503"), { status: 503 });
+  };
+  await assert.rejects(writersAmong(["author"], lookup), /503/);
 });

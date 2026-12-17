@@ -3,17 +3,15 @@ name: Merge gate
 # Decides whether a pull request may merge without a person. `main` requires
 # this check, and auto-merge waits on it. Rules: docs/authoring/prs.md#merging.
 #
-# It runs on pull request events alone, so that a ruleset on `main` can
-# require this workflow from `main` and a branch's edit of the file changes
-# nothing. A review also changes the verdict, and merge-gate-recheck.yml
-# re-runs this workflow for it. The script that judges is checked out from
-# main, and no step runs code from the pull request.
+# It runs on the three pull request events a ruleset's required workflow gets
+# (opened, reopened, synchronize), so that `main` can require this file from
+# `main` and a branch's edit of it changes nothing. Everything else that changes
+# the verdict re-runs it through merge-gate-recheck.yml. The script that judges
+# is checked out from main, and no step runs code from the pull request.
 
 on:
   pull_request:
     branches: [main]
-    # `edited` covers a pull request retargeted to main without a push.
-    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, labeled, unlabeled]
 
 permissions:
   contents: read
