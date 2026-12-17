@@ -102,8 +102,7 @@ win:
   extraResources:
     - from: build/icon.ico
       to: tray/icon.ico
-  # Where installed builds look for updates. No Windows feed is published
-  # yet, so until one is, a check reports that it failed.
+  # Where installed builds look for updates (desktop-publish-updates.yml).
   publish:
     provider: generic
     url: https://updates.romeos.io/desktop/stable/win32/x64

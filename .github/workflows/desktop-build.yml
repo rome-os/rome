@@ -268,14 +268,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The Windows app is not released yet: its installer is unsigned and no
-  # update feed serves it. Until it is, this job reports and never blocks a Mac
-  # release, which needs the whole run to succeed (desktop-publish-updates.yml).
+  # Ships with the Mac app from the same run, so a failure here fails the
+  # release (desktop-publish-updates.yml needs the whole run to succeed). The
+  # installer is unsigned: SmartScreen warns on a fresh install.
   build-windows:
     name: Build Windows (x64)
     runs-on: windows-latest
     timeout-minutes: 45
-    continue-on-error: true
     defaults:
       run:
         shell: bash
@@ -316,6 +315,14 @@ jobs:
           shopt -s nullglob
           installers=(release/Rome-Setup-*.exe)
           test "${#installers[@]}" -eq 1
+          # Against the tag, as build-mac checks: clients compare against latest.yml.
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            yml_version="$(grep -m1 '^version:' release/latest.yml | awk '{print $2}')"
+            if [ "$yml_version" != "${GITHUB_REF_NAME#desktop-v}" ]; then
+              echo "::error::latest.yml carries ${yml_version}, not the tag's ${GITHUB_REF_NAME#desktop-v}"
+              exit 1
+            fi
+          fi
           app=release/win-unpacked
           test -f "$app/Rome.exe"
           test -f "$app/resources/app.asar"
