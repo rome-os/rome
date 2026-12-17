@@ -75,21 +75,53 @@ function isStarting(conn: Pick<Connection, "status">): boolean {
   return chat.state === "unlocked" && !chat.degradation;
 }
 
+/** How Connections receives one kind's requests. */
+export interface KindReceiving {
+  /** The kind's setups waiting for approval, which hold its requests. */
+  setups?: Pick<SetupHolds, "any">;
+  /** The kind gives each connection its own path, the connection's id, so a
+   *  request with a path goes to that connection alone. A request with no
+   *  path still goes to each connection of the kind, as for an account that
+   *  registered the kind's endpoint before its connection had a path. */
+  pathNamesConnection?: boolean;
+}
+
+/** The URL a connection gives its platform when its kind's requests are
+ *  received with {@link KindReceiving.pathNamesConnection}: the kind's
+ *  endpoint followed by the connection's id. */
+export function connectionUrlOf(endpoint: string, connectionId: string): string {
+  return `${endpoint.replace(/\/+$/, "")}/${connectionId}`;
+}
+
+/** The connections of `kind` that may take `request`. */
+function candidatesOf(
+  registry: Pick<ConnectionRegistry, "find">,
+  kind: string,
+  request: MailboxDelivery,
+  pathNamesConnection: boolean,
+): Connection[] {
+  const connections = registry.find(kind);
+  const path = request.path ?? [];
+  if (!pathNamesConnection || path.length === 0) return connections;
+  if (path.length !== 1) return [];
+  return connections.filter((conn) => conn.id === path[0]);
+}
+
 /**
- * Hands a request to each connection of `kind` until one takes it. Answers
- * `not_yet` when none did and one is starting or a setup in `setups` is open,
- * and null when no connection of the kind takes it or may yet. A connection
- * whose ingress fails makes the whole request fail.
+ * Hands a request to each connection of `kind` that may take it until one
+ * does. Answers `not_yet` when none did and one is starting or a setup is
+ * open, and null when no connection of the kind takes it or may yet. A
+ * connection whose ingress fails makes the whole request fail.
  */
 export async function receiveForKind(
   registry: Pick<ConnectionRegistry, "find" | "ingest" | "receive">,
   kind: string,
   request: MailboxDelivery,
-  setups?: Pick<SetupHolds, "any">,
+  { setups, pathNamesConnection = false }: KindReceiving = {},
 ): Promise<MailboxAnswer | null> {
   let starting = false;
   const notRunning: string[] = [];
-  for (const conn of registry.find(kind)) {
+  for (const conn of candidatesOf(registry, kind, request, pathNamesConnection)) {
     let answer: IngressAnswer;
     try {
       // A kind that reads its requests is answered by Connections; any other
@@ -119,11 +151,11 @@ export async function receiveForKind(
 export function kindReceiver(
   registry: Pick<ConnectionRegistry, "find" | "ingest" | "receive">,
   kind: string,
-  setups?: Pick<SetupHolds, "any">,
+  receiving: KindReceiving = {},
 ): { receive(request: MailboxDelivery): Promise<MailboxAnswer> } {
   return {
     async receive(request) {
-      const answer = await receiveForKind(registry, kind, request, setups);
+      const answer = await receiveForKind(registry, kind, request, receiving);
       if (answer) return answer;
       log.warn("mailbox request rejected: no connection takes it", { kind });
       return "rejected";

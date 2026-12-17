@@ -2546,9 +2546,9 @@ async function main() {
   // a request's headers say which kind it is for.
   const slackSetupHolds = new SetupHolds();
   const mailboxReceivers = new Map<string, Receiver>([
-    [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
+    [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, { setups: slackSetupHolds })],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
-    [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND)],
+    [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND, { pathNamesConnection: true })],
   ]);
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
     const kind = isSlackFrame(event.headers)

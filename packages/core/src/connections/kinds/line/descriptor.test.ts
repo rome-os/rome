@@ -338,6 +338,43 @@ describe("a running LINE connection", () => {
     }
   });
 
+  it("points LINE at the connection's own path when it starts", async () => {
+    rs.useFakeTimers();
+    try {
+      const apis: FakeApi[] = [];
+      const talker = createLineDescriptor({
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => {
+          const api = new FakeApi(credentials);
+          // Where the setup, or a connection from before paths, pointed it.
+          api.endpoint = "https://relay.test/h/a.b/line";
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        {
+          connectionId: "c1",
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(0);
+      expect(apis.map((api) => api.endpoint)).toEqual(["https://relay.test/h/a.b/line/c1"]);
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("keeps going when the mailbox's address cannot be read", async () => {
     rs.useFakeTimers();
     try {

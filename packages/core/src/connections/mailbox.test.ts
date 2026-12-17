@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { isDiscordFrame } from "./kinds/discord-app/adapter.js";
 import {
+  connectionUrlOf,
   ingressAnswerOfStatus,
   kindReceiver,
   receiveForKind,
@@ -90,14 +91,60 @@ describe("a kind's receiver", () => {
   it("holds a request no connection takes while a setup waits for approval", async () => {
     const holds = new SetupHolds();
     const release = holds.hold();
-    expect(await receiveForKind(registry({}), "k", request, holds)).toBe("not_yet");
+    expect(await receiveForKind(registry({}), "k", request, { setups: holds })).toBe("not_yet");
     const second = holds.hold();
     release();
     release();
     expect(holds.any).toBe(true);
     second();
     expect(holds.any).toBe(false);
-    expect(await receiveForKind(registry({}), "k", request, holds)).toBeNull();
+    expect(await receiveForKind(registry({}), "k", request, { setups: holds })).toBeNull();
+  });
+});
+
+describe("a kind whose path names the connection", () => {
+  const byPath = { pathNamesConnection: true };
+  const on = (...path: string[]) => ({ ...request, path });
+
+  it("hands a request on a connection's path to that connection alone", async () => {
+    const r = registry({ c1: "taken", c2: "taken" });
+    expect(await receiveForKind(r, "k", on("c2"), byPath)).toBe("taken");
+    expect(r.asked).toEqual(["c2"]);
+  });
+
+  it("rejects a request its connection says is not its own", async () => {
+    const r = registry({ c1: "not_mine", c2: "taken" });
+    expect(await kindReceiver(r, "k", byPath).receive(on("c1"))).toBe("rejected");
+    expect(r.asked).toEqual(["c1"]);
+  });
+
+  it("rejects a path that names no connection of the kind", async () => {
+    const r = registry({ c1: "taken" });
+    expect(await kindReceiver(r, "k", byPath).receive(on("c9"))).toBe("rejected");
+    expect(await kindReceiver(r, "k", byPath).receive(on("c1", "more"))).toBe("rejected");
+    expect(r.asked).toEqual([]);
+  });
+
+  it("answers not yet while the named connection starts, and not for another", async () => {
+    const r = registry({ c1: closed("c1"), c2: "not_mine" });
+    expect(await receiveForKind(r, "k", on("c1"), byPath)).toBe("not_yet");
+    const other = registry({ c1: "taken", c2: closed("c2") });
+    expect(await receiveForKind(other, "k", on("c1"), byPath)).toBe("taken");
+    expect(other.asked).toEqual(["c1"]);
+  });
+
+  it("asks each connection for a request with no path", async () => {
+    const r = registry({ c1: "not_mine", c2: "taken" });
+    expect(await receiveForKind(r, "k", on(), byPath)).toBe("taken");
+    expect(await receiveForKind(r, "k", request, byPath)).toBe("taken");
+    expect(r.asked).toEqual(["c1", "c2", "c1", "c2"]);
+  });
+});
+
+describe("connectionUrlOf", () => {
+  it("puts the connection's id below the kind's endpoint", () => {
+    expect(connectionUrlOf("https://relay/h/abc/line", "c1")).toBe("https://relay/h/abc/line/c1");
+    expect(connectionUrlOf("https://relay/h/abc/line/", "c1")).toBe("https://relay/h/abc/line/c1");
   });
 });
 

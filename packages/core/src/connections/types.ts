@@ -351,6 +351,8 @@ export type RawDelivery = { body: Uint8Array; headers: Record<string, string>; j
 
 /** A request from the instance's relay mailbox, as a connection gets it. */
 export interface MailboxDelivery {
+  /** Segments below the kind's endpoint, as the connection's URL gave them. */
+  path?: readonly string[];
   headers: Record<string, string>;
   body: Uint8Array | null;
 }
