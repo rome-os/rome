@@ -43,7 +43,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 **Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a border and the same fill as the page. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
-**An error sits next to what failed, with a way to recover when there is one.** On `/login` a refused password reads "Wrong username or password." under the password field, which turns red; a lockout or a lost connection is not about the password, so it sits under the button and the field stays as typed; a Rome Cloud sign-in that cannot start reads "Could not start sign-in. Please try again." centered right under its button; on `/callback` the reason sits centered under "Sign-in failed". Every error has one size and one red, the field error's, so a grey line never reads as a failure and a red one always does. An error far from its cause reads as part of the page, not as an answer to what the reader just did. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
+**An error sits next to what failed, with a way to recover when there is one.** On `/login` a refused password reads "Wrong username or password." under the password field, which turns red; a lockout or a lost connection is not about the password, so it sits under the button and the field stays as typed; a Rome Cloud sign-in that cannot start reads "Could not start sign-in. Please try again." centered right under its button; on `/callback` the reason sits centered under "Sign-in failed". When a failed sign-in returns to Rome Cloud's `/login` with remembered accounts, the error sits above the first account, since the list can push anything under it off a short screen. Every error has one size and one red, the field error's, so a grey line never reads as a failure and a red one always does. An error far from its cause reads as part of the page, not as an answer to what the reader just did. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
 
 **Before the reader lets something act for them, the screen names their account and what is asking.** On Rome Cloud's `/device` an account row shows the email with "Switch account" as a link, and then the computer's name, above Approve and Deny. A browser often holds an old session, and approving with the wrong account binds the computer to someone else.
 
@@ -56,7 +56,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 ## Not there yet
 
 - Rome Cloud's `/login`, `/oauth2/authorize` and `/device`: shadowed cards under the site navigation. [amantru/rome-cloud#450](https://github.com/amantru/rome-cloud/pull/450) moves them onto this pattern.
-- Rome Cloud's `/device`: while a request is out, Continue, Deny and Approve computer are disabled with no spinner, and Rome Cloud's `Button` fades a disabled button to half opacity. #450 leaves this as it is.
+- Rome Cloud's `/device` and `/login?mode=review`: while a request is out, Review request, Deny, Approve computer and the review form's "Signing in…" button are disabled with no spinner, and Rome Cloud's `Button` fades a disabled button to half opacity. #450 leaves this as it is.
 
 ## Check
 
