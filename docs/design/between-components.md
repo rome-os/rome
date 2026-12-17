@@ -20,7 +20,7 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 
 Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, which reaches the Connector app.
 
-A LINE account set up before LINE had paths moves once, when its connection starts, from `…/h/abc/line` to `…/h/abc/line/U1`. A request still posted to `…/h/abc/line` goes to each LINE connection in turn. On that path Connections answers not yet only while a connection starts, and rejects a message for a connection that waits for the guardian to reconnect, so an account that has not moved holds the others only while its connection starts. Not yet true: the code gives every LINE connection `…/h/abc/line` with no path, and moves none.
+A LINE account set up before LINE had paths moves once, when its connection starts, from `…/h/abc/line` to `…/h/abc/line/U1`. A request still posted to `…/h/abc/line` goes to each LINE connection in turn. On that path Connections answers not yet for a request no LINE connection has taken only while a connection starts, and rejects a message for a connection that waits for the guardian to reconnect. A request a connection has taken still waits while Chats cannot record its messages, as on any path. So an account that has not moved holds the others only while a connection starts or Chats cannot record. Not yet true: the code gives every LINE connection `…/h/abc/line` with no path, and moves none.
 
 1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook.
 2. The outside service posts a request to that URL `mailbox.post`.
