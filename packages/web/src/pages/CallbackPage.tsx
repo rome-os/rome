@@ -380,7 +380,7 @@ export default function CallbackPage() {
       <AuthScreen title={t("callback.connectionFailedTitle")}>
         <p
           role="alert"
-          className="self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+          className="self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
         >
           {readable(connectionFailed)}
         </p>
@@ -396,7 +396,7 @@ export default function CallbackPage() {
       <AuthScreen title={t("callback.connectionFailedTitle")}>
         <p
           role="alert"
-          className="mb-6 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+          className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
         >
           {readable(setupFailed.reason)}
         </p>
@@ -427,7 +427,7 @@ export default function CallbackPage() {
       <AuthScreen title={t("callback.failedTitle")}>
         <p
           role="alert"
-          className="mb-6 self-stretch text-center text-ui [text-wrap:pretty] text-muted-foreground"
+          className="mb-6 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
         >
           {readable(error || "redeem_failed")}
         </p>

@@ -343,14 +343,17 @@ function WebLogin() {
           }}
         </form.Field>
 
-        <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <AuthActionButton busy={isSubmitting} busyLabel={t("login.submitting")}>
-              {t("login.submit")}
-            </AuthActionButton>
-          )}
-        </form.Subscribe>
-        {serverMessage && !passwordRefused && <AuthError>{serverMessage}</AuthError>}
+        {/* The button and its error stay together, closer than the fields. */}
+        <div className="flex flex-col">
+          <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
+            {(isSubmitting) => (
+              <AuthActionButton busy={isSubmitting} busyLabel={t("login.submitting")}>
+                {t("login.submit")}
+              </AuthActionButton>
+            )}
+          </form.Subscribe>
+          {serverMessage && !passwordRefused && <AuthError>{serverMessage}</AuthError>}
+        </div>
       </FieldGroup>
     </form>
   );

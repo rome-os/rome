@@ -79,12 +79,13 @@ export function AuthActionButton({
 }
 
 /** A failure that is not about one field: one short line right under the
- *  button, centered like it. An error about a field goes under that field. */
+ *  button, centered like it. An error about a field goes under that field.
+ *  Every sign-in error, here or in `FieldError`, uses the same size and red. */
 export function AuthError({ children }: { children: ReactNode }) {
   return (
     <p
       role="alert"
-      className="mt-2 self-stretch break-words text-center text-ui [text-wrap:pretty] text-destructive-fg"
+      className="mt-2 self-stretch break-words text-center text-aux [text-wrap:pretty] text-destructive-fg"
     >
       {children}
     </p>

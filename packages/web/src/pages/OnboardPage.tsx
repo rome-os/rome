@@ -189,15 +189,18 @@ function AccountStep() {
           }}
         </form.Field>
 
-        <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <AuthActionButton busy={isSubmitting} busyLabel={t("account.submitting")}>
-              {t("account.submit")}
-            </AuthActionButton>
-          )}
-        </form.Subscribe>
-        {/* No server refusal here is about one field, so it sits under the button. */}
-        {serverMessage && <AuthError>{serverMessage}</AuthError>}
+        {/* The button and its error stay together, closer than the fields. */}
+        <div className="flex flex-col">
+          <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
+            {(isSubmitting) => (
+              <AuthActionButton busy={isSubmitting} busyLabel={t("account.submitting")}>
+                {t("account.submit")}
+              </AuthActionButton>
+            )}
+          </form.Subscribe>
+          {/* No server refusal here is about one field, so it sits under the button. */}
+          {serverMessage && <AuthError>{serverMessage}</AuthError>}
+        </div>
       </FieldGroup>
     </form>
   );
