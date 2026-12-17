@@ -1,7 +1,7 @@
 # Releases
 
 Rome ships the **runtime Docker image** (the product), the **Rome Node image**,
-the **Mac app**, and **npm SDK packages** (for app authors). Each has its own
+the **desktop app** for Mac and Windows, and **npm SDK packages** (for app authors). Each has its own
 release pipeline.
 
 ## Rome runtime image (Docker Hub)
@@ -84,21 +84,19 @@ A prerelease tag gets a prerelease. The release never takes the **Latest** badge
 [Release the Rome Node image](rome-node.md#release-the-image) from the
 Rome Node package workflow.
 
-## Mac app
+## Desktop app
 
-The Mac app ships in three steps:
+The Mac app and the Windows app ship together, at one version, in three steps:
 
-1. Push a `desktop-vMAJOR.MINOR.PATCH` tag. [`.github/workflows/desktop-build.yml`](../.github/workflows/desktop-build.yml) builds, signs, and notarizes the app at that version, and keeps the DMG, ZIP, and `latest-mac.yml` as a run artifact. The tag must be plain semver and newer than every other `desktop-v*` tag. A tagged build that cannot be signed fails.
+1. Push a `desktop-vMAJOR.MINOR.PATCH` tag. [`.github/workflows/desktop-build.yml`](../.github/workflows/desktop-build.yml) builds both apps at that version and keeps each as a run artifact: the signed and notarized Mac app as a DMG, a ZIP and `latest-mac.yml`, and the Windows app as an unsigned one-click x64 installer, its blockmap and `latest.yml`. The tag must be plain semver and newer than every other `desktop-v*` tag. A tagged build that cannot be signed for the Mac fails, and so does a run whose Windows job fails.
 2. Test the build.
-3. Run [`.github/workflows/desktop-publish-updates.yml`](../.github/workflows/desktop-publish-updates.yml) with the build's run ID and `qa_approved` checked. Its first job copies the artifact to the update feed the installed apps read, and never rolls the feed back. When the channel is `stable`, a second job then creates the GitHub release for the tag.
+3. Run [`.github/workflows/desktop-publish-updates.yml`](../.github/workflows/desktop-publish-updates.yml) with the build's run ID and `qa_approved` checked. Its first job copies both artifacts to the update feed the installed apps read, `darwin/arm64` and `win32/x64` under the channel, and never rolls either back. When the channel is `stable`, a second job then creates the GitHub release for the tag.
 
-The GitHub release is titled `Rome for Mac X.Y.Z` and carries the DMG and a `SHA256SUMS` file for it. Its notes list the commits since the previous Mac app release that touch the packages the app is built from: `packages/desktop`, `packages/desktop-base-web`, `packages/rome-node-core`, and `packages/lib`. Keep that list in the workflow in step with the app's workspace dependencies. The release never takes the **Latest** badge from the package releases.
+The Windows job also installs the installer on the runner and opens it, runs the `@rome-os/node-core` tests, and opens the development build against the mock dashboard (`packages/desktop/scripts/windows-smoke.mjs`). Its screenshots are a run artifact too. The installer is not signed yet, so SmartScreen warns on a new install; updates install without that warning.
+
+The GitHub release is titled `Rome for Mac and Windows X.Y.Z` and carries the DMG, the Windows installer and a `SHA256SUMS` file for both. Its notes list the commits since the previous desktop release that touch the packages the app is built from: `packages/desktop`, `packages/desktop-base-web`, `packages/rome-node-core`, and `packages/lib`. Keep that list in the workflow in step with the app's workspace dependencies. The release never takes the **Latest** badge from the package releases.
 
 Only the release job writes to the repository, and it does not see the update feed's deploy secrets. It fails when a release for the tag already exists. If it fails after the feed went out, rerun that job alone.
-
-## Windows app
-
-The Windows app is not released yet. The `build-windows` job of `desktop-build.yml` runs with each Mac build, on a `desktop-v*` tag or by hand, and never fails the run, so it never holds back a Mac release. It packages an unsigned one-click installer for x64, installs it on the runner and opens it, runs the `@rome-os/node-core` tests, and opens the development build against the mock dashboard (`packages/desktop/scripts/windows-smoke.mjs`). The installer and the screenshots are the run's artifacts. Signing, an update feed under `updates.romeos.io/desktop/stable/win32/x64` and a GitHub release come with the first release.
 
 ## npm packages (via release-please)
 
@@ -241,7 +239,7 @@ reusable workflow calls are authorized against the caller workflow, so
 - `.release-please-manifest.json` — Current version per package path. release-please updates this in the release PR. Never edit by hand.
 - `.github/workflows/release.yml` — Single publish entrypoint: push events run `release-please` and automatic npm publish. Manual dispatches retry/publish selected packages under the same npm Trusted Publisher identity.
 - `.github/workflows/sdk-publish.yml` — Reusable implementation called by `release.yml`. Do not run it directly.
-- `.github/workflows/desktop-build.yml` and `.github/workflows/desktop-publish-updates.yml` — Mac app build, update feed, and GitHub release. See [Mac app](#mac-app).
+- `.github/workflows/desktop-build.yml` and `.github/workflows/desktop-publish-updates.yml` — desktop app build, update feed, and GitHub release. See [Desktop app](#desktop-app).
 - `scripts/check-publish-targets.test.mjs` (`pnpm test:release:targets`, part of `test:unit:rest`) — Holds the three package lists together: the `all` dispatch target, the dispatch menu, and `release-please-config.json`. It also asserts every released package declares `repository`.
 - `.github/workflows/pr-title.yml` + `scripts/check-pr-title.sh` — PR-time gate on the Conventional Commit title that becomes the squash commit. It is its own workflow, the only one that reruns when a PR is edited, so fixing a title does not rerun the full CI. Read the note below before making it a required check.
 
