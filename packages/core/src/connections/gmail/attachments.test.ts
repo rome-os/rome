@@ -76,9 +76,17 @@ it("sends approved multipart bytes, folded Cc, Bcc and reply headers only after 
     status: "ok",
   });
   expect(request).toHaveBeenCalledTimes(2);
-  const payload = JSON.parse(request.mock.calls[1][1].body);
-  expect(payload.threadId).toBe("thread1");
-  const raw = Buffer.from(payload.raw, "base64url").toString();
+  const [url, init] = request.mock.calls[1];
+  expect(url.href).toBe(
+    "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
+  );
+  expect(init.method).toBe("POST");
+  const outer = init.headers["Content-Type"].match(/^multipart\/related; boundary="([^"]+)"$/)[1];
+  const [, metadata, media, close] = init.body.split("--" + outer);
+  expect(JSON.parse(metadata.split("\r\n\r\n")[1])).toEqual({ threadId: "thread1" });
+  expect(media).toMatch(/^\r\nContent-Type: message\/rfc822\r\n\r\n/);
+  expect(close).toBe("--\r\n");
+  const raw = media.split("message/rfc822\r\n\r\n")[1].slice(0, -2);
   const boundary = raw.match(/boundary="([^"]+)"/)![1];
   const [headers, body, pdf, bin, end] = raw.split("--" + boundary);
   expect(headers).toContain("Cc: a@example.org,\r\n b@example.org\r\nBcc: c@example.org\r\n");
@@ -122,4 +130,28 @@ it("rejects header injection, unsafe names, excess recipients and oversized send
     { attachments: [{ ...file(), sha256: "abc" }] },
   ])
     expect(gmailSendSchema.safeParse({ ...message, ...extra }).success).toBe(false);
+});
+
+it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send", async () => {
+  const payload = Buffer.alloc(10 * 1024 * 1024, 0xab);
+  writeFileSync(file().path, payload);
+  const attachment = {
+    ...file(),
+    size: payload.length,
+    sha256: createHash("sha256").update(payload).digest("hex"),
+  };
+  const { send } = actions();
+  request
+    .mockResolvedValueOnce(Response.json({ emailAddress: message.from }))
+    .mockResolvedValueOnce(new Response("Too large", { status: 413 }));
+  const { threadId: _thread, ...fresh } = message;
+  const result = await withForwardedApprovalId("approved", () =>
+    send.execute({ ...fresh, attachments: [attachment] }),
+  );
+  expect(result).toMatchObject({ status: "error", error: expect.stringContaining("413") });
+  expect(request).toHaveBeenCalledTimes(2);
+  const [url, init] = request.mock.calls[1];
+  expect(url.pathname).toBe("/upload/gmail/v1/users/me/messages/send");
+  expect(init.body).toContain("\r\n\r\n{}\r\n");
+  expect(Buffer.byteLength(init.body)).toBeLessThan(15 * 1024 * 1024);
 });
