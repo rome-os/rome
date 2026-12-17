@@ -47,6 +47,8 @@ final class SelfTest {
         try test.pointerFeedback()
         try test.accessibilityPointerFrames()
         try test.accessibilityDispatch()
+        try test.batchKeyDrain()
+        try test.textWriteReadback()
         try test.performScrollByPage()
         try test.pointerDrag()
         try test.pointerPulseBursts()
@@ -768,6 +770,137 @@ final class SelfTest {
             pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXButtonRole,
             live: {}, revalidate: { window }) { native += 1; return .success }
         try expect(native == 1, "other roles retain their native AX action")
+    }
+
+    private func batchKeyDrain() throws {
+        func step(_ json: String) throws -> ActionStep { try JSONDecoder().decode(ActionStep.self, from: Data(json.utf8)) }
+        func delays(_ steps: [ActionStep]) -> [TimeInterval?] {
+            var drain = ActionStep.KeyDrain()
+            return steps.map { drain.delay(before: $0) }
+        }
+        let text = try step(#"{"type":"type_text","text":"Approved by Rome Computer Use"}"#)
+        let shortText = try step(#"{"type":"type_text","text":"abc"}"#)
+        let key = try step(#"{"type":"key_press","key":"tab"}"#)
+        let shortcut = try step(#"{"type":"key_press","key":"cmd+a"}"#)
+        let elementClick = try step(#"{"type":"click","element":3}"#)
+        let point = try step(#"{"type":"click","x":4,"y":5}"#)
+        let setValue = try step(#"{"type":"set_value","element":3,"value":"x"}"#)
+        let perform = try step(#"{"type":"perform","element":3,"action":"AXPress"}"#)
+        let scroll = try step(#"{"type":"scroll","element":3,"pages":1,"direction":"down"}"#)
+        let drag = try step(#"{"type":"drag","x":1,"y":2,"toX":3,"toY":4}"#)
+        for next in [elementClick, point, setValue, perform, shortcut] {
+            try expect(delays([text, next])[1] != nil, "focus-moving steps wait for typed text")
+        }
+        for next in [text, key, scroll, drag] {
+            try expect(delays([text, next])[1] == nil, "steps that keep focus follow typed text at once")
+        }
+        for previous in [elementClick, point, setValue, scroll, drag] {
+            try expect(delays([previous, elementClick])[1] == nil, "only keyboard steps need a drain")
+        }
+        try expect(delays([key, elementClick])[1] == 0.044, "a single key drains briefly")
+        try expect(abs((delays([text, elementClick])[1] ?? 0) - 0.156) < 1e-9,
+                   "the drain grows with the typed graphemes")
+        // Pending keys survive non-draining steps and accumulate across keyboard steps.
+        let acrossScroll = delays([text, scroll, elementClick])
+        try expect(acrossScroll[1] == nil && abs((acrossScroll[2] ?? 0) - 0.156) < 1e-9,
+                   "scroll between type_text and click preserves the pending drain")
+        let textThenTab = delays([text, key, elementClick])
+        try expect(textThenTab[1] == nil && abs((textThenTab[2] ?? 0) - 0.160) < 1e-9,
+                   "plain key_press accumulates onto pending typed graphemes")
+        let consecutiveText = delays([shortText, shortText, elementClick])
+        try expect(consecutiveText[1] == nil && abs((consecutiveText[2] ?? 0) - 0.064) < 1e-9,
+                   "consecutive type_text steps accumulate pending graphemes")
+        let drainedThenClick = delays([shortText, elementClick, point])
+        try expect(abs((drainedThenClick[1] ?? 0) - 0.052) < 1e-9 && drainedThenClick[2] == nil,
+                   "a drain clears pending keys before later clicks")
+        let modifiedKeySequence = delays([shortText, shortcut, elementClick])
+        try expect(abs((modifiedKeySequence[1] ?? 0) - 0.052) < 1e-9 &&
+                   abs((modifiedKeySequence[2] ?? 0) - 0.044) < 1e-9,
+                   "a modified key drains prior text and queues itself for a later focus move")
+        let long = try step(#"{"type":"type_text","text":"\#(String(repeating: "a", count: 4096))"}"#)
+        try expect(delays([long, point])[1] == 0.25, "the drain is capped")
+
+        guard case .input(let typing) = try step(#"{"type":"type_text","text":"\#(String(repeating: "a", count: 40))"}"#)
+        else { throw Failure("self-test: type_text decodes as input") }
+        var order: [String] = []
+        try typing.execute(window: WindowRow(id: 1, pid: 2, bounds: CGRect(x: 0, y: 0, width: 10, height: 10)),
+                           locate: { $0 }, lookupKey: { _, _ in nil }, send: { _, events in order.append("send \(events.count)") },
+                           release: { _ in }, pace: { order.append("pause \($0)") })
+        try expect(order == ["send 32", "pause 0.004", "send 32", "pause 0.004", "send 16"],
+                   "typed text pauses between key batches only")
+    }
+
+    private func textWriteReadback() throws {
+        func run(_ requested: String, before: String?, limit: TimeInterval = 10,
+                 reads: [String?]) throws -> (applied: Bool, sleeps: [TimeInterval]) {
+            var time: TimeInterval = 0
+            var sleeps: [TimeInterval] = []
+            var index = 0
+            let applied = try Windows.confirmTextWrite(
+                requested, before: before, until: limit,
+                now: { time },
+                sleep: { interval in sleeps.append(interval); time += interval },
+                live: {},
+                read: {
+                    let value = reads[min(index, reads.count - 1)]
+                    index += 1
+                    return value
+                }
+            )
+            return (applied, sleeps)
+        }
+        let immediate = try run("EXP-212", before: "", reads: ["EXP-212"])
+        try expect(immediate.applied && immediate.sleeps.isEmpty, "an applied write passes on the first read without sleeping")
+        let delayed = try run("EXP-212", before: "", reads: ["", "", "", "EXP-212"])
+        try expect(delayed.applied && delayed.sleeps.count == 3, "a late async AX update passes once the value changes")
+        let reformatted = try run("1000", before: "", reads: ["", "1,000"])
+        try expect(reformatted.applied && reformatted.sleeps.count == 1, "a reformatted value passes")
+        let rejected = try run("EXP-212", before: "", reads: [""])
+        try expect(!rejected.applied && rejected.sleeps.count == 10 &&
+                   abs(rejected.sleeps.reduce(0, +) - 0.2) < 1e-6,
+                   "an unchanged web input rejects after polling 200 ms")
+        let capped = try run("EXP-212", before: "", limit: 0.05, reads: [""])
+        try expect(!capped.applied && capped.sleeps.count == 3 &&
+                   abs(capped.sleeps.reduce(0, +) - 0.05) < 1e-6,
+                   "polling stops early at the request deadline")
+        let same = try run("same", before: "same", reads: ["same"])
+        try expect(same.applied && same.sleeps.isEmpty, "writing the current value passes without polling")
+        let unreadableBefore = try run("x", before: nil, reads: [""])
+        let unreadableAfter = try run("x", before: "", reads: [nil])
+        try expect(unreadableBefore.applied && unreadableAfter.applied && unreadableAfter.sleeps.count == 10,
+                   "a persistently unreadable value is not judged")
+        let transientNilStillUnchanged = try run("EXP-212", before: "", reads: ["", nil, ""])
+        try expect(!transientNilStillUnchanged.applied && transientNilStillUnchanged.sleeps.count == 10,
+                   "a transient nil sample retries and still rejects an unchanged field")
+        let transientNilThenApplied = try run("EXP-212", before: "", reads: [nil, "EXP-212"])
+        try expect(transientNilThenApplied.applied && transientNilThenApplied.sleeps.count == 1,
+                   "a transient nil followed by the new value passes")
+        // A transient .cannotComplete on the baseline read retries once so unchanged writes are still caught.
+        var baselineCalls = 0
+        let baseline = Windows.readTextBaseline {
+            baselineCalls += 1
+            return baselineCalls == 1 ? (.cannotComplete, nil) : (.success, "")
+        }
+        try expect(baselineCalls == 2 && baseline == "", "baseline read retries once on cannotComplete")
+        let rejectedAfterRetry = try run("EXP-212", before: baseline, reads: [""])
+        try expect(!rejectedAfterRetry.applied, "a recovered empty baseline still catches an unchanged readback")
+        var nonRetryCalls = 0
+        let unsupported = Windows.readTextBaseline {
+            nonRetryCalls += 1
+            return (.attributeUnsupported, nil)
+        }
+        try expect(nonRetryCalls == 1 && unsupported == nil, "unsupported attributes do not retry baseline reads")
+        // If a blocking AX poll pushes time past the request deadline, live() throws instead of rejecting.
+        var blockingTime: TimeInterval = 0
+        try rejects("action_outcome_unknown") {
+            _ = try Windows.confirmTextWrite(
+                "EXP-212", before: "", until: 0.01,
+                now: { blockingTime },
+                sleep: { blockingTime += $0 },
+                live: { if blockingTime >= 0.01 { throw Failure("action_outcome_unknown") } },
+                read: { blockingTime += 0.02; return "" }
+            )
+        }
     }
 
     private func accessibilityDispatch() throws {
