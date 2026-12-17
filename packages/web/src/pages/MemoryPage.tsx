@@ -34,7 +34,7 @@ export function MemoryFolderPanel() {
     <div className="flex flex-1 flex-col items-center overflow-y-auto bg-background px-6 py-10">
       <div className="my-auto w-full max-w-lg space-y-5">
         <section className="rounded-16 border border-border bg-surface p-6 text-center shadow-1 sm:p-8">
-          <div className="mx-auto flex size-12 items-center justify-center rounded-16 bg-primary/10 text-primary">
+          <div className="mx-auto flex size-12 items-center justify-center rounded-16 bg-primary/10 text-primary-text">
             <BrainCircuit className="size-6" aria-hidden />
           </div>
           <h2 className="mt-4 text-title text-foreground">{t("memory.home.headline")}</h2>
@@ -73,7 +73,7 @@ export function MemoryFolderPanel() {
             <span className="min-w-0 text-muted-foreground">
               {t("memory.home.dreamDescription")}
             </span>
-            <span className="flex shrink-0 items-center gap-1 text-primary">
+            <span className="flex shrink-0 items-center gap-1 text-primary-text">
               {t("memory.home.dreamLink")}
               <ChevronRight className="size-4" aria-hidden />
             </span>

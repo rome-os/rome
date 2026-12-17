@@ -1,4 +1,5 @@
 import {
+  CODEX_STRONG_SELECTIONS,
   MODEL_CATALOG,
   isModelSelectionId,
   canonicalModelSelection,
@@ -6,7 +7,12 @@ import {
 } from "@rome/api-types/models";
 import type { ProviderId } from "./model-port.js";
 
-export { isModelSelectionId, canonicalModelSelection, type ModelSelectionId };
+export {
+  CODEX_STRONG_SELECTIONS,
+  isModelSelectionId,
+  canonicalModelSelection,
+  type ModelSelectionId,
+};
 export interface ModelSelection {
   id: ModelSelectionId;
   providerId: ProviderId;

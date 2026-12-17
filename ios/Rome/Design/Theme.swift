@@ -70,6 +70,12 @@ enum Palette {
     /// A chart's plain bars, beside the highlighted ones.
     static let chartBar = dynamic(0xE3DBCF, 0x45403B)
     static let successSoft = dynamic(rgba: (0x5B7A4A, 0.12), (0x4AC06C, 0.14))
+    /// Under the picture viewer's round buttons (close, share) and its
+    /// pills (View original, Try again): the greys white at 14% and 18% make
+    /// on black, but opaque, so a light picture under them cannot wash out
+    /// their white icons and text. The viewer is dark in both appearances.
+    static let viewerButton = dynamic(0x242424, 0x242424)
+    static let viewerPill = dynamic(0x2E2E2E, 0x2E2E2E)
     /// Apple's Health pink (system pink): only the heart on the Apple Health page wears it.
     static let healthPink = dynamic(0xFF2D55, 0xFF375F)
 

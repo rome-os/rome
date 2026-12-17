@@ -183,6 +183,21 @@ import Testing
         #expect(workspace.openSearchHit(ChatSession(id: "topic-5", name: "New", agentName: ChatSession.conciergeAgent)) == .topic("topic-5"))
     }
 
+    /// A link to a chat no list holds, such as another person's main chat or
+    /// topic chat, opens by the chat's own read, as the kind it says.
+    @Test func aLinkNoListHoldsOpensByTheChatsOwnRead() async {
+        let backend = FakeBackend()
+        let workspace = workspace(backend)
+        backend.chatSessionRead = ChatSession(id: "concierge-v-1", name: "Main chat", agentName: ChatSession.conciergeAgent, kind: "main")
+        #expect(await workspace.chatLinkTarget("concierge-v-1") == .topic("concierge-v-1"))
+        backend.chatSessionRead = ChatSession(id: "their-topic", name: "Heyu", agentName: ChatSession.conciergeAgent, kind: "topic")
+        #expect(await workspace.chatLinkTarget("their-topic") == .topic("their-topic"))
+        #expect(backend.sessionReads == 2)
+        // A chat that is not there opens nothing.
+        backend.chatSessionRead = nil
+        #expect(await workspace.chatLinkTarget("gone") == nil)
+    }
+
     /// The open chat archived or deleted from the drawer, Archived included, leaves the screen for the main Chat; another stays.
     @Test func retiringTheOpenChatShowsTheMainChat() {
         #expect(MainShell.section(after: .topic("topic-1"), retired: "topic-1") == .chat)

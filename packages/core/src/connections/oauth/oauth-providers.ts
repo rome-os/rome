@@ -1,4 +1,16 @@
-export const OAUTH_PROVIDERS = ["google", "github", "github_app", "shopify", "microsoft"] as const;
+import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
+import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
+import { GMAIL_INTRO, GMAIL_SUGGESTION } from "../gmail/suggestion.js";
+import { OUTLOOK_INTRO, OUTLOOK_SUGGESTION } from "../outlook/suggestion.js";
+
+export const OAUTH_PROVIDERS = [
+  "google",
+  "github",
+  "github_app",
+  "shopify",
+  "microsoft",
+  "notion",
+] as const;
 
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
 
@@ -6,6 +18,11 @@ export interface OAuthProviderDescriptor {
   id: OAuthProvider;
   label: string;
   description: string;
+  /** What the connection suggests turning on once connected. Vocabulary:
+   *  docs/design/connections.md#suggestion. */
+  suggestion?: ConnectionSuggestion;
+  /** What the guardian can say once it is connected. */
+  intro?: ConnectionIntro;
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
@@ -14,17 +31,21 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     // Named for what it connects: Gmail, through Rome's Google app.
     label: "Gmail",
     description: "Read Gmail and send messages you approve.",
+    suggestion: GMAIL_SUGGESTION,
+    intro: GMAIL_INTRO,
   },
   github: {
     id: "github",
     label: "GitHub",
     description: "Repositories, pull requests, issues, and GitHub identity.",
+    intro: GITHUB_INTRO,
   },
   github_app: {
     id: "github_app",
     label: "GitHub (by repository)",
     description:
       "Only the repositories where you install Rome's GitHub App, with access that expires every 8 hours and renews by itself.",
+    intro: GITHUB_APP_INTRO,
   },
   shopify: {
     id: "shopify",
@@ -36,6 +57,13 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     // Named for what it connects: Outlook mail, through Rome's Microsoft app.
     label: "Outlook",
     description: "Read Outlook mail and send messages you approve.",
+    suggestion: OUTLOOK_SUGGESTION,
+    intro: OUTLOOK_INTRO,
+  },
+  notion: {
+    id: "notion",
+    label: "Notion",
+    description: "Read and edit the Notion pages you share. Trash and comments need your approval.",
   },
 };
 
@@ -89,6 +117,7 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
   "github_app",
   "shopify",
   "microsoft",
+  "notion",
 ]);
 
 /**
@@ -140,12 +169,18 @@ export function showGithubAppOAuth(): boolean {
   return !["0", "false", "no", "off"].includes(value);
 }
 
+/** Opt-in until a real Notion consent, read, edit and approved write have been verified. */
+export function showNotionOAuth(): boolean {
+  return envFlagEnabled(process.env.SHOW_NOTION_OAUTH);
+}
+
 export function getEnabledOAuthProviders(): OAuthProvider[] {
   return OAUTH_PROVIDERS.filter(
     (provider) =>
       (provider !== "google" || showGoogleOAuth()) &&
       (provider !== "microsoft" || showMicrosoftOAuth()) &&
-      (provider !== "github_app" || showGithubAppOAuth()),
+      (provider !== "github_app" || showGithubAppOAuth()) &&
+      (provider !== "notion" || showNotionOAuth()),
   );
 }
 

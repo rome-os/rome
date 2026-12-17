@@ -21,7 +21,7 @@ import { runningSendersOn } from "../connections/send.js";
 import {
   type BuiltinConnectionDeps,
   registerBuiltinConnections,
-} from "../connections/integrations/index.js";
+} from "../wiring/connection-kinds.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { removeUnconnectedAccounts } from "../connections/unconnected-accounts.js";

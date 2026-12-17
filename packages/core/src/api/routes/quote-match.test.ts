@@ -36,6 +36,19 @@ describe("a quote of a message", () => {
     );
   });
 
+  it("matches a selection into a line that starts with text read like a marker", () => {
+    expect(quoteIsPartOf("Done.\n\n**10. Is push still on?** Yes.", "Done.\n10. Is push")).toBe(
+      true,
+    );
+    expect(quoteIsPartOf("Done.\n\n### 3. Plan\n\nBody", "Done.\n3. Plan")).toBe(true);
+    expect(quoteIsPartOf("Done.\n\n2026\\. was long", "Done.\n2026. was long")).toBe(true);
+    expect(quoteIsPartOf("Done.\n\n**- Note** here", "Done.\n- Note here")).toBe(true);
+    expect(quoteIsPartOf("Done.\n\n`1. x` is the case", "Done.\n1. x is the case")).toBe(true);
+    expect(quoteIsPartOf("Intro.\n\n**# tag** here", "Intro.\n# tag here")).toBe(true);
+    expect(quoteIsPartOf("Done.\n\n- 1. Step", "Done.\n1. Step")).toBe(true);
+    expect(quoteIsPartOf("Done.\n\n**10. Is push still on?**", "Done.\n11. Is push")).toBe(false);
+  });
+
   it("matches a selection of symbols alone", () => {
     expect(quoteIsPartOf("Looks good 👍", "👍")).toBe(true);
     expect(quoteIsPartOf("use `===` here", "===")).toBe(true);

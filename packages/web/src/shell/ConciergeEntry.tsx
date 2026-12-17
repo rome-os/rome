@@ -9,12 +9,13 @@ import {
   House,
   Ellipsis,
   Hash,
+  MessagesSquare,
   Pin,
   PinOff,
   Settings2,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -22,6 +23,7 @@ import { z } from "zod";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
+import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,13 +39,12 @@ import { Badge } from "@/components/ui/badge";
 import {
   CONCIERGE_SESSION_QUERY_KEY,
   CONCIERGE_UNREAD_CAP,
-  useConciergeChats,
   useConciergeUnread,
   useRefreshTopicChats,
+  useTopicChats,
 } from "@/hooks/use-concierge";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
-import { MAIN_CHAT_PATH, sessionActivityTime } from "@/lib/chat-session";
-import type { ChatSession } from "@/lib/chat-types";
+import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { emitSessionsChanged, useSessionsChanged } from "@/lib/session-events";
 import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
 import { useListEnd } from "@/hooks/use-list-end";
@@ -56,75 +57,7 @@ const anyEvent = z.unknown();
 export const TOPIC_CHATS_PAGE = 30;
 
 const OLDER_TOPICS_OPEN_KEY = "rome-older-topic-chats-open";
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** A topic chat as the sidebar lists it, its times from the chat list. */
-export interface TopicChatRow extends Omit<ConciergeChatDto, "activityAt" | "pinnedAt"> {
-  archived: boolean;
-  /** Milliseconds since epoch, or infinity while the chat list has not caught up. */
-  activityAt: number;
-  /** When its owner pinned it; null when it is not pinned. An archived chat is never shown pinned. */
-  pinnedAt: string | null;
-}
-
-/**
- * The topic chats the Concierge section lists under a status filter: the
- * pinned ones first, the latest pinned on top, then the rest, latest first.
- * Active ones come from the Concierge's own list, which carries their unread
- * counts; their pins and times come from the chat list, else from the
- * Concierge's list. Archived ones are only in the chat list and are never
- * shown pinned. A topic chat neither list has a time for counts as the newest.
- */
-export function topicChatRows(
-  statusFilter: "all" | "active" | "archived",
-  activeTopics: readonly ConciergeChatDto[],
-  topicSessions: readonly ChatSession[],
-): TopicChatRow[] {
-  const listed = new Map(topicSessions.map((session) => [session.id, session]));
-  const rows: Array<TopicChatRow & { pin: number }> = [];
-  if (statusFilter !== "archived") {
-    // The Concierge lists them oldest first. Walking it backwards leaves the
-    // newest first among those the chat list has no time for, as the sort
-    // below keeps ties in place.
-    for (const chat of [...activeTopics].reverse()) {
-      const session = listed.get(chat.id);
-      // A chat the chat list has not caught up with, such as one the main
-      // chat's turn started, takes its times from the Concierge's list.
-      const pinnedAt = session ? (session.pinnedAt ?? null) : (chat.pinnedAt ?? null);
-      const listedAt = chat.activityAt ? Date.parse(chat.activityAt) : Number.NaN;
-      rows.push({
-        ...chat,
-        archived: false,
-        pinnedAt,
-        activityAt: session
-          ? sessionActivityTime(session)
-          : Number.isNaN(listedAt)
-            ? Number.POSITIVE_INFINITY
-            : listedAt,
-        pin: pinnedAt ? new Date(pinnedAt).getTime() : Number.NEGATIVE_INFINITY,
-      });
-    }
-  }
-  if (statusFilter !== "active") {
-    for (const session of topicSessions) {
-      if (!session.archivedAt) continue;
-      rows.push({
-        id: session.id,
-        name: session.name,
-        main: false,
-        ...(session.appId ? { appId: session.appId } : {}),
-        unread: 0,
-        archived: true,
-        pinnedAt: null,
-        activityAt: sessionActivityTime(session),
-        pin: Number.NEGATIVE_INFINITY,
-      });
-    }
-  }
-  return rows
-    .sort((a, b) => (a.pin !== b.pin ? b.pin - a.pin : b.activityAt - a.activityAt))
-    .map(({ pin: _pin, ...row }) => row);
-}
+const CHANNEL_CHATS_OPEN_KEY = "rome-channel-chats-open";
 
 /**
  * A row's unread count, on the bottom right corner of its icon, so the icon
@@ -189,77 +122,117 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
   );
 }
 
-/** The dashboard's topic list. Grouping rules: docs/domains/chats.md#topic-chat. */
+/**
+ * A collapsible group at the end of the topic list, Channels or Older: a row
+ * with a chevron, its name and how many chats it holds, and nothing else, so
+ * no unread or running state shows on it. It starts collapsed, each device
+ * remembers whether it is open, and it pages its rows as the list does.
+ */
+function TopicChatGroup({
+  label,
+  chats,
+  openKey,
+  marker,
+  renderTopic,
+}: {
+  label: string;
+  chats: ConciergeChatDto[];
+  /** Where the device remembers whether the group is open. */
+  openKey: string;
+  /** The data attribute on the group's toggle; its end marker adds `-end`. */
+  marker: "data-older-topic-chats" | "data-channel-chats";
+  renderTopic: (chat: ConciergeChatDto) => ReactNode;
+}) {
+  const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
+  const [open, setOpen] = useState(() => readStored(openKey) === "true");
+  const id = useId();
+  useEffect(() => {
+    writeStored(openKey, String(open));
+  }, [open, openKey]);
+  const end = useListEnd({
+    enabled: open && chats.length > limit,
+    page: limit,
+    onReached: () => setLimit(limit + TOPIC_CHATS_PAGE),
+    rootMargin: "0px 0px 160px 0px",
+  });
+  if (chats.length === 0) return null;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        className={`${LINK_CLASS} ${IDLE_CLASS} mb-[var(--row-gap)] justify-start text-subtle-foreground aria-expanded:bg-transparent`}
+        aria-expanded={open}
+        aria-controls={id}
+        {...{ [marker]: true }}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+        <span>{label}</span>
+      </Button>
+      <div id={id} hidden={!open}>
+        {open ? chats.slice(0, limit).map((chat) => renderTopic(chat)) : null}
+        {open && chats.length > limit ? (
+          <div ref={end.ref} aria-hidden className="h-px" {...{ [`${marker}-end`]: true }} />
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+/**
+ * The dashboard's topic list, in the order the server lists it, with the
+ * chats it marks `channels` in the Channels group and those it marks `older`
+ * in the Older group. Grouping rules: docs/domains/chats.md#topic-chat and
+ * docs/domains/chats.md#chat-list.
+ */
 export function ConciergeChats({
   mainChatId,
   activeSessionId,
   statusFilter,
-  topicSessions,
+  scope = "mine",
 }: {
   mainChatId: string;
   activeSessionId: string | null | undefined;
   statusFilter: "all" | "active" | "archived";
-  /** The chat list's Concierge chats other than the main chat, under the same filter. */
-  topicSessions: readonly ChatSession[];
+  scope?: "mine" | "all";
 }) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
-  const conciergeChats = useConciergeChats();
-  const topics = useMemo(
-    () =>
-      topicChatRows(
-        statusFilter,
-        conciergeChats.filter((chat) => !chat.main),
-        topicSessions,
-      ),
-    [conciergeChats, statusFilter, topicSessions],
-  );
+  const topics = useTopicChats(statusFilter, scope);
   const [limit, setLimit] = useState(TOPIC_CHATS_PAGE);
-  const [olderLimit, setOlderLimit] = useState(TOPIC_CHATS_PAGE);
-  const [olderOpen, setOlderOpen] = useState(() => readStored(OLDER_TOPICS_OPEN_KEY) === "true");
-  const olderId = useId();
-  useEffect(() => {
-    writeStored(OLDER_TOPICS_OPEN_KEY, String(olderOpen));
-  }, [olderOpen]);
-  // A topic chat's rows read two lists, so every change refetches both. A
-  // reply in any topic chat, shown or not yet scrolled to, refetches them from
-  // the chat list's status stream, so no row subscribes on its own.
+  // A reply in any topic chat, shown or not yet scrolled to, refetches the
+  // list from the chat list's status stream, so no row subscribes on its own.
   const refresh = useRefreshTopicChats();
   useSessionsChanged(refresh);
-  const cutoff = Date.now() - WEEK_MS;
-  const older: TopicChatRow[] = [];
-  const current: TopicChatRow[] = [];
+  // The open chat stays outside both groups.
+  const channels: ConciergeChatDto[] = [];
+  const older: ConciergeChatDto[] = [];
+  const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
-    if (
-      chat.activityAt <= cutoff &&
-      chat.pinnedAt === null &&
-      chat.unread === 0 &&
-      chat.id !== activeSessionId
-    ) {
-      older.push(chat);
-    } else {
-      current.push(chat);
-    }
+    if (chat.id === activeSessionId) current.push(chat);
+    else if (chat.channels) channels.push(chat);
+    else if (chat.older) older.push(chat);
+    else current.push(chat);
   }
   // Exceptions stay visible without revealing the rows between them and the page.
   const visible = current.filter(
     (chat, index) =>
-      index < limit || chat.id === activeSessionId || chat.unread > 0 || chat.pinnedAt !== null,
+      index < limit || chat.id === activeSessionId || chat.unread > 0 || Boolean(chat.pinnedAt),
   );
   const hasMore = current.length > visible.length;
+  // Under "all" the archived chats come last, after both groups too.
+  const visibleActive = visible.filter((chat) => !chat.archived);
+  const visibleArchived = visible.filter((chat) => chat.archived);
   const end = useListEnd({
     enabled: hasMore,
     page: limit,
     onReached: () => setLimit(limit + TOPIC_CHATS_PAGE),
     rootMargin: "0px 0px 160px 0px",
   });
-  const olderEnd = useListEnd({
-    enabled: olderOpen && older.length > olderLimit,
-    page: olderLimit,
-    onReached: () => setOlderLimit(olderLimit + TOPIC_CHATS_PAGE),
-    rootMargin: "0px 0px 160px 0px",
-  });
-  const renderTopic = (chat: TopicChatRow) => (
+  const endMarker = hasMore ? (
+    <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end />
+  ) : null;
+  const renderTopic = (chat: ConciergeChatDto) => (
     <ConciergeTopicEntry
       key={chat.id}
       chat={chat}
@@ -275,29 +248,24 @@ export function ConciergeChats({
       {statusFilter === "archived" ? null : (
         <ConciergeEntry chatId={mainChatId} active={activeSessionId === mainChatId} />
       )}
-      {visible.map((chat) => renderTopic(chat))}
-      {hasMore ? <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end /> : null}
-      {older.length > 0 ? (
-        <>
-          <Button
-            variant="ghost"
-            className={`${LINK_CLASS} ${IDLE_CLASS} mb-[var(--row-gap)] justify-start text-subtle-foreground aria-expanded:bg-transparent`}
-            aria-expanded={olderOpen}
-            aria-controls={olderId}
-            data-older-topic-chats
-            onClick={() => setOlderOpen(!olderOpen)}
-          >
-            {olderOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-            <span>{t("recentChats.olderTopics", { count: older.length })}</span>
-          </Button>
-          <div id={olderId} hidden={!olderOpen}>
-            {olderOpen ? older.slice(0, olderLimit).map((chat) => renderTopic(chat)) : null}
-            {olderOpen && older.length > olderLimit ? (
-              <div ref={olderEnd.ref} aria-hidden className="h-px" data-older-topic-chats-end />
-            ) : null}
-          </div>
-        </>
-      ) : null}
+      {visibleActive.map((chat) => renderTopic(chat))}
+      {visibleArchived.length === 0 ? endMarker : null}
+      <TopicChatGroup
+        label={t("recentChats.channelChats", { count: channels.length })}
+        chats={channels}
+        openKey={CHANNEL_CHATS_OPEN_KEY}
+        marker="data-channel-chats"
+        renderTopic={renderTopic}
+      />
+      <TopicChatGroup
+        label={t("recentChats.olderTopics", { count: older.length })}
+        chats={older}
+        openKey={OLDER_TOPICS_OPEN_KEY}
+        marker="data-older-topic-chats"
+        renderTopic={renderTopic}
+      />
+      {visibleArchived.map((chat) => renderTopic(chat))}
+      {visibleArchived.length > 0 ? endMarker : null}
     </section>
   );
 }
@@ -308,7 +276,7 @@ function ConciergeTopicEntry({
   onChanged,
   onGone,
 }: {
-  chat: TopicChatRow;
+  chat: ConciergeChatDto;
   active: boolean;
   onChanged: () => void;
   onGone: () => void;
@@ -319,13 +287,19 @@ function ConciergeTopicEntry({
   const { apps } = useAppsList({ enabled: chat.appId !== undefined });
   const app = chat.appId ? apps?.find((candidate) => candidate.id === chat.appId) : undefined;
   // An untitled chat shows as a new chat until its first message names it.
-  const name =
+  const title =
     (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : chat.name) ||
     t("recentChats.newChat");
+  const name = chat.owner ? `${title} · ${chat.owner}` : title;
+  // A chat on a connection is read here and spoken in on its platform: it
+  // keeps its platform's mark, and has no archive or delete
+  // (docs/domains/chats.md#chat-on-a-connection).
+  const connection = chat.connection;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
-  const pinned = chat.pinnedAt !== null;
+  // An archived chat is never shown pinned.
+  const pinned = Boolean(chat.pinnedAt) && !chat.archived;
   const togglePin = async () => {
     try {
       await pinSession(chat.id, !pinned);
@@ -375,7 +349,14 @@ function ConciergeTopicEntry({
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
           {/* A pinned app chat keeps its app's icon, with a small pin on
               its top right corner. */}
-          {chat.appId ? (
+          {connection ? (
+            <ServiceMark
+              iconUrl={connection.iconUrl}
+              iconDarkUrl={connection.iconDarkUrl}
+              className="size-4 rounded-4"
+              fallback={<MessagesSquare aria-hidden className="size-4 shrink-0" />}
+            />
+          ) : chat.appId ? (
             app?.iconUrl ? (
               <img
                 src={app.iconUrl}
@@ -392,7 +373,7 @@ function ConciergeTopicEntry({
           ) : (
             <Hash aria-hidden className="size-4 shrink-0" />
           )}
-          {pinned && chat.appId ? (
+          {pinned && (chat.appId || connection) ? (
             // On a disc in the row's fill, as the unread count's corner.
             <span
               aria-hidden
@@ -407,7 +388,7 @@ function ConciergeTopicEntry({
         {/* The menu button floats over the row's end, so the name keeps clear
             of it. */}
         <span
-          className={`flex-1 truncate pr-[var(--control-h-sm)] ${chat.archived ? "text-subtle-foreground" : ""}`}
+          className={`flex-1 truncate pr-[var(--control-h-sm)] ${chat.archived || connection?.reachable === false ? "text-subtle-foreground" : ""}`}
         >
           {name}
         </span>
@@ -429,7 +410,7 @@ function ConciergeTopicEntry({
               {t("recentChats.topicSettings")}
             </DropdownMenuItem>
           )}
-          {chat.archived ? null : (
+          {chat.archived || chat.owner ? null : (
             <DropdownMenuItem onSelect={() => void togglePin()}>
               {pinned ? (
                 <PinOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -439,8 +420,9 @@ function ConciergeTopicEntry({
               {pinned ? t("recentChats.unpin") : t("recentChats.pin")}
             </DropdownMenuItem>
           )}
-          {/* An app main chat stays, as the main chat does. */}
-          {chat.appMain ? null : chat.archived ? (
+          {/* An app main chat stays, as the main chat does, and a chat on a
+              connection stays while its platform has it. */}
+          {chat.appMain || connection ? null : chat.archived ? (
             <DropdownMenuItem onSelect={() => void archiving.unarchive()}>
               <ArchiveRestore className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {t("recentChats.unarchive")}
@@ -451,7 +433,7 @@ function ConciergeTopicEntry({
               {t("recentChats.archive")}
             </DropdownMenuItem>
           )}
-          {chat.appMain ? null : (
+          {chat.appMain || connection ? null : (
             <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
               <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {t("recentChats.delete")}
@@ -463,6 +445,7 @@ function ConciergeTopicEntry({
         open={settingsOpen}
         chatId={chat.id}
         {...(chat.appMain ? { appName: name } : {})}
+        {...(connection ? { connectionPlatform: connection.platform ?? "" } : {})}
         onClose={() => {
           setSettingsOpen(false);
           onChanged();
@@ -472,7 +455,7 @@ function ConciergeTopicEntry({
         open={confirmDelete}
         chatId={chat.id}
         name={name}
-        archived={chat.archived}
+        archived={chat.archived === true}
         onCancel={() => setConfirmDelete(false)}
         onConfirm={(stopWork) => {
           setConfirmDelete(false);

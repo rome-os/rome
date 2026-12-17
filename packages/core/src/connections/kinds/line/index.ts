@@ -5,7 +5,6 @@
 import type { KindMount } from "../../kind-mount.js";
 import { createLineDescriptor, type LineDescriptorDeps } from "./descriptor.js";
 
-export { deliverLineFrame, isLineFrame } from "./drain.js";
 export type { LineDescriptorDeps } from "./descriptor.js";
 export { LINE_KIND } from "./webhook.js";
 

@@ -32,6 +32,7 @@ and the helper checks no code signature.
 | `--serve` | Serves the socket on descriptor 3 until the app closes it or the session stops. |
 | `--check-permissions` | Prints `{"accessibility":bool,"screenRecording":bool}` and exits. |
 | `--setup-permissions [accessibility\|screen-recording\|all] [--locale <tag>]` | Opens the permission guide beside System Settings. |
+| `--prewarm-screen-capture` | Makes one ScreenCaptureKit call and exits, so macOS shows its consent alert. The guide starts it once Screen Recording is on. |
 
 The app starts `--serve` with a Unix socket pair on descriptor 3 on the first
 window call, and closes it three minutes after the last session. The helper
@@ -40,10 +41,12 @@ connection. When the connection ends, its bindings end and the helper exits.
 
 ### Session
 
-`hello` requires `sessionApi: 5`. It accepts optional `locale`,
-`includeAccess` and `promptCode` fields. When a password prompt blocks access,
+`hello` requires `sessionApi: 8`. It accepts optional `locale`,
+`includeAccess`, `promptCode`, `coverCode` and `capturePromptCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
-Other connections receive `console_unavailable`. A successful reply
+When another app's window covers the screen at shield level, it sends `screen_covered`,
+with that window in `occluder`, to connections that set `coverCode` to true.
+Other connections receive `console_unavailable` in both cases, with no `occluder`. A successful reply
 carries `instance`, `helperPid`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`. The app and
 the helper ship together, so they share one protocol version.
@@ -56,7 +59,7 @@ web UI, use **Allow remote execution**. While a session's capture runs,
 macOS shows its capture indicator. The capture is only a notice. Choosing
 **Stop Sharing**, or any other capture end, stops every capture in the
 helper once the running window call finishes. That call completes as usual.
-Every binding stays. The next `bind`, `observe` or `act` on a binding starts
+Every binding stays. The next `get` or `act` on a binding starts
 its capture again, so the indicator comes back. If the helper
 exits, sends `session_stopped` or misses a hard deadline, the running call
 reports `interrupted` and the host connection's sessions end. Later calls on
@@ -64,7 +67,7 @@ those IDs report `stale`.
 
 Stopping a turn does not end its sessions. A later turn can reuse a session.
 Unbind it when done. The Rome Mac app
-releases a session after three minutes without a bind, observe or act on it.
+releases a session after three minutes without a session call.
 If the idle unbind fails, the host retries it once in the same queue before
 waiting another idle period. Background permission updates leave the idle
 deadline alone unless they end the last session.
@@ -88,7 +91,7 @@ window operations.
 connection keeps one outstanding watch. Renewing a watch returns the current
 snapshot to the previous request. Revoking a grant releases all
 bindings and starts a new five-minute deadline on the same connection.
-After the grant returns, bind the window again. When the permission deadline
+After the grant returns, bind the app again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
 ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
 the session locally seals input. The helper sends `session_stopped` once
@@ -121,6 +124,18 @@ session. System shields and unknown owners
 at shield level or higher block desktop access. The authenticated Window
 Server cursor is exempt.
 
+A window from a third-party executable at shield level or higher does not
+lock the console either, but it can still hide the screen from the person. It blocks
+desktop access with `screen_covered`, which names the window, unless it is small. Small means
+the owner's windows at that level, together, cover at most 16 square points, such as
+the 1×1 window Baidu's input method keeps above the cursor. A window that
+cannot hide anything cannot fake a lock screen or cover the bound window.
+Adding an owner's windows together keeps it from tiling small ones over the screen.
+System executables, owners whose executable cannot be read, and windows
+without bounds never count as small. Keyboard input passes over a small
+window that overlaps the bound window, since keys go to the target's
+process. A pointer location inside the small window still blocks.
+
 The remote-overlay allowlist currently contains UU Remote's server. The
 helper requires a verified Apple Developer ID signature with the exact
 Team ID and signing identifier, Hardened Runtime, a layer at or above the
@@ -146,8 +161,8 @@ After hit-testing, the helper refreshes the stack and rechecks the process
 identity if the Dock window remains present.
 
 A host can list eligible open windows and their titles.
-The authenticated host can hold bindings to several distinct windows at once.
-Each binding limits observation and actions to its own window. The helper
+A host can reserve a running app through a listed window. Each read and
+action names one window of that process. The helper
 checks the Accessibility root and element membership before dispatch.
 ## Frames
 
@@ -202,13 +217,14 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 8`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
-| `bind` | Numeric `window` | `binding` UUID and `window` record |
+| `bind` | `bundleId`, optional `instanceId` and `windows` array of IDs | `binding` UUID, `bundleId`, optional `instanceId` and `windows` with trees or `readError` for selected windows |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
-| `observe` | `binding`, optional element number `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, optional `screenshot` |
-| `act` | `binding`, `steps` array (1–32), optional `observe` (`true` or an object with optional `element` and `screenshot`) | `binding`, `dispatched:true`, `completedSteps`, plus `tree`, `truncated`, `settled` and optional `screenshot` when `observe` is supplied |
+| `readWindows` | `binding`, `windows` and `requireAll` | `binding` and summaries with a tree or `readError` for each requested window in the list |
+| `get` | `binding`, `window`, optional `element` and `screenshot` | `binding`, `window` record, `tree`, `truncated`, `windows` and any requested screenshot |
+| `act` | `binding`, `window`, `steps` array (1–32), optional `element` and `screenshot` | Same state as get, plus `dispatched:true`, `completedSteps` and `settled` |
 
 The wire uses `binding` for the native UUID. The host maps it to a separate
 `session` ID for the [CLI](../../../docs/rome-node.md#screen-control-on-macos).
@@ -220,10 +236,50 @@ The title serves as display text. The helper requires a unique public AX
 window root and Core Graphics row with the same PID and exact bounds.
 Binding a visible window of a blocked app returns `app_blocked` on any window layer.
 Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
-Discovery is bounded and can return a partial list. A window ID has at most
-one active binding in the helper. Binding it again on the same connection
-returns the existing binding. Another connection gets `window_in_use`.
-Bindings for different windows keep separate element numbers and capture streams.
+Discovery is bounded and can return a partial list. The private `appBindings`
+field lists this connection's live reservations even when all documents closed.
+
+The host groups `windows` by bundle ID and, when several running instances
+share it, `instanceId`. The instance ID comes from the process generation.
+Bind requires an exact bundle ID. If several instances match, the caller
+must also supply the instance ID from discovery. The helper pins the process
+identity and refuses another bind on that instance with `app_in_use`.
+
+Bind returns up to 64 summaries with `window`, `title` and `focused` when
+known. Omit the selector to request every listed tree. An array of distinct
+IDs selects just those trees. An empty array skips the reads. A missing
+requested ID fails the bind. Initial reads share a size budget and up to
+ten seconds. The first available window supplies the capture indicator.
+Reading sibling trees does not switch the stream. A selected window carries
+`tree` and `truncated` or a `readError` of `window_unavailable`,
+`capture_failed` or `budget_exhausted`. Losing permissions fails the call.
+For connections whose `hello` set `capturePromptCode`,
+`screen_capture_prompt_active` also fails the call instead of returning a
+per-window `readError`, while older connections keep `readError: "capture_failed"`.
+
+An app that just launched can list a window before its content mounts. A
+window body with only title bar buttons, toolbars and empty containers reads
+as unmounted. If bind reads such a window with at least 1.3 seconds of the
+read budget left, the helper waits 300 milliseconds and reads it once more.
+It returns the second read whether or not the content has mounted. Only bind
+retries.
+
+The host keeps the selection. For `computer.observe` it sends only additions to
+`readWindows` with `requireAll: true`. An absent addition fails the request
+before tree reads begin. For `computer.refresh` with just a session, it sends
+the selection with `requireAll: false`. The helper reads only listed matches.
+Both paths share the bind budgets. An empty list requests summaries alone.
+
+Both `get` and `act` require the binding and one `window` ID. They return
+that window's tree and the app's summaries. The public host maps
+a targeted `computer.refresh` to `get`. It requires `session` and `windowId` for single reads
+and actions. The host compares complete reads of selected windows and returns
+`apps[0].windows[].axTree` as full, diff or unchanged. Only the host handles
+`full: true` on refresh. The helper still reads the same targets. Switching
+targets stops the previous capture. Each window retains its own recent
+references while its Accessibility root matches. Losing a target returns
+`window_unavailable` while its app binding stays valid.
+
 `unbind` releases the named binding and stops its stream. A later bind of
 that window returns a fresh UUID. A call with a missing or inactive binding
 can return `binding_unavailable`. Using another connection's binding returns
@@ -234,7 +290,7 @@ for a full observation. Each element line contains its number, AX role and a
 JSON object with `actions` and optional `title`, `description`, `value` and
 `settable`. Element numbers expire 15 seconds after the observation and stay
 stable for elements present across successive observations within that time.
-Pass a current number from the same binding as `element` to observe its subtree.
+Pass a current number from the same window and binding as `element` to read its subtree.
 A shortened string value includes `valueTruncated: true`. A scoped observation
 expands its root's string value up to 16384 UTF-8 bytes when the response fits
 the frame limit. The screenshot still covers the whole window.
@@ -248,10 +304,10 @@ helper skips cursor feedback.
 ### Input actions
 
 Send steps through `act` with the binding UUID. This request clicks 40 points
-from the left and 20 points from the top, then observes the window.
+from the left and 20 points from the top, then reads the window.
 
 ```json
-{"v":1,"id":"r2","method":"act","params":{"binding":"<uuid>","steps":[{"type":"click","x":40,"y":20}],"observe":true}}
+{"v":1,"id":"r2","method":"act","params":{"binding":"<uuid>","window":9,"steps":[{"type":"click","x":40,"y":20}]}}
 ```
 
 | Step `type` | Required fields | Optional fields |
@@ -266,11 +322,11 @@ from the left and 20 points from the top, then observes the window.
 | `type_text` | `text` | |
 
 Steps run in order and stop at the first failure. An error can include
-`completedSteps` for steps that finished. With `observe`, the helper waits
+`completedSteps` for steps that finished. The helper waits
 for the window to settle after the final step and reports the outcome as
 `settled` alongside the observation. It waits up to five seconds and keeps
-one second of the remaining budget for the tree, or seven seconds for a
-tree with a screenshot. If less time remains, it starts the observation
+two seconds for the window list plus one second for the tree, or seven
+seconds for a tree with a screenshot. If less time remains, it starts the observation
 immediately with `settled: false`. The observation uses the same deadline.
 A failure after the steps includes `completedSteps`.
 
@@ -282,11 +338,20 @@ the helper invokes a listed `AXScrollDownByPage`, `AXScrollUpByPage`,
 If AX returns `actionUnsupported` or `failure`, the helper checks that the
 named area receives the scroll at the input point and sends one page of wheel
 input. A `cannotComplete` result ends the call with `action_outcome_unknown`.
+The helper never reports such a step as done, even when the press landed.
+SwiftUI returns `cannotComplete` for a press that rebuilds its view. The error
+carries `completedSteps`, the number of steps before the uncertain one, and no
+later step runs.
 Use `set_value` on elements
 with `settable: true`. It takes a string of up to 16384 UTF-8 bytes for text
 input, a Boolean for a checkbox, or a number within the slider's range.
 The helper checks membership and capabilities again before dispatch.
 Secure text fields withhold values and value actions.
+After a text write, the helper polls the value for up to 200 ms. If the field
+still holds its old value, the step fails with `action_rejected`, as Safari web
+inputs can accept the write without changing the page. Check the field with
+`refresh` and, if needed, click it, select existing text with `cmd+a`, and use
+`type_text`.
 
 Pointer coordinates use logical points from the current window's top-left
 corner. Both drag endpoints and all intermediate points must lie inside the
@@ -316,6 +381,10 @@ A single character of up to 16 UTF-16 units uses the current keyboard layout.
 Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
+The helper pauses 4 ms between batches of 16 key pairs. In a batch, a step
+that can move focus (an element action, a pointer click, or a modified key)
+waits for all pending keys queued since the last drain, 40 ms plus 4 ms per
+grapheme and at most 250 ms, so the keys reach the field they were typed into.
 
 Before dispatch, the helper checks the host, console, Screen Recording grant, and target
 process identity. Pointer events name the bound window. Keyboard events
@@ -373,9 +442,10 @@ expires. A new action ends any drag the cursor is still replaying.
 
 ### Capture
 
-`bind` requires Screen Recording permission and starts a desktop-independent
-ScreenCaptureKit stream for the verified window. The helper waits for a
-complete frame before it returns the binding. Each stream runs at up to
+`bind` requires Screen Recording permission. Each tree read starts or reuses
+a desktop-independent ScreenCaptureKit stream for the verified window.
+A summaries-only bind starts no stream. The helper waits for a complete
+frame when it starts a new stream. Each stream runs at up to
 one frame per second with a maximum frame size of 640 × 480 pixels. macOS
 uses the stream to show its purple screen-sharing indicator during control.
 The stream is only that notice. Nothing reads its frames: Accessibility reads,
@@ -390,17 +460,16 @@ The optional screenshot descriptor is
 `{"mimeType":"image/png","width":640,"height":480,"bytes":12345}`. The binary
 length equals `bytes`, and the PNG dimensions equal `width` and `height`.
 Each dimension is at most 1568 pixels, so a model reads the image inline as is.
-`observe(screenshot: true)` takes a separate single-frame screenshot at up to
+`screenshot: true` on get or act takes a separate single-frame screenshot at up to
 the wire size limit. Its desktop-independent filter covers the requested
 binding's window.
 
 ## Stop and failures
 
-One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
+One serial window worker serves `windows`, `bind`, `unbind`, `readWindows`, `get` and
 `act` for every connection, in arrival order. A request waits for the one
-before it instead of failing. The connection that binds a window holds its
-native binding. Another connection that tries to bind the same window gets
-`window_in_use`. A connection that closes ends
+before it instead of failing. The connection that reserves an app holds its
+native binding. Another bind on the same instance gets `app_in_use`. A connection that closes ends
 only the sessions it bound. A capture end ends no session, refuses no call
 and sends no notice.
 `status` uses the socket reader and can reply out of order while a window
@@ -434,18 +503,22 @@ that crossed the final check can still reach its destination.
 | `desktop_disabled` | Compile-only helper |
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
+| `screen_capture_prompt_active` | A timed-out ScreenCaptureKit capture sees a raised `UserNotificationCenter` alert, likely macOS's screen-access consent prompt. Sent only to connections whose `hello` set `capturePromptCode`, while older hosts get `capture_failed`. |
+| `screen_covered` | Another app's window covers the screen at shield level. The session itself may be fine. `occluder` names the window. Sent only to connections whose `hello` set `coverCode`. |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
-| `window_in_use`, `window_already_bound` | The requested window has an active binding |
-| `busy` | The helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests unbinding an unused window. |
+| `app_in_use` | The running app already has a session |
+| `busy` | The helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests releasing an unused session. |
+| `ambiguous_app` | Multiple running instances share this bundle ID. Pass the selected `instanceId` from discovery. |
+| `app_unavailable` | No running instance matches the bundle and instance IDs. |
 | `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |
 | `window_focus_unavailable`, `window_occluded` | Keyboard focus does not match the binding, or an overlapping higher-layer window blocks input |
 | `key_unavailable` | The keyboard layout cannot supply the character for a shortcut with modifiers |
 | `action_unavailable`, `invalid_value`, `action_rejected` | The action, input or target rejected the request |
-| `action_outcome_unknown` | An AX timeout after dispatch. Observe the window before deciding what to do next. |
+| `action_outcome_unknown` | An AX timeout after dispatch. Call `get` before deciding what to do next. |
 | `capture_failed`, `capture_limit` | Capture failed or exceeded a limit |
 | `internal_error` | Unclassified internal failure |
 

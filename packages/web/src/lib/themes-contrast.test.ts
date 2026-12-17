@@ -148,10 +148,10 @@ const PAIRINGS: Pairing[] = [
   { fg: "subtle-foreground", bg: "surface", min: AA_TEXT, why: "Stepper labels" },
 
   // The accent carrying text rather than a fill — markdown links and Button's
-  // `link` variant read `text-primary` straight onto a canvas or card.
-  { fg: "primary", bg: "background", min: AA_TEXT, why: "link ink on the canvas" },
-  { fg: "primary", bg: "surface", min: AA_TEXT, why: "markdown links in messages" },
-  { fg: "primary", bg: "surface-elevated", min: AA_TEXT, why: "link ink in popovers" },
+  // `link` variant read `text-primary-text` straight onto a canvas or card.
+  { fg: "primary-text", bg: "background", min: AA_TEXT, why: "link ink on the canvas" },
+  { fg: "primary-text", bg: "surface", min: AA_TEXT, why: "markdown links in messages" },
+  { fg: "primary-text", bg: "surface-elevated", min: AA_TEXT, why: "link ink in popovers" },
 
   // `brand` carrying text rather than a fill. `text-brand` paints the project
   // dashboard's retry action and search matches, the file pane's folder icons,
@@ -246,9 +246,9 @@ const PAIRING_IDS = [
   "surface-muted-foreground/surface-muted",
   "subtle-foreground/background",
   "subtle-foreground/surface",
-  "primary/background",
-  "primary/surface",
-  "primary/surface-elevated",
+  "primary-text/background",
+  "primary-text/surface",
+  "primary-text/surface-elevated",
   "brand/background",
   "brand/surface",
   "primary-foreground/primary",
@@ -332,9 +332,9 @@ const KNOWN_FAILURES: KnownFailure[] = [
     why: "Every theme points `ring` and `primary` at neighbouring steps of one ramp, and Slate points both at the same step, so the focus outline does not separate from a default Button's fill along its inner boundary. The outline sits outside the box, so its outer boundary against the canvas is what marks the control and a focused Button is not unmarked. Fixing it means giving the ring its own step rather than reusing the accent.",
     measured: {
       "ember/light": 1.41,
-      "ember/dark": 1.08,
+      "ember/dark": 1.41,
       "ash/light": 1.13,
-      "ash/dark": 1.08,
+      "ash/dark": 1.41,
       "slate/light": 1,
       "slate/dark": 1,
     },

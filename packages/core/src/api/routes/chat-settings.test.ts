@@ -60,6 +60,15 @@ describe("chat settings routes", () => {
   it.each<{ kind: "guardian" | "member"; person: SessionActor }>([
     { kind: "guardian", person: { kind: "guardian", userId: "admin", via: "cookie" } },
     { kind: "member", person: { kind: "visitor", accountId: "ada", email: "ada@example.com" } },
+    {
+      kind: "member",
+      person: {
+        kind: "community",
+        account: { platform: "discord", id: "tao" },
+        installationId: "inst-1",
+        role: "member",
+      },
+    },
   ])("records a $kind's update and reset as a $kind's", async ({ kind, person }) => {
     const { app, update, reset } = harness(person);
     const send = (path: string, method: string) =>
@@ -73,6 +82,17 @@ describe("chat settings routes", () => {
     const actor = { kind, id: "dashboard" };
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ actor }));
     expect(reset).toHaveBeenCalledWith(expect.objectContaining({ actor }));
+  });
+
+  it("records no change from whoever no session names", async () => {
+    const { app, update } = harness({ kind: "anonymous" });
+    const response = await app.request("/chat-settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: { connectionId: "conn-1", chatId: "channel-1" } }),
+    });
+    expect(response.status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("resets through the same control and rejects malformed refs", async () => {

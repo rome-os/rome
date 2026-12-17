@@ -141,6 +141,20 @@ function makeDeps(
 }
 
 describe("dream", () => {
+  it("runs on new mail with no chats", async () => {
+    chats.length = 0;
+    const runAction = rs
+      .fn()
+      .mockResolvedValue({ status: "ok", data: { records: [{ recordKey: "mail" }] } });
+    const deps = makeDeps([{ type: "result", content: "Mail reviewed." }], { runAction });
+    const result = await createAction(actionConfig, deps).execute({});
+    expect(result).toMatchObject({ status: "ok", data: { summary: "Mail reviewed." } });
+    expect(runAction).toHaveBeenCalledWith(
+      "core:source_records_query",
+      expect.objectContaining({ limit: 1 }),
+    );
+  });
+
   it("runs agent and returns summary on success", async () => {
     const deps = makeDeps([
       { type: "text", content: "thinking..." },

@@ -51,6 +51,9 @@ export interface ConciergeTaskRow {
   note: string | null;
   /** How the task is said aloud, as the Concierge wrote it at the start; null for none. */
   spokenName: string | null;
+  putOffWaitSince?: number | null;
+  putOffAt?: Date | null;
+  putOffUntil?: Date | null;
   stoppedAt: Date | null;
   lastOutcome: TaskChatRow["lastOutcome"];
   outcomeUnsaid: boolean;
@@ -160,6 +163,9 @@ function toRow({ task, name, ownerKey, createdAt, archivedAt }: JoinedTask): Con
     sourceMessageId: task.sourceMessageId,
     note: task.note,
     spokenName: task.spokenName,
+    putOffWaitSince: task.putOffWaitSince,
+    putOffAt: task.putOffAt,
+    putOffUntil: task.putOffUntil,
     stoppedAt: task.stoppedAt,
     lastOutcome: task.lastOutcome,
     outcomeUnsaid: task.outcomeUnsaid,
@@ -205,6 +211,19 @@ export class ConciergeTasksRepository {
     sources?: TaskSources,
   ) {
     this.sources = sources ?? conciergeChatSources(db);
+  }
+
+  async putOff(
+    id: string,
+    waitingSince: number | null,
+    until: Date | null = null,
+    at = new Date(),
+  ): Promise<void> {
+    await this.db
+      .update(taskChats)
+      .set({ putOffWaitSince: waitingSince, putOffAt: at, putOffUntil: until })
+      .where(eq(taskChats.sessionId, id))
+      .run();
   }
 
   /**
@@ -1343,6 +1362,22 @@ export class ConciergeTasksRepository {
       .update(taskChats)
       .set({ noResponseUnlisted: false })
       .where(inArray(taskChats.sessionId, [...taskIds]));
+  }
+
+  /** Settles only the expired wait version actually published, not a newer unanswered question. */
+  async markNoResponseVersionListed(id: string, version: number): Promise<void> {
+    await this.db
+      .update(taskChats)
+      .set({ noResponseUnlisted: false })
+      .where(
+        and(
+          eq(taskChats.sessionId, id),
+          or(
+            eq(taskChats.expiredWaitAt, new Date(version)),
+            and(isNull(taskChats.expiredWaitAt), eq(taskChats.updatedAt, new Date(version))),
+          ),
+        ),
+      );
   }
 
   /** The task chat of every stopped task, and when it stopped, so nothing approved later runs for one. */

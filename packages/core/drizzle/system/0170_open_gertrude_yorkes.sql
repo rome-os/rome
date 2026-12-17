@@ -1,0 +1,1 @@
+ALTER TABLE `concierge_brief_runs` DROP COLUMN `seen`;

@@ -325,6 +325,21 @@ final class DeadThenAliveProtocol: URLProtocol, @unchecked Sendable {
         #expect(backend.turnReads == turnReads)
     }
 
+    /// A turn's start reads the page too: a message another device sent,
+    /// which the server never announces, shows while its turn runs.
+    @Test func aTurnsStartShowsAMessageAnotherDeviceSent() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        backend.stored = [ChatMessage(id: "elsewhere", sessionId: "concierge", role: "user", content: #"[{"type":"text","content":"from the laptop"}]"#, createdAt: RomeDate.string(Date(timeIntervalSince1970: 1_800_000_000)))]
+        backend.turns = [ActiveTurn(turnId: "t1", status: "running")]
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "concierge", running: true))
+        await settle()
+        #expect(store.messages.map(\.id) == ["elsewhere"])
+        #expect(store.running)
+    }
+
     /// A turn that ends while a reload is on its way reads once more after
     /// it, never alongside it.
     @Test func aTurnsEndDuringAReloadReadsAfterIt() async {

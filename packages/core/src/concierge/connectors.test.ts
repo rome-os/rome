@@ -124,12 +124,12 @@ describe("agentViewOf", () => {
 
 type ConnectionView = Parameters<typeof mergeConnectors>[0]["connections"][number];
 
-describe("mergeConnectors, the two GitHub connections", () => {
+describe("mergeConnectors, a watch section and the connections", () => {
   const view = (connectionKind: string, state: ConnectionView["state"]) =>
     ({
       id: state ? `c-${connectionKind}` : null,
       connectionKind,
-      kindLabel: "GitHub",
+      kindLabel: connectionKind,
       state,
       display: {},
       account: null,
@@ -140,37 +140,20 @@ describe("mergeConnectors, the two GitHub connections", () => {
         watch: { state: "unsupported" },
       },
     }) as unknown as ConnectionView;
-  const github: ProviderWatchSection = {
-    ...section("ready"),
-    service: "github",
-    label: "GitHub",
-    target: { format: "owner/repo", example: "acme/widgets" },
-  };
-  const follow = { target: "acme/widgets" } as never;
-  const merge = (connections: ConnectionView[]) =>
-    mergeConnectors({
-      connections,
-      services: [],
-      watch: [github],
-      followsOf: (service) => (service === "github" ? [follow] : []),
-    });
-  const watchOf = (list: ReturnType<typeof merge>, service: string) =>
+  const google: ProviderWatchSection = { ...section("ready"), service: "google" };
+  const follow = { target: "me@example.com" } as never;
+  const list = mergeConnectors({
+    connections: [view("google", "working"), view("github_app", "working")],
+    services: [],
+    watch: [google],
+    followsOf: (service) => (service === "google" ? [follow] : []),
+  });
+  const watchOf = (service: string) =>
     list.find((entry) => entry.service === service)?.capabilities.watch;
 
-  it("follows through the github source on Rome's GitHub App once it is connected", () => {
-    const list = merge([view("github", null), view("github_app", "working")]);
-    expect(watchOf(list, "github_app")).toMatchObject({
-      state: "unlocked",
-      target: github.target,
-      follows: [follow],
-    });
-    // The follows stay under github too, where a follow row looks its source up.
-    expect(watchOf(list, "github")?.follows).toEqual([follow]);
-  });
-
-  it("asks to connect Rome's GitHub App before its watch counts", () => {
-    const list = merge([view("github", "working"), view("github_app", null)]);
-    expect(watchOf(list, "github_app")).toMatchObject({ state: "needs-auth", follows: [] });
-    expect(watchOf(list, "github")).toMatchObject({ state: "unlocked", follows: [follow] });
+  it("lays a section only on the connection of its own name", () => {
+    expect(watchOf("google")).toMatchObject({ state: "unlocked", follows: [follow] });
+    // No section names it, so it is followed through no other one.
+    expect(watchOf("github_app")).toEqual({ state: "unsupported" });
   });
 });

@@ -27,7 +27,7 @@ export function RunIcon({
         broken
           ? "bg-destructive-bg text-destructive-fg"
           : run.kind === "dream"
-            ? "bg-primary/10 text-primary"
+            ? "bg-primary/10 text-primary-text"
             : "bg-surface-muted text-muted-foreground",
       )}
     >

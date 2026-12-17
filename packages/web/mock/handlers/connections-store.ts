@@ -65,6 +65,7 @@ const ledger: LedgerEntry[] = [
     // account needs setting up.
     id: "github-app-demo",
     connectionKind: "github_app",
+    connectsThrough: "sign-in",
     label: "GitHub · Rome Demo",
     state: "working",
     status: {
@@ -113,6 +114,7 @@ const ledger: LedgerEntry[] = [
     ({ service, label, grant, email, severalAccounts }): LedgerEntry => ({
       id: `${service}-demo`,
       connectionKind: service,
+      connectsThrough: "setup",
       label: `${label} · Rome Demo`,
       state: "working",
       status: { state: "working" },
@@ -138,6 +140,7 @@ const ledger: LedgerEntry[] = [
   {
     id: "discord-1",
     connectionKind: "discord",
+    connectsThrough: "setup",
     label: "Discord · Rome",
     state: "working",
     status: { state: "working" },
@@ -163,6 +166,7 @@ const ledger: LedgerEntry[] = [
   {
     id: "discord-app-1",
     connectionKind: "discord_app",
+    connectsThrough: "setup",
     label: "Discord · Rome",
     state: "working",
     status: { state: "working" },
@@ -184,8 +188,33 @@ const ledger: LedgerEntry[] = [
     link: "own_account",
   },
   {
+    id: "slack-app-1",
+    connectionKind: "slack_app",
+    connectsThrough: "setup",
+    label: "Slack · Rome",
+    state: "working",
+    status: { state: "working" },
+    grants: { bot: "authorized" },
+    display: {
+      bot: { displayName: "Rome (Ray's Lab)", handle: null, email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unlocked" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: "slack_app",
+    platform: "slack",
+    account: { platform: "slack", id: "T0MOCK/U0ROME" },
+    agent: "core:concierge",
+    link: "own_account",
+  },
+  {
     id: "telegram-1",
     connectionKind: "telegram",
+    connectsThrough: "setup",
     label: "Telegram · Rome",
     state: "working",
     status: { state: "working" },
@@ -212,6 +241,7 @@ const ledger: LedgerEntry[] = [
     // A second bot whose token Telegram stopped accepting.
     id: "telegram-2",
     connectionKind: "telegram",
+    connectsThrough: "setup",
     label: "Telegram · Rome Ops",
     state: "broken",
     status: { state: "broken", reason: "access-refused" },
@@ -238,6 +268,7 @@ const ledger: LedgerEntry[] = [
     // The guardian's own Telegram account: a kind of its own.
     id: "telegram-user-1",
     connectionKind: "telegram_user",
+    connectsThrough: "setup",
     label: "Telegram · Guardian",
     state: "working",
     status: { state: "working" },
@@ -265,6 +296,7 @@ const ledger: LedgerEntry[] = [
     // whether WhatsApp is connected at all.
     id: "whatsapp-1",
     connectionKind: "whatsapp",
+    connectsThrough: "setup",
     label: "WhatsApp · Rome",
     state: "working",
     status: { state: "working" },
@@ -288,6 +320,7 @@ const ledger: LedgerEntry[] = [
   {
     id: "linkedin-1",
     connectionKind: "linkedin",
+    connectsThrough: "setup",
     label: "LinkedIn · Rome",
     state: "working",
     status: { state: "working" },
@@ -311,15 +344,17 @@ const ledger: LedgerEntry[] = [
   // The OAuth services this host offers but nobody has connected. Core lists
   // them as placeholders (`id: null`), so the page has something to offer.
   ...[
-    { service: "github", grant: "user" },
-    { service: "google", grant: "user" },
-    { service: "microsoft", grant: "user" },
-    { service: "slack", grant: "workspace" },
-    { service: "shopify", grant: "store" },
+    { service: "github", grant: "user", connectsThrough: "sign-in" as const },
+    { service: "google", grant: "user", connectsThrough: "sign-in" as const },
+    { service: "microsoft", grant: "user", connectsThrough: "sign-in" as const },
+    { service: "notion", grant: "workspace", connectsThrough: "sign-in" as const },
+    { service: "slack", grant: "workspace", connectsThrough: "setup" as const },
+    { service: "shopify", grant: "store", connectsThrough: "sign-in" as const },
   ].map(
-    ({ service, grant }): LedgerEntry => ({
+    ({ service, grant, connectsThrough }): LedgerEntry => ({
       id: null,
       connectionKind: service,
+      connectsThrough,
       label: service,
       state: null,
       status: null,

@@ -193,8 +193,18 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
       // without a reserved run (the routine) need a conversation to review.
       // Checking before the reservation keeps an idle stretch out of the run
       // list.
-      if (typeof args.runId !== "string" && !(await chatInWindow(windowHours))) {
-        log.info("dream skipped, no chat in window", { windowHours });
+      const hasRecentActivity = async () => {
+        if (await chatInWindow(windowHours)) return true;
+        const result = await appContext.runAction("core:source_records_query", {
+          since: new Date(Date.now() - windowHours * 3_600_000).toISOString(),
+          limit: 1,
+        });
+        if (result.status !== "ok")
+          throw new Error(result.status === "error" ? result.error : "Mail activity read failed");
+        return ((result.data as { records?: unknown[] } | undefined)?.records?.length ?? 0) > 0;
+      };
+      if (typeof args.runId !== "string" && !(await hasRecentActivity())) {
+        log.info("dream skipped, no chat or mail in window", { windowHours });
         return {
           status: "ok",
           data: { windowHours, skipped: true, reason: "no_recent_chat", summary: "" },
@@ -272,16 +282,14 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
         );
         const appsDir = dirname(carrierDir);
 
-        // Two agents, so the one that can run code never reads what other
-        // people wrote on Rome's accounts. The memory agent reads every source
-        // and can write only memory, through actions that refuse any other
-        // path. The practice agent reads the guardian's own chats and the
-        // action logs, and can change apps.
+        // Two agents. The memory agent reads every source, Rome's account
+        // chats included, and keeps memory. The practice agent reads the
+        // guardian's own chats and the action logs, and changes apps.
         const memoryRecorder = new RunRecorder(runs, runId);
         const memoryPrompt = [
           `Today is ${now.toISOString()}. Dream over the past ${windowHours} hours.`,
           "",
-          `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations, dream:get_account_chats, and dream:get_action_logs.`,
+          `- Window: pass windowHours: ${windowHours} to dream:get_webchat_conversations, dream:get_account_chats, dream:get_source_records, and dream:get_action_logs.`,
           `- Memory directory: ${memoryDir}`,
           `- Today's journal entry: ${journalPath}`,
         ].join("\n");

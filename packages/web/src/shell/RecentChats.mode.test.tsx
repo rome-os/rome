@@ -15,7 +15,13 @@ const concierge = rs.hoisted(() => ({
   chatId: "concierge" as string | null,
   // The Concierge's availability is still being asked.
   loading: false,
-  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number }>,
+  chats: [] as Array<{
+    id: string;
+    name: string;
+    main: boolean;
+    unread: number;
+    connection?: { platform: string; reachable: boolean };
+  }>,
   // Reads the Concierge's chats from the server, so a refetch shows.
   fromServer: false,
 }));
@@ -30,6 +36,11 @@ rs.mock("@/hooks/use-concierge", () => ({
   }),
   useConciergeChats: () =>
     concierge.fromServer ? conciergeModule.useConciergeChats() : concierge.chats,
+  // The topic chats as the server lists them: in `concierge.chats` order.
+  useTopicChats: (status: "active" | "archived" | "all") =>
+    concierge.fromServer
+      ? conciergeModule.useTopicChats(status)
+      : concierge.chats.filter((chat) => !chat.main),
 }));
 
 beforeAll(async () => {
@@ -61,20 +72,17 @@ interface Row {
   awaitingGuardian?: boolean;
   lastTurnFailed?: boolean;
   unread?: boolean;
-  agentName?: string;
-  triggerKind?: string;
+  kind?: string;
   parentSessionId?: string;
 }
 
-const CONCIERGE_AGENT = "core:concierge";
-
 function chat(id: string, name: string, extra: Partial<Row> = {}): Row {
-  return { id, name, ...extra };
+  return { id, name, kind: "common", ...extra };
 }
-const mainChat = () => chat("concierge", "Concierge", { agentName: CONCIERGE_AGENT });
-const topic = (id: string, name: string) => chat(id, name, { agentName: CONCIERGE_AGENT });
+const mainChat = () => chat("concierge", "Concierge", { kind: "main" });
+const topic = (id: string, name: string) => chat(id, name, { kind: "topic" });
 const task = (id: string, name: string, extra: Partial<Row> = {}) =>
-  chat(id, name, { triggerKind: "concierge", ...extra });
+  chat(id, name, { kind: "task", ...extra });
 
 /** What `/api/settings` answers: Chat and Agent unless a test says otherwise. */
 let served: Record<string, unknown> = {};
@@ -114,7 +122,8 @@ function serve(rows: Row[], settings: Record<string, unknown> = {}) {
       );
     }
     if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
-    if (url === "/api/concierge/chats") return Response.json({ chats: concierge.chats });
+    if (url === "/api/concierge/chats?includeChannelChats=1")
+      return Response.json({ chats: concierge.chats });
     return new Response("not found", { status: 404 });
   }) as typeof fetch);
 }
@@ -332,6 +341,9 @@ describe("the Chat / Concierge switch", () => {
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
         { id: "topic-1", name: "Calendar", main: false, unread: 0 },
       ];
+      // The remembered chat is looked up in the loaded lists, so the
+      // Concierge's list is read as the server answers it.
+      concierge.fromServer = true;
       serve([mainChat(), chat("mine", "My chat")]);
       const user = userEvent.setup();
       open("/chat/mine");
@@ -475,7 +487,7 @@ describe("Chat mode", () => {
       topic("topic-1", "Calendar"),
       task("task-1", "Find flights"),
       chat("mine", "My chat"),
-      chat("fork-1", "A fork", { parentSessionId: "mine" }),
+      chat("fork-1", "A fork", { kind: "fork", parentSessionId: "mine" }),
     ]);
     const user = userEvent.setup();
     open("/chat/mine");
@@ -644,6 +656,28 @@ describe("the dots on the switch", () => {
       expect(dot.className).toContain("bg-destructive");
       view.unmount();
     }
+  });
+
+  it("leaves the dot off for unread messages in a chat on a connection", async () => {
+    seedChatListMode({ mode: "chat" });
+    concierge.chats = [
+      ...unreadChats(0, 0),
+      {
+        id: "channel:discord_app:301",
+        name: "plans",
+        main: false,
+        unread: 4,
+        connection: { platform: "discord", reachable: true },
+      },
+    ];
+    serve([chat("mine", "My chat")]);
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    expect(
+      within(radio("Agent")).queryByRole("img", {
+        name: "Unread Agent messages or a task waiting for you",
+      }),
+    ).toBeNull();
   });
 
   it("puts the red dot on Concierge in Chat mode while a task chat waits for the guardian", async () => {

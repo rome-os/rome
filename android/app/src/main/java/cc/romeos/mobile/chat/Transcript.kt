@@ -1,0 +1,293 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.ChatMessage
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** A message the guardian sent that is not stored yet, or that failed to go out. */
+data class PendingSend(
+    val id: String,
+    val text: String,
+    val failed: Boolean = false,
+    /** The files it carries, by name and local `content://` address, drawn until the stored message replaces it. */
+    val uploads: List<Upload> = emptyList(),
+    val replyTo: Quote? = null,
+    /**
+     * Kept as the chat's draft until the server takes it (PendingSend.keepsDraft on iOS); a
+     * resend of a stored message is not, since the stored message stays in the chat, and its
+     * retries are not either.
+     */
+    val keepsDraft: Boolean = true,
+)
+
+enum class SendState { Sent, Sending, Failed, Unknown }
+
+/** Where a bubble sits in a run of agent bubbles, which squares the corners it shares. */
+enum class Position { Single, First, Middle, Last }
+
+/** How a question or approval card ended, as its folded line says. */
+sealed interface Outcome {
+    /** "Answered: Tea" for a short answer, else "Answered". */
+    data class Answered(val short: String?) : Outcome
+    data object Dismissed : Outcome
+}
+
+/** One row of the transcript, top to bottom. */
+sealed interface Row {
+    val key: String
+
+    /** A time line between messages an hour or more apart, or on another day. */
+    data class Time(override val key: String, val at: Instant) : Row
+    data class UserText(
+        override val key: String,
+        /** The stored message's id; null while it is a pending send. */
+        val messageId: String?,
+        val text: String,
+        val uploads: List<Upload>,
+        val state: SendState,
+        /** The Concierge's mark on it: its status (👀, ⚠️) or its reaction. */
+        val mark: String?,
+        val quote: Quote?,
+    ) : Row
+    data class AgentText(
+        override val key: String,
+        val messageId: String,
+        val text: String,
+        val quote: Quote?,
+        val position: Position,
+    ) : Row
+    data class Error(override val key: String, val text: String) : Row
+    data class WebOnly(override val key: String) : Row
+    /**
+     * A task's card: its name, live state and a tap into its task chat. `card` is the question
+     * or approval a card from before `show` shows under it; only the newest card of a task
+     * (`latest`) takes an answer.
+     */
+    data class TaskCard(override val key: String, val chatId: String, val title: String, val card: JsonObject?, val latest: Boolean) : Row
+    /**
+     * A task's question or approval shown on its own (`show: "ask"`), as the Concierge
+     * forwards it: drawn from `card` alone, answered here while it waits and is the newest
+     * card of its task (`latest`), else folded to what it asked and how it ended.
+     */
+    data class TaskAsk(override val key: String, val chatId: String, val title: String, val card: JsonObject?, val latest: Boolean) : Row
+    data class Approval(override val key: String, val part: ApprovalPart) : Row
+    /** A card described as data; one the agent waits on folds to a [Settled] line once answered. */
+    data class Widget(override val key: String, val messageId: String, val part: WidgetPart) : Row
+    /** A question card that was answered or dismissed, folded to one line. */
+    data class Settled(override val key: String, val title: String, val outcome: Outcome) : Row
+
+    /** "New messages", above the first message that was unread when the chat opened. */
+    data object UnreadDivider : Row {
+        override val key = "unread-divider"
+    }
+}
+
+/**
+ * Builds the rows of a chat from its stored messages, in the order the server gave them,
+ * then the sends still pending. As ios/Rome/Features/Chat/TranscriptBuilder draws them.
+ */
+object Transcript {
+    /** Messages this far apart, or on another day, get a time line between them. */
+    private const val TIME_GAP_SECONDS = 3600L
+
+    fun rows(
+        messages: List<ChatMessage>,
+        pending: List<PendingSend>,
+        concierge: Boolean = true,
+        zone: ZoneId = ZoneId.systemDefault(),
+        /** The first message that was unread at open: "New messages" goes above it. */
+        unreadFrom: String? = null,
+    ): List<Row> {
+        val parsed = messages.map { Part.parse(it.content) }
+        val storedErrors = messages.indices
+            .filter { !messages[it].isTrace && parsed[it].any { p -> p is Part.Error } }
+            .mapNotNull { messages[it].turnId }
+            .toSet()
+        val guardianTurns = messages.filter { it.isUser && !it.isAutomated }.mapNotNull { it.turnId }.toSet()
+        val answers = answers(messages, parsed)
+        // Only the newest card of each task, a task card or a question or approval, takes an answer.
+        val latestTaskCard = mutableMapOf<String, String>()
+        for ((index, message) in messages.withIndex()) {
+            parsed[index].forEachIndexed { i, part ->
+                if (part is Part.TaskChat) latestTaskCard[part.chatId] = "${message.id}:$i"
+            }
+        }
+
+        val rows = mutableListOf<Row>()
+        var lastAt: Instant? = null
+        for ((index, message) in messages.withIndex()) {
+            // A Chat holds no automated messages; what answers them still shows.
+            if (concierge && message.isAutomated) continue
+            val at = runCatching { Instant.parse(message.createdAt) }.getOrNull()
+            if (message.isTrace) {
+                val summary = message.traceSummary
+                val turn = message.turnId
+                if (summary?.turnStatus == "error" && turn != null && (turn in guardianTurns || !concierge) && turn !in storedErrors) {
+                    rows += Row.Error("failed-${message.id}", summary.terminalError?.trim().orEmpty())
+                }
+                continue
+            }
+            if (at != null && (lastAt == null || newStretch(lastAt, at, zone))) rows += Row.Time("time-${message.id}", at)
+            if (at != null) lastAt = at
+            if (message.id == unreadFrom) rows += Row.UnreadDivider
+            val quote = parsed[index].firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
+            var quoted = false
+            for ((partIndex, part) in parsed[index].withIndex()) {
+                val key = "${message.id}:$partIndex"
+                when (part) {
+                    is Part.Text -> if (part.text.isNotBlank()) {
+                        val shows = quote.takeIf { !quoted }
+                        quoted = true
+                        rows += if (message.isUser) {
+                            val (text, uploads) = Upload.split(part.text)
+                            Row.UserText(key, message.id, text, uploads, sendState(message.inputState), if (concierge) mark(message) else null, shows)
+                        } else {
+                            Row.AgentText(key, message.id, part.text, shows, Position.Single)
+                        }
+                    }
+                    is Part.Error -> rows += Row.Error(key, part.text)
+                    is Part.TaskChat -> {
+                        val latest = latestTaskCard[part.chatId] == key
+                        rows += when (part.show) {
+                            "ask" -> Row.TaskAsk(key, part.chatId, part.title, part.card, latest)
+                            // A task card shows a waiting question or approval only when it is from before `show`.
+                            "task" -> Row.TaskCard(key, part.chatId, part.title, null, latest)
+                            else -> Row.TaskCard(key, part.chatId, part.title, part.card, latest)
+                        }
+                    }
+                    is Part.Approval -> rows += Row.Approval(key, part.part)
+                    is Part.Widget -> {
+                        val answer = answers[message.id] ?: answers[part.part.toolUseId]
+                        rows += if (part.part.waits && answer != null) {
+                            Row.Settled(key, part.part.question ?: part.part.text, outcome(answer))
+                        } else {
+                            Row.Widget(key, message.id, part.part)
+                        }
+                    }
+                    Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
+                    is Part.Answer, is Part.ReplyTo, Part.Hidden -> Unit
+                }
+            }
+        }
+        val stored = messages.map { it.id }.toSet()
+        for (send in pending) {
+            if (send.id in stored) continue
+            rows += Row.UserText("pending-${send.id}", null, send.text, send.uploads, if (send.failed) SendState.Failed else SendState.Sending, null, send.replyTo)
+        }
+        return withPositions(rows, parsed.withIndex().associate { (i, p) -> messages[i].id to p })
+    }
+
+    /**
+     * A run is consecutive agent bubbles of one message, or of messages that answer the same
+     * message (one `reply_to` target). A run's quote shows once, on its first bubble, and not
+     * right under the guardian message it answers.
+     */
+    private fun withPositions(rows: List<Row>, parts: Map<String, List<Part>>): List<Row> {
+        fun runKey(row: Row.AgentText): String {
+            val target = parts[row.messageId]?.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote?.messageId }
+            return target?.let { "reply:$it" } ?: "message:${row.messageId}"
+        }
+        val out = rows.toMutableList()
+        var i = 0
+        while (i < out.size) {
+            val start = out[i] as? Row.AgentText
+            if (start == null) {
+                i++
+                continue
+            }
+            val key = runKey(start)
+            var end = i
+            while (end + 1 < out.size && (out[end + 1] as? Row.AgentText)?.let(::runKey) == key) end++
+            for (j in i..end) {
+                val row = out[j] as Row.AgentText
+                val position = when {
+                    i == end -> Position.Single
+                    j == i -> Position.First
+                    j == end -> Position.Last
+                    else -> Position.Middle
+                }
+                val before = out.getOrNull(i - 1)
+                val underTarget = before is Row.UserText && before.messageId != null && before.messageId == row.quote?.messageId
+                out[j] = row.copy(position = position, quote = row.quote.takeIf { j == i && !underTarget })
+            }
+            i = end + 1
+        }
+        return out
+    }
+
+    /** The answers to cards: by the message that holds the card, or by the card's tool use for an older answer. */
+    private fun answers(messages: List<ChatMessage>, parsed: List<List<Part>>): Map<String, JsonElement> {
+        val out = mutableMapOf<String, JsonElement>()
+        for ((index, message) in messages.withIndex()) {
+            if (!message.isUser) continue
+            for (part in parsed[index]) if (part is Part.Answer) out[part.messageId ?: part.toolUseId] = part.output
+        }
+        return out
+    }
+
+    /** "Answered: Tea" for an answer of at most 24 characters, else "Answered"; or "Dismissed". */
+    fun outcome(output: JsonElement): Outcome {
+        val obj = output as? JsonObject ?: return Outcome.Answered(null)
+        if (obj.bool("dismissed")) return Outcome.Dismissed
+        val text = obj.arr("answers").orEmpty()
+            .mapNotNull { (it as? JsonObject)?.str("value")?.takeIf(String::isNotBlank) }
+            .joinToString(", ")
+        return Outcome.Answered(text.takeIf { it.isNotEmpty() && it.length <= 24 })
+    }
+
+    /** The Concierge's mark on a guardian message: a known status wins over its reaction. */
+    fun mark(message: ChatMessage): String? = when (message.status) {
+        "working" -> "👀"
+        "failed" -> "⚠️"
+        else -> message.reaction?.takeIf { it.isNotBlank() }
+    }
+
+    private fun newStretch(last: Instant, at: Instant, zone: ZoneId): Boolean =
+        at.epochSecond - last.epochSecond >= TIME_GAP_SECONDS || last.atZone(zone).toLocalDate() != at.atZone(zone).toLocalDate()
+
+    private fun sendState(inputState: String?) = when (inputState) {
+        "failed" -> SendState.Failed
+        "unknown" -> SendState.Unknown
+        else -> SendState.Sent
+    }
+
+    /**
+     * The newest page merged into the held messages, as TranscriptStore.mergeLatest does:
+     * from the page's first held message on, the page replaces what is held, what stands
+     * above it stays, and a held message after it that the page does not carry (a live one
+     * the server read too early) stays after it. A page that shares nothing with the held
+     * messages while older ones remain starts the history over from the page.
+     */
+    fun mergeLatest(held: List<ChatMessage>, page: List<ChatMessage>, pageHasOlder: Boolean): MergeResult {
+        val ids = page.map { it.id }.toSet()
+        val heldIds = held.map { it.id }.toSet()
+        val anchor = page.firstOrNull { !it.isTrace && it.id in heldIds }
+        val at = anchor?.let { a -> held.indexOfFirst { it.id == a.id } } ?: -1
+        if (at < 0) {
+            return if (held.isNotEmpty() && pageHasOlder) {
+                MergeResult(page, restarted = true)
+            } else {
+                MergeResult(page + held.filter { it.id !in ids }, restarted = false)
+            }
+        }
+        val above = held.subList(0, at).filter { it.id !in ids }
+        val below = held.subList(at, held.size).filter { it.id !in ids }
+        return MergeResult(above + page + below, restarted = false)
+    }
+
+    data class MergeResult(val messages: List<ChatMessage>, val restarted: Boolean)
+
+    /** A live message: replaces the held one with its id where it stands, else goes last. */
+    fun mergeLive(held: List<ChatMessage>, message: ChatMessage): List<ChatMessage> {
+        val index = held.indexOfFirst { it.id == message.id }
+        return if (index >= 0) held.toMutableList().also { it[index] = message } else held + message
+    }
+
+    /** An older page goes above the held messages; a message it carries again takes the page's place. */
+    fun prepend(held: List<ChatMessage>, older: List<ChatMessage>): List<ChatMessage> {
+        val ids = older.map { it.id }.toSet()
+        return older + held.filter { it.id !in ids }
+    }
+}

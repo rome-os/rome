@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-08-11
+- **Amended by**: [A connection's Act and Watch live in core, with its Talk](act-and-watch-live-in-core.md), which ends the connector app's reads of custody tokens
 - **Architecture**: [Channels](../architecture/channels.md#connection-setup)
 
 ## Context

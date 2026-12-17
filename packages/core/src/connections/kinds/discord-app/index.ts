@@ -6,16 +6,15 @@ import type { KindMount } from "../../kind-mount.js";
 import { createDiscordAppDescriptor, type DiscordAppDescriptorDeps } from "./descriptor.js";
 import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 
-export { deliverDiscordFrame, isDiscordFrame } from "./drain.js";
 export { romeCloudDiscordApp } from "./worker.js";
 export type { DiscordAppDescriptorDeps } from "./descriptor.js";
 export { DISCORD_APP_KIND } from "./descriptor.js";
 
-export type { DiscordAppAccountLink } from "./adapter.js";
+export { isDiscordFrame, type DiscordAppAccountLink } from "./adapter.js";
 
 export function discordApp(
   deps: DiscordAppDescriptorDeps &
-    Pick<DiscordAppRoutesDeps, "requester" | "isOn" | "person" | "accounts">,
+    Pick<DiscordAppRoutesDeps, "requester" | "isOn" | "isTrusted" | "person" | "accounts">,
 ): KindMount {
   return {
     descriptor: createDiscordAppDescriptor(deps),
@@ -24,8 +23,15 @@ export function discordApp(
       nameOf: deps.nameOf,
       requester: deps.requester,
       isOn: deps.isOn,
+      isTrusted: deps.isTrusted,
       person: deps.person,
       accounts: deps.accounts,
     }),
+    installations: async () =>
+      deps.isOn()
+        ? (await deps.cloud.bindings()).servers.flatMap((server) =>
+            server.installationId ? [{ id: server.installationId, name: server.serverName }] : [],
+          )
+        : [],
   };
 }

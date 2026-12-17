@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "@rstest/core";
 
@@ -21,16 +22,22 @@ let supervisor: ChildProcessWithoutNullStreams | null = null;
 let tempDirs: string[] = [];
 
 afterEach(async () => {
-  if (supervisor && supervisor.exitCode === null) {
-    supervisor.kill("SIGTERM");
-    await new Promise<void>((resolveWait) => supervisor!.once("exit", () => resolveWait()));
-  }
+  const child = supervisor;
+  const dirs = tempDirs;
   supervisor = null;
-
-  for (const tempDir of tempDirs) {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
   tempDirs = [];
+
+  try {
+    if (child?.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGTERM");
+      await exited;
+    }
+  } finally {
+    for (const tempDir of dirs) {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
 });
 
 function makeExecutable(path: string, content: string) {
@@ -138,20 +145,15 @@ exec sleep 30
 printf '{"User-Agent":"FakeChrome"}\\n'
 `,
     );
-    makeExecutable(
-      join(binDir, "socat"),
-      `#!/usr/bin/env bash
-trap 'exit 0' INT TERM
-while true; do sleep 1; done
-`,
-    );
+    makeExecutable(join(binDir, "socat"), "#!/usr/bin/env bash\nexec sleep 30\n");
     makeExecutable(
       join(tempDir, "fake-chrome"),
       `#!/usr/bin/env bash
 count="$(cat "$FAKE_CHROME_COUNT_FILE")"
 count=$((count + 1))
+printf '%s\\n' "$@" >"$FAKE_CHROME_ARGS_FILE.tmp"
+mv "$FAKE_CHROME_ARGS_FILE.tmp" "$FAKE_CHROME_ARGS_FILE"
 printf '%s\\n' "$count" >"$FAKE_CHROME_COUNT_FILE"
-printf '%s\\n' "$@" >"$FAKE_CHROME_ARGS_FILE"
 sleep 0.1
 `,
     );
@@ -173,6 +175,8 @@ sleep 0.1
       },
     });
 
+    // fake-chrome swaps in a whole args file before it bumps the count, so once the
+    // count reaches 2 the args file is complete, even if a third launch is starting.
     const count = await waitForCount(countFile, 2);
     const chromeArgs = readFileSync(argsFile, "utf8").trim().split("\n");
 
@@ -207,13 +211,7 @@ sleep 0.1
 printf '{"User-Agent":"FakeChrome"}\\n'
 `,
     );
-    makeExecutable(
-      join(binDir, "socat"),
-      `#!/usr/bin/env bash
-trap 'exit 0' INT TERM
-while true; do sleep 1; done
-`,
-    );
+    makeExecutable(join(binDir, "socat"), "#!/usr/bin/env bash\nexec sleep 30\n");
     makeExecutable(
       join(tempDir, "fake-chrome"),
       `#!/usr/bin/env bash
@@ -304,10 +302,20 @@ sleep 0.1
     const metricsDir = join(profileDir, "BrowserMetrics");
     mkdirSync(binDir);
     mkdirSync(metricsDir, { recursive: true });
-    // A crash loop leaves tens of thousands of these. Together their paths
-    // exceed the argument limit on Linux and macOS.
-    for (let i = 0; i < 25_000; i += 1)
-      writeFileSync(join(metricsDir, `BrowserMetrics-${"0".repeat(48)}-${i}.pma`), "");
+    // Long filenames reach the argument limit with fewer files. Bound the
+    // fixture even when getconf reports an effectively unlimited value.
+    const reportedLimit = Number(execFileSync("getconf", ["ARG_MAX"], { encoding: "utf8" }));
+    const maximumArgumentBytes = 8 * 1024 * 1024;
+    const argumentLimit =
+      Number.isSafeInteger(reportedLimit) && reportedLimit > 0
+        ? Math.min(reportedLimit, maximumArgumentBytes)
+        : maximumArgumentBytes;
+    const prefix = `BrowserMetrics-${"0".repeat(224)}`;
+    const shortestPathLength = Buffer.byteLength(join(metricsDir, `${prefix}-0.pma`)) + 1;
+    const fileCount = Math.floor(argumentLimit / shortestPathLength) + 1;
+    for (let i = 0; i < fileCount; i += 1) {
+      writeFileSync(join(metricsDir, `${prefix}-${i}.pma`), "");
+    }
 
     makeExecutable(
       join(binDir, "curl"),
@@ -492,13 +500,7 @@ sleep 0.1
 printf '{"User-Agent":"FakeChrome"}\\n'
 `,
     );
-    makeExecutable(
-      join(binDir, "socat"),
-      `#!/usr/bin/env bash
-trap 'exit 0' INT TERM
-while true; do sleep 1; done
-`,
-    );
+    makeExecutable(join(binDir, "socat"), "#!/usr/bin/env bash\nexec sleep 30\n");
     makeExecutable(
       wrapperPath,
       `#!/usr/bin/env bash
@@ -511,11 +513,13 @@ exit 73
       `#!/usr/bin/env bash
 count="$(cat "$FAKE_CHROMIUM_COUNT_FILE")"
 count=$((count + 1))
-printf '%s\\n' "$count" >"$FAKE_CHROMIUM_COUNT_FILE"
-printf '%s\\n' "$@" >"$FAKE_CHROMIUM_ARGS_FILE"
+printf '%s\\n' "$@" >"$FAKE_CHROMIUM_ARGS_FILE.tmp"
+mv "$FAKE_CHROMIUM_ARGS_FILE.tmp" "$FAKE_CHROMIUM_ARGS_FILE"
 env | sort | grep -E \
   '^(GOOGLE_API_KEY|GOOGLE_DEFAULT_CLIENT_ID|GOOGLE_DEFAULT_CLIENT_SECRET)=' \
-  >"$FAKE_CHROMIUM_ENV_FILE" || true
+  >"$FAKE_CHROMIUM_ENV_FILE.tmp" || true
+mv "$FAKE_CHROMIUM_ENV_FILE.tmp" "$FAKE_CHROMIUM_ENV_FILE"
+printf '%s\\n' "$count" >"$FAKE_CHROMIUM_COUNT_FILE"
 sleep 0.1
 `,
     );
@@ -543,6 +547,8 @@ sleep 0.1
       },
     });
 
+    // fake-chrome swaps in whole files before it bumps the count, so once the count
+    // reaches 2 they are complete, even if a third launch is starting.
     const count = await waitForCount(countFile, 2);
     const chromeArgs = readFileSync(argsFile, "utf8").trim().split("\n");
     const googleEnv = readFileSync(envFile, "utf8").trim();

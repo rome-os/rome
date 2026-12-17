@@ -67,7 +67,9 @@ const PING_INTERVAL_MS = 25_000;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 const CLOSE_TRY_AGAIN_LATER = 1013;
 
-const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+// A chat on a connection's id holds its address, such as
+// `channel:discord_app:123` (docs/domains/chats.md#chat-on-a-connection).
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_:.@+=-]{1,200}$/;
 
 type Topic =
   | { kind: "chat.status" }

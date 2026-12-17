@@ -149,12 +149,24 @@ export class TraceArchivesRepository {
         ids.push(row.rowid);
         bytes += row.bytes;
       }
-      if (ids.length)
-        this.sqlite
+      if (ids.length) {
+        const rows = ids.map(() => "?").join(",");
+        const prompts = this.sqlite
           .prepare(
-            `DELETE FROM rome_agent_trace_blocks WHERE rowid IN (${ids.map(() => "?").join(",")})`,
+            `SELECT DISTINCT system_prompt_ref AS ref FROM rome_agent_trace_blocks
+            WHERE rowid IN (${rows}) AND system_prompt_ref IS NOT NULL`,
           )
+          .all(...ids) as { ref: string }[];
+        this.sqlite
+          .prepare(`DELETE FROM rome_agent_trace_blocks WHERE rowid IN (${rows})`)
           .run(...ids);
+        // The archive file holds these prompts, so one no block names any more goes.
+        const forget = this.sqlite.prepare(
+          `DELETE FROM rome_system_prompts WHERE hash = ?
+          AND NOT EXISTS (SELECT 1 FROM rome_agent_trace_blocks WHERE system_prompt_ref = ?)`,
+        );
+        for (const { ref } of prompts) forget.run(ref, ref);
+      }
       return { rows: ids.length, bytes };
     })();
     return { ...result, durationMs: performance.now() - start };

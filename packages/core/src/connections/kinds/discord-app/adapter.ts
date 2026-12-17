@@ -6,7 +6,7 @@ import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@r
 import { createLogger } from "../../../logger.js";
 import type { Message } from "../../message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
-import type { TalkHistoryRead } from "../../types.js";
+import type { MailboxRead, TalkHistoryRead } from "../../types.js";
 import { discordAttachment } from "../discord/discord-attachment.js";
 import { type DiscordGet, readDiscordHistory } from "../discord/discord-history.js";
 import { botReadsHistory } from "../discord/discord-permissions.js";
@@ -19,6 +19,13 @@ const log = createLogger("discord-app");
 export const DISCORD_DEPOSIT_HEADER = "x-rome-discord";
 export const DISCORD_SIGNATURE_HEADER = "x-rome-discord-signature";
 
+/** Whether a drained frame is one the Discord gateway Worker deposited. */
+export function isDiscordFrame(headers: Record<string, string>): boolean {
+  return Object.entries(headers).some(
+    ([name, value]) => name.toLowerCase() === DISCORD_DEPOSIT_HEADER && value === "1",
+  );
+}
+
 const SNOWFLAKE = /^\d{1,20}$/;
 
 /** One message as the Worker deposits it (rome-cloud docs/discord-gateway.md). */
@@ -26,6 +33,8 @@ export interface DiscordAppDeposit {
   id: string;
   channelId: string;
   serverId?: string;
+  /** The server binding's id, which Rome Cloud gives each binding anew. */
+  installationId?: string;
   parentId?: string;
   serverName: string;
   channelName: string;
@@ -116,6 +125,16 @@ function isDeposit(value: unknown): value is DiscordAppDeposit {
 export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: string): Message {
   const direct = deposit.serverId === undefined;
   const saidAt = new Date(deposit.ts);
+  // A message written in a server's chat comes from someone of that server, and a
+  // direct message belongs to no server. The Worker forwards no message from a bot
+  // or a webhook; the bot's own account is the one bot this side can still name.
+  const installation =
+    !direct &&
+    deposit.sender.id !== botId &&
+    typeof deposit.installationId === "string" &&
+    deposit.installationId
+      ? deposit.installationId
+      : undefined;
   return {
     id: deposit.id,
     where: {
@@ -131,6 +150,7 @@ export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: st
         ? { name: deposit.sender.globalName || deposit.sender.username }
         : {}),
       ...(deposit.sender.username ? { handle: deposit.sender.username } : {}),
+      ...(installation ? { installation } : {}),
     },
     content: {
       text: discordInboundText(deposit.content, (id) => (id === botId ? botName : undefined)),
@@ -161,67 +181,33 @@ export interface DiscordAppAdapterConfig {
   accountLinked?: (link: DiscordAppAccountLink) => Promise<string | null>;
 }
 
-/** What a frame came to, as the drain reads an HTTP status. */
-export interface IngestResult {
-  status: number;
-}
-
 export class DiscordAppAdapter {
-  private deliver?: (message: Message) => void;
-
   constructor(private readonly config: DiscordAppAdapterConfig) {}
 
-  start(deliver: (message: Message) => void): void {
-    this.deliver = deliver;
-  }
-
-  stop(): void {
-    this.deliver = undefined;
-  }
-
   /**
-   * One drained frame: a message, or an account link. 401 for a frame the
-   * Worker did not sign for this instance and 400 for one that is neither,
-   * both dropped for good. Every
-   * other frame answers 200, also when Rome could not take its message (not
-   * started): that is logged, and the mailbox is
-   * never asked to deliver it again.
+   * What one mailbox request holds: a message, or an account link to hand on.
+   * `not_mine` for a request the Worker did not sign for this instance, and
+   * `rejected` for one that is neither.
    */
-  async ingest(body: Uint8Array, signature: string): Promise<IngestResult> {
+  async read(body: Uint8Array, signature: string): Promise<MailboxRead> {
     if (!signature || !isSignedBy(body, signature, this.config.depositKey)) {
-      log.warn("discord frame dropped: not signed for this Rome");
-      return { status: 401 };
+      log.warn("discord frame not signed for this Rome");
+      return "not_mine";
     }
     let deposit: unknown;
     try {
       const raw = JSON.parse(new TextDecoder().decode(body));
       const link = accountLinkOf(raw);
-      if (link === "invalid") return { status: 400 };
-      if (link) {
-        await this.accountLinked(link);
-        return { status: 200 };
-      }
+      if (link === "invalid") return "rejected";
+      if (link) return { messages: [], events: [() => this.accountLinked(link)] };
       // Worker v2 uses sender so a v1 instance refuses it instead of linking everyone as guardian.
       // Reading a v1 deposit here is safe: this adapter never says whose an account is.
       deposit = raw && typeof raw === "object" ? { ...raw, sender: raw.sender ?? raw.author } : raw;
     } catch {
-      return { status: 400 };
+      return "rejected";
     }
-    if (!isDeposit(deposit)) return { status: 400 };
-    const deliver = this.deliver;
-    if (!deliver) {
-      log.error("discord message dropped: the connection is not running", { id: deposit.id });
-      return { status: 200 };
-    }
-    try {
-      deliver(messageOf(deposit, this.config.botId, this.config.botUsername));
-    } catch (error) {
-      log.error("discord message dropped: Rome could not take it", {
-        id: deposit.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    return { status: 200 };
+    if (!isDeposit(deposit)) return "rejected";
+    return { messages: [messageOf(deposit, this.config.botId, this.config.botUsername)] };
   }
 
   /**

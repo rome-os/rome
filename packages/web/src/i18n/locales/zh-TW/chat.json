@@ -155,6 +155,9 @@
         "lastFailed": "上次執行失敗",
         "fromTask": "來自 {{title}}"
       },
+      "brief": {
+        "title": "每日簡報"
+      },
       "actions": {
         "more": "「{{title}}」的更多操作",
         "stop": "停止",
@@ -173,7 +176,9 @@
         "unfollow": "取消追蹤失敗",
         "pause": "暫停排程任務失敗",
         "resume": "恢復排程任務失敗",
-        "delete": "刪除排程任務失敗"
+        "delete": "刪除排程任務失敗",
+        "pauseBrief": "暫停每日簡報失敗",
+        "resumeBrief": "恢復每日簡報失敗"
       },
       "endedAt": "結束於 {{when}}",
       "needsYouDot": "有任務需要你",
@@ -239,7 +244,8 @@
     "tooManyComments": "一則訊息最多帶 {{max}} 則評論，先傳送這些吧。",
     "close": "關閉",
     "cancel": "取消",
-    "openApp": "開啟 {{name}}"
+    "openApp": "開啟 {{name}}",
+    "openFile": "開啟 {{name}}"
   },
   "senderGuardian": "守護者",
   "inputState": {
@@ -868,6 +874,7 @@
     },
     "logIn": "登入",
     "switchTo": "切換到 {{target}}",
+    "switchToModel": "切換到 {{provider}}（{{model}}）",
     "useCredits": "改用 Rome 額度",
     "alsoMakeDefault": "同時設為預設",
     "details": "詳細資訊",
@@ -909,6 +916,10 @@
     "from": "來自 {{name}}",
     "missing": "已移動或刪除",
     "download": "下載",
+    "actionsFor": "{{name}} 的操作",
+    "copyPath": "複製路徑",
+    "pathCopied": "已複製路徑",
+    "copyFailed": "無法複製路徑",
     "noPreview": "這個檔案沒有預覽。",
     "openInNewTab": "在新分頁開啟",
     "unavailable": "這個檔案無法在這裡開啟。",
@@ -965,6 +976,19 @@
     "mainChat": "主對話",
     "backTo": "返回{{name}}"
   },
+  "linkPreview": {
+    "status": {
+      "open": "開放中",
+      "draft": "草稿",
+      "merged": "已合併",
+      "closed": "已關閉",
+      "completed": "已關閉",
+      "not_planned": "不計劃處理"
+    },
+    "private": "私有",
+    "stars_one": "{{count}} 個星標",
+    "stars_other": "{{count}} 個星標"
+  },
   "searchJump": {
     "missing": "在這個對話裡找不到那則訊息"
   },
@@ -1006,6 +1030,15 @@
     "noDecisions": "你在這個對話裡交給 Rome 決定的事會顯示在這裡。",
     "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
     "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "刪除“{{decision}}”"
+    "removeDecision": "刪除“{{decision}}”",
+    "model": "模型",
+    "modelOwnerOnly": "只有這個對話的所有者能選模型。",
+    "connectionShared": "這些設定對這個 {{platform}} 對話裡的所有人生效。名稱跟隨 {{platform}}，不能在這裡修改。"
+  },
+  "connectionChat": {
+    "loadFailed": "無法載入這個對話。",
+    "platform": "原平台",
+    "readOnly": "大家在 {{platform}} 上和 Rome 對話。請在那裡回覆：這個頁面不會傳送任何訊息。",
+    "readOnlyUnreachable": "這個對話的帳號已不再連線，仍可閱讀記錄。"
   }
 }

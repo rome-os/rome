@@ -1,3 +1,4 @@
+import { ProfileNames } from "@/components/profile-names";
 import { DevicesSection } from "@/components/devices-section";
 import { TeamSection } from "@/components/team-section";
 import { SettingsGroup, SettingsGroupFooter } from "@/components/settings-group";
@@ -12,6 +13,11 @@ import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import {
+  CODEX_STRONG_SELECTIONS,
+  MODEL_CATALOG,
+  type ModelSelectionId,
+} from "@rome/api-types/models";
 import type {
   FavorActionAuthorization,
   FavorActionRequestSyncPage,
@@ -92,6 +98,7 @@ import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
+import { RelayOwnerFailuresList, type RelayOwnerFailures } from "@/components/relay-owner-failures";
 import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
 import { useTheme } from "@/hooks/use-theme";
 import { StatusIndicator } from "@/lib/connection-status";
@@ -316,6 +323,7 @@ function GeneralSection() {
     <Measure>
       <Section className="gap-8">
         <AiToolsPanel showRomeCredits showUsage={showUsage} />
+        <ProfileNames />
         <SettingsGroup title={t("appearance.title")}>
           <AppearanceRows />
         </SettingsGroup>
@@ -975,12 +983,16 @@ function DeveloperSettingsSection({
   );
 }
 
+/** The provider's own ID of a model selection, as a tier mapping takes it. */
+const modelIdOf = (id: ModelSelectionId) =>
+  MODEL_CATALOG.find((entry) => entry.id === id)?.modelId ?? id;
+
 const TIER_MODEL_MAPPING_FIELDS: Array<{
   provider: ConfigurableProviderId;
   tier: ModelTier;
   placeholder: string;
 }> = [
-  { provider: "openai", tier: "large", placeholder: "gpt-6.1-sol" },
+  { provider: "openai", tier: "large", placeholder: modelIdOf(CODEX_STRONG_SELECTIONS[0]) },
   { provider: "openai", tier: "medium", placeholder: "gpt-6.1-sol" },
   { provider: "openai", tier: "small", placeholder: "gpt-6-luna" },
   { provider: "anthropic", tier: "large", placeholder: "claude-opus-5-5[1m]" },
@@ -1088,6 +1100,8 @@ interface RelayHealth {
     status: number | null;
     error: string | null;
   } | null;
+  /** Absent from a core that predates it. */
+  ownerFailures?: RelayOwnerFailures[];
 }
 
 function RelayHealthSection() {
@@ -1188,6 +1202,7 @@ function RelayHealthSection() {
                 </RelayHealthRow>
               )}
             </dl>
+            <RelayOwnerFailuresList failures={relay.ownerFailures ?? []} />
           </CardContent>
         </Card>
       )}

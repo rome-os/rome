@@ -1,0 +1,209 @@
+package cc.romeos.mobile.chat
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** How the phone opens a file a chat links to, by its name. */
+enum class FileOpening {
+    /** A picture. */
+    Picture,
+
+    /** Anything else another app opens. */
+    View,
+
+    /** Only the share sheet: a page or a drawing would run in a preview. */
+    Share,
+}
+
+/**
+ * A file of the instance a chat links to, read with the session.
+ * `link` is its `/api/...` route with its query, percent-encoded; `logicalPath`, a project or
+ * memory path (`projects/…`, `memory/…`), which may name a folder: `/<its folder>/resolve` says.
+ */
+data class LinkedFile(val link: String, val name: String, val logicalPath: String? = null) {
+    val opening: FileOpening
+        get() = when {
+            sharedOnly(name) -> FileOpening.Share
+            extension(name) in PICTURES -> FileOpening.Picture
+            else -> FileOpening.View
+        }
+
+    companion object {
+        private val PICTURES = setOf("apng", "avif", "gif", "jpeg", "jpg", "png", "webp", "heic", "heif", "bmp")
+
+        /** A page or a drawing goes only to the share sheet: opened, it would run. */
+        fun sharedOnly(name: String): Boolean = extension(name) in setOf("html", "htm", "svg", "xhtml")
+
+        private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
+    }
+}
+
+/** Where a link in chat text goes. */
+sealed interface ChatLink {
+    /** A file of the instance, opened on the phone. */
+    data class File(val file: LinkedFile) : ChatLink
+
+    /** A file on the instance's disk that no route serves. */
+    data object UnopenableFile : ChatLink
+
+    /** Another page of the instance, by its full address. */
+    data class Page(val url: String) : ChatLink
+
+    /** A task chat, by its id: the Concierge's task link (`TaskLinks`). */
+    data class Task(val chatId: String) : ChatLink
+
+    /** Another site, `mailto:` and the like: as the system opens it. */
+    data object Other : ChatLink
+}
+
+/**
+ * The link to a task chat in the Concierge's text, a plain Markdown link:
+ * `[name](#rome-task=CHAT_ID)` (docs/domains/chats.md#task-link), as the iOS app reads it (`TaskLink`).
+ */
+object TaskLinks {
+    /** The start of the href of a link to a task chat, followed by its id. */
+    const val PREFIX = "#rome-task="
+
+    /** The task chat a link names, or null for any other href and for an id that does not decode, which then reads as the plain link it is. */
+    fun chatId(href: String?): String? {
+        if (href == null || !href.startsWith(PREFIX)) return null
+        return strictDecode(href.substring(PREFIX.length))?.takeIf { it.isNotEmpty() }
+    }
+
+    /** The task chats a Markdown text links to. */
+    fun ids(text: String): Set<String> {
+        if (PREFIX !in text) return emptySet()
+        val found = mutableSetOf<String>()
+        var at = text.indexOf(PREFIX)
+        while (at >= 0) {
+            var end = at
+            while (end < text.length && text[end] != ')' && text[end] != ' ' && text[end] != '\n') end++
+            chatId(text.substring(at, end))?.let(found::add)
+            at = text.indexOf(PREFIX, end)
+        }
+        return found
+    }
+
+    /** Percent-decodes as UTF-8; null for a malformed escape or bytes that are no UTF-8. A `+` stays a `+`. */
+    private fun strictDecode(value: String): String? {
+        if ('%' !in value) return value
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            if (c == '%') {
+                val hex = value.substring(i + 1, minOf(i + 3, value.length)).takeIf { it.length == 2 }?.toIntOrNull(16) ?: return null
+                out.write(hex)
+                i += 3
+            } else {
+                out.write(c.toString().toByteArray(Charsets.UTF_8))
+                i += 1
+            }
+        }
+        return try {
+            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
+    }
+}
+
+object ChatLinks {
+    /**
+     * Classifies a link a reply wrote, as the iOS app does (`AppLinks.chatLink`). A relative
+     * link, as Markdown gives `/projects/…`, is on the instance, as is a full one to its origin.
+     * `/projects/…` and `/memory/…` files and `/api/assets/<file>` are files to download. A path
+     * on the instance's disk, absolute or `file://`, is the project or memory file it names, else
+     * a file the phone cannot open.
+     */
+    fun classify(link: String, origin: String?): ChatLink {
+        // The Concierge's link to a task chat is no page: the task chat opens.
+        TaskLinks.chatId(link)?.let { return ChatLink.Task(it) }
+        val home = origin?.toHttpUrlOrNull()
+        val scheme = Regex("^([A-Za-z][A-Za-z0-9+.-]*):").find(link)?.groupValues?.get(1)?.lowercase()
+        val path: String
+        val page: String?
+        when (scheme) {
+            null -> {
+                if (!link.startsWith("/") || link.startsWith("//")) return ChatLink.Other
+                path = decode(link.substringBefore('#').substringBefore('?'))
+                page = origin?.takeIf { home != null }?.trimEnd('/')?.plus(link)
+            }
+            "http", "https" -> {
+                val url = link.toHttpUrlOrNull() ?: return ChatLink.Other
+                if (home == null || url.scheme != home.scheme || url.host != home.host || url.port != home.port) return ChatLink.Other
+                path = decode(url.encodedPath)
+                page = link
+            }
+            "file" -> {
+                // `file:///home/…`, `file://host/home/…` or `file:/home/…`.
+                val rest = link.substring(5).substringBefore('#').substringBefore('?')
+                val local = if (rest.startsWith("//")) rest.substring(2).let { it.substring(it.indexOf('/').coerceAtLeast(0)) } else rest
+                return diskFile(decode(local))?.let(ChatLink::File) ?: ChatLink.UnopenableFile
+            }
+            else -> return ChatLink.Other
+        }
+        (routeFile(path) ?: diskFile(path))?.let { return ChatLink.File(it) }
+        val first = path.split('/').getOrNull(1)
+        if (first in DISK_ROOTS) return ChatLink.UnopenableFile
+        return page?.let(ChatLink::Page) ?: ChatLink.Other
+    }
+
+    /** The first folder of a path that is on a disk, never a page of the dashboard. */
+    private val DISK_ROOTS = setOf("Users", "home", "root", "tmp", "private", "var", "opt", "mnt", "srv", "Volumes", "workspace", "etc", "usr")
+
+    /** A file a route of the instance serves; `path` is percent-decoded. */
+    private fun routeFile(path: String): LinkedFile? {
+        for (folder in listOf("projects", "memory")) {
+            if (!path.startsWith("/$folder/")) continue
+            val logical = path.trim('/')
+            if (logical.length <= folder.length + 1) return null
+            // The asset route answers ranges and any file type, inline.
+            return LinkedFile("/api/$folder/asset?path=" + strict(logical), logical.substringAfterLast('/'), logical)
+        }
+        if (path.startsWith("/api/assets/")) {
+            val name = path.removePrefix("/api/assets/")
+            if ('/' in name || !Regex("\\.[A-Za-z0-9]{1,8}$").containsMatchIn(name)) return null
+            return LinkedFile("/api/assets/" + strict(name), name)
+        }
+        return null
+    }
+
+    /** The project or memory path a path on the instance's disk names: one in `.rome/<profile>/projects|memory/`. */
+    private fun diskFile(path: String): LinkedFile? {
+        val parts = path.split('/').filter { it.isNotEmpty() }
+        val rome = parts.indexOf(".rome")
+        if (rome < 0 || rome + 3 >= parts.size || parts[rome + 2] !in setOf("projects", "memory")) return null
+        return routeFile("/" + parts.drop(rome + 2).joinToString("/"))
+    }
+
+    /** Percent-encodes all but the unreserved characters and `/`: a `+` would reach the server as a space. */
+    fun strict(value: String): String = buildString {
+        for (byte in value.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xff
+            if (c.toChar().let { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "-._~/" }) {
+                append(c.toChar())
+            } else {
+                append('%').append("0123456789ABCDEF"[c shr 4]).append("0123456789ABCDEF"[c and 0xf])
+            }
+        }
+    }
+
+    /** Percent-decodes a path as UTF-8; a `+` stays a `+`. A malformed escape stays as it is. */
+    fun decode(value: String): String {
+        if ('%' !in value) return value
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            val hex = if (c == '%' && i + 2 < value.length) value.substring(i + 1, i + 3).toIntOrNull(16) else null
+            if (hex != null) {
+                out.write(hex)
+                i += 3
+            } else {
+                out.write(c.toString().toByteArray(Charsets.UTF_8))
+                i += 1
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+}

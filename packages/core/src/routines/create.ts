@@ -7,11 +7,12 @@
 import type { SessionActor } from "../access/session-actor.js";
 import { z } from "zod";
 import { actionExecutionContext } from "../apps/actions/context.js";
-import type { RoutinesRepository } from "../db/repositories/routines.js";
+import { COMMUNITY_ROUTINE_REFUSAL, type RoutinesRepository } from "../db/repositories/routines.js";
 import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
+import { systemRoutineOf } from "./system-routine.js";
 import type { Routine, Trigger } from "./types.js";
 
 const log = createLogger("create-routine");
@@ -401,6 +402,12 @@ export async function createRoutine(
   deps: CreateRoutineDeps,
   creator: RoutineCreator = creatorOfRunningAction(),
 ): Promise<CreateRoutineResult> {
+  // Refused here, before an app's call makes the routine the guardian's and
+  // drops who made the call: a community account's work never is the
+  // guardian's (docs/product/access/between-concepts.md, requirement 6).
+  if (actionActor(creator)?.kind === "community") {
+    return { status: "error", error: COMMUNITY_ROUTINE_REFUSAL };
+  }
   // Checked ahead of the shape so the error names the remedy.
   const raw = (rawInput ?? {}) as { args?: unknown; trigger?: { type?: unknown } };
   if (Array.isArray(raw.args)) {
@@ -436,6 +443,14 @@ export async function createRoutine(
   // authoritative backstop against a create/create race). A taken key is a
   // caller error — surface it rather than silently creating an unkeyed twin.
   const key = input.key?.trim() || undefined;
+  // A key of Rome's own routines would hide the routine from the Routines page
+  // and from its generic controls; only core makes those, through the repository.
+  if (systemRoutineOf(key)) {
+    return {
+      status: "error",
+      error: `key "${key}" names one of Rome's own routines; choose a key without its prefix`,
+    };
+  }
   if (key) {
     const existing = await deps.routinesRepo.findByKey(key);
     if (existing) {
@@ -589,6 +604,13 @@ export async function checkRoutineTrigger(
 function creatorOfRunningAction(): RoutineCreator {
   const context = actionExecutionContext.getStore();
   return { kind: "action", callerAppId: context?.callerAppId, agentName: context?.agentName };
+}
+
+/** Whom the action creating a routine acts for: its worker's origin, else
+ *  the running action's. Undefined for a person's own request. */
+function actionActor(creator: RoutineCreator): SessionActor | null | undefined {
+  if (creator.kind !== "action") return undefined;
+  return creator.origin ? creator.origin.actor : actionExecutionContext.getStore()?.actor;
 }
 
 /** The first problem with the input, named by its path. */

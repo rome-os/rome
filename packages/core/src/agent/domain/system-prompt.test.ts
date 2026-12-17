@@ -65,12 +65,14 @@ describe("buildPromptPrefix", () => {
     expect(prefix).toContain("# Installed Apps");
   });
 
-  it("gives an agent that delegates its work only where memory and the docs are", () => {
+  it("gives an agent that delegates its work the command line tools and only where memory and the docs are", () => {
     const prefix = buildPromptPrefix(
       { ...agent, name: "concierge", policy: { loadMemory: true, delegatesWork: true } },
       { ...material, runtime: { ...material.runtime, docsDir: "/docs" } },
     );
-    expect(prefix).not.toContain("# Command Line Tools");
+    expect(prefix).toContain("# Command Line Tools");
+    expect(prefix).toContain("run `gh` rather than answering from memory");
+    expect(prefix).toContain("`rome-node`");
     expect(prefix).not.toContain("# Installed Apps");
     const runtime = prefix.split("\n\n---\n\n").find((s) => s.startsWith("# Runtime Context"));
     expect(runtime).toBe(
@@ -269,7 +271,7 @@ describe("the prompts and device connections", () => {
       "To operate a window on the guardian's Mac, run `rome-node device describe <mac>` first",
     );
     // The usage, refusals and permissions live in the host's describe reply.
-    for (const term of ["computer.windows", "3 minutes idle", "`stale`", "Grant access"])
+    for (const term of ["computer.getApps", "3 minutes idle", "`stale`", "Grant access"])
       expect(prompt).not.toContain(term);
     for (const term of [
       "`stopped`",

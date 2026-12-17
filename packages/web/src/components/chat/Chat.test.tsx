@@ -30,6 +30,7 @@ import {
 } from "@/pages/free/tool-tasks";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { Chat } from "./Chat";
+import { cacheChatMessages } from "./chat-message-cache";
 import enChat from "@/i18n/locales/en/chat.json";
 import zhChat from "@/i18n/locales/zh-CN/chat.json";
 import { LiveEventsClientContext } from "@/hooks/use-live-events";
@@ -874,7 +875,7 @@ describe("Chat trace in the tool pane", () => {
 });
 
 describe("Chat read marking", () => {
-  it("clears the chat's unread mark in the cached lists, and refetches none of them", async () => {
+  it("clears the chat's unread mark in the cached lists, and refetches none of them for a pinned chat", async () => {
     const { markSessionRead } = await import("@/lib/chat-api");
     const client = queries();
     const row = (id: string) => ({ id, unread: true }) as unknown as ChatSession;
@@ -882,7 +883,8 @@ describe("Chat read marking", () => {
     client.setQueryData(["chat-sessions", "all", "all"], [row("session-1")]);
     client.setQueryData(["concierge-chats"], {
       chats: [
-        { id: "session-1", unread: 3 },
+        // A pinned chat never goes into Older, so a read leaves it where it is.
+        { id: "session-1", unread: 3, pinnedAt: "2026-12-01T00:00:00.000Z" },
         { id: "session-2", unread: 1 },
       ],
     });
@@ -1545,6 +1547,95 @@ describe("Chat history paging", () => {
     observers = [];
     rs.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
     rs.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+  });
+
+  /** Renders `chat` again in the same router, pane and query client: a chat switch. */
+  const switchTo = (view: ReturnType<typeof renderChat>, chat: ReactNode) =>
+    view.rerender(<MemoryRouter>{pane(chat)}</MemoryRouter>);
+
+  it("draws a chat's messages at once when it opens again, then merges the newest page", async () => {
+    let answerReopen!: (page: {
+      messages: ReturnType<typeof userMessage>[];
+      nextCursor: null;
+    }) => void;
+    rs.mocked(listSessionMessagePage)
+      .mockResolvedValueOnce({ messages: [userMessage(1), userMessage(2)], nextCursor: null })
+      .mockResolvedValueOnce({
+        messages: [{ ...userMessage(9), sessionId: "session-2" }],
+        nextCursor: null,
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => (answerReopen = resolve)));
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-2"]));
+    switchTo(view, <Chat key="other" sessionId="session-2" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
+
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+
+    // Before the newest page answers, the chat already shows what it had.
+    expect(shownKeys()).toEqual(["user-1", "user-2"]);
+    expect(listSessionMessagePage).toHaveBeenCalledTimes(3);
+    // The newest page no longer holds user-2 and adds user-3.
+    await act(async () =>
+      answerReopen({ messages: [userMessage(1), userMessage(3)], nextCursor: null }),
+    );
+    await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-3"]));
+  });
+
+  it("replaces the cached messages, older pages too, with the newest page and its cursor", async () => {
+    let answerReopen!: (page: {
+      messages: ReturnType<typeof userMessage>[];
+      nextCursor: string;
+    }) => void;
+    rs.mocked(listSessionMessagePage)
+      .mockResolvedValueOnce({ messages: [userMessage(3), userMessage(4)], nextCursor: "c1" })
+      .mockResolvedValueOnce({ messages: [userMessage(1), userMessage(2)], nextCursor: null })
+      .mockResolvedValueOnce({
+        messages: [{ ...userMessage(9), sessionId: "session-2" }],
+        nextCursor: null,
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => (answerReopen = resolve)))
+      .mockResolvedValueOnce({ messages: [userMessage(3)], nextCursor: null });
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-3", "user-4"]));
+    await reachTop();
+    await waitFor(() => expect(shownKeys()).toHaveLength(4));
+    switchTo(view, <Chat key="other" sessionId="session-2" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
+
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    expect(shownKeys()).toEqual(["user-1", "user-2", "user-3", "user-4"]);
+    await act(async () =>
+      answerReopen({ messages: [userMessage(4), userMessage(5)], nextCursor: "c3" }),
+    );
+
+    // As on a first opening: only the newest page, older history read again on the way up.
+    await waitFor(() => expect(shownKeys()).toEqual(["user-4", "user-5"]));
+    await reachTop();
+    await waitFor(() => expect(shownKeys()).toEqual(["user-3", "user-4", "user-5"]));
+    expect(rs.mocked(listSessionMessagePage).mock.calls[4]?.[1]).toMatchObject({ before: "c3" });
+  });
+
+  it("pages on from the newest page when it reaches none of the cached messages", async () => {
+    rs.mocked(listSessionMessagePage)
+      .mockResolvedValueOnce({ messages: [], nextCursor: null })
+      .mockResolvedValueOnce({
+        messages: [{ ...userMessage(9), sessionId: "session-2" }],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({ messages: [userMessage(5), userMessage(6)], nextCursor: "c4" })
+      .mockResolvedValueOnce({ messages: [userMessage(4)], nextCursor: null });
+    const view = renderChat(<Chat key="first" sessionId="session-1" />);
+    await waitFor(() => expect(listSessionMessagePage).toHaveBeenCalledTimes(1));
+    switchTo(view, <Chat key="other" sessionId="session-2" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
+
+    switchTo(view, <Chat key="again" sessionId="session-1" />);
+    await waitFor(() => expect(shownKeys()).toEqual(["user-5", "user-6"]));
+    await reachTop();
+
+    await waitFor(() => expect(shownKeys()).toEqual(["user-4", "user-5", "user-6"]));
+    expect(rs.mocked(listSessionMessagePage).mock.calls[3]?.[1]).toMatchObject({ before: "c4" });
   });
 
   it("opens on the newest page and pages older turns in above it", async () => {
@@ -3260,10 +3351,13 @@ describe("Chat Concierge empty state", () => {
       ),
     ).toBeTruthy();
     expect(document.querySelector("[data-concierge-header]")).toBeNull();
-    // The buttons are any chat's, in the bar.
+    // The buttons are in the bar, on the same badges as the floating header's.
     const more = within(bar).getByRole("button", { name: "navbar.more" });
-    expect(more.className).not.toContain("rounded-full");
-    expect(within(bar).getByRole("button", { name: "chat.expandTools" })).toBeTruthy();
+    expect(more.className).toContain("rounded-full");
+    expect(bar.querySelector("[data-chat-header-actions]")!.className).toContain("rounded-full");
+    expect(within(bar).getByRole("button", { name: "chat.expandTools" }).className).toContain(
+      "rounded-full",
+    );
     expect(
       document.querySelector(".concierge-header-clear")!.hasAttribute("data-chat-scroller"),
     ).toBe(true);
@@ -4007,6 +4101,36 @@ describe("Chat Concierge jump to a message", () => {
       expect(listSessionMessagePage).toHaveBeenCalledTimes(2);
     });
 
+    it("waits for the newest page when the chat opens on cached messages without the match", async () => {
+      const client = queries();
+      cacheChatMessages(client, "concierge", [message(1), message(2)]);
+      let answer!: (page: { messages: ReturnType<typeof message>[]; nextCursor: null }) => void;
+      rs.mocked(listSessionMessagePage).mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      render(
+        <MemoryRouter
+          initialEntries={[
+            { pathname: "/chat/concierge", state: searchJumpState("concierge", "m-3") },
+          ]}
+        >
+          {pane(<Chat sessionId="concierge" variant="concierge" />)}
+        </MemoryRouter>,
+        {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={client}>{children}</QueryClientProvider>
+          ),
+        },
+      );
+      await waitFor(() => expect(anchor("m-1")).not.toBeNull());
+
+      await act(async () => answer({ messages: [message(2), message(3)], nextCursor: null }));
+
+      await waitFor(() => expect(anchor("m-3")?.hasAttribute("data-timeline-landed")).toBe(true));
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(listSessionMessagePage).toHaveBeenCalledTimes(1);
+    });
+
     it("says so when the chat no longer has the message", async () => {
       rs.mocked(listSessionMessagePage)
         .mockResolvedValueOnce({ messages: [message(3), message(4)], nextCursor: "c1" })
@@ -4691,14 +4815,14 @@ describe("Chat header archive of a Concierge topic chat", () => {
     ]);
   });
 
-  it("asks before unarchiving an archived topic chat that opens as an ordinary chat", async () => {
-    // An archived topic chat is in no active list, so the chat page opens it
-    // without the Concierge variant; the session itself says what it is.
+  it("asks before unarchiving an archived topic chat", async () => {
+    // An archived topic chat is still a topic chat, so the chat page opens it
+    // as a Concierge chat.
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Calendar",
       pinnedAgentMention: null,
       archivedAt: "2026-11-01T00:00:00.000Z",
-      isConciergeSession: true,
+      kind: "topic",
     });
     work.answer = {
       follows: [],
@@ -4706,7 +4830,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
       movedFollows: [{ source: "gmail", label: "Gmail", target: "me@example.com" }],
     };
     const user = userEvent.setup();
-    renderChat(<Chat sessionId="topic-1" conciergeMainChatId="concierge" />);
+    renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await user.click(await screen.findByRole("button", { name: "archived.unarchive" }));
     const dialog = await screen.findByRole("dialog", {
       name: "recentChats.topicChatUnarchiveTitle",
@@ -4729,7 +4853,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
       sessionName: "Main chat",
       pinnedAgentMention: null,
       archivedAt: null,
-      isConciergeSession: true,
+      kind: "main",
     });
     const user = userEvent.setup();
     renderChat(<Chat sessionId="concierge" conciergeMainChatId="concierge" />);

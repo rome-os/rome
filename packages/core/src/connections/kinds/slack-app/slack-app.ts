@@ -15,7 +15,7 @@ import type { ChannelMessage, ChatId, MessageReceipt, OutgoingMessage } from "@r
 import { createLogger } from "../../../logger.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
-import type { TalkHistoryRead } from "../../types.js";
+import type { MailboxRead, TalkHistoryRead } from "../../types.js";
 import {
   isSlackCredentialError,
   parseSlackChatId,
@@ -32,6 +32,7 @@ import { isDepositedFor } from "./deposit.js";
 import {
   authorOf,
   inTimeline,
+  isOfWorkspace,
   isSaid,
   type SlackMember,
   SlackWorkspaceUnknown,
@@ -44,11 +45,7 @@ import { SlackMemberChannels } from "./channels.js";
 import { compareTs } from "./timeline-order.js";
 import type { SlackAppWebApi, SlackChannel } from "./web-api.js";
 import type { Message } from "../../message.js";
-import {
-  type PrivateMessageOptions,
-  PrivateMessageRefused,
-  RecordingStopped,
-} from "../../types.js";
+import { type PrivateMessageOptions, PrivateMessageRefused } from "../../types.js";
 
 const log = createLogger("slack-app");
 
@@ -62,11 +59,15 @@ const SLACK_EMOJI_NAMES: Readonly<Record<string, string>> = {
   "😂": "joy",
   "🎉": "tada",
   "🤔": "thinking_face",
+  "👌": "ok_hand",
   // The status Rome shows on a message, not one the Concierge picks.
   "👀": "eyes",
   "⚠️": "warning",
 };
 const USER_NAME_CACHE_SIZE = 500;
+/** How long Slack's answer about an account is kept. An account made a guest
+ *  or deleted reads as it was until then. */
+const USER_NAME_TTL_MS = 5 * 60 * 1000;
 /** How long a history read waits for its authors' names. */
 const NAME_WAIT_MS = 3_000;
 
@@ -105,6 +106,11 @@ export interface SlackAppAccountLink {
  *  docs/slack-gateway.md. */
 const ACCOUNT_LINK_TYPE = "rome_account_link";
 const SLACK_ID = /^[A-Z0-9]{1,32}$/;
+
+/** An event as the Worker deposits it: Slack's envelope, with the id of the
+ *  installation the Worker routed it by. Contract: rome-cloud
+ *  docs/slack-gateway.md. */
+type SlackAppDeposit = SlackEventCallback & { rome_installation_id?: unknown };
 
 /** The account link in a frame's payload: null when the payload is none,
  *  "invalid" when it is one this Rome cannot read. */
@@ -149,9 +155,6 @@ export interface SlackAppAdapterConfig {
   /** Whether the Worker still holds the workspace for this instance. Asked
    *  when Slack reports the app removed. */
   bound: () => Promise<boolean>;
-  /** The most times the mailbox's drain delivers one frame before it drops
-   *  it. */
-  deliveryAttempts: number;
   onFault?: (fault: { kind: "credential" | "transport"; cause: unknown }) => void;
   /** Hands on an account link the Worker deposited, and answers the words to
    *  send that account in a direct message, or null for none. The adapter
@@ -163,6 +166,9 @@ export interface SlackAppAdapterConfig {
    *  its own request a minute, apart from conversations.history. Defaults to
    *  `readGate` when one is given, else to Slack's allowance. */
   repliesGate?: SlackReadGate;
+  /** The clock Slack's answers about accounts are kept by. Defaults to
+   *  `Date.now`. */
+  now?: () => number;
 }
 
 /** What a read of a channel says when the workspace was connected before
@@ -204,12 +210,18 @@ function withinRead(ts: string, read: TalkHistoryRead): boolean {
 
 /**
  * The connection's `Message` for `kept`, a message as the connection reads
- * it, said to the bot account `receivedBy`, through an app when `viaApp`. Platform facts only: Rome works out whom it
+ * it, said to the bot account `receivedBy`, through an app when `viaApp`, by
+ * a sender of `installation`. Platform facts only: Rome works out whom it
  * addresses (docs/design/connections.md). The app hears a group only
  * when it is mentioned, so a mention lists the bot's account; no other account
  * a message mentions is listed.
  */
-export function messageOf(kept: ChannelMessage, receivedBy: string, viaApp = false): Message {
+export function messageOf(
+  kept: ChannelMessage,
+  receivedBy: string,
+  viaApp = false,
+  installation?: string,
+): Message {
   const direct = kept.thread?.kind === "dm";
   return {
     id: kept.messageId,
@@ -225,6 +237,7 @@ export function messageOf(kept: ChannelMessage, receivedBy: string, viaApp = fal
       ...(kept.senderDisplayName !== undefined ? { name: kept.senderDisplayName } : {}),
       ...(kept.senderUsername !== undefined ? { handle: kept.senderUsername } : {}),
       ...(viaApp ? { viaApp } : {}),
+      ...(installation ? { installation } : {}),
     },
     content: { text: kept.text, attachments: kept.attachments },
     receivedBy,
@@ -239,16 +252,15 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A frame of this workspace that holds nothing Rome takes. */
+const NOTHING: MailboxRead = { messages: [] };
+
 export class SlackAppAdapter {
-  private handler?: (message: Message) => void | Promise<void>;
-  /** How many times in a row each frame not yet acknowledged was refused
-   *  because recording stopped, by its event id. Kept so a refusal that
-   *  outlasts the drain's retries reports the connection down instead of
-   *  leaving the frame held. An entry goes when its frame is answered
-   *  otherwise; the whole map goes when the adapter starts. */
-  private readonly refusedWhileStopped = new Map<string, number>();
   private readonly dedup = new InboundDedup(5_000);
-  private readonly userNames = new Map<string, SlackMember>();
+  private readonly userNames = new Map<string, { member: SlackMember; until: number }>();
+  /** The lookups Slack has not answered yet, so a second ask for the same
+   *  account waits on the first instead of asking Slack again. */
+  private readonly pendingNames = new Map<string, Promise<SlackMember>>();
   /** The workspace each author was heard under, so a read names them as
    *  they were heard. */
   private readonly heardWorkspaces = new Map<string, string>();
@@ -270,14 +282,9 @@ export class SlackAppAdapter {
       new SlackReadGate({ intervalMs: HISTORY_INTERVAL_MS, maxWaitMs: HISTORY_MAX_WAIT_MS });
   }
 
-  onInbound(handler: (message: Message) => void | Promise<void>): void {
-    this.handler = handler;
-  }
-
-  /** Takes frames from the mailbox's drain from now on. */
+  /** Reads frames from the mailbox from now on. */
   start(): void {
     if (this.abort.signal.aborted) this.abort = new AbortController();
-    this.refusedWhileStopped.clear();
     log.info("slack app started", { teamId: this.config.teamId });
   }
 
@@ -291,36 +298,36 @@ export class SlackAppAdapter {
   }
 
   /**
-   * One drained frame. 200 once Chats has the message on record, now or
-   * already, for an event Rome does not take, or for an account link; 401 for a frame the Worker
-   * did not sign for this instance and 400 for one that is no event of this
-   * workspace, both dropped for good; 500 when the message was not recorded,
-   * so the mailbox delivers it again.
+   * What one mailbox frame holds for this workspace: a message, an event that
+   * is not one (an account link, the app removed), or nothing Rome takes.
+   * `not_mine` for a frame the Worker did not sign for this instance or that
+   * is for another workspace, and `rejected` for one that is no event. Throws
+   * while the adapter is stopped, or when a message cannot be read yet, so
+   * the mailbox sends the frame again.
    */
-  async handleFrame(frame: MailboxFrame): Promise<{ status: number }> {
+  async read(frame: MailboxFrame): Promise<MailboxRead> {
     const body = frame.body ?? new Uint8Array(0);
-    if (this.abort.signal.aborted || !this.handler) return { status: 500 };
+    if (this.abort.signal.aborted) throw new Error("Slack app adapter stopped.");
     if (!isDepositedFor({ headers: frame.headers, body, depositKey: this.depositKey })) {
-      log.warn("slack app frame dropped: not signed for this Rome");
-      return { status: 401 };
+      log.warn("slack app frame not signed for this Rome");
+      return "not_mine";
     }
-    let payload: SlackEventCallback;
+    let payload: SlackAppDeposit;
     try {
-      payload = JSON.parse(new TextDecoder().decode(body)) as SlackEventCallback;
+      payload = JSON.parse(new TextDecoder().decode(body)) as SlackAppDeposit;
     } catch {
-      return { status: 400 };
+      return "rejected";
     }
     const link = accountLinkOf(payload);
+    if (link === "invalid") return "rejected";
     if (link) {
-      if (link === "invalid" || link.teamId !== this.config.teamId) return { status: 400 };
-      await this.accountLinked(link);
-      return { status: 200 };
+      if (link.teamId !== this.config.teamId) return "not_mine";
+      return { messages: [], events: [() => this.accountLinked(link)] };
     }
-    if (payload?.type !== "event_callback" || payload.team_id !== this.config.teamId) {
-      return { status: 400 };
-    }
-    if (typeof payload.event_id !== "string") return { status: 200 };
-    return this.handleEvent(payload, payload.event_id);
+    if (payload?.type !== "event_callback") return "rejected";
+    if (payload.team_id !== this.config.teamId) return "not_mine";
+    if (typeof payload.event_id !== "string") return NOTHING;
+    return this.readEvent(payload, payload.event_id);
   }
 
   /**
@@ -352,10 +359,7 @@ export class SlackAppAdapter {
     }
   }
 
-  private async handleEvent(
-    payload: SlackEventCallback,
-    eventId: string,
-  ): Promise<{ status: number }> {
+  private async readEvent(payload: SlackAppDeposit, eventId: string): Promise<MailboxRead> {
     const event = payload.event;
     // A direct message arrives as `message` in an `im`. In a group the app
     // hears only what mentions it, as `app_mention`; Slack sends no other
@@ -368,24 +372,23 @@ export class SlackAppAdapter {
       !event.channel.startsWith("D");
     if (event.type !== "message" && event.type !== "app_mention") {
       // Slack retries and the relay delivers at least once.
-      if (this.dedup.checkAndRecord(eventId)) return { status: 200 };
-      await this.handleSignal(payload);
-      return { status: 200 };
+      if (this.dedup.checkAndRecord(eventId)) return NOTHING;
+      return { messages: [], events: [() => this.handleSignal(payload)] };
     }
-    if (!direct && !mention) return { status: 200 };
-    if (!event.channel || !event.ts) return { status: 200 };
+    if (!direct && !mention) return NOTHING;
+    if (!event.channel || !event.ts) return NOTHING;
     const wire: SlackWireMessage = { ...event, ts: event.ts };
     // Slack sends the app an event for each of its own posts. Those are
     // matched on the bot's own user from the install, not on any bot id, so
     // another bot that mentions the app is still heard. Its own post is never
     // handed over.
-    if (event.user === this.config.botUserId) return { status: 200 };
+    if (event.user === this.config.botUserId) return NOTHING;
     // A bot or workflow that mentions the app posts as a bot_message, often
     // with no user: the bot is its author. Only a mention is taken from one,
     // since the app's own posts are told apart by their user.
-    if (!isSaid(event.subtype)) return { status: 200 };
+    if (!isSaid(event.subtype)) return NOTHING;
     const author = event.user ?? (mention ? authorOf(event) : undefined);
-    if (!author || typeof event.text !== "string") return { status: 200 };
+    if (!author || typeof event.text !== "string") return NOTHING;
     const name = event.user ? await this.lookUpName(event.user) : {};
     let said: ChannelMessage | null;
     try {
@@ -394,9 +397,9 @@ export class SlackAppAdapter {
       if (!(error instanceof SlackWorkspaceUnknown)) throw error;
       // The mailbox delivers it again, and the directory is asked again.
       log.info("slack app message held: author's workspace not known yet");
-      return { status: 500 };
+      throw error;
     }
-    if (!said) return { status: 200 };
+    if (!said) return NOTHING;
     if (event.user) {
       this.rememberWorkspace(event.user, said.senderId.slice(0, said.senderId.indexOf("/")));
     }
@@ -417,44 +420,32 @@ export class SlackAppAdapter {
         ? { inThread: `${event.channel}:${event.thread_ts}` as ChatId }
         : {}),
     };
-    // The mailbox is told the message was received only once Chats has it on
-    // record (docs/design/connections.md). A delivery that is
-    // refused or not recorded in time answers 500, and the mailbox delivers it
-    // again; Chats records a message it already holds only once. The drain
-    // drops a frame after its retries, so the refusal also reports the
-    // connection down and the runtime starts it again after a backoff.
-    // Recording stopping is no fault while the drain's own retries remain: an
-    // app swapping its hook stops it for a moment. A stop that outlasts them is.
-    if (!this.handler) return { status: 500 };
-    try {
-      await this.handler(
+    // Only Slack's answer about the author tells that they are of the
+    // workspace: the workspace a message names, or the app's own when Slack
+    // has not answered, proves nothing. A post through an app is a bot's.
+    const installationId = payload.rome_installation_id;
+    const installation =
+      event.user &&
+      event.bot_id === undefined &&
+      isOfWorkspace(name, this.config.teamId) &&
+      typeof installationId === "string" &&
+      installationId
+        ? installationId
+        : undefined;
+    // Connections tells the mailbox the message was received only once Chats
+    // has it on record (docs/design/connections.md).
+    // Read, not yet recorded: a refused message is read again on each resend.
+    log.info("message read", { chatId: message.chatId });
+    return {
+      messages: [
         messageOf(
           message,
           slackSenderId(this.config.teamId, this.config.botUserId),
           event.bot_id !== undefined,
+          installation,
         ),
-      );
-    } catch (error) {
-      if (error instanceof RecordingStopped) {
-        const refused = (this.refusedWhileStopped.get(eventId) ?? 0) + 1;
-        if (refused < this.config.deliveryAttempts) {
-          this.refusedWhileStopped.set(eventId, refused);
-          log.info("slack app message not recorded yet: recording stopped");
-          return { status: 500 };
-        }
-        this.refusedWhileStopped.delete(eventId);
-        log.warn("slack app message refused past the drain's retries: recording stopped");
-        this.config.onFault?.({ kind: "transport", cause: error });
-        return { status: 500 };
-      }
-      this.refusedWhileStopped.delete(eventId);
-      log.error("slack app message not accepted", { error: describe(error) });
-      this.config.onFault?.({ kind: "transport", cause: error });
-      return { status: 500 };
-    }
-    this.refusedWhileStopped.delete(eventId);
-    log.info("message received", { chatId: message.chatId });
-    return { status: 200 };
+      ],
+    };
   }
 
   /**
@@ -783,10 +774,23 @@ export class SlackAppAdapter {
     this.heardWorkspaces.set(user, workspace);
   }
 
+  private now(): number {
+    return this.config.now?.() ?? Date.now();
+  }
+
   /** A member's name, best effort: a failed lookup leaves the message unnamed. */
-  private async lookUpName(userId: string): Promise<SlackMember> {
+  private lookUpName(userId: string): Promise<SlackMember> {
     const cached = this.userNames.get(userId);
-    if (cached) return cached;
+    if (cached && cached.until > this.now()) return Promise.resolve(cached.member);
+    if (cached) this.userNames.delete(userId);
+    const pending = this.pendingNames.get(userId);
+    if (pending) return pending;
+    const lookup = this.askSlackForName(userId).finally(() => this.pendingNames.delete(userId));
+    this.pendingNames.set(userId, lookup);
+    return lookup;
+  }
+
+  private async askSlackForName(userId: string): Promise<SlackMember> {
     try {
       const name = await this.config.api.userName(this.config.teamId, userId, this.abort.signal);
       // An answer without the member's workspace is not kept, so a message
@@ -796,7 +800,7 @@ export class SlackAppAdapter {
         const oldest = this.userNames.keys().next().value;
         if (oldest !== undefined) this.userNames.delete(oldest);
       }
-      this.userNames.set(userId, name);
+      this.userNames.set(userId, { member: name, until: this.now() + USER_NAME_TTL_MS });
       return name;
     } catch (error) {
       if (isSlackCredentialError(error)) {

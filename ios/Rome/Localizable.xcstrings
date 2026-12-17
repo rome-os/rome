@@ -1,6 +1,66 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Channels" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "频道"
+          }
+        }
+      }
+    },
+    "People talk with Rome here on %@. Reply there." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大家在 %@ 上和 Rome 对话。请在那里回复。"
+          }
+        }
+      }
+    },
+    "their platform" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原平台"
+          }
+        }
+      }
+    },
+    "This chat's account is no longer connected. You can still read it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个对话的账号已不再连接，仍可阅读记录。"
+          }
+        }
+      }
+    },
+    "Everyone in this %@ chat shares these settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些设置对这个 %@ 对话里的所有人生效。"
+          }
+        }
+      }
+    },
+    "chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对话"
+          }
+        }
+      }
+    },
     "Already on. Open Routines to see it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6793,6 +6853,16 @@
         }
       }
     },
+    "Switch to %@ (%@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换到 %@（%@）"
+          }
+        }
+      }
+    },
     "Switch to %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9413,6 +9483,36 @@
         }
       }
     },
+    "Needs attention" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要处理"
+          }
+        }
+      }
+    },
+    "See what it needs in Settings → Connections on the web." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在网页版的「设置 → 连接」中查看需要做什么。"
+          }
+        }
+      }
+    },
+    "These connect through Composio. Set up Composio on the web first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些服务通过 Composio 连接，请先在网页上设置 Composio。"
+          }
+        }
+      }
+    },
     "Disconnect %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9743,16 +9843,6 @@
         }
       }
     },
-    "Resolve" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "处理"
-          }
-        }
-      }
-    },
     "Disconnected" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10079,6 +10169,96 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未运行"
+          }
+        }
+      }
+    },
+    "Every morning at 9 I'll send you a health summary: sleep, steps, resting heart rate and HRV, with anything unusual flagged. Later you can also say \"make it 8 every morning\"." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启后每天早上 9 点发你一份健康总结：睡眠、步数、静息心率和 HRV，有异常会标出来。之后也可以跟我说「改成每天 8 点」。"
+          }
+        }
+      }
+    },
+    "Daily briefs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每日简报"
+          }
+        }
+      }
+    },
+    "Failed to pause the daily briefs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂停每日简报失败"
+          }
+        }
+      }
+    },
+    "Failed to resume the daily briefs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复每日简报失败"
+          }
+        }
+      }
+    },
+    "Setting up your Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在创建你的 Rome"
+          }
+        }
+      }
+    },
+    "It opens here once it is ready." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "好了会在这里自动打开。"
+          }
+        }
+      }
+    },
+    "Could not set up your Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没能创建你的 Rome"
+          }
+        }
+      }
+    },
+    "Try again in Rome Cloud." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Rome Cloud 重试。"
+          }
+        }
+      }
+    },
+    "Open Rome Cloud" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 Rome Cloud"
           }
         }
       }

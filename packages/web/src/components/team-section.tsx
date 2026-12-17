@@ -279,7 +279,7 @@ export function TeamSection() {
               // shared by hand, or emailed again.
               const undelivered = invite.undeliveredTo ?? null;
               const address = undelivered ?? invite.sentTo;
-              const name = address ?? t("team.invite.rowLink");
+              const name = invite.invitedEmail ?? address ?? t("team.invite.rowLink");
               return (
                 <TeamRow
                   key={invite.id}
@@ -371,7 +371,7 @@ function PersonAvatar({ name, src }: { name: string; src?: string | null }) {
   return (
     <Avatar>
       {src ? <AvatarImage src={src} alt="" /> : null}
-      <AvatarFallback className="bg-primary/15 text-primary">
+      <AvatarFallback className="bg-primary/15 text-primary-text">
         {name[0]?.toUpperCase()}
       </AvatarFallback>
     </Avatar>

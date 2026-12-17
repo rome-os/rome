@@ -222,6 +222,19 @@ export const members = sqliteTable(
 );
 
 /**
+ * The installations someone trusted, by id, and when. Trust is a decision a
+ * person makes, and nothing else holds it (docs/design/access.md, behavior
+ * 11). Callers pass only the id Rome Cloud gives each binding, never the
+ * platform's id for the place, so a row whose installation Rome has left
+ * trusts nothing (docs/design/connections.md, Installation). Nothing points
+ * at a row.
+ */
+export const trustedInstallations = sqliteTable("trusted_installations", {
+  installationId: text("installation_id").primaryKey(),
+  trustedAt: integer("trusted_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
  * What a platform says about an account: its display name, handle and avatar
  * (docs/domains/chats.md#account-profile). A cache Chats keeps, keyed by the
  * account itself, the platform and the platform's own id. It has no id of its
@@ -840,6 +853,9 @@ export const taskChats = sqliteTable("task_chats", {
    * the task's late result by it. Null: none was written.
    */
   spokenName: text("spoken_name"),
+  putOffWaitSince: integer("put_off_wait_since"),
+  putOffAt: integer("put_off_at", { mode: "timestamp_ms" }),
+  putOffUntil: integer("put_off_until", { mode: "timestamp_ms" }),
   /**
    * When the task was stopped. Cleared when new words take the task up again
    * (`resume`).
@@ -962,6 +978,7 @@ export const conciergeFollowItems = sqliteTable(
     id: text("id").primaryKey(),
     /** The event's stable id from its connection, so a repeat is kept once per owner. */
     eventId: text("event_id").notNull(),
+    recordKey: text("record_key"),
     /**
      * Whose follow kept it: "guardian" or "visitor:<account>". The same event
      * followed by two people is kept, and told, once for each.
@@ -971,6 +988,9 @@ export const conciergeFollowItems = sqliteTable(
     kind: text("kind").notNull(),
     target: text("target").notNull(),
     decision: text("decision", { enum: ["important", "digest"] }).notNull(),
+    triageStatus: text("triage_status", { enum: ["ok", "failed", "missing", "unsure", "unknown"] })
+      .notNull()
+      .default("unknown"),
     /** Why triage decided so, in one line. */
     reason: text("reason").notNull(),
     /** What happened, in one line, as triage wrote it. */
@@ -991,6 +1011,7 @@ export const conciergeFollowItems = sqliteTable(
   (table) => [
     uniqueIndex("idx_concierge_follow_items_owner_event").on(table.ownerKey, table.eventId),
     index("idx_concierge_follow_items_digest").on(table.digestedAt),
+    index("idx_concierge_follow_items_owner_clock").on(table.ownerKey, table.createdAt),
   ],
 );
 
@@ -1150,6 +1171,10 @@ export const romeAgentMessages = sqliteTable(
     cacheReadTokens: integer("cache_read_tokens"),
     cacheWriteTokens: integer("cache_write_tokens"),
     costUsd: real("cost_usd"),
+    // A trace row's TraceSummary as JSON, kept once its turn has ended so a
+    // chat page reads it instead of parsing the trace's blocks. Writing a
+    // block to the trace clears it, and the next read makes it again.
+    traceSummary: text("trace_summary"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
@@ -1238,10 +1263,17 @@ export const romeAgentTraceBlocks = sqliteTable(
     // through rome_agent_messages.
     sessionId: text("session_id").notNull(),
     content: text("content").notNull(), // JSON of a single trace block
+    // A session_init block's system prompt, kept in rome_system_prompts by
+    // this hash and left out of `content`. Reads put it back.
+    systemPromptRef: text("system_prompt_ref"),
   },
   (table) => [
     primaryKey({ columns: [table.messageId, table.seq] }),
     index("idx_rome_agent_trace_blocks_session_id").on(table.sessionId),
+    // Whether a block still names a stored prompt, when blocks are deleted.
+    index("idx_rome_agent_trace_blocks_system_prompt_ref")
+      .on(table.systemPromptRef)
+      .where(sql`${table.systemPromptRef} IS NOT NULL`),
     // Terminal result/error blocks are the canonical source for actual model
     // attribution. A trace message may contain terminal blocks from both the
     // owning Agent and its subagents, so this index must not enforce uniqueness.
@@ -1253,6 +1285,18 @@ export const romeAgentTraceBlocks = sqliteTable(
       .where(sql`json_extract(${table.content}, '$.type') = 'turn_end'`),
   ],
 );
+
+// Each system prompt a trace's session_init block carried, once per content.
+// A turn's prompt is about 100 KB and most turns repeat one their chat already
+// ran with, so a block names it by `system_prompt_ref` (this row's hash), and
+// reads of the block put the prompt back. A prompt goes once no block names
+// it, as when its chats are deleted. Not a FK, as with the blocks.
+export const romeSystemPrompts = sqliteTable("rome_system_prompts", {
+  // sha256 hex of `content`.
+  hash: text("hash").primaryKey(),
+  content: text("content").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
 
 // A chat's outputs: the files its agent wrote or showed, one row each time it
 // did. Vocabulary: docs/domains/chats.md#outputs. Not a FK, as with the trace
@@ -1790,4 +1834,115 @@ export const deviceConnections = sqliteTable(
     lastSeenAt: integer("last_seen_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.deviceId, table.capability] })],
+);
+
+export const conciergeTold = sqliteTable(
+  "concierge_told",
+  {
+    id: text("id").primaryKey(),
+    ownerKey: text("owner_key").notNull(),
+    topicKey: text("topic_key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    via: text("via", { enum: ["now", "brief"] }).notNull(),
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id").notNull(),
+    toldAt: integer("told_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_concierge_told_fact").on(table.ownerKey, table.topicKey, table.fingerprint),
+    index("idx_concierge_told_recent").on(table.ownerKey, table.toldAt),
+  ],
+);
+
+export const conciergeBriefRuns = sqliteTable(
+  "concierge_brief_runs",
+  {
+    id: text("id").primaryKey(),
+    runKey: text("run_key").notNull().unique(),
+    ownerKey: text("owner_key").notNull(),
+    slot: text("slot", { enum: ["morning", "evening", "now"] }).notNull(),
+    localDate: text("local_date").notNull(),
+    phase: text("phase", {
+      enum: ["collecting", "draft", "published", "empty", "failed"],
+    }).notNull(),
+    leaseToken: text("lease_token").notNull(),
+    leaseUntil: integer("lease_until", { mode: "timestamp_ms" }).notNull(),
+    draft: text("draft", { mode: "json" }).$type<
+      | {
+          id: string;
+          fingerprint: string;
+          /** Per-item text of a draft staged before a brief became one message. */
+          text?: string;
+          deadlineRisk?: {
+            evidenceId: string;
+            evidenceFingerprint: string;
+            quote: string;
+            deadlineAt: string;
+          };
+        }[]
+      | null
+    >(),
+    chatId: text("chat_id"),
+    messageId: text("message_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_concierge_brief_runs_owner").on(table.ownerKey, table.createdAt),
+    index("idx_concierge_brief_runs_pending").on(table.ownerKey, table.phase, table.createdAt),
+  ],
+);
+
+export const sourceRecords = sqliteTable(
+  "source_records",
+  {
+    recordKey: text("record_key").primaryKey(),
+    source: text("source", { enum: ["google", "microsoft"] }).notNull(),
+    connectionId: text("connection_id").notNull(),
+    messageId: text("message_id").notNull(),
+    threadId: text("thread_id"),
+    account: text("account").notNull(),
+    actorName: text("actor_name").notNull(),
+    subject: text("subject").notNull(),
+    excerpt: text("excerpt").notNull(),
+    url: text("url"),
+    byYou: integer("by_you", { mode: "boolean" }).notNull(),
+    addressedTo: text("addressed_to", { enum: ["direct", "copy", "other"] }).notNull(),
+    labels: text("labels", { mode: "json" }).$type<string[]>().notNull(),
+    occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
+    collectedAt: integer("collected_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("source_records_time_idx").on(t.occurredAt, t.recordKey),
+    index("source_records_source_time_idx").on(t.source, t.occurredAt, t.recordKey),
+    index("source_records_connection_time_idx").on(t.connectionId, t.occurredAt, t.recordKey),
+    index("source_records_thread_time_idx").on(t.threadId, t.occurredAt, t.recordKey),
+    index("source_records_addressed_time_idx").on(t.addressedTo, t.occurredAt, t.recordKey),
+  ],
+);
+
+// Events a consumer must acknowledge, one row per consumer that takes the
+// event, kept only until that consumer answers taken or rejected. The bus
+// itself keeps nothing; a row here outlives a restart and is delivered again
+// until the consumer answers (events/deliveries.ts).
+export const eventDeliveries = sqliteTable(
+  "event_deliveries",
+  {
+    consumer: text("consumer").notNull(),
+    eventId: text("event_id").notNull(),
+    topic: text("topic").notNull(),
+    source: text("source").notNull(),
+    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    emittedAt: text("emitted_at").notNull(),
+    // Rows that share a key are delivered one at a time, such as one mailbox's mail.
+    deliveryKey: text("delivery_key").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }).notNull(),
+    lastError: text("last_error"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.consumer, t.eventId] }),
+    index("event_deliveries_due_idx").on(t.consumer, t.deliveryKey, t.nextAttemptAt),
+  ],
 );

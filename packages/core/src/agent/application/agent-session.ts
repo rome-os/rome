@@ -296,6 +296,14 @@ export interface SendTurnOptions {
   /** The Concierge task the turn reports on, which no message of the owner started (TurnFacts.reportedTask). */
   reportedTask?: string;
   /**
+   * Header blocks the turn's input opens with, which its opener reads from
+   * the chat rather than from anyone's words, such as a chat on a
+   * connection's settings (core/turn-opening.ts). They go before what the
+   * turn catches up on, never inside the message of who wrote the prompt,
+   * and a sticky one the thread already read is left out.
+   */
+  opening?: string;
+  /**
    * The guardian asked for this turn just now, with a message or a card's
    * Retry: it may run to check a usage limit the account could not confirm
    * (ModelResolutionRequest.unconfirmedLimit).
@@ -1713,6 +1721,7 @@ async function openSession(
     () => impl.currentTurnPushLevelRef,
     () => impl.currentTurnReportedTaskRef,
   );
+  liveTurn.turnSharedContext = () => impl.currentTurnOnlySharedContextRef;
 
   const makeExecuteSubagent =
     (refs: TurnExecRefs) =>
@@ -1790,6 +1799,10 @@ async function openSession(
       builtinTools: setup.source.definition.tools.filter((name) =>
         resolution.modelProvider.builtinTools.has(name),
       ),
+      // The Concierge reads pages with its shell, so it skips hundreds of app
+      // tools on every turn. A visitor's agent must not reach the guardian's
+      // ChatGPT-linked accounts.
+      ...(skipsChatgptApps(setup.source.definition) ? { chatgptApps: false as const } : {}),
       reasoningEffort: reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
@@ -2308,6 +2321,8 @@ interface TurnSink {
   pushLevel?: PushLevel;
   actor?: TurnActor;
   reportedTask?: string;
+  /** SendTurnOptions.opening. */
+  opening?: string;
   askedByGuardian?: true;
   /** Ends the check of an unconfirmed usage limit this turn runs, if it runs one. */
   endLimitCheck?: () => void;
@@ -2568,10 +2583,10 @@ class AgentSessionImpl implements AgentSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       }),
-    (turnId) => {
+    (turnId, actor) => {
       if (this.currentSink?.turnId === turnId) {
         this.taskInputEpoch++;
-        this.currentSink.actor = undefined;
+        this.currentSink.actor = actor;
       }
     },
     // A system turn, such as an `after` input's, runs outside the queue.
@@ -2739,6 +2754,10 @@ class AgentSessionImpl implements AgentSession {
 
   get currentTurnReportedTaskRef(): string | undefined {
     return this.currentSink?.reportedTask;
+  }
+
+  get currentTurnOnlySharedContextRef(): Record<string, unknown> | undefined {
+    return this.currentSink?.sharedContext;
   }
 
   get currentTurnSharedContextRef(): Record<string, unknown> | undefined {
@@ -4118,6 +4137,7 @@ class AgentSessionImpl implements AgentSession {
       pushLevel: options?.pushLevel,
       actor: options?.actor,
       reportedTask: options?.reportedTask,
+      ...(options?.opening ? { opening: options.opening } : {}),
       ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
       lifecycleFinishDispatched: false,
       lifecycleInterrupted: false,
@@ -4296,10 +4316,21 @@ class AgentSessionImpl implements AgentSession {
       // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
       // that path means Rome isn't usable yet, so the loss is benign.
       let userPrompt = input.prompt;
+      // The opener's own headers, which no one wrote, stand apart from the
+      // prompt, so what the turn catches up on never wraps them.
+      let settingsOpening = sink.opening ?? "";
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {
-        const kept = withoutRepeatedHeaders(userPrompt, stickyHeaders, this.sentHeaders);
+        const openingKept = settingsOpening
+          ? withoutRepeatedHeaders(settingsOpening, stickyHeaders, this.sentHeaders)
+          : null;
+        if (openingKept) settingsOpening = openingKept.prompt.trim();
+        const kept = withoutRepeatedHeaders(
+          userPrompt,
+          stickyHeaders,
+          openingKept?.headers ?? this.sentHeaders,
+        );
         userPrompt = kept.prompt;
         sink.sentHeaders = kept.headers;
         // Until the turn returns a result, the thread is known to have read
@@ -4393,6 +4424,7 @@ class AgentSessionImpl implements AgentSession {
         (this.threadFresh && !this.threadContextInjected) || this.deviceRulesDropped;
       // Owed until a turn that carries them returns a result.
       if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
+      if (settingsOpening) userPrompt = `${settingsOpening}\n\n${userPrompt}`;
       const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
@@ -4845,4 +4877,9 @@ function earliestOf<M extends { at: Date; id: number }>(
     }
   }
   return earliest;
+}
+
+/** An agent that gets none of ChatGPT's apps on Codex: the Concierge and a visitor's agent. */
+function skipsChatgptApps(definition: AgentDefinition): boolean {
+  return Boolean(definition.policy?.delegatesWork || definition.policy?.appOnly);
 }

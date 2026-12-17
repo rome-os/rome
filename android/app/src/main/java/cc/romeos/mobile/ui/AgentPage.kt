@@ -1,0 +1,725 @@
+package cc.romeos.mobile.ui
+
+import android.content.Context
+import android.text.format.DateUtils
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cc.romeos.mobile.R
+import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.game.TapStreak
+import cc.romeos.mobile.agent.OutputType
+import cc.romeos.mobile.agent.Outputs
+import cc.romeos.mobile.agent.OutputsStore
+import cc.romeos.mobile.agent.TaskAction
+import cc.romeos.mobile.agent.TaskListStore
+import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.net.ChatOutput
+import cc.romeos.mobile.net.RoutineTrigger
+import cc.romeos.mobile.net.TaskGroup
+import cc.romeos.mobile.net.TaskRow
+import cc.romeos.mobile.net.millisOf
+import coil3.compose.AsyncImage
+import java.io.File
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+/** The Agent page: the mascot and the Concierge's name, over the chat's Tasks and Outputs. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}) {
+    val name by workspace.agentName.collectAsStateWithLifecycle()
+    val tasks by workspace.tasks.collectAsStateWithLifecycle()
+    val outputs by workspace.outputs.collectAsStateWithLifecycle()
+    val notices = LocalNotices.current
+    Scaffold(
+        snackbarHost = { SnackbarHost(notices) },
+        topBar = {
+            TopAppBar(
+                title = {},
+                navigationIcon = {
+                    IconButton(onClick = workspace::closeAgentPage) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
+                },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).readableColumn()) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                // A tap pokes it: the next reaction, as on iOS. Ten quick ones open the stacking game.
+                var pokes by remember { mutableIntStateOf(0) }
+                val streak = remember { TapStreak() }
+                val shownName = agentDisplayName(name)
+                val currentName by rememberUpdatedState(shownName)
+                MascotAvatar(
+                    88.dp,
+                    busy = false,
+                    pokes = pokes,
+                    modifier = Modifier.pointerInput(Unit) {
+                        detectTapGestures {
+                            pokes += 1
+                            if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
+                        }
+                    },
+                )
+                Spacer(Modifier.size(12.dp))
+                Text(agentDisplayName(name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            }
+            // The tabs swipe sideways as well as answer a tap; the page shown is the Agent page's tab.
+            val pager = rememberPagerState(initialPage = tab.ordinal) { AgentTab.entries.size }
+            val shown by rememberUpdatedState(tab)
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(tab) { if (pager.targetPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
+            LaunchedEffect(pager) {
+                snapshotFlow { pager.settledPage }.collect { page ->
+                    if (page != shown.ordinal) workspace.openAgentPage(AgentTab.entries[page])
+                }
+            }
+            PrimaryTabRow(selectedTabIndex = pager.targetPage) {
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                for (page in AgentTab.entries) {
+                    Tab(
+                        selected = pager.targetPage == page.ordinal,
+                        onClick = { scope.launch { pager.animateScrollToPage(page.ordinal) } },
+                        text = { Text(stringResource(if (page == AgentTab.Tasks) R.string.tasks else R.string.outputs)) },
+                        unselectedContentColor = muted,
+                    )
+                }
+            }
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
+                Box(Modifier.fillMaxSize()) {
+                    when (AgentTab.entries[page]) {
+                        // A new chat's blank page has neither yet.
+                        AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) } ?: Empty(R.string.no_tasks, R.string.no_tasks_hint)
+                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) } ?: Empty(R.string.no_outputs, R.string.no_outputs_hint)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tasks
+
+@Composable
+private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
+    val state by store.state.collectAsStateWithLifecycle()
+    var endedOpen by rememberSaveable { mutableStateOf(true) }
+    var confirm by remember { mutableStateOf<Pair<TaskRow, TaskAction>?>(null) }
+    when {
+        !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+        state.failed -> Centered { Text(stringResource(R.string.tasks_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        state.groups.isEmpty() -> Empty(R.string.no_tasks, R.string.no_tasks_hint)
+        else -> Refreshable(onRefresh = store::read) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                for (group in state.groups) {
+                    val ended = group.key == "ended"
+                    item(key = "head-${group.key}") {
+                        GroupHeader(group, ended, endedOpen) { endedOpen = !endedOpen }
+                    }
+                    if (!ended || endedOpen) {
+                        items(group.items, key = { TaskListStore.key(it) }) { row ->
+                            TaskRowItem(
+                                row = row,
+                                pending = state.pending[TaskListStore.key(row)],
+                                onOpenChat = onOpenChat,
+                                onAction = { action ->
+                                    if (action == TaskAction.Unfollow || action == TaskAction.Delete) confirm = row to action else store.act(row, action)
+                                },
+                            )
+                        }
+                        val more = if (ended) store.moreEnded() else 0
+                        if (more > 0) {
+                            item(key = "more") {
+                                TextButton(onClick = store::loadMore, enabled = !state.loadingMore, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(stringResource(R.string.show_more, more))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val notices = LocalNotices.current
+    val failedNotice = state.notice?.let { stringResource(failedText(it)) }
+    LaunchedEffect(failedNotice) { failedNotice?.let { notices.showSnackbar(it) } }
+    confirm?.let { (row, action) ->
+        val (title, body) = when (row) {
+            is TaskRow.Follow -> stringResource(R.string.confirm_unfollow, row.target) to stringResource(R.string.confirm_unfollow_body)
+            is TaskRow.Routine -> stringResource(R.string.confirm_delete, row.name) to stringResource(R.string.confirm_delete_body)
+            else -> "" to ""
+        }
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    store.act(row, action)
+                }) { Text(stringResource(actionText(action)), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun GroupHeader(group: TaskGroup, ended: Boolean, open: Boolean, onToggle: () -> Unit) {
+    val title = stringResource(
+        when (group.key) {
+            "needs_you" -> R.string.group_needs_you
+            "active" -> R.string.group_active
+            "later" -> R.string.group_later
+            "scheduled" -> R.string.group_scheduled
+            else -> R.string.group_ended
+        },
+    )
+    Row(
+        Modifier.fillMaxWidth().let { if (ended) it.combinedClickableOn(onToggle) else it }.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (ended) "$title · ${group.total ?: group.items.size}" else title,
+            style = MaterialTheme.typography.titleSmall,
+            // Every group's title is muted, Needs you's too: its rows' marks and lines carry the hue (iOS).
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (ended) Icon(if (open) RomeIcons.ChevronUp else RomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.combinedClickableOn(onClick: () -> Unit) = combinedClickable(onClick = onClick)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TaskRowItem(row: TaskRow, pending: TaskAction?, onOpenChat: (String) -> Unit, onAction: (TaskAction) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val actions = TaskListStore.actions(row)
+    val chatId = (row as? TaskRow.Task)?.task?.chat?.id
+    val dim = when (row) {
+        is TaskRow.Task -> row.task.status == "ended"
+        is TaskRow.Routine -> !row.enabled
+        is TaskRow.Follow -> row.state != "active"
+        else -> false
+    }
+    val more = stringResource(R.string.more_options)
+    val canAct = actions.isNotEmpty() && pending == null
+    // A tap opens the task's chat; a row with no chat opens its actions. Its actions are also
+    // behind ⋮ at its end and a long press.
+    ListItem(
+        onClick = { chatId?.let(onOpenChat) ?: run { if (canAct) menu = true } },
+        onLongClick = if (canAct) ({ menu = true }) else null,
+        onLongClickLabel = more,
+        supportingContent = {
+            val line = pending?.let { stringResource(pendingText(it)) } ?: rowLine(row)
+            if (line.isNotEmpty()) {
+                Text(
+                    line,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = when {
+                        pending != null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        row is TaskRow.Task && row.task.status == "needs_you" -> LocalStatusColors.current.warningText
+                        row is TaskRow.Routine && row.lastRun?.status == "error" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        },
+        leadingContent = { RowMark(row) },
+        trailingContent = if (actions.isEmpty()) null else {
+            {
+                Box {
+                    IconButton(onClick = { menu = true }, enabled = pending == null) {
+                        Icon(RomeIcons.MoreVert, contentDescription = more, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    RomeMenu(
+                        expanded = menu,
+                        onDismiss = { menu = false },
+                        label = row.createdAt?.let { stringResource(R.string.created_at, dateText(it)) },
+                        actions = actions.map { action ->
+                            MenuAction(
+                                stringResource(actionText(action)),
+                                destructive = action == TaskAction.Stop || action == TaskAction.Delete,
+                            ) { onAction(action) }
+                        },
+                    )
+                }
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) {
+        Text(rowTitle(row), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(if (dim) 0.6f else 1f))
+    }
+}
+
+@Composable
+private fun RowMark(row: TaskRow) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        when (row) {
+            // The same mark as the task's links in the chat.
+            is TaskRow.Task -> TaskMark(row.task.status, row.task.endReason, Modifier.fillMaxSize())
+            is TaskRow.Check -> Icon(RomeIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
+            is TaskRow.Follow -> Icon(RomeIcons.Feed, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
+            is TaskRow.Routine -> Icon(RomeIcons.Repeat, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+private fun rowTitle(row: TaskRow): String = cc.romeos.mobile.agent.TaskRows.title(row)
+
+/** A row's line: its state, then when, joined by " · ". */
+@Composable
+private fun rowLine(row: TaskRow): String {
+    val parts = mutableListOf<String>()
+    when (row) {
+        is TaskRow.Task -> {
+            val task = row.task
+            val schedule = row.schedule?.let { scheduleText(it.at, it.days) }
+            when (task.status) {
+                "needs_you" -> {
+                    val approval = (task.openWait?.get("kind") as? kotlinx.serialization.json.JsonPrimitive)?.content == "approval"
+                    parts += stringResource(if (approval) R.string.waiting_approval else R.string.waiting_answer)
+                    millisOf(task.waitingSince)?.let { parts += relative(it) }
+                }
+                "later" -> {
+                    val at = row.check?.at
+                    when {
+                        at != null && row.check.recurring -> {
+                            schedule?.let { parts += it }
+                            parts += relative(at)
+                        }
+                        at != null -> parts += stringResource(R.string.checks_at, relative(at))
+                        schedule != null -> parts += schedule
+                        millisOf(task.laterAt) != null -> parts += stringResource(R.string.checks_at, relative(millisOf(task.laterAt)!!))
+                    }
+                }
+                "ended" -> {
+                    parts += stringResource(
+                        when (task.endReason) {
+                            "failed" -> R.string.ended_failed
+                            "stopped" -> R.string.ended_stopped
+                            "no_response" -> R.string.ended_no_response
+                            else -> R.string.ended_done
+                        },
+                    )
+                    (millisOf(task.completedAt) ?: millisOf(task.updatedAt))?.let { parts += relative(it) }
+                }
+                else -> {
+                    schedule?.let { parts += it }
+                    parts += stringResource(R.string.group_active)
+                    millisOf(task.updatedAt)?.let { parts += relative(it) }
+                }
+            }
+        }
+        is TaskRow.Check -> {
+            val check = row.check
+            if (check.waitingFor != null) {
+                parts += stringResource(R.string.waiting_for, check.waitingFor)
+                check.at?.let { parts += relative(it) }
+            } else if (check.at != null) {
+                parts += stringResource(R.string.checks_at, relative(check.at))
+            }
+        }
+        is TaskRow.Follow -> {
+            // The service leads the line; the row is named by what it follows.
+            parts += row.label
+            when (row.state) {
+                "unavailable" -> parts += stringResource(R.string.not_available)
+                "off" -> parts += stringResource(R.string.off)
+            }
+            val clocks = row.digestTimes.map { clock(it) }
+            if (clocks.isNotEmpty()) parts += stringResource(R.string.digest_daily, clocks.joinToString(", "))
+            row.nextAt?.let { parts += relative(it) }
+        }
+        is TaskRow.Routine -> {
+            parts += triggerText(row.trigger)
+            if (!row.enabled) parts += stringResource(R.string.paused)
+            row.nextRunAt?.let { parts += relative(it) }
+            if (row.lastRun?.status == "error") parts += stringResource(R.string.last_run_failed)
+            row.fromTask?.title?.takeIf { it.isNotBlank() }?.let { parts += stringResource(R.string.from_task, it) }
+        }
+    }
+    return parts.filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+@Composable
+private fun scheduleText(at: String, days: List<String>?): String {
+    val time = clock(at)
+    return if (days == null || days.size >= 7) stringResource(R.string.daily_at, time) else stringResource(R.string.days_at, weekdays(days), time)
+}
+
+@Composable
+private fun triggerText(trigger: RoutineTrigger): String {
+    val locale = locale()
+    val time = trigger.localTime?.let { clock(it) }
+    return when (trigger.type) {
+        "manual" -> stringResource(R.string.by_hand)
+        "event-bus" -> stringResource(R.string.when_arrives, trigger.eventName.orEmpty())
+        "schedule" -> {
+            val rule = trigger.rrule.orEmpty().split(';').associate { it.substringBefore('=') to it.substringAfter('=', "") }
+            val once = trigger.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            when {
+                once != null && time != null -> stringResource(R.string.days_at, DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMd"), locale).format(once), time)
+                time != null && rule["FREQ"] == "DAILY" && (rule["INTERVAL"] ?: "1") == "1" -> stringResource(R.string.daily_at, time)
+                time != null && rule["FREQ"] == "WEEKLY" && (rule["INTERVAL"] ?: "1") == "1" && rule["BYDAY"] != null -> {
+                    val days = rule["BYDAY"]!!.split(',').map { it.take(2).lowercase() }
+                    if (days.size >= 7) stringResource(R.string.daily_at, time) else stringResource(R.string.days_at, weekdays(days), time)
+                }
+                else -> stringResource(R.string.on_schedule)
+            }
+        }
+        else -> stringResource(R.string.on_schedule)
+    }
+}
+
+@Composable
+private fun locale(): Locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
+
+/** `HH:mm` in the phone's own way of writing a time. */
+@Composable
+private fun clock(at: String): String {
+    val locale = locale()
+    return runCatching { LocalTime.parse(at).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)) }.getOrDefault(at)
+}
+
+/** `mon`, `tue`… (or `MO`, `TU`…) as the phone's short weekday names, in week order. */
+@Composable
+private fun weekdays(days: List<String>): String {
+    val names = mapOf("mo" to DayOfWeek.MONDAY, "tu" to DayOfWeek.TUESDAY, "we" to DayOfWeek.WEDNESDAY, "th" to DayOfWeek.THURSDAY, "fr" to DayOfWeek.FRIDAY, "sa" to DayOfWeek.SATURDAY, "su" to DayOfWeek.SUNDAY)
+    val locale = locale()
+    return days.mapNotNull { names[it.take(2).lowercase()] }.distinct().sorted().joinToString(", ") { it.getDisplayName(TextStyle.SHORT, locale) }
+}
+
+private fun isoMillis(iso: String): Long = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
+
+/** "now", "5 min. ago", "in 2 hr." — the phone's own words for a near time; under a minute is now. */
+@Composable
+private fun relative(millis: Long): String {
+    val now = System.currentTimeMillis()
+    if (kotlin.math.abs(now - millis) < DateUtils.MINUTE_IN_MILLIS) return stringResource(R.string.just_now)
+    return DateUtils.getRelativeTimeSpanString(millis, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+}
+
+@Composable
+private fun dateText(millis: Long): String {
+    val locale = locale()
+    return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
+}
+
+private fun actionText(action: TaskAction) = when (action) {
+    TaskAction.Stop -> R.string.stop
+    TaskAction.Done -> R.string.action_done
+    TaskAction.Cancel -> R.string.action_cancel
+    TaskAction.Unfollow -> R.string.action_unfollow
+    TaskAction.Pause -> R.string.action_pause
+    TaskAction.Resume -> R.string.action_resume
+    TaskAction.Delete -> R.string.action_delete
+}
+
+private fun pendingText(action: TaskAction) = when (action) {
+    TaskAction.Stop -> R.string.pending_stop
+    TaskAction.Done -> R.string.pending_done
+    TaskAction.Cancel -> R.string.pending_cancel
+    TaskAction.Unfollow -> R.string.pending_unfollow
+    TaskAction.Pause -> R.string.pending_pause
+    TaskAction.Resume -> R.string.pending_resume
+    TaskAction.Delete -> R.string.pending_delete
+}
+
+private fun failedText(action: TaskAction) = when (action) {
+    TaskAction.Stop -> R.string.failed_stop
+    TaskAction.Done -> R.string.failed_done
+    TaskAction.Cancel -> R.string.failed_cancel
+    TaskAction.Unfollow -> R.string.failed_unfollow
+    TaskAction.Pause -> R.string.failed_pause
+    TaskAction.Resume -> R.string.failed_resume
+    TaskAction.Delete -> R.string.failed_delete
+}
+
+// Outputs
+
+private enum class OutputsFilter { All, Files, Media }
+
+@Composable
+private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
+    val state by store.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var filter by rememberSaveable { mutableStateOf(OutputsFilter.All) }
+    var opening by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<Int?>(null) }
+    val open: (ChatOutput) -> Unit = { output ->
+        val link = output.contentUrl?.takeIf { it.startsWith("/api/") && !output.missing }
+        if (link == null) {
+            notice = if (output.missing) R.string.moved_or_deleted else R.string.cannot_open
+        } else {
+            opening = output.id
+            notice = null
+            scope.launch {
+                notice = openOutput(context, workspace, output, link)
+                opening = null
+            }
+        }
+    }
+    when {
+        !state.loaded && !state.failed -> Centered { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+        state.failed -> Centered { Text(stringResource(R.string.outputs_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        state.outputs.isEmpty() && state.indexing -> Centered { Text(stringResource(R.string.outputs_indexing), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        state.outputs.isEmpty() -> Empty(R.string.no_outputs, R.string.no_outputs_hint)
+        else -> {
+            val filtering = state.outputs.size > Outputs.FILTER_FROM
+            val shown = state.outputs.filter { output ->
+                val media = OutputType.of(output).media
+                !filtering || filter == OutputsFilter.All || (filter == OutputsFilter.Media) == media
+            }
+            val today = LocalDate.now()
+            val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
+            Refreshable(onRefresh = store::read) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    if (filtering) {
+                        item(key = "filters") {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((value, label) in listOf(OutputsFilter.All to R.string.filter_all, OutputsFilter.Files to R.string.filter_files, OutputsFilter.Media to R.string.filter_media)) {
+                                    FilterChip(selected = filter == value, onClick = { filter = value }, label = { Text(stringResource(label)) })
+                                }
+                            }
+                        }
+                    }
+                    if (shown.isEmpty()) {
+                        item(key = "none") {
+                            Text(
+                                stringResource(if (filter == OutputsFilter.Media) R.string.no_media else R.string.no_files),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                    outputSection("today", R.string.today, recent, opening, open, workspace::openTask)
+                    outputSection("earlier", R.string.earlier, earlier, opening, open, workspace::openTask)
+                }
+            }
+        }
+    }
+    val notices = LocalNotices.current
+    val noticeText = notice?.let { stringResource(it) }
+    LaunchedEffect(noticeText) {
+        noticeText?.let {
+            notices.showSnackbar(it)
+            notice = null
+        }
+    }
+}
+
+private fun LazyListScope.outputSection(
+    key: String,
+    title: Int,
+    outputs: List<ChatOutput>,
+    opening: String?,
+    open: (ChatOutput) -> Unit,
+    openChat: (String) -> Unit,
+) {
+    if (outputs.isEmpty()) return
+    item(key = "head-$key") {
+        Text(
+            stringResource(title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        )
+    }
+    items(outputs, key = { it.id }) { output -> OutputRow(output, opening == output.id, open, openChat) }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -> Unit, openChat: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val type = OutputType.of(output)
+    val source = when {
+        output.missing -> stringResource(R.string.moved_or_deleted)
+        output.from != null -> stringResource(R.string.output_from, output.from.name)
+        output.kind == "shown" -> stringResource(R.string.output_shown)
+        else -> stringResource(R.string.output_written)
+    }
+    val more = stringResource(R.string.more_options)
+    val taskChat = output.from?.chatId
+    // An output from a task also offers its task chat, behind ⋮ at its end and a long press.
+    ListItem(
+        onClick = { if (!opening) open(output) },
+        onLongClick = if (taskChat != null) ({ menu = true }) else null,
+        onLongClickLabel = more,
+        supportingContent = { Text(stringResource(typeText(type)) + " · " + source, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingContent = { OutputThumb(output, type) },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (opening) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(relative(isoMillis(output.at)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (taskChat != null) {
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(RomeIcons.MoreVert, contentDescription = more, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        RomeMenu(
+                            expanded = menu,
+                            onDismiss = { menu = false },
+                            actions = listOf(MenuAction(stringResource(R.string.open_task_chat)) { openChat(taskChat) }),
+                        )
+                    }
+                }
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.alpha(if (output.missing) 0.6f else 1f),
+    ) {
+        Text(Outputs.title(output.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun OutputThumb(output: ChatOutput, type: OutputType) {
+    var failed by remember(output.id) { mutableStateOf(false) }
+    val origin = cc.romeos.mobile.ImageAuth.session?.origin
+    val thumb = output.thumbnailUrl
+        ?.takeIf { type == OutputType.Picture && !output.missing && !failed && origin != null }
+        ?.let { Outputs.thumbnailAddress(origin!!, it) }
+    if (thumb != null) {
+        // A thumbnail that does not load gives way to the type's icon.
+        AsyncImage(
+            model = thumb,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onError = { failed = true },
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
+        )
+        return
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                when (type) {
+                    OutputType.Document -> RomeIcons.Document
+                    OutputType.Spreadsheet -> RomeIcons.Table
+                    OutputType.Page -> RomeIcons.Page
+                    OutputType.Picture -> RomeIcons.Photo
+                    OutputType.Audio -> RomeIcons.Audio
+                    OutputType.Video -> RomeIcons.Video
+                    OutputType.Code -> RomeIcons.Code
+                    OutputType.File -> RomeIcons.File
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+private fun typeText(type: OutputType) = when (type) {
+    OutputType.Document -> R.string.type_document
+    OutputType.Spreadsheet -> R.string.type_spreadsheet
+    OutputType.Page -> R.string.type_page
+    OutputType.Picture -> R.string.type_picture
+    OutputType.Audio -> R.string.type_audio
+    OutputType.Video -> R.string.type_video
+    OutputType.Code -> R.string.type_code
+    OutputType.File -> R.string.type_file
+}
+
+/** Downloads an output into the app's cache and opens it, as a link in a chat opens. Returns a notice when it cannot. */
+private suspend fun openOutput(context: Context, workspace: Workspace, output: ChatOutput, link: String): Int? =
+    downloadAndOpen(
+        context,
+        workspace.api,
+        link,
+        File(context.cacheDir, "outputs/${output.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}"),
+        output.name,
+        output.mimeType,
+        Outputs.shares(output),
+    )
+
+@Composable
+private fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable
+private fun Empty(title: Int, hint: Int) {
+    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}

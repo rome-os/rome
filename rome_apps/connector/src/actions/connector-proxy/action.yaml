@@ -46,7 +46,8 @@ description: |
   on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
   /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
   /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
-  or labels mail, and has no drafts or attachments. Read replies include
+  or labels mail, and has no drafts. Download with core:gmail_download_attachment
+  and send files, Cc and Bcc with core:gmail_send. Read replies include
   connectionId: send only via core:gmail_send with that connectionId and the
   profile's emailAddress as From, and every exact message requires the
   guardian's approval card. A gmail_not_connected read says to connect Gmail
@@ -67,6 +68,16 @@ description: |
   outlook_send_not_granted: ask the guardian to connect or reconnect Outlook in
   Settings → Connections. After an outlook_connection_changed send, read
   /v1.0/me again and follow what it answers.
+
+  With a Rome-managed Notion connection, Notion calls go to core:notion_call:
+  reads (search, pages, blocks, databases, data sources, comments, users) and
+  ordinary edits (create a page, change a page's properties, append or change
+  blocks). Moving a page or block to the trash, erasing page content and
+  posting comments are refused there with notion_approval_required: use
+  core:notion_write, which needs the guardian's approval of that exact change.
+  Only the Notion-Version header may be set. Replies include connectionId. No
+  managed Notion connection means the existing Composio Notion path remains
+  available; a broken grant never silently switches to Composio.
 
   Fails closed: not signed in, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never

@@ -21,6 +21,8 @@ async function setup(
     slowWrites?: boolean;
     /** The model Rome picks for each chat by id, as for a Concierge chat. */
     romeModel?: Record<string, "anthropic/claude-opus-5-5[1m]" | "openai/gpt-6.1-sol">;
+    /** Claude is an Anthropic-compatible provider. */
+    compatible?: boolean;
   } = {},
 ) {
   const testDb = createTestDb();
@@ -60,7 +62,13 @@ async function setup(
   const providers = createChatProviders({
     webchatRepo,
     accounts: {
-      read: () => ({ openai: reportOf("available"), anthropic: reportOf("available") }),
+      read: () => ({
+        openai: reportOf("available"),
+        anthropic: reportOf(
+          "available",
+          options.compatible ? { authMethod: "stored-compatible" } : {},
+        ),
+      }),
     },
     selectModel: (chatId, _agentName, selection) => {
       selected.push([chatId, selection]);
@@ -169,6 +177,17 @@ describe("which provider a chat that follows the default runs on", () => {
     await providers.follow("fast");
     expect(await row("fast")).toEqual({ selection: "openai/gpt-6-luna", by: "auto" });
   });
+
+  it("names the model keeping a chat on another provider runs, and moves nothing", async () => {
+    const { providers, row, selected, settings } = await setup();
+    // The plain chat last ran Opus: Codex's strong model.
+    expect(await providers.keptOn("plain", "openai")).toBe("openai/gpt-6.3-astra");
+    expect(await providers.keptOn("fast", "openai")).toBe("openai/gpt-6-luna");
+    expect(await providers.keptOn("picked", "openai")).toBeNull();
+    expect(await row("plain")).toEqual({ selection: null, by: null });
+    expect(selected).toEqual([]);
+    expect(settings.size).toBe(0);
+  });
 });
 
 describe("the model a kept chat stays on", () => {
@@ -191,6 +210,12 @@ describe("the model a kept chat stays on", () => {
     expect(await fast.providers.keep("plain", "anthropic")).toBe("anthropic/claude-sonnet-5-5");
     const strong = await setup({ lastModel: {}, tier: "large" });
     expect(await strong.providers.keep("plain", "anthropic")).toBe("anthropic/claude-opus-5-5[1m]");
+  });
+  it("holds a chat with no model to carry on a compatible Claude on its tier, inventing no Claude model", async () => {
+    const { providers, webchatRepo } = await setup({ compatible: true, lastModel: {} });
+    expect(await providers.keep("plain", "anthropic")).toBeNull();
+    expect((await webchatRepo.getSession("plain"))?.largeModelSelection ?? null).toBeNull();
+    expect(providers.heldProvider("webchat:plain")).toBe("anthropic");
   });
 });
 
@@ -351,6 +376,32 @@ describe("an unchecked move keeps every existing chat", () => {
     // A chat that is not held stays unheld.
     await providers.pick("empty", "openai/gpt-6.1-sol");
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
+  });
+
+  it("a pick on a chat on a connection moves the hold its platform conversation runs under", async () => {
+    const { providers, webchatRepo, row } = await setup({
+      ran: { anthropic: ["discord_app:900"] },
+    });
+    await webchatRepo.ensureRomeSession({
+      id: "channel:discord_app:900",
+      type: "channel",
+      name: "Team",
+      agentName: null,
+      sourceChannel: "discord_app",
+      sourceThreadId: "900",
+    });
+    await providers.beforeDefaultChange(unchecked);
+    expect(providers.heldProvider("discord_app:900")).toBe("anthropic");
+    await providers.pick("channel:discord_app:900", "openai/gpt-6.1-sol");
+    expect(await row("channel:discord_app:900")).toEqual({
+      selection: "openai/gpt-6.1-sol",
+      by: "owner",
+    });
+    expect(providers.heldProvider("discord_app:900")).toBe("openai");
+    expect(providers.heldProvider("webchat:channel:discord_app:900")).toBeUndefined();
+    // Auto lets the conversation go.
+    await providers.pick("channel:discord_app:900", null);
+    expect(providers.heldProvider("discord_app:900")).toBeUndefined();
   });
 
   it("an owner's pick and a card's switch at once leave the chat and its hold agreeing", async () => {

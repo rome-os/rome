@@ -2,7 +2,10 @@
 // their agent. Vocabulary: docs/design/access.md.
 
 export {
+  agentNameSchema,
+  repairGuardianName,
   applyAgentName,
+  applyGuardianName,
   applyGuardianProfile,
   applySetupDefaults,
   defaultGuardianName,

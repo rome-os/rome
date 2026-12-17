@@ -15,7 +15,8 @@ const VISITOR_PREFIX = "visitor:";
  * not someone else's.
  */
 export function madeForSomeoneElse(actorKind: unknown, owner: string): boolean {
-  return actorKind === "visitor" || (actorKind === "guardian" && owner !== "guardian");
+  if (actorKind === "visitor" || actorKind === "community") return true;
+  return actorKind === "guardian" && owner !== "guardian";
 }
 
 /** The actor for `owner`, or undefined for a key that names no person, or a guardian with no seat yet. */

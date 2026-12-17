@@ -126,6 +126,31 @@ import Testing
         #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: true, offersConversation: true) == nil)
     }
 
+    /// An empty place folds away, so voice input sits at the edge, as on the
+    /// web; listening keeps the room the place had when it began.
+    @Test func sendsPlaceTakesRoomOnlyWhenItHoldsSomething() {
+        // A task chat's empty field: no room; Send brings it.
+        #expect(!Composer.slotTakesRoom(holding: nil, listening: false, roomAtStart: false))
+        #expect(Composer.slotTakesRoom(holding: .send, listening: false, roomAtStart: false))
+        // Chat's conversation, or Stop: room, as before.
+        #expect(Composer.slotTakesRoom(holding: .voice, listening: false, roomAtStart: false))
+        #expect(Composer.slotTakesRoom(holding: .stop, listening: false, roomAtStart: false))
+        // Listening began with the place empty: words heard bring no Send.
+        #expect(!Composer.slotTakesRoom(holding: .send, listening: true, roomAtStart: false))
+        // It began beside the conversation or Stop: the empty place keeps its room.
+        #expect(Composer.slotTakesRoom(holding: nil, listening: true, roomAtStart: true))
+    }
+
+    /// A task chat's turn runs only once the server has the message: until
+    /// its Stop shows, the place keeps its room, so voice input holds still.
+    @Test func aSendKeepsSendsPlaceUntilItsStopShows() {
+        #expect(Composer.slotTakesRoom(holding: nil, listening: false, roomAtStart: false, awaitingStop: true))
+        #expect(Composer.slotTakesRoom(holding: .stop, listening: false, roomAtStart: false, awaitingStop: true))
+        // Stop showed, or `stopWait` passed with none: the empty place folds.
+        #expect(!Composer.slotTakesRoom(holding: nil, listening: false, roomAtStart: false, awaitingStop: false))
+        #expect(Composer.stopWait > Composer.slotDoubleTap)
+    }
+
     /// In this chat's voice conversation the place holds its end, and Send
     /// while typed words wait (End moves before Mute then); Rome is stopped
     /// by talking over it, so Stop never shows.
@@ -176,6 +201,8 @@ import Testing
         #expect(Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(0.2), after: sent))
         #expect(Composer.dropsSlotTap(.voice, at: start.addingTimeInterval(0.2), after: sent))
         #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .voice, at: start)))
+        // Stop ended a task chat's turn, its place folded, and voice input moved under the finger.
+        #expect(Composer.dropsSlotTap(.listen, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .stop, at: start)))
         // A later tap, or another tap on the same control, is the guardian's.
         #expect(!Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(Composer.slotDoubleTap), after: sent))
         #expect(!Composer.dropsSlotTap(.send, at: start.addingTimeInterval(0.2), after: sent))

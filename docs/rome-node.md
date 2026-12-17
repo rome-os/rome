@@ -47,10 +47,10 @@ device's name, platform, and status. The status is the dot on the device's icon,
 with no words beside it. A device that is not connected also shows when it was
 last active, from the `last_used_at` of Cloud's device list, which moves each
 time the device signs in to Cloud. It tells apart devices with the same name.
-**Link device** sits under the cards and opens a menu of platforms. macOS and iOS
-open the Rome download page, Linux opens the
-[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Windows
-and Android show as coming soon. Each card's menu renames the device or removes
+**Link device** sits under the cards and opens a menu of platforms. macOS, iOS
+and Windows open the Rome download page, Linux opens the
+[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Android
+shows as coming soon. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
@@ -443,7 +443,7 @@ is committed with WAL and `synchronous=FULL`, and on macOS also `fullfsync`,
 before the program starts, the folder is read, or a push creates its part file.
 If that commit fails, the host replies `audit_unavailable` for regular actions. The
 message tells the caller where to look: `rome-node audit status` for the CLI, and
-**Rome → Computer Use Log…** for the app. `system.info` changes nothing and answers as
+**Rome → Logs → Computer Use Logs…** for the app. `system.info` changes nothing and answers as
 usual, with `audit: { state: "ok" | "unavailable", code?, message? }`, so Settings →
 Devices can show why a device refuses requests. The `end` record is written after
 the action and before the reply. A failed `end` stays in memory and is written
@@ -485,7 +485,7 @@ most every 5 seconds when a request arrives. To start over, move the file away.
 first 256 KiB of a payload. The full stored payload of the app's log can be read
 with `rome-node audit show <seq> --content stdout --db ~/.rome-desktop/audit/audit.db`
 (`stdin`, `stderr`, and `file` work the same way). The desktop app shows its
-log in **Rome → Computer Use Log…**, and Settings → Devices in the
+log in **Rome → Logs → Computer Use Logs…**, and Settings → Devices in the
 Rome it opened offers **Computer use log** in this computer's menu. That window is a
 local page of the app with the device pages' layout. The Rome's page can only ask
 the app to open it (`device.openAuditLog`). The log is read through channels that
@@ -673,21 +673,23 @@ whether Rome may show notifications.
 
 The app keeps no settings window of its own. **Settings…** (⌘,) in the app menu
 opens the open Rome's Settings page. Before a Rome is open it only shows the main
-window. The **Rome** menu in the app menu holds the rest:
+window. Below it, the app menu holds the rest:
 
-- The account's Romes, with a check on the open one and **Stopped** after any that
-  is not running. Choosing another asks first, then opens it: in place on the
-  sign-in guide, else by restarting the app. Signed out, the list is **Sign In…**,
-  which shows the guide.
-- **Check for Updates…**, which says what it found. Once an update is downloaded it
-  reads **Restart to Install**. The app never asks by itself: the open Rome's sidebar
-  offers the update in the row where it offers its own (**Update Mac app to …**,
-  after Rome's own update when both wait), and confirming restarts the app to install
-  it. An update nobody installs goes in when the app quits.
-- **Automatically Check for Updates**. Off, the app checks only when asked.
-- **View Logs**, which opens the app's log file.
-- **Sign Out…**, which asks first, then signs out of Rome Cloud and disconnects
-  this computer.
+- **Updates**, with **Check for Updates…**, which says what it found. Once an update
+  is downloaded it reads **Restart to Install**. The app never asks by itself: the
+  open Rome's sidebar offers the update in the row where it offers its own
+  (**Update Mac app to …**, after Rome's own update when both wait), and confirming
+  restarts the app to install it. An update nobody installs goes in when the app
+  quits. **Update Automatically** checks and downloads in the background. Off, the
+  app checks only when asked.
+- **Logs**, with **Computer Use Logs…**, which opens this computer's log of the
+  requests it ran, and **Rome Logs**, which opens the app's log file.
+- **Instances**, the account's Romes, with a check on the open one and **Stopped**
+  after any that is not running. Choosing another asks first, then opens it: in
+  place on the sign-in guide, else by restarting the app. Signed out, the list is
+  **Sign In…**, which shows the guide.
+- **Log Out…**, which asks first, then logs out of Rome Cloud and disconnects this
+  computer.
 
 A native menu cannot wait for the network, so the app reads the account's Romes
 ahead: at launch, after sign-in, and each time the menu opens, for the next time it
@@ -700,7 +702,7 @@ for a new session, and goes back to the page the person was on. Rome Cloud's sig
 never opens in the window, which holds no browser sign-in to Rome Cloud or its
 providers. If Rome Cloud refuses the app's own sign-in, the app signs out. If the
 Rome gives no session, the page offers **Try again**. In the Rome's account menu,
-**Log out** is **Sign Out…** above, with the same question, and **Switch account**
+**Log out** is **Log Out…** above, with the same question, and **Switch account**
 is not offered: another account signs in after signing out.
 
 The connection runs while the app runs, with or without a window, and ends when
@@ -720,7 +722,7 @@ connection, and both persist across restarts.
 
 - **Let Rome use this Mac** (on by default), the device switch, decides whether Rome may
   run programs, read files and operate windows on this computer. Turning it off ends
-  active window sessions, signals active remote command process groups, and switches the
+  active app sessions, signals active remote command process groups, and switches the
   connection to a limited one. That connection is built without the executor, so no
   program, file or window control code is reachable from it. It answers `system.info` with
   `computerUse: false` and an empty `actions` list. Every other request gets the error
@@ -975,7 +977,7 @@ as in text mode, and its body holds the output bytes. Failures have an empty bod
 In binary mode, `exec` writes the request body to the program's stdin and then
 closes stdin. An empty body gives the program end of file at once. The response
 body is the program's raw stdout. The result is `{ exitCode, signal, stderr, truncated }`,
-with no `stdout` field. stderr stays UTF-8 text in meta.
+with no `stdout` field. stderr stays text in meta, decoded as in text mode.
 
 The host replaces each occurrence of its communication token in stdout with the
 same number of `*` bytes, so byte offsets stay valid. Text-mode output replaces
@@ -996,6 +998,10 @@ for action arguments, examples, and result handling. Each command also accepts
 `rome-node device` reads the authorized device list from Cloud. It does not claim
 that listed devices are online. `device describe <id>` invokes `system.info`,
 which returns the computer name, platform, and supported actions.
+
+Use the selected device's `items[].id`. If the ID is missing in a later turn,
+read the list again before building the command. The CLI rejects the literal
+IDs `undefined` and `null` locally. Neither means the device is offline.
 
 `device rename <id> <name>` and `device remove <id>` change the account's device
 list in Cloud. They do not contact the device, so it can be offline. Cloud trims
@@ -1063,7 +1069,10 @@ version answers `unsupported_action`.
 
 A text-mode exec result has `exitCode`, `signal`, `stdout`, `stderr`, and
 `truncated: { stdout: false, stderr: false }`. Text mode decodes output as UTF-8,
-so it cannot carry arbitrary bytes. Output is collected in memory and
+so it cannot carry arbitrary bytes. On Windows, output that is not valid UTF-8 is
+decoded with the console code page that `chcp` reports, such as GBK on Chinese
+Windows, because console programs such as `cmd` write in that code page. A code
+page that Node cannot decode, such as 437, falls back to UTF-8. Output is collected in memory and
 returned in full after program exit. Action messages and output use WebSocket library defaults and platform
 limits. Local event observers have the send-buffer limit described above. Cloudflare limits received WebSocket messages to 32 MiB,
 including the envelope. WebSocket fragmentation does not bypass this limit.
@@ -1176,28 +1185,76 @@ browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
 2. Run `rome-node device describe <id>` to check its Window Control capability. The reply's `usage` gives each `computer.*` action's arguments, and the capability's `guide` gives the workflow and how to handle refusals.
-3. List the windows and bind the one you need. Use the window ID from the list and the session ID from the bind reply.
-4. Observe the window. Use the latest tree's integer element numbers in the next act.
-5. Unbind the session when done. A session also ends after three minutes idle.
+3. On a Mac with `sessionApi: 8`, call `computer.bind` with the app's `bundleId`. If you need to find an app or choose a document first, call `computer.getApps`. When several instances match, include the chosen entry's `instanceId` in the bind.
+4. Keep the `session` from `apps[0]`. Include `windowId` for a single read or action. On a device that lists `computer.observe` with a `windows` parameter, omit `windowId` on refresh to read the selection. Use numbers from that window's latest tree. They expire after 15 seconds.
+5. Unbind when done. The session also ends after three minutes idle, app exit or helper shutdown.
 
-For example, if the chosen window is 9, bind returns session `s1`, and the tree lists button 3:
+For example, discovery shows document A as window 9. Substitute the session ID from bind for `s1`. The agent requests just its tree. Clicking element 3 reports document B as window 12 alongside the updated tree for A. The agent reads B, then returns to A in the same session.
 
 ```sh
-rome-node device run <id> computer.windows
-rome-node device run <id> computer.bind --args '{"window":9}'
-rome-node device run <id> computer.observe --args '{"session":"s1"}'
-rome-node device run <id> computer.act --args '{"session":"s1","steps":[{"type":"click","element":3},{"type":"key_press","key":"cmd+s"}],"observe":true}'
-rome-node device run <id> computer.observe --args '{"session":"s1","screenshot":true}' --output window.png
+rome-node device run <id> computer.getApps
+rome-node device run <id> computer.bind --args '{"bundleId":"com.example.Editor","windows":[9]}'
+rome-node device run <id> computer.act --args '{"session":"s1","windowId":9,"action":"click","element":3}'
+rome-node device run <id> computer.refresh --args '{"session":"s1","windowId":12,"screenshot":true}' --output window.png
+rome-node device run <id> computer.refresh --args '{"session":"s1","windowId":9}'
 rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 ```
 
 | Operation | Arguments and reply |
 | --- | --- |
-| `computer.windows` | An optional `application` filters the list. |
-| `computer.bind` | `{window}` returns the session ID and window. Binding a window that has a session returns that session, even at the [host or Mac session limit](design/computer-use.md#constraints). |
-| `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
-| `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the settle limit (up to five seconds, shortened to leave time for the observation). |
-| `computer.unbind` | `{session}` releases the window and returns `released: true`. |
+| `computer.getApps` | Optional `application` filters by name or bundle ID. Returns an array of apps with `appName`, `bundleId`, `instanceId` when needed and window summaries. Discovery omits sessions, selections and trees. |
+| `computer.bind` | `{bundleId, instanceId?, windows?}` reserves a running instance. Multiple matches give `ambiguous_app`. A second bind gives `app_in_use`. |
+| `computer.observe` | `{session, windows}` replaces the selection with up to 64 distinct IDs. It reads only the additions. Pass `[]` to clear the selection and keep the session. |
+| `computer.refresh` | `{session, full?}` reads all listed windows in the selection. `{session, windowId, full?, element?, screenshot?}` reads one window. Use `full: true` for all available lines. Pass an element number to read its subtree. |
+| `computer.act` | Pass `session`, `windowId` and either `action` with its fields or `steps` with 1–32 steps. The reply includes `dispatched`, `completedSteps` and `settled`. The helper waits up to five seconds for stability. |
+| `computer.unbind` | `{session}` releases the reservation and returns `{apps: [], released: true}`. |
+
+Bind, observe, refresh and act return one entry in `apps`. It holds `session`, `bundleId`, an optional `instanceId` and `windows`. Each window has `windowId`, `title`, `observed` and focus when known. For example, an act on window 9 reports a new document in window 12.
+
+```json
+{
+  "windowId": 9,
+  "dispatched": true,
+  "completedSteps": 1,
+  "settled": true,
+  "apps": [{
+    "session": "s1",
+    "bundleId": "com.example.Editor",
+    "windows": [
+      {"windowId": 9, "title": "A", "observed": true, "axTree": {"type": "full", "lines": ["1 AXWindow {}"]}, "truncated": true},
+      {"windowId": 12, "title": "B", "observed": false}
+    ]
+  }]
+}
+```
+
+Bind selects all listed windows by default, up to 64. Pass `windows: [9, 12]` to select just those windows or `windows: []` for summaries alone. All three forms reserve the whole instance. A missing requested ID fails the bind. A slow or unavailable window can return `readError` instead of a tree. Retry that window with `computer.refresh`.
+
+Suppose window 9 is selected and a click opens 12. Call `computer.observe` with `{"session":"s1","windows":[9,12]}` to read 12 and keep 9 selected. Repeating the call returns summaries. A missing or invalid array or an unavailable addition leaves the previous selection intact. With no selection, `computer.refresh` on the session returns just summaries. Use it to find a sibling after closing the target. No call starts polling or sends notifications.
+
+`observed` records the current selection. `axTree` holds only what the helper read on this call. The `full` format lists numbered lines. Check `truncated` before assuming the tree covers the whole window. A targeted refresh and act return a tree for the target even when `observed` is false. Neither changes the selection. Both accept `screenshot: true` with `--output FILE`.
+
+The session tracks a numeric `axTree.revision` for each selected window. Bind and newly selected windows start with a full tree. Act and refresh compare each fresh read with the previous one automatically. A summary leaves the version alone. Revisions only appear in replies.
+
+| `axTree.type` | How to read the result |
+| --- | --- |
+| `full` | Replace your view with the numbered `lines`. The first complete read starts at revision 1. A forced read of the same current tree keeps its revision. |
+| `diff` | Expect your revision plus one. Under `window`, `menuBar` or `popups`, `~` marks changes and `+` additions. Context lines start with two spaces so siblings line up. A new group precedes the next sibling shown or comes last. Discard IDs in `Removed element IDs: 4-6, 10`. |
+| `unchanged` | The helper read the tree again. There are no lines. The revision must match yours. |
+
+If you have revision 2 and receive `diff` at 4 or `unchanged` at 3, you missed a change. Before sending more input, call `computer.refresh` with `{"session":"s1","windowId":9,"full":true}`. Omit `windowId` to refresh the selection. Do the same after a handoff or an uncertain action. Check the result before retrying input.
+
+Subtree reads, unselected windows and truncated reads return available lines without a revision. Even a text preview cut at 160 Unicode scalars can set `truncated`. The next complete read of that selected window returns a fresh full tree. Element numbers expire after 15 seconds.
+
+Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
+
+An app that just launched can show a window before its content mounts. Bind reads such a window a second time after 300 milliseconds. If the first `bind` after `exec` opens an app or a URL still returns only a toolbar or empty groups, wait briefly. Then call `computer.refresh` with `full: true`.
+
+For a field in a web page, click it and send `type_text`. Send `key_press` with `cmd+a` first to replace existing text. Use `set_value` for native desktop controls.
+
+A SwiftUI button that rebuilds its view can return `action_outcome_unknown` even when the press landed. The error reports `completedSteps` and `failedStep`, and no later step runs. Call `computer.refresh` with `full: true` and check the state before you retry. For a fast run of such buttons, click coordinates instead.
+
+For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"session":"s1","windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
 
 Each step has a `type` and the fields for that type.
 
@@ -1215,9 +1272,7 @@ The helper targets the requested point or the center of the element's visible fr
 
 If accessibility finds no element in the bound window or its popups, or lacks hit testing, a coordinate scroll uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes return `element_unavailable` before scrolling.
 
-A session belongs to no caller: any caller with its ID can use it. Stopping a
-turn does not end its sessions, so a later turn can reuse a session ID. Unbind
-the window when done.
+Anyone with the session ID can use or release that session. A shared connection and a window ID alone give no access. Stopping a turn leaves the session open for a later turn. Unbind the app when done.
 
 While a session's capture runs, macOS shows its capture indicator. The capture
 is only a notice to the person at the Mac. **Stop Sharing** there stops the
@@ -1230,9 +1285,9 @@ A refusal carries `error.kind`, a message and a specific code in `error.details.
 | Kind | What to do |
 | --- | --- |
 | `interrupted` | The helper exited or timed out during this call, and the session is gone. Bind again or continue in chat. Check which steps ran before sending more input. |
-| `stale` | Observe again for a current element. For a lost window or session, list the windows and bind again. |
+| `stale` | Call `computer.refresh` for fresh element numbers. Choose a sibling if the target closed. Bind again if the session expired. |
 | `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
-| `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |
+| `unavailable` | Follow the message about the device switch, connection, permissions, occupied app or required update. For an unknown action outcome, call `computer.refresh` before deciding what to do next. |
 
 For `needs_system_permission`, `details.missing` lists the missing permissions
 when the Mac knows them. Ask the person at the Mac to open Rome's account menu

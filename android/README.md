@@ -1,0 +1,67 @@
+# Rome for Android
+
+A native Jetpack Compose app for Rome, drawn with Material 3. It signs in through Rome Cloud and opens the instance's Chat: the main Chat and the topic chats, and the task chats their task cards open. The drawer lists them as the iOS drawer does: pinned chats first, app chats with their app's icon, unread counts, Older and Archived groups, and a long press to pin, archive, unarchive or delete. New chat opens a blank page, as on iOS: the topic chat is made by its first message, so a New chat left without one leaves nothing behind. The blank page greets whoever is signed in by name, and picks the new chat's working folders (a Rome Cloud project or a folder on a computer) and, with Choose app, the app it is an app chat with; the first message starts the chat with them. A chat shows replies in bubbles, task cards with their state, approvals and questions answered in place, cards described as data (`show_card`, A2UI), reply quotes and the Chat's reactions. A long press on a reply offers Reply, Copy and Select text, and Report apart below them: a sheet sends the reply and an optional note to the Rome team through the instance's feedback channel, the one Settings' Send feedback uses. A tap on a photo or a reply's picture opens it full screen: pinch or double-tap to zoom, swipe between the message's pictures, swipe down to close, and share the original. Reading above the newest message, a round arrow over the composer brings the chat back down, with a dot once something new arrived below. A chat opened with unread replies marks where they start with a "New messages" line, and a "N new messages" pill takes the chat up to it while the line is out of sight above. A tap on a reply's quote opens its reply chain over the chat: the tapped bubble stays where it was, the chain's other bubbles glide into place, and a send goes to the chain until it closes. The composer floats over the chat, as on iOS: messages scroll on under it, blurred through its glass on Android 12 and later. It sends photos and files, replies to a message, and takes dictation when the instance offers voice input. The top app bar shows the mascot, the Concierge's name and what it does now; the mascot, Tasks (with a dot while a task needs the guardian) and the overflow menu's Outputs open the Agent page, which grows out of the mascot as on iOS (a back gesture shrinks it back) and lists the chat's tasks and the files its agent wrote or showed. Notifications are not in this version.
+
+Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs the phone in once in a Custom Tab (PKCE, client `rome-mobile-android`), and the app then trades a Cloud authorization for a `rome_session` on the instance. The app opens the instance it used last, else the only running one, else it lists them.
+
+## Updating the Rome
+
+The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/README.md`, "Instance versions"). `UpdateGate` holds two minimum releases, the iOS app's: below `BLOCKING_MINIMUM` the update page covers the app until the Rome is updated, with Switch instance and Sign out still there. Below `MINIMUM` only, the page asks once and the upgrade runs in the background. A Rome at or above both that is behind its latest release gets one row in the drawer: a tap asks to confirm, the upgrade runs in the background, the row shows its progress and offers Retry on a failure, and "{Agent} updated to X" shows once above the composer when it lands. An upgrade this phone started is remembered per Rome, so a relaunch goes back to waiting. When the iOS app raises its minimums, raise these with it. The app's own update from its GitHub releases is apart from this (`update/`, see Release).
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `app/src/main/java/cc/romeos/mobile/auth` | Rome Cloud sign-in and the instance session (`CloudAuth`), secrets sealed with an Android Keystore key (`SecretStore`) |
+| `app/src/main/java/cc/romeos/mobile/net` | Wire models, the `/api` client (`InstanceApi`) and the live-events socket (`LiveEvents`) |
+| `app/src/main/java/cc/romeos/mobile/chat` | The open Rome (`Workspace`), one chat's transcript (`ChatStore`), its message parts (`Parts`) and rows (`Transcript`), each chat's draft (`DraftStore`) |
+| `app/src/main/java/cc/romeos/mobile/agent` | The Agent page's data: the chat's task list (`TaskListStore`), its task links' live names and statuses (`TaskLinkStore`), its outputs (`OutputsStore`), the Concierge's status line and row rules (`AgentModel`) |
+| `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
+| `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`) |
+| `app/src/main/java/cc/romeos/mobile/romeupdate` | Updating the open Rome (the server): the minimum releases and rules (`UpdateGate`), and the upgrade through Rome Cloud (`InstanceUpdater`) |
+| `app/src/main/java/cc/romeos/mobile/update` | Updating this app from its GitHub releases (`AppUpdater`, `ReleaseFeed`) |
+| `app/src/main/java/cc/romeos/mobile/ui` | Compose screens, bubbles, cards, the composer and the theme |
+
+## Build and test
+
+Needs JDK 17 and the Android SDK (platform 37.2, build tools 36). Point `local.properties` at the SDK (`sdk.dir=...`) or set `ANDROID_HOME`.
+
+```bash
+./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug
+```
+
+The debug APK is `app/build/outputs/apk/debug/app-debug.apk`, with the application id `cc.romeos.mobile.dev` and the name "Rome Dev". CI (`.github/workflows/android-ci.yml`) runs the same command on each PR that touches `android/`, and keeps the APK as an artifact.
+
+## Release
+
+A pushed `android-vX.Y.Z` tag publishes the app on a GitHub release (`.github/workflows/android-release.yml`): `Rome-X.Y.Z.apk`, signed with the release key, and its `SHA256SUMS`. The tag sets the version name, and the version code is `X*1000000 + Y*1000 + Z`, so each part stays under 1000 and a newer tag always installs over an older APK. Running the workflow by hand builds and signs the same APK as an artifact, without a release.
+
+The release key is a PKCS12 keystore with the key `rome`, kept in the secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` (the store and key password) of the repository environment `android-release`, which the workflow needs. That environment lets only `main` and `android-v*` tags deploy, so a run from another branch never reaches the key. Gradle signs a release build only when `ROME_ANDROID_KEYSTORE` and `ROME_ANDROID_KEYSTORE_PASSWORD` are set, so a local `assembleRelease` comes out unsigned.
+
+The release app updates itself from these releases (`update/`). At each start it reads the `android-v*` tags from the GitHub API, takes the newest above its version code whose release has a `SHA256SUMS`, and offers it in a sheet, once per version. Settings › Version looks again on a tap. Update streams the APK into a `PackageInstaller` session, commits it only when it matches `SHA256SUMS`, and Android installs it over the app only when it carries the same signature. A phone that does not let Rome install apps yet opens that setting first, and the update goes on when the guardian comes back with it on. With `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, Android 12 and later install the update without asking: on Android 16 that held for the first update of an APK a browser installed and for the updates after it. Android 11 and older show Android's confirm page for each update. Debug builds never look: they are a different app.
+
+The release app is `cc.romeos.mobile`, named "Rome". The debug app `cc.romeos.mobile.dev`, "Rome Dev", stays installed next to it, signed in on its own. Both take the sign-in callback `cc.romeos.mobile:/oauth/callback`, so with both installed Android asks which app opens it: pick the app that started the sign-in.
+
+## On a foldable or a tablet
+
+Layout goes by the window's width, never by the device, as the iOS app does on an iPad (`ui/Layout.kt`). From Material's medium width (600 dp: an unfolded foldable, a tablet, a wide window) the chat list is pinned beside the page, and the header's menu button slides it away and back; it steps aside while the Agent page is open. A narrower window (a phone, a foldable's outer screen, half of a split screen) slides the list out as a drawer. Both widths are one tree in `ChatShell` that only changes widths, and the activity handles size changes itself, so folding, unfolding and resizing keep the open page, the keyboard and the text being typed. A conversation keeps one centered column of `Layout.ReadableWidth` (720 dp) at most, and on a wide window Settings open as a dialog in the middle rather than over the whole app. A phone stays in portrait, as the iPhone app does; a screen whose shorter side is 600 dp or more turns freely. Check a layout change on a foldable (`pixel_9_pro_fold`, `adb emu fold` and `adb emu unfold`) and a tablet (`pixel_tablet`) emulator too.
+
+## Run on an emulator
+
+```bash
+emulator -avd <avd> -no-window -no-audio &
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n cc.romeos.mobile.dev/cc.romeos.mobile.MainActivity
+```
+
+## A local Rome
+
+Debug builds open a Rome with a local test guardian instead of Rome Cloud, as the iOS app's `ROME_LOCAL_*` variables do. Android resolves `*.localhost` to the phone itself, so forward the `pnpm dev:all` port to the host and pass the stack's origin. Debug builds allow plain HTTP to `localhost` names only; release builds allow HTTPS only.
+
+```bash
+adb reverse tcp:3000 tcp:3000
+adb shell am start -n cc.romeos.mobile.dev/cc.romeos.mobile.MainActivity \
+  --es localOrigin http://main.rome.localhost:3000 --es localUser dev --es localPassword rome-dev-default
+```
+
+The test guardian starts agreed to the AI data consent page that a signed-in account sees once before Chat. Add `--es aiConsent ask` to see that page. Release builds ignore these extras.

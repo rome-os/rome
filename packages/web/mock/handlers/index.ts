@@ -1,4 +1,6 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
+import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
 import { appConnectionAccessHandlers } from "./app-connection-access";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -67,6 +69,13 @@ import {
   AGENT_CARD_ITINERARY,
   CONNECT_CARD_A2UI,
 } from "../fixtures/agent-cards";
+import {
+  SUGGESTION_GITHUB_INTRO,
+  SUGGESTION_GMAIL_OPEN,
+  SUGGESTION_HEALTH_ON,
+  SUGGESTION_HEALTH_OPEN,
+  SUGGESTION_OUTLOOK_OPEN,
+} from "../fixtures/connection-suggestions";
 import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -111,6 +120,7 @@ import { dir, file, fileBrowserHandlers, type MockFsNode } from "./file-browser"
 import { memoryFileHandlers } from "./memory-files";
 import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
+import { linkPreviewHandlers } from "./link-preview";
 import { chatOutputHandlers, outputProjectFolder } from "./chat-outputs";
 import { routineHandlers } from "./routines";
 import { sessionQueryHandlers } from "./sessions";
@@ -1115,6 +1125,19 @@ transcripts[PROVIDER_CARDS_CHAT_ID] = [
       alternatives: ["anthropic"],
     }),
   ]),
+  // Claude's limit, with ChatGPT logged in: the switch names the model it runs.
+  ...turn(PROVIDER_CARDS_CHAT_ID, 11, "2026-08-08T09:00:30.000Z", "Wrap up the release.", [
+    providerCard({
+      provider: "anthropic",
+      reason: "quota",
+      card: "wait",
+      until: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      continues: true,
+      followsDefault: true,
+      alternatives: ["openai"],
+      alternativeModels: { openai: "gpt-6.3-astra" },
+    }),
+  ]),
   // A weekly limit the usage-limit continuation will not take: no promise.
   ...turn(PROVIDER_CARDS_CHAT_ID, 8, "2026-08-08T09:01:00.000Z", "Plan the Osaka leg.", [
     providerCard({
@@ -1243,6 +1266,25 @@ const settleProviderCard = (messageId: string, change: Record<string, unknown> |
   return false;
 };
 
+// What Rome posts once an account is connected: a card to turn on, one turned
+// on, and an intro for a kind with no card.
+const CONNECTED_CHAT_ID = "mock-topic-connected";
+transcripts[CONNECTED_CHAT_ID] = [
+  ...turn(CONNECTED_CHAT_ID, 1, "2026-08-08T09:00:00.000Z", "连一下 GitHub", [
+    SUGGESTION_GITHUB_INTRO,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [
+    SUGGESTION_HEALTH_OPEN,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 4, "2026-08-08T09:06:00.000Z", "开了", [SUGGESTION_HEALTH_ON]),
+  ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [
+    SUGGESTION_GMAIL_OPEN,
+  ]),
+  ...turn(CONNECTED_CHAT_ID, 5, "2026-08-08T09:15:00.000Z", "再连一下 Outlook", [
+    SUGGESTION_OUTLOOK_OPEN,
+  ]),
+];
+
 // A content card beside a question card: the content card reads as wide as a
 // text bubble, the question card keeps its narrow width.
 const CARD_WIDTHS_CHAT_ID = "mock-topic-card-widths";
@@ -1267,6 +1309,62 @@ transcripts[CARD_WIDTHS_CHAT_ID] = [
   ]),
 ];
 
+/**
+ * A Discord channel the Concierge answers (docs/domains/chats.md#chat-on-a-connection):
+ * its people's messages, each with who said it there, and the Concierge's
+ * replies. The dashboard lists it with `includeChannelChats=1` and reads it.
+ */
+const MOCK_CONNECTION_CHAT_ID = "channel:discord_app:301";
+const connectionLine = (
+  id: string,
+  at: string,
+  said: { by: string; name: string } | null,
+  content: string,
+): ChatMessage => ({
+  id,
+  sessionId: MOCK_CONNECTION_CHAT_ID,
+  turnId: `${id}-turn`,
+  role: said ? "user" : "assistant",
+  content: JSON.stringify([text(content)]),
+  createdAt: at,
+  ...(said
+    ? {
+        sender: {
+          kind: "participant" as const,
+          accountId: said.by,
+          name: said.name,
+          avatarUrl: null,
+        },
+      }
+    : {}),
+});
+transcripts[MOCK_CONNECTION_CHAT_ID] = [
+  connectionLine(
+    "discord-1",
+    "2026-08-04T18:00:00.000Z",
+    { by: "discord:ann", name: "Ann" },
+    "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?",
+  ),
+  connectionLine(
+    "discord-2",
+    "2026-08-04T18:00:20.000Z",
+    null,
+    "On it, checking Jan 12 fares now.",
+  ),
+  connectionLine(
+    "discord-3",
+    "2026-08-04T18:05:00.000Z",
+    { by: "discord:ben", name: "Ben" },
+    "Returning Jan 19 works for me too",
+  ),
+  connectionLine(
+    "discord-4",
+    "2026-08-04T18:09:00.000Z",
+    null,
+    "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare.",
+  ),
+];
+
 /** Session metadata is derived from the transcript so `messageCount` and the
  *  activity timestamps can't drift away from the messages they describe. */
 const session = (
@@ -1283,6 +1381,8 @@ const session = (
     name,
     projectName,
     agentName: agentName ?? null,
+    // What core's chatKindOf answers for these seeds; a task chat sets its own.
+    kind: id === CONCIERGE_CHAT_ID ? "main" : agentName === CONCIERGE_AGENT_ID ? "topic" : "common",
     createdAt,
     activityAt,
     lastSeenActivityAt: activityAt,
@@ -1297,6 +1397,7 @@ const chatSessions: ChatSession[] = [
   // Topic chats, which the Concierge section lists under the main chat.
   session("mock-topic-travel", "Travel planning", "default", CONCIERGE_AGENT_ID),
   session("mock-topic-news", "Weekly news digest", "default", CONCIERGE_AGENT_ID),
+  session("mock-other-owner-topic", "Release notes", "default", CONCIERGE_AGENT_ID),
   // Kept on ChatGPT by a card's switch: it shows the pinned hint.
   {
     ...session(PROVIDER_CARDS_CHAT_ID, "Provider failure cards", "default", CONCIERGE_AGENT_ID),
@@ -1304,6 +1405,7 @@ const chatSessions: ChatSession[] = [
     pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
   },
   session(CARD_WIDTHS_CHAT_ID, "Card widths", "default", CONCIERGE_AGENT_ID),
+  session(CONNECTED_CHAT_ID, "Connected accounts", "default", CONCIERGE_AGENT_ID),
   ...curatedChats.map((chat) => session(chat.id, chat.name, chat.project)),
   // One chat per sidebar mark: running, failed, done with new replies, waiting.
   {
@@ -1318,11 +1420,12 @@ const chatSessions: ChatSession[] = [
     model: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
   },
-  { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge" },
+  { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge", kind: "task" },
   // A task chat that is still working, for the chat list's Tasks section.
   {
     ...session("mock-task-running", "Compare standing desks"),
     triggerKind: "concierge",
+    kind: "task",
     running: true,
   },
   { ...session("mock-chat-3", "Weekly planning"), lastTurnFailed: true, model: "gemini-2.5-pro" },
@@ -1331,13 +1434,23 @@ const chatSessions: ChatSession[] = [
     ...session("mock-task-question", "Draft launch email"),
     awaitingGuardian: true,
     triggerKind: "concierge",
+    kind: "task",
   },
-  { ...session("mock-task-chat-table", "Book a table for Friday"), triggerKind: "concierge" },
+  {
+    ...session("mock-task-chat-table", "Book a table for Friday"),
+    triggerKind: "concierge",
+    kind: "task",
+  },
   {
     ...session("mock-task-chat-pr-review", "Review the open pull requests"),
     triggerKind: "concierge",
+    kind: "task",
   },
-  { ...session("mock-task-chat-visa", "Check the visa appointment"), triggerKind: "concierge" },
+  {
+    ...session("mock-task-chat-visa", "Check the visa appointment"),
+    triggerKind: "concierge",
+    kind: "task",
+  },
   // A chat that works in a folder on another computer groups under that folder.
   {
     ...session("mock-chat-device-folder", "Fix the flaky e2e test"),
@@ -1351,7 +1464,11 @@ const chatSessions: ChatSession[] = [
 ];
 
 /** Unread agent messages per topic chat, so the chat list's Concierge dot shows. */
-const topicChatUnread: Record<string, number> = { "mock-topic-travel": 2 };
+// The Slack channel's unread count shows on its row, never on the Channels group's.
+const topicChatUnread: Record<string, number> = {
+  "mock-topic-travel": 2,
+  "channel:slack_app:C42": 3,
+};
 /** Each topic chat's working folders, as its Settings dialog edits them. */
 const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
@@ -1380,6 +1497,48 @@ const chatInstructions: Record<string, ChatInstructions> = {
 };
 
 /** A Concierge chat's settings as the server answers them; the main chat is always "Main chat". */
+/** The chat on a connection, as `GET /api/chat/sessions/:id` reads it. */
+const mockConnectionChat: ChatSession = {
+  ...session(MOCK_CONNECTION_CHAT_ID, "plans", "default", CONCIERGE_AGENT_ID),
+  connection: {
+    platform: "discord",
+    iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+    place: "plans",
+    reachable: true,
+  },
+  canChangeSettings: true,
+};
+
+/**
+ * Every chat on a connection mock mode lists: the Discord channel above, a
+ * Slack channel and a Discord DM, so the Channels group holds a few.
+ */
+const mockConnectionChats: ChatSession[] = [
+  mockConnectionChat,
+  {
+    ...session("channel:slack_app:C42", "eng-oncall", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-08-03T16:20:00.000Z",
+    connection: {
+      platform: "slack",
+      iconUrl: serviceIconUrls("brand:slack_app").iconUrl ?? undefined,
+      place: "eng-oncall",
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+  {
+    ...session("channel:discord_app:77", "Direct message", "default", CONCIERGE_AGENT_ID),
+    activityAt: "2026-07-21T09:00:00.000Z",
+    connection: {
+      platform: "discord",
+      iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+      direct: true,
+      reachable: true,
+    },
+    canChangeSettings: true,
+  },
+];
+
 function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
   const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
   return {
@@ -1388,6 +1547,10 @@ function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSett
     notes: instructions.notes,
     decisions: instructions.decisions,
     canChangeInstructions: true,
+    // The main chat and a chat on a connection keep their names.
+    ...(chat.id === CONCIERGE_CHAT_ID || mockConnectionChats.some((c) => c.id === chat.id)
+      ? { fixedName: true as const }
+      : {}),
   };
 }
 
@@ -1782,6 +1945,9 @@ const mockTeamSlack: {
   you: { userId: string; name: string; avatarUrl: string } | null;
 } = { you: null };
 
+/** The installations someone trusts in the mock. */
+const mockTrusted = new Set<string>();
+
 /** A server icon for the mock, drawn inline so the mock needs no network. */
 const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#7cc4a4"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><path d="M18 70 L40 40 L54 58 L64 46 L80 70 Z" fill="#f4efe4"/><circle cx="68" cy="28" r="8" fill="#f4efe4"/></svg>',
@@ -1832,25 +1998,66 @@ export const handlers = [
   // The Concierge: the guardian's main chat, and the topic chats started here.
   http.get("/api/concierge/session", () => HttpResponse.json({ id: CONCIERGE_CHAT_ID, unread: 0 })),
   http.put("/api/concierge/timezone", () => new HttpResponse(null, { status: 204 })),
-  http.get("/api/concierge/chats", () =>
-    HttpResponse.json({
-      chats: chatSessions
-        .filter((s) => s.agentName === CONCIERGE_AGENT_ID && !s.archivedAt)
-        .sort(
-          (a, b) =>
-            Number(b.id === CONCIERGE_CHAT_ID) - Number(a.id === CONCIERGE_CHAT_ID) ||
-            a.createdAt.localeCompare(b.createdAt),
-        )
-        // Mock mode runs no turns, so every chat is idle.
-        .map((s) => ({
-          id: s.id,
-          name: s.name,
-          main: s.id === CONCIERGE_CHAT_ID,
-          unread: topicChatUnread[s.id] ?? 0,
-          activity: { kind: "idle" as const },
-        })),
-    } satisfies ConciergeChatsResponse),
-  ),
+  // As the server lists them: the main chat, then the topic chats, pinned
+  // first, then latest activity first, each marked when it is in Older.
+  http.get("/api/concierge/chats", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const status = params.get("status") ?? "active";
+    const allTopics = params.get("scope") === "all";
+    const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+    const listed = chatSessions.filter(
+      (s) =>
+        s.agentName === CONCIERGE_AGENT_ID &&
+        (allTopics || s.id !== "mock-other-owner-topic") &&
+        (status === "all" || (status === "archived") === Boolean(s.archivedAt)),
+    );
+    const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
+    // Asked for, the chats on connections come among the topic chats.
+    const connections =
+      params.get("includeChannelChats") === "1" && status !== "archived" ? mockConnectionChats : [];
+    const topics = orderTopicChats(
+      [...listed.filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt), ...connections],
+      (s) => ({
+        activityAt: time(s.activityAt),
+        pinnedAt: s.pinnedAt ? time(s.pinnedAt) : null,
+        unread: topicChatUnread[s.id] ?? 0,
+        onConnection: Boolean(s.connection),
+      }),
+      Date.now(),
+    );
+    // Archived ones after the rest, the latest archived first, never pinned or older.
+    const archived = listed
+      .filter((s) => s.archivedAt)
+      .map((s) => ({ ...s, pinnedAt: null, older: false, channels: false }))
+      .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
+    return HttpResponse.json({
+      chats: [
+        ...[
+          ...main.map((s) => ({ ...s, older: false, channels: false })),
+          ...topics,
+          ...archived,
+        ].map((s) => {
+          const unread = topicChatUnread[s.id] ?? 0;
+          const main = s.id === CONCIERGE_CHAT_ID;
+          return {
+            id: s.id,
+            name: s.name,
+            ...(s.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
+            main,
+            unread,
+            // Mock mode runs no turns, so every chat is idle.
+            activity: { kind: "idle" as const },
+            activityAt: s.activityAt,
+            pinnedAt: s.pinnedAt ?? null,
+            ...(s.archivedAt ? { archived: true as const } : {}),
+            ...(s.older ? { older: true as const } : {}),
+            ...(s.channels ? { channels: true as const } : {}),
+            ...(s.connection ? { connection: s.connection } : {}),
+          };
+        }),
+      ],
+    } satisfies ConciergeChatsResponse);
+  }),
   http.post("/api/concierge/chats", async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as ConciergeChatStartRequest;
     const id = `mock-topic-${chatSessions.length + 1}`;
@@ -1874,12 +2081,12 @@ export const handlers = [
   // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
   // working folders and instructions, kept in memory.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
-    const chat = chatSessions.find((s) => s.id === params.chatId);
+    const chat = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
     return HttpResponse.json(mockChatSettings(chat));
   }),
   http.patch("/api/concierge/chats/:chatId/settings", async ({ params, request }) => {
-    const chat = chatSessions.find((s) => s.id === params.chatId);
+    const chat = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
     const body = (await request.json()) as ConciergeChatSettingsUpdate;
     if (body.name !== undefined && chat.id === CONCIERGE_CHAT_ID) {
@@ -1936,7 +2143,7 @@ export const handlers = [
   // /sessions/search route above — MSW serves the first handler whose path
   // matches, and ":sessionId" would otherwise swallow "search".
   http.get("/api/chat/sessions/:sessionId", ({ params }) => {
-    const found = chatSessions.find((s) => s.id === params.sessionId);
+    const found = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.sessionId);
     return found
       ? HttpResponse.json(found)
       : HttpResponse.json({ error: "Unknown session" }, { status: 404 });
@@ -2074,6 +2281,7 @@ export const handlers = [
     if (!found) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     found.unread = false;
     found.lastSeenActivityAt = found.activityAt;
+    delete topicChatUnread[found.id];
     return HttpResponse.json({
       sessionId: found.id,
       lastSeenActivityAt: found.lastSeenActivityAt,
@@ -2083,7 +2291,7 @@ export const handlers = [
   // Pin or unpin a chat from its row menu. Kept in memory, so the chat moves
   // into the Pinned section and stays there until the page reloads.
   http.patch("/api/chat/sessions/:sessionId/pin", async ({ params, request }) => {
-    const found = chatSessions.find((s) => s.id === params.sessionId);
+    const found = [...chatSessions, ...mockConnectionChats].find((s) => s.id === params.sessionId);
     if (!found) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     const { pinned } = (await request.json()) as { pinned: boolean };
     found.pinnedAt = pinned ? new Date().toISOString() : null;
@@ -2220,8 +2428,17 @@ export const handlers = [
   // write on every load.
   http.put("/api/settings", async ({ request }) => {
     Object.assign(settings, (await request.json()) as SettingsMap);
+    if (typeof settings.guardianName === "string") identity.displayName = settings.guardianName;
     return HttpResponse.json(settings);
   }),
+  // Pins or unpins one app and keeps every other pin, as core does.
+  http.get("/api/sidebar", () => HttpResponse.json({ pins: mockSidebarPins() })),
+  http.put("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), true),
+  ),
+  http.delete("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), false),
+  ),
   // The auth gate reports the browser timezone once per load; adopt it only
   // while no zone is stored, as core does.
   http.post("/api/settings/guardian-timezone/detected", async ({ request }) => {
@@ -2264,12 +2481,16 @@ export const handlers = [
           serverName: "Ray's Lab",
           serverIcon: MOCK_SERVER_ICON,
           createdAt: Date.now(),
+          installationId: "mock-discord-lab",
+          trusted: mockTrusted.has("mock-discord-lab"),
         },
         {
           serverId: "200000000000000002",
           serverName: "Weekend Hikes",
           serverIcon: null,
           createdAt: Date.now(),
+          installationId: "mock-discord-hikes",
+          trusted: mockTrusted.has("mock-discord-hikes"),
         },
       ],
     }),
@@ -2318,6 +2539,9 @@ export const handlers = [
         {
           teamId: "T0MOCK",
           teamName: "Ray's Lab",
+          accountId: "T0MOCK/U0ROME",
+          installationId: "mock-slack-lab",
+          trusted: mockTrusted.has("mock-slack-lab"),
           you: mockTeamSlack.you,
           guardian: mockTeamSlack.you,
           members: {
@@ -2338,6 +2562,15 @@ export const handlers = [
   http.delete("/api/connections/slack-app/account/:teamId", () => {
     mockTeamSlack.you = null;
     return HttpResponse.json({ removed: true });
+  }),
+  // Trusting and stopping trusting a Slack workspace or Discord server above.
+  http.put("/api/access/trusted-installations/:installationId", ({ params }) => {
+    mockTrusted.add(String(params.installationId));
+    return HttpResponse.json({ installationId: params.installationId, trusted: true });
+  }),
+  http.delete("/api/access/trusted-installations/:installationId", ({ params }) => {
+    mockTrusted.delete(String(params.installationId));
+    return HttpResponse.json({ installationId: params.installationId, trusted: false });
   }),
   // An authorized grant is what puts Disconnect on a card, so seeding the three
   // above without this would make every one of those buttons fail locally.
@@ -2451,6 +2684,7 @@ export const handlers = [
   // MSW's first-match rule only bites within a path family.
   ...appHandlers,
   ...taskListHandlers,
+  ...linkPreviewHandlers,
   ...chatOutputHandlers,
   ...activityHandlers,
   ...assistantHandlers,
@@ -2486,3 +2720,23 @@ export const strictE2eHandlers = [
     ),
   ),
 ];
+
+function setMockSidebarPin(type: string, id: string, pinned: boolean) {
+  const stored = mockSidebarPins();
+  const isThisPin = (pin: { type: string; id: string }) => pin.type === type && pin.id === id;
+  const others = stored.filter((pin) => !isThisPin(pin));
+  settings.sidebarPins = !pinned
+    ? others
+    : stored.some(isThisPin)
+      ? stored
+      : [...others, { type, id }];
+  return HttpResponse.json({ pins: mockSidebarPins() });
+}
+
+function mockSidebarPins(): { type: string; id: string }[] {
+  const stored = Array.isArray(settings.sidebarPins) ? settings.sidebarPins : [];
+  return stored.flatMap((pin) => {
+    const { type, id } = (pin ?? {}) as { type?: unknown; id?: unknown };
+    return (type === "app" || type === "builtin") && typeof id === "string" ? [{ type, id }] : [];
+  });
+}

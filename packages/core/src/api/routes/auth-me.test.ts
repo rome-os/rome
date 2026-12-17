@@ -111,6 +111,16 @@ describe("/api/auth/me", () => {
     });
   });
 
+  it("omits the temporary account id saved as a prepared guardian’s name", async () => {
+    insertGuardian();
+    testDb.db.update(guardianAuth).set({ accountId: "prepared-id" }).run();
+    insertGuardianName("prepared-id");
+    expect(await meRequest({ cookies: [guardianCookie()] })).toMatchObject({
+      kind: "guardian",
+      displayName: null,
+    });
+  });
+
   it("reports null displayName when guardianName was never set", async () => {
     insertGuardian();
     const body = await meRequest({

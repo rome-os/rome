@@ -6,7 +6,7 @@ import type {
   EventPublisher,
 } from "@rome-os/app-runtime";
 import { createLogger } from "../logger.js";
-import type { EventBus } from "./event-bus.js";
+import type { BusEvent, EventBus } from "./event-bus.js";
 import { inferPayloadSchema, searchCatalogEntries, type EventCatalog } from "../event-catalog.js";
 import { matchToFilter, type EventSources, type RunEnsureAction } from "./event-sources.js";
 
@@ -31,6 +31,9 @@ export class EventService implements EventPublisher, EventCatalogReader {
     /** Types apps declare in app.yaml, merged into search results, and the
      * action runner a `match` search probes them with. */
     private readonly declared?: { sources: EventSources; run: RunEnsureAction },
+    /** Core consumers that must answer each event they take: the event is
+     * stored for them before the bus hands it to anyone. */
+    private readonly deliveries?: { accept(event: BusEvent): void },
   ) {}
 
   async publish(event: {
@@ -38,12 +41,16 @@ export class EventService implements EventPublisher, EventCatalogReader {
     source: string;
     payload?: Record<string, unknown>;
   }): Promise<{ accepted: true }> {
-    this.bus.publish({
+    const busEvent: BusEvent = {
       name: event.name,
       source: event.source,
       payload: event.payload ?? {},
       emittedAt: new Date().toISOString(),
-    });
+    };
+    // Stored for its consumers first. When that fails the publish fails, the
+    // bus hears nothing, and the producer publishes the event again.
+    this.deliveries?.accept(busEvent);
+    this.bus.publish(busEvent);
     // A producer declares a watchable event type by emitting it: record it so
     // routine creation can discover what's subscribable. A namespace collision
     // (two sources claiming one type) must not break the publish — log and move

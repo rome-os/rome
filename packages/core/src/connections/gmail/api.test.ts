@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { createGmailActor, gmailRawMessage, gmailSendSchema } from "./api.js";
+import { createGmailActor, gmailSendSchema } from "./api.js";
 
 const message = {
   connectionId: "google-1",
@@ -70,12 +70,55 @@ describe("Gmail API boundary", () => {
       actor()
         .operations()
         .map((operation) => operation.name),
-    ).toEqual(["read", "send", "watch"]);
+    ).toEqual(["read", "download", "send", "watch"]);
     expect(
       actor()
         .operations()
         .every((operation) => operation.appAccess === undefined),
     ).toBe(true);
+  });
+
+  it("sends a list value as one repeated parameter per value, only for Gmail's repeated options", async () => {
+    const fetch = rs.fn().mockImplementation(async () => Response.json({ id: "m1" }));
+    rs.stubGlobal("fetch", fetch);
+    await actor().invoke({
+      operation: "read",
+      input: {
+        path: "/gmail/v1/users/me/messages/m1",
+        query: { format: "metadata", metadataHeaders: ["From", "Subject", "Date"] },
+      },
+    });
+    await actor().invoke({
+      operation: "read",
+      input: {
+        path: "/gmail/v1/users/me/history",
+        query: {
+          startHistoryId: "10",
+          historyTypes: ["messageAdded", "labelAdded"],
+          labelIds: ["INBOX"],
+        },
+      },
+    });
+    const [message] = fetch.mock.calls[0];
+    expect(message.searchParams.getAll("metadataHeaders")).toEqual(["From", "Subject", "Date"]);
+    expect(message.searchParams.get("format")).toBe("metadata");
+    const [history] = fetch.mock.calls[1];
+    expect(history.searchParams.getAll("historyTypes")).toEqual(["messageAdded", "labelAdded"]);
+    expect(history.searchParams.getAll("labelIds")).toEqual(["INBOX"]);
+    for (const query of [
+      { format: ["metadata", "full"] },
+      { q: ["a", "b"] },
+      { metadataHeaders: [1, 2] },
+      { metadataHeaders: [{ name: "From" }] },
+    ]) {
+      await expect(
+        actor().invoke({
+          operation: "read",
+          input: { path: "/gmail/v1/users/me/messages/m1", query },
+        }),
+      ).rejects.toThrow();
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("reads history from a history id, and still nothing outside the enumerated paths", async () => {
@@ -205,7 +248,7 @@ describe("Gmail API boundary", () => {
     const [url, init] = fetch.mock.calls[1];
     expect(url.href).toBe("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body)).toEqual({ raw: gmailRawMessage(message) });
+    expect(JSON.parse(init.body)).toEqual({ raw: expect.any(String) });
     const raw = Buffer.from(JSON.parse(init.body).raw, "base64url").toString("utf8");
     const [headers, body] = raw.split("\r\n\r\n");
     expect(headers).toContain(`From: ${message.from}`);

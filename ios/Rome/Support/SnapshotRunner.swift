@@ -156,6 +156,8 @@ enum SnapshotRunner {
             await capture("01-login", style: styleName, in: directory) { model.debugSetPhase(.signedOut) }
             await capture("02-login-connecting", style: styleName, in: directory) { model.debugSetPhase(.connecting(host: "me.romeos.cc")) }
             await capture("03-login-stopped", style: styleName, in: directory) { model.debugSetPhase(.stopped(instanceName: String(localized: "My Rome"))) }
+            await capture("03d-login-setting-up", style: styleName, in: directory) { model.debugSetPhase(.settingUp(instanceName: String(localized: "My Rome"))) }
+            await capture("03e-login-setup-failed", style: styleName, in: directory) { model.debugSetPhase(.setupFailed(instanceName: String(localized: "My Rome"))) }
 
             model.openDemo()
             try? await Task.sleep(for: .seconds(2))
@@ -249,6 +251,13 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .seconds(0.4))
             await capture("05-drawer", style: styleName, in: directory) { model.debugCommand = .drawer(true) }
             model.debugCommand = .drawer(false)
+            // The chats on connections in their own group, opened.
+            await capture("05b-drawer-channels-expanded", style: styleName, in: directory) {
+                model.workspace?.topics.setChannelsExpanded(true)
+                model.debugCommand = .drawer(true)
+            }
+            model.debugCommand = .drawer(false)
+            model.workspace?.topics.setChannelsExpanded(false)
             // The topic chats folded: a count while replies wait unread, none once read.
             await capture("05c-drawer-folded-unread", style: styleName, in: directory) {
                 model.workspace?.topics.setFolded(true)
@@ -358,6 +367,12 @@ enum SnapshotRunner {
                 model.debugCommand = .drawer(false)
                 model.openDemo()
                 try? await Task.sleep(for: .seconds(2))
+            }
+            // A chat on a connection, read only with its platform's note.
+            if only.isEmpty || only.contains("24c-topic-connection") {
+                await capture("24c-topic-connection", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic(DemoBackend.discordChatID)) }
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.6))
             }
             // An archived chat, read only with its Restore banner.
             if only.isEmpty || only.contains("24b-topic-archived") {
@@ -671,7 +686,7 @@ enum SnapshotRunner {
             await capture("52-topic-long-name", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-home")) }
             // Routine cards with their state, and the rows for cards only the web draws.
             await capture("48-routine-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-routine")) }
-            // Markdown tables: a narrow one, and a wide one that scrolls inside its bubble.
+            // Markdown tables: a narrow one, a wide one that scrolls inside its bubble, and pictures in cells.
             await capture("56-markdown-tables", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-table")) }
             await capture("59-markdown-lists", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-lists")) }
             await capture("58-error-states", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-errors")) }

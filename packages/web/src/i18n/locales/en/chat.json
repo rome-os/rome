@@ -155,6 +155,9 @@
         "lastFailed": "Last run failed",
         "fromTask": "From {{title}}"
       },
+      "brief": {
+        "title": "Daily briefs"
+      },
       "actions": {
         "more": "More actions for {{title}}",
         "stop": "Stop",
@@ -173,7 +176,9 @@
         "unfollow": "Failed to unfollow",
         "pause": "Failed to pause the routine",
         "resume": "Failed to resume the routine",
-        "delete": "Failed to delete the routine"
+        "delete": "Failed to delete the routine",
+        "pauseBrief": "Failed to pause the daily briefs",
+        "resumeBrief": "Failed to resume the daily briefs"
       },
       "endedAt": "Ended {{when}}",
       "needsYouDot": "A task needs you",
@@ -239,7 +244,8 @@
     "tooManyComments": "A message takes at most {{max}} comments. Send these first.",
     "close": "Close",
     "cancel": "Cancel",
-    "openApp": "Open {{name}}"
+    "openApp": "Open {{name}}",
+    "openFile": "Open {{name}}"
   },
   "senderGuardian": "Guardian",
   "inputState": {
@@ -868,6 +874,7 @@
     },
     "logIn": "Log in",
     "switchTo": "Switch to {{target}}",
+    "switchToModel": "Switch to {{provider}} ({{model}})",
     "useCredits": "Use Rome credits",
     "alsoMakeDefault": "Also make default",
     "details": "Details",
@@ -909,6 +916,10 @@
     "from": "from {{name}}",
     "missing": "Moved or deleted",
     "download": "Download",
+    "actionsFor": "Actions for {{name}}",
+    "copyPath": "Copy path",
+    "pathCopied": "Path copied",
+    "copyFailed": "Couldn't copy the path",
     "noPreview": "This file has no preview.",
     "openInNewTab": "Open in new tab",
     "unavailable": "This file cannot be opened here.",
@@ -965,6 +976,19 @@
     "mainChat": "Main chat",
     "backTo": "Back to {{name}}"
   },
+  "linkPreview": {
+    "status": {
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed",
+      "completed": "Closed",
+      "not_planned": "Not planned"
+    },
+    "private": "Private",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars"
+  },
   "searchJump": {
     "missing": "Can't find that message in this chat"
   },
@@ -1006,6 +1030,15 @@
     "noDecisions": "Decisions you hand over in this chat show up here.",
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "Remove “{{decision}}”"
+    "removeDecision": "Remove “{{decision}}”",
+    "model": "Model",
+    "modelOwnerOnly": "Only the chat's owner picks its model.",
+    "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
+  },
+  "connectionChat": {
+    "loadFailed": "Couldn't load this chat.",
+    "platform": "its platform",
+    "readOnly": "People talk with Rome here on {{platform}}. Reply there: Rome doesn't send anything from this page.",
+    "readOnlyUnreachable": "This chat's account is no longer connected. You can still read it."
   }
 }

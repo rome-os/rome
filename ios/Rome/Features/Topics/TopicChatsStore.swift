@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// The guardian's Concierge topic chats, for the drawer: the pinned ones
-/// first, the latest pinned on top, then the rest, latest activity first.
+/// The guardian's Concierge topic chats, for the drawer, in the order the
+/// instance lists them, each marked when it is in Channels or Older.
 /// It refetches when the list shows, after a chat is started here, and
 /// while it shows, when events may have been missed, when a turn ends in a
 /// topic chat and once for a chat it does not hold, as the web's list does.
@@ -32,11 +32,7 @@ final class TopicChatsStore {
     /// its own on the server.
     @ObservationIgnored private var openNameToken: UUID?
     @ObservationIgnored private var openNameFor: String?
-    /// Each chat's last activity, from the Concierge's list.
-    /// Only the server's time moves a chat, so a replayed status never does.
-    /// A chat missing here counts as newest.
-    private(set) var lastActive: [String: Date] = [:]
-    /// When each pinned chat was pinned, from the same list. A chat
+    /// When each pinned chat was pinned, from the Concierge's list. A chat
     /// missing here is not pinned.
     private(set) var pinnedAt: [String: Date] = [:]
     /// The chat whose pin just changed, for the second its row takes to
@@ -58,9 +54,10 @@ final class TopicChatsStore {
     @ObservationIgnored private var absent: Set<String> = []
     /// Whether the drawer folds the list away, kept on this phone per instance.
     private(set) var folded: Bool
+    private(set) var channelsExpanded: Bool
     private(set) var olderExpanded: Bool
     private(set) var archivedExpanded: Bool
-    /// The open chat, if it was outside Older when it opened: it stays
+    /// The open chat, if it was outside Channels and Older when it opened: it stays
     /// there while it is open, even once it is read.
     private(set) var heldCurrent: String?
     /// The chat `heldCurrent` was decided for.
@@ -76,6 +73,7 @@ final class TopicChatsStore {
         self.list = list ?? ChatListStore(backend: backend)
         self.fold = fold
         folded = fold?.load() ?? false
+        channelsExpanded = fold?.loadChannelsExpanded() ?? false
         olderExpanded = fold?.loadOlderExpanded() ?? false
         archivedExpanded = fold?.loadArchivedExpanded() ?? false
     }
@@ -83,6 +81,11 @@ final class TopicChatsStore {
     func setFolded(_ folded: Bool) {
         self.folded = folded
         fold?.save(folded)
+    }
+
+    func setChannelsExpanded(_ expanded: Bool) {
+        channelsExpanded = expanded
+        fold?.saveChannelsExpanded(expanded)
     }
 
     func setOlderExpanded(_ expanded: Bool) {
@@ -100,10 +103,10 @@ final class TopicChatsStore {
     /// link or a push at launch): a chat outside Older then stays outside
     /// while it is open, so reading it never drops it into Older under the
     /// guardian's finger. An older chat stays in Older.
-    func noteOpen(_ id: String?, now: Date = .now) {
+    func noteOpen(_ id: String?) {
         openId = id
         followOpenName()
-        decideOpen(now: now)
+        decideOpen()
     }
 
     /// Follows the open chat's renames while the store runs, and no other
@@ -120,7 +123,7 @@ final class TopicChatsStore {
         }
     }
 
-    private func decideOpen(now: Date = .now) {
+    private func decideOpen() {
         guard openId != heldFor else { return }
         guard let id = openId, let chat = chat(id) else {
             heldFor = nil
@@ -128,8 +131,7 @@ final class TopicChatsStore {
             return
         }
         heldFor = id
-        let older = Self.isOlder(chat, lastActive: lastActive, pinnedAt: pinnedAt, now: now)
-        let held = older ? nil : id
+        let held = Self.isOlder(chat) || Self.isInChannels(chat) ? nil : id
         if heldCurrent != held { heldCurrent = held }
     }
 
@@ -142,7 +144,7 @@ final class TopicChatsStore {
     func hasUnread(besides chatId: String?) -> Bool {
         let mainShows = chatId == conciergeChatID || (chatId != nil && chatId == mainChatId)
         if !mainShows && mainUnread > 0 { return true }
-        return chats.contains { $0.id != chatId && ($0.unread ?? 0) > 0 }
+        return chats.contains { $0.id != chatId && $0.connection == nil && ($0.unread ?? 0) > 0 }
     }
 
     /// The chat on screen changed: its own turns never read the list.
@@ -159,8 +161,10 @@ final class TopicChatsStore {
     }
 
     /// Replies waiting unread across every topic chat, for the folded header.
+    /// A chat on a connection counts on its own row only, as the web's
+    /// total and the app icon's badge leave it out.
     var unreadCount: Int {
-        chats.reduce(0) { $0 + max($1.unread ?? 0, 0) }
+        chats.reduce(0) { $0 + ($1.connection == nil ? max($1.unread ?? 0, 0) : 0) }
     }
 
     func start() {
@@ -205,7 +209,7 @@ final class TopicChatsStore {
                 // Off or unreachable: keep what is held.
                 let all = try? await backend.conciergeChats()
                 if let all {
-                    setTimes(all.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
+                    setPins(all)
                     let main = all.first { $0.main }
                     if main?.id != mainChatId { mainChatId = main?.id }
                     let unread = max(main?.unread ?? 0, 0)
@@ -214,18 +218,17 @@ final class TopicChatsStore {
                     for chat in all where chat.activity != nil && (activityHeard[chat.id] ?? .distantPast) < asked {
                         setActivity(chat.activity, for: chat.id)
                     }
-                    apply(Self.ordered(Self.topics(in: all), lastActive: lastActive, pinnedAt: pinnedAt))
+                    apply(Self.topics(in: all))
                 }
             } while refreshAgain
             refreshWork = nil
         }
     }
 
-    private func setTimes(_ times: [(id: String, activityAt: String?, pinnedAt: String?)]) {
+    private func setPins(_ chats: [ConciergeChat]) {
         var pins: [String: Date] = [:]
-        for time in times {
-            if let at = RomeDate.parse(time.activityAt), lastActive[time.id] != at { lastActive[time.id] = at }
-            if let at = time.pinnedAt.flatMap(RomeDate.parse) { pins[time.id] = at }
+        for chat in chats {
+            if let at = chat.pinnedAt.flatMap(RomeDate.parse) { pins[chat.id] = at }
         }
         // Written only when it changed: every drawer row reads it, and a
         // write redraws them all, which can cut short a press on a row (an
@@ -279,10 +282,13 @@ final class TopicChatsStore {
         setActivity(activity, for: chatId)
     }
 
-    /// A chat this app just started: listed now, ahead of the next refetch.
+    /// A chat this app just started: listed now, ahead of the next refetch,
+    /// under the pinned chats, where the newest chat goes.
     func add(_ chat: ConciergeChat) {
         guard !chat.main, !chats.contains(where: { $0.id == chat.id }) else { return }
-        apply([chat] + chats)
+        var list = chats
+        list.insert(chat, at: list.firstIndex(where: { pinnedAt[$0.id] == nil }) ?? list.endIndex)
+        apply(list)
         refresh()
     }
 
@@ -292,11 +298,20 @@ final class TopicChatsStore {
     }
 
     /// A pin this app made or took off: the list moves now, and is read
-    /// again once the row has settled, for the server's time.
+    /// again once the row has settled, for the server's order. A pinned
+    /// chat goes to the top, as the latest pin; an unpinned one goes under
+    /// the pinned chats until the server places it.
     func setPinned(_ id: String, _ pinned: Bool) {
         pinnedAt[id] = pinned ? .now : nil
         moving = id
-        apply(chats)
+        if let index = chats.firstIndex(where: { $0.id == id }) {
+            var list = chats
+            var chat = list.remove(at: index)
+            chat.older = nil
+            chat.channels = nil
+            list.insert(chat, at: pinned ? 0 : (list.firstIndex(where: { pinnedAt[$0.id] == nil }) ?? list.endIndex))
+            apply(list)
+        }
         movingWork?.cancel()
         // The server's list is read once the row has settled: a list that
         // lands while the row slides would redraw the rows under it.
@@ -348,26 +363,6 @@ final class TopicChatsStore {
         String(localized: "Message in \(name)")
     }
 
-    /// The topic chats as the web lists them: the pinned ones first, the
-    /// latest pinned on top, then the rest, latest activity first. The
-    /// Concierge lists them oldest first; walking it backwards leaves the
-    /// newest first among those with no time yet, which count as newest.
-    nonisolated static func ordered(_ oldestFirst: [ConciergeChat], lastActive: [String: Date], pinnedAt: [String: Date] = [:]) -> [ConciergeChat] {
-        resorted(oldestFirst.reversed(), lastActive: lastActive, pinnedAt: pinnedAt)
-    }
-
-    /// A list already in order, sorted again after a time or a pin changed;
-    /// chats with the same times keep their places.
-    nonisolated static func resorted(_ list: [ConciergeChat], lastActive: [String: Date], pinnedAt: [String: Date] = [:]) -> [ConciergeChat] {
-        let pins = list.map { pinnedAt[$0.id] ?? Date.distantPast }
-        let times = list.map { lastActive[$0.id] ?? Date.distantFuture }
-        let order = list.indices.sorted { a, b in
-            if pins[a] != pins[b] { return pins[a] > pins[b] }
-            return times[a] != times[b] ? times[a] > times[b] : a < b
-        }
-        return order.map { list[$0] }
-    }
-
     /// How many topic chats the drawer shows at first, and how many more each
     /// scroll near the end adds, as on the web.
     nonisolated static let pageSize = 30
@@ -377,28 +372,33 @@ final class TopicChatsStore {
         min(count, max(limit, (openIndex ?? -1) + 1))
     }
 
-    /// Whether a chat belongs in Older: no new message for seven days, not
-    /// pinned and nothing unread. An unknown activity time stays outside.
-    nonisolated static func isOlder(_ chat: ConciergeChat, lastActive: [String: Date], pinnedAt: [String: Date], now: Date = .now) -> Bool {
-        let cutoff = now.addingTimeInterval(-7 * 24 * 60 * 60)
-        guard let at = lastActive[chat.id] else { return false }
-        return at <= cutoff && pinnedAt[chat.id] == nil && (chat.unread ?? 0) == 0
+    /// Whether a chat is in Older, as the instance decides it.
+    nonisolated static func isOlder(_ chat: ConciergeChat) -> Bool {
+        chat.older == true
+    }
+
+    /// Whether a chat on a connection is in Channels, as the instance decides it.
+    nonisolated static func isInChannels(_ chat: ConciergeChat) -> Bool {
+        chat.channels == true
     }
 
     /// Preserves the drawer's order. The open chat stays in its group, with
-    /// only its selected state: `held` is a chat kept outside Older
-    /// (`noteOpen`).
-    nonisolated static func groups(_ chats: [ConciergeChat], lastActive: [String: Date], pinnedAt: [String: Date], held: String? = nil, now: Date = .now) -> (current: [ConciergeChat], older: [ConciergeChat]) {
+    /// only its selected state: `held` is a chat kept outside Channels and
+    /// Older (`noteOpen`).
+    nonisolated static func groups(_ chats: [ConciergeChat], held: String? = nil) -> (current: [ConciergeChat], channels: [ConciergeChat], older: [ConciergeChat]) {
         var current: [ConciergeChat] = []
+        var channels: [ConciergeChat] = []
         var older: [ConciergeChat] = []
         for chat in chats {
-            if chat.id != held && isOlder(chat, lastActive: lastActive, pinnedAt: pinnedAt, now: now) {
+            if chat.id != held && isInChannels(chat) {
+                channels.append(chat)
+            } else if chat.id != held && isOlder(chat) {
                 older.append(chat)
             } else {
                 current.append(chat)
             }
         }
-        return (current, older)
+        return (current, channels, older)
     }
 
     /// Exceptions past the page stay visible without revealing the intervening rows.
@@ -422,9 +422,8 @@ final class TopicChatsStore {
     /// This person's main chat on the server: a visitor's is not `concierge`.
     private var mainChatId: String?
 
-    /// Takes a list in the drawer's order, or close to it.
+    /// Takes a list in the drawer's order.
     private func apply(_ list: [ConciergeChat]) {
-        let list = Self.resorted(list, lastActive: lastActive, pinnedAt: pinnedAt)
         if list != chats { chats = list }
         if !loaded { loaded = true }
         // An open chat the list did not hold yet is decided before it is read.
@@ -467,10 +466,11 @@ final class TopicChatsStore {
     }
 }
 
-/// The topic list, Older and Archived choices, per instance. The whole
-/// list starts open, and Older and Archived start closed.
+/// The topic list, Channels, Older and Archived choices, per instance. The
+/// whole list starts open, and the groups start closed.
 struct TopicChatsFold {
     static let prefix = "topicChatsFolded."
+    private static let channelsPrefix = "channelChatsExpanded."
     private static let olderPrefix = "olderTopicChatsExpanded."
     private static let archivedPrefix = "archivedTopicChatsExpanded."
 
@@ -483,6 +483,13 @@ struct TopicChatsFold {
 
     func save(_ folded: Bool) {
         if folded { defaults.set(true, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+
+    func loadChannelsExpanded() -> Bool { defaults.bool(forKey: Self.channelsPrefix + host) }
+
+    func saveChannelsExpanded(_ expanded: Bool) {
+        if expanded { defaults.set(true, forKey: Self.channelsPrefix + host) }
+        else { defaults.removeObject(forKey: Self.channelsPrefix + host) }
     }
 
     func loadOlderExpanded() -> Bool { defaults.bool(forKey: Self.olderPrefix + host) }
@@ -502,6 +509,7 @@ struct TopicChatsFold {
     /// Sign-out, or another account: every instance's choice.
     static func removeAll(defaults: UserDefaults = .standard) {
         defaults.removeKeys(prefix: prefix)
+        defaults.removeKeys(prefix: channelsPrefix)
         defaults.removeKeys(prefix: olderPrefix)
         defaults.removeKeys(prefix: archivedPrefix)
     }

@@ -165,15 +165,24 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // The mail actions (connections/gmail, connections/outlook). Only main holds
   // the mail credentials.
   "core:gmail_read",
+  "core:gmail_download_attachment",
+  "core:source_records_query",
+  "core:source_record_detail",
   "core:gmail_send",
   // Asking Rome Cloud's Google gateway for the mailbox's new-mail announcements
   // (connections/gmail/watch.ts). It uses the Google connection main holds.
   "core:gmail_watch",
   "core:outlook_read",
   "core:outlook_send",
+  // Asking Rome Cloud's Microsoft gateway for the inbox's new-mail notifications
+  // (connections/outlook/watch.ts). It uses the Outlook connection main holds.
+  "core:outlook_watch",
   // Following a repository through Rome's GitHub App (connections/github-app).
   // It reads the GitHub connection main holds and calls the GitHub gateway.
   "core:github_app_watch",
+  // The Notion actions (connections/notion). Only main holds the Notion credential.
+  "core:notion_call",
+  "core:notion_write",
   // The device actions (connections/device/actions.ts). The node client that
   // calls a device lives in main.
   "core:device_describe",
@@ -189,6 +198,7 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // actions, also called outside the action's context.
   "core:concierge_follow_event",
   "core:concierge_digest",
+  "core:concierge_brief",
   "core:concierge_follow",
   "core:concierge_unfollow",
   "core:concierge_following_list",

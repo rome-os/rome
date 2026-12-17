@@ -1,10 +1,11 @@
-// Access's rules of roles: which role each person has in this Rome. It knows
-// persons only by id and depends on no other context; the steps that also
-// need Identity are in application/. Vocabulary: docs/design/access.md.
+// Access's rules of roles: which role each person has in this Rome, and which
+// installations are trusted. It knows persons and installations only by id and
+// depends on no other context; the steps that also need Identity are in
+// application/. Vocabulary: docs/design/access.md.
 
 import { eq, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { members } from "../db/schema.js";
+import { members, trustedInstallations } from "../db/schema.js";
 
 /** What a person is in this Rome: its guardian, or a member. */
 export type Role = "guardian" | "member";
@@ -73,6 +74,32 @@ export class Access {
   async revoke(personId: string): Promise<void> {
     this.sync.revoke(personId);
   }
+
+  /** Records that the installation is trusted. Trusting a trusted installation
+   *  changes nothing, and keeps when it was first trusted. */
+  async trust(installationId: string): Promise<void> {
+    this.sync.trust(installationId);
+  }
+
+  /** Ends the installation's trust. Does nothing for one that is not trusted. */
+  async stopTrusting(installationId: string): Promise<void> {
+    this.sync.stopTrusting(installationId);
+  }
+
+  /** Whether someone trusted the installation and has not stopped. Access
+   *  cannot see whether Rome is still in it: a caller that needs a trust that
+   *  counts now must also check the installation with Connections. */
+  async isTrusted(installationId: string): Promise<boolean> {
+    return this.sync.isTrusted(installationId);
+  }
+
+  /** The ids of the installations someone trusted and has not stopped
+   *  trusting, in the order they were trusted. The list can include
+   *  installations Rome has left, which trust nothing; whoever shows it keeps
+   *  only the ones Connections still has. */
+  async trusted(): Promise<string[]> {
+    return this.sync.trusted();
+  }
 }
 
 /**
@@ -120,6 +147,40 @@ export class SyncAccess {
     if (current === null) return;
     if (current === "guardian") throw new GuardianRemovalError();
     this.db.delete(members).where(eq(members.identityId, personId)).run();
+  }
+
+  trust(installationId: string): void {
+    this.db
+      .insert(trustedInstallations)
+      .values({ installationId, trustedAt: new Date() })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  stopTrusting(installationId: string): void {
+    this.db
+      .delete(trustedInstallations)
+      .where(eq(trustedInstallations.installationId, installationId))
+      .run();
+  }
+
+  isTrusted(installationId: string): boolean {
+    return (
+      this.db
+        .select({ id: trustedInstallations.installationId })
+        .from(trustedInstallations)
+        .where(eq(trustedInstallations.installationId, installationId))
+        .get() !== undefined
+    );
+  }
+
+  trusted(): string[] {
+    return this.db
+      .select({ id: trustedInstallations.installationId })
+      .from(trustedInstallations)
+      .orderBy(trustedInstallations.trustedAt, sql`"trusted_installations".rowid`)
+      .all()
+      .map((row) => row.id);
   }
 }
 

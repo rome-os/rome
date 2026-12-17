@@ -9,4 +9,8 @@ describe("madeForSomeoneElse", () => {
     expect(madeForSomeoneElse("guardian", "visitor:a")).toBe(true);
     expect(madeForSomeoneElse(undefined, "visitor:a")).toBe(false);
   });
+
+  it("reads a community account's send as someone else's, even in the guardian's chat", () => {
+    expect(madeForSomeoneElse("community", "guardian")).toBe(true);
+  });
 });

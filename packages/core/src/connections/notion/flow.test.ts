@@ -1,0 +1,280 @@
+// Rome's own Notion connection end to end inside Core: a REAL ConnectionRegistry
+// and drizzle grant ledger, the real Notion descriptor and Actor, the real action
+// engine with its approval cards, Rome's real Rome Cloud refresh client, and a
+// fake Notion API and Rome Cloud token endpoint behind `fetch`. What the user
+// sees is covered:
+// reads and edits reach Notion, other calls never leave Rome, a refused token
+// is renewed through Rome Cloud, and a trash or comment waits for one approval.
+
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+
+rs.mock("../oauth/provider-token-files.js", () => ({
+  syncProviderTokenFile: rs.fn(async () => {}),
+  clearProviderTokenFile: rs.fn(async () => {}),
+}));
+
+import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
+import { createTestDb } from "../../test/db.js";
+import { createTestRome, type TestRome } from "../../test/kit/index.js";
+import { refreshRomeCloudOAuthGrant } from "../oauth/rome-cloud-oauth.js";
+import { credentialFromBundle } from "../providers-import.js";
+import { DrizzleConnectionsRepository } from "../repository-db.js";
+import { ConnectionRegistry } from "../registry.js";
+import type { Credential } from "../types.js";
+import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
+import { NOTION_CALL_ACTION, NOTION_WRITE_ACTION, registerNotionActions } from "./actions.js";
+
+const CLOUD = "https://rome-cloud.example";
+const PAGE = "0123456789abcdef0123456789abcdef";
+const BLOCK = "fedcba9876543210fedcba9876543210";
+
+/** A small Notion: one page with one paragraph, and the tokens it accepts. */
+class FakeNotion {
+  validTokens = new Set<string>();
+  title = "Roadmap";
+  paragraph = "Old plan";
+  trashed = false;
+  comments: string[] = [];
+  appended: unknown[] = [];
+  calls: string[] = [];
+  /** What Rome Cloud's token endpoint answers a Notion refresh with. */
+  cloudRefresh: (refreshToken: string) => Response = () =>
+    Response.json({ error: "invalid_grant" }, { status: 400 });
+
+  fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === "string" ? input : input.toString());
+    const method = init?.method ?? "GET";
+    const call = `${method} ${url.pathname}`;
+    if (url.origin === CLOUD && call === "POST /connections/token") {
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ grant_type: "refresh_token", provider: "notion" });
+      return this.cloudRefresh(body.refresh_token);
+    }
+    this.calls.push(call);
+    if (url.origin !== "https://api.notion.com") throw new Error(`unexpected host ${url.origin}`);
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    if (!this.validTokens.has(auth.replace(/^Bearer /, ""))) {
+      return Response.json({ object: "error", status: 401, code: "unauthorized" }, { status: 401 });
+    }
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    switch (call) {
+      case "POST /v1/search":
+        return Response.json({ object: "list", results: [{ object: "page", id: PAGE }] });
+      case `GET /v1/pages/${PAGE}`:
+        return Response.json({
+          object: "page",
+          id: PAGE,
+          properties: { Name: { type: "title", title: [{ plain_text: this.title }] } },
+        });
+      case `GET /v1/blocks/${BLOCK}`:
+        return Response.json({
+          object: "block",
+          id: BLOCK,
+          type: "paragraph",
+          paragraph: { rich_text: [{ plain_text: this.paragraph }] },
+        });
+      case `PATCH /v1/blocks/${PAGE}/children`:
+        this.appended.push(...(body?.children ?? []));
+        return Response.json({ object: "list", results: body?.children ?? [] });
+      case `DELETE /v1/blocks/${BLOCK}`:
+        this.trashed = true;
+        return Response.json({ object: "block", id: BLOCK, in_trash: true });
+      case "POST /v1/comments":
+        this.comments.push(body.rich_text[0].text.content);
+        return Response.json({ object: "comment", id: "c-1" });
+      default:
+        return Response.json({ object: "error", status: 404 }, { status: 404 });
+    }
+  };
+}
+
+const credential = (accessToken: string, refreshToken: string): Credential => ({
+  material: { accessToken, refreshToken },
+  expiresAt: "never",
+});
+
+let rome: TestRome;
+let notion: FakeNotion;
+const closers: Array<() => void> = [];
+const savedEnv = { ...process.env };
+
+beforeEach(() => {
+  notion = new FakeNotion();
+  rs.stubGlobal("fetch", notion.fetch);
+  process.env.PANTHEON_BASE_ORIGIN = CLOUD;
+  setInstanceTokenInMemory("romeinst_test-token");
+});
+
+afterEach(async () => {
+  rs.unstubAllGlobals();
+  process.env = { ...savedEnv };
+  setInstanceTokenInMemory(null);
+  await rome?.cleanup();
+  while (closers.length) closers.pop()?.();
+});
+
+/** Rome's refresh as index.ts wires it: Rome Cloud's answer as a credential. */
+const refreshThroughCloud = async (refreshToken: string): Promise<Credential> => {
+  const credential = credentialFromBundle(await refreshRomeCloudOAuthGrant("notion", refreshToken));
+  if (!credential) throw new Error("OAuth refresh produced no usable credential.");
+  return credential;
+};
+
+/** A Rome with Notion connected through Rome Cloud. */
+async function connectedRome() {
+  const cards: Array<{ approvalId: string; actionName: string; args: unknown; preview: unknown }> =
+    [];
+  rome = await createTestRome({
+    engine: { onApprovalCreated: (card) => void cards.push(card as never) },
+  });
+  const { db, close } = createTestDb();
+  closers.push(close);
+  const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+  registry.register(
+    makeOAuthProviderDescriptor("notion", {
+      beginRedirect: async () => "https://cloud.test/authorize",
+      redeem: async () => ({ credential: credential("unused", "unused") }),
+      refresh: refreshThroughCloud,
+    }),
+  );
+  const connection = await registry.connect("notion");
+  notion.validTokens.add("ntn_first");
+  await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
+  registerNotionActions(rome.actionRegistry, registry, {
+    claimApprovedSend: (id, argsHash) =>
+      rome.repos.approvals.claimApprovedEffect(id, NOTION_WRITE_ACTION, argsHash),
+  });
+  const run = (name: string, args: Record<string, unknown>) => rome.actionEngine.run(name, args);
+  return { registry, connection, cards, run };
+}
+
+/** Let the fault-driven renewal, which runs beside the failed call, finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+describe("Rome's own Notion connection, end to end in Core", () => {
+  it("reads and edits shared pages, and keeps every other call inside Rome", async () => {
+    const { connection, run } = await connectedRome();
+
+    const search = await run(NOTION_CALL_ACTION, { method: "POST", path: "/v1/search", body: {} });
+    expect(search).toMatchObject({
+      status: "ok",
+      data: { status: 200, connectionId: connection.id },
+    });
+    const page = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    expect(page).toMatchObject({ status: "ok", data: { data: { id: PAGE } } });
+    const append = await run(NOTION_CALL_ACTION, {
+      method: "PATCH",
+      path: `/v1/blocks/${PAGE}/children`,
+      body: { children: [{ type: "paragraph", paragraph: { rich_text: [] } }] },
+    });
+    expect(append.status).toBe("ok");
+    expect(notion.appended).toHaveLength(1);
+
+    const before = notion.calls.length;
+    for (const refused of [
+      { method: "POST", path: "/v1/databases", body: {} },
+      { method: "DELETE", path: `/v1/blocks/${BLOCK}` },
+      { method: "POST", path: "/v1/comments", body: {} },
+      { method: "PATCH", path: `/v1/pages/${PAGE}`, body: { in_trash: true } },
+      { path: `/v1/pages/${PAGE}`, host: "evil.example.com" },
+    ]) {
+      const result = await run(NOTION_CALL_ACTION, refused);
+      expect(result.status).toBe("error");
+    }
+    expect(notion.calls.length).toBe(before);
+    expect(notion.trashed).toBe(false);
+  });
+
+  it("renews a refused token through Rome Cloud, so the retry works and the new token is kept", async () => {
+    const refreshed: string[] = [];
+    // Notion states no lifetime, so Rome Cloud's bundle carries no expiry.
+    notion.cloudRefresh = (refreshToken) => {
+      refreshed.push(refreshToken);
+      notion.validTokens.add("ntn_second");
+      return Response.json({
+        provider: "notion",
+        tokens: { accessToken: "ntn_second", refreshToken: "r2", expiresAt: null },
+      });
+    };
+    const { registry, run } = await connectedRome();
+    notion.validTokens.delete("ntn_first");
+
+    const refused = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    expect(refused).toMatchObject({ status: "error", error: expect.stringContaining("renewing") });
+    await settle();
+
+    expect(refreshed).toEqual(["r1"]);
+    expect(registry.find("notion")[0].auth.grants().workspace).toBe("authorized");
+    const retry = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    expect(retry.status).toBe("ok");
+  });
+
+  it("asks to reconnect, and does not fall back, when Notion has ended the grant", async () => {
+    // Rome Cloud answers invalid_grant: Notion refused the refresh token.
+    notion.cloudRefresh = () =>
+      Response.json(
+        { error: "invalid_grant", error_description: "Reconnect Notion in Rome." },
+        { status: 400 },
+      );
+    const { registry, run } = await connectedRome();
+    notion.validTokens.clear();
+
+    await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    await settle();
+
+    expect(registry.find("notion")[0].auth.grants().workspace).toBe("degraded");
+    const next = await run(NOTION_CALL_ACTION, { path: `/v1/pages/${PAGE}` });
+    expect(next).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("notion_connection_broken"),
+    });
+  });
+
+  it("trashes only after one approval of that exact block, and never twice", async () => {
+    const { connection, cards, run } = await connectedRome();
+    const trash = {
+      operation: "trash",
+      connectionId: connection.id,
+      blockId: BLOCK,
+      text: "Old plan",
+    };
+
+    const pending = await run(NOTION_WRITE_ACTION, trash);
+    expect(pending.status).toBe("pending_approval");
+    expect(notion.trashed).toBe(false);
+    expect(cards[0]).toMatchObject({
+      actionName: NOTION_WRITE_ACTION,
+      args: trash,
+      preview: { title: "Move to Notion trash" },
+    });
+
+    await rome.repos.approvals.resolvePending(cards[0].approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(cards[0].approvalId);
+    await rome.approvalHandler.onApproved(cards[0].approvalId);
+    expect(notion.trashed).toBe(true);
+    expect(notion.calls.filter((call) => call.startsWith("DELETE"))).toHaveLength(1);
+  });
+
+  it("refuses an approved comment once the page it named has changed", async () => {
+    const { connection, cards, run } = await connectedRome();
+    const comment = {
+      operation: "comment",
+      connectionId: connection.id,
+      pageId: PAGE,
+      pageTitle: "Roadmap",
+      comment: "Shipped.",
+    };
+
+    expect((await run(NOTION_WRITE_ACTION, comment)).status).toBe("pending_approval");
+    notion.title = "Someone else's page";
+    await rome.repos.approvals.resolvePending(cards[0].approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(cards[0].approvalId);
+    expect(notion.comments).toEqual([]);
+
+    notion.title = "Roadmap";
+    expect((await run(NOTION_WRITE_ACTION, comment)).status).toBe("pending_approval");
+    await rome.repos.approvals.resolvePending(cards[1].approvalId, "approve", "guardian");
+    await rome.approvalHandler.onApproved(cards[1].approvalId);
+    expect(notion.comments).toEqual(["Shipped."]);
+  });
+});

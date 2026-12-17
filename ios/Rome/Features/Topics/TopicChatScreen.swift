@@ -21,6 +21,9 @@ struct TopicChatScreen: View {
     /// Pushed over an app in its sheet: the header has Back in place of the
     /// drawer button, and `onMenu` goes back.
     var backs = false
+    /// An app chat's app, from a tap on the header's avatar; nil leaves the
+    /// tap on the Agent page.
+    var onOpenApp: ((InstalledApp) -> Void)? = nil
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
@@ -46,9 +49,16 @@ struct TopicChatScreen: View {
     /// composer, so nothing sent can bring it back unasked.
     private var archived: Bool { workspace.isArchivedTopic(chatId) }
 
+    /// A chat on a connection, such as a Discord channel the Concierge
+    /// answers: it reads only, since its people speak on their platform.
+    private var connection: ChatConnection? { chatId.flatMap(workspace.topicChat)?.connection }
+
+    /// No composer: an archived chat, or a chat on a connection.
+    private var readOnly: Bool { archived || connection != nil }
+
     /// A chat whose transcript loaded empty shows the blank page too.
     private var loadedBlank: Bool {
-        guard let store, !archived else { return false }
+        guard let store, !readOnly else { return false }
         return BlankChatPage.shows(loaded: store.readOnce, empty: store.rowsEmpty)
     }
 
@@ -64,7 +74,8 @@ struct TopicChatScreen: View {
                 workspace: workspace,
                 chatId: chatId,
                 draftKey: draftKey,
-                share: store?.share,
+                // A chat on a connection is shared on its platform, not from here.
+                share: connection == nil ? store?.share : nil,
                 backs: backs,
                 onMenu: {
                     // The keyboard would stay up over the drawer.
@@ -75,7 +86,7 @@ struct TopicChatScreen: View {
                 onSettings: {
                     guard let chatId else { return }
                     composerFocused = false
-                    settings = ChatSettingsRequest(chatId: chatId, appMain: workspace.topicChat(chatId)?.appMain == true)
+                    settings = ChatSettingsRequest(chatId: chatId, appMain: workspace.topicChat(chatId)?.appMain == true, connection: workspace.topicChat(chatId)?.connection)
                 },
                 onPin: { pinned in
                     guard let chatId else { return }
@@ -83,7 +94,8 @@ struct TopicChatScreen: View {
                 },
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
-                onDelete: { title in retire(.delete, title) }
+                onDelete: { title in retire(.delete, title) },
+                onOpenApp: headerOpenApp
             )
         }
         .overlay(alignment: .top) {
@@ -102,9 +114,9 @@ struct TopicChatScreen: View {
         // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
         .sheet(item: $settings) { asked in
-            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain)
+            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
         }
-        .askRomeCard(store)
+        .askRomeCard(connection == nil ? store : nil)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
@@ -130,18 +142,20 @@ struct TopicChatScreen: View {
             VStack(spacing: 10) {
                 // Inside the composer's inset, so the last message rests above it too.
                 UpdatedNotice(agentName: workspace.agentName, visible: chatId.map { visibleChat == $0 } ?? inFront)
-                if !archived, let store, store.showsQuoteBar {
+                if !readOnly, let store, store.showsQuoteBar {
                     QuoteBar(message: store.quotedMessage) { store.dismissQuote() }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if !archived, let store { CommentChips(store: store) }
+                if !readOnly, let store { CommentChips(store: store) }
                 if startFailed && store == nil {
                     Text(startFailure.reason.map { String(localized: "Couldn't start the chat · \($0)") } ?? String(localized: "Couldn't start the chat"))
                         .romeFont(13, .medium)
                         .foregroundStyle(Palette.destructive)
                         .transition(.opacity)
                 }
-                if !archived {
+                if let connection, !archived {
+                    ConnectionChatNote(connection: connection)
+                } else if !archived {
                     TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true), newChat: chatId == nil ? NewChatConversation(draft: draftKey, make: startForVoice) : nil) { send() }
                 }
             }
@@ -167,6 +181,16 @@ struct TopicChatScreen: View {
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, chatId == nil else { return }
             composerFocused = true
+        }
+        // A chat on a connection hears nothing live: its people speak on
+        // their platform, so it reads itself again while it is on screen.
+        .task(id: "\(chatId ?? "")|\(connection != nil)|\(chatId.map { visibleChat == $0 } ?? false)") {
+            guard connection != nil, let store, chatId.map({ visibleChat == $0 }) == true else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled else { return }
+                store.resync()
+            }
         }
         // A blank chat that just started its chat keeps this view.
         .onChange(of: chatId) { store?.start() }
@@ -248,6 +272,16 @@ struct TopicChatScreen: View {
             .readableColumn()
             .contentShape(Rectangle())
             .onTapGesture { composerFocused = false }
+        }
+    }
+
+    /// The avatar's tap in an app chat, when the shell opens apps from here:
+    /// the keyboard goes down under the app.
+    private var headerOpenApp: ((InstalledApp) -> Void)? {
+        guard let onOpenApp else { return nil }
+        return { app in
+            composerFocused = false
+            onOpenApp(app)
         }
     }
 
@@ -383,6 +417,8 @@ private struct TopicChatHeader: View {
     let onUnarchive: () -> Void
     /// Delete, with the chat's current title.
     let onDelete: (String) -> Void
+    /// Opens an app chat's app.
+    let onOpenApp: ((InstalledApp) -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -392,10 +428,12 @@ private struct TopicChatHeader: View {
         let activity = workspace.topics.activity(for: chatId)
         // An app chat goes by its app, its icon inside the avatar.
         let app = workspace.chatApp(chatId)
+        let openApp = Self.openApp(workspace.headerApp(chatId), onOpenApp)
         let menu = TopicHeaderMenu(
             blank: chatId == nil,
             archived: workspace.isArchivedTopic(chatId),
-            appMain: chat?.appMain == true
+            appMain: chat?.appMain == true,
+            onConnection: chat?.connection != nil
         )
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
@@ -421,7 +459,8 @@ private struct TopicChatHeader: View {
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             blank: chatId == nil,
             tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
-            backs: backs
+            backs: backs,
+            onOpenApp: openApp
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status
@@ -430,24 +469,31 @@ private struct TopicChatHeader: View {
             ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil, dynamicTypeSize))
         }
     }
+
+    /// The avatar's tap on the app: nil, so the Agent page, without an app or a way to open it.
+    private static func openApp(_ app: InstalledApp?, _ open: ((InstalledApp) -> Void)?) -> (() -> Void)? {
+        guard let app, let open else { return nil }
+        return { open(app) }
+    }
 }
 
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
 /// once it is back; an app's main chat, which the server never archives or
-/// deletes, only Settings and Pin.
+/// deletes, and a chat on a connection, which stays while its platform has
+/// it, only Settings and Pin.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, archive, unarchive, delete }
 
     let items: [Item]
 
-    init(blank: Bool, archived: Bool, appMain: Bool = false) {
+    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false) {
         if blank {
             items = []
         } else if archived {
             items = [.unarchive, .delete]
-        } else if appMain {
+        } else if appMain || onConnection {
             items = [.settings, .pin]
         } else {
             items = [.settings, .pin, .archive, .delete]
@@ -470,5 +516,33 @@ private struct TopicBannerColumn<Content: View>: View {
     var body: some View {
         let status = workspace.topics.activity(for: chatId)?.statusLine != nil
         content().padding(.top, 70 + (status ? ChatIdentity.statusHeight(for: dynamicTypeSize) : 0))
+    }
+}
+
+/// Where a chat on a connection's composer would be: its people speak on
+/// their platform, so this page only reads it.
+private struct ConnectionChatNote: View {
+    let connection: ChatConnection
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ConnectorMark(urls: connection.iconURLs, label: connection.platformName, size: 20)
+                .accessibilityHidden(true)
+            Group {
+                if connection.reachable {
+                    Text("People talk with Rome here on \(connection.platformName.isEmpty ? String(localized: "their platform") : connection.platformName). Reply there.")
+                } else {
+                    Text("This chat's account is no longer connected. You can still read it.")
+                }
+            }
+            .romeFont(13)
+            .foregroundStyle(Palette.sub)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }

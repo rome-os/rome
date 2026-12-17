@@ -7,9 +7,8 @@ import type { Message } from "../../message.js";
 
 export const LINE_KIND = "line";
 
-/** Where LINE posts an account's events: this path under the relay mailbox's
- *  public address, which the drain hands to the LINE connections (drain.ts). */
-export const LINE_WEBHOOK_PATH = "/line";
+/** The header LINE signs each webhook call in. */
+export const LINE_SIGNATURE_HEADER = "x-line-signature";
 
 /** Whether `signature` is LINE's signature of `body` under the account's secret. */
 export function signedByLine(secret: string, body: Uint8Array, signature: string): boolean {
@@ -140,14 +139,10 @@ function textOf(message: LineMessageEvent["message"]): string {
 
 /**
  * The message a message event carries, as LINE reported it. `botUserId` is
- * the account's own id, which a mention of the bot names. `senderName` is the
- * name LINE shows for the sender, when Rome looked it up.
+ * the account's own id, which a mention of the bot names. A message event
+ * carries no sender name, so the message names the sender by id only.
  */
-export function messageOf(
-  event: LineMessageEvent,
-  botUserId: string,
-  senderName?: string,
-): Message {
+export function messageOf(event: LineMessageEvent, botUserId: string): Message {
   const { message, source } = event;
   // LINE marks every mention in a text, so a text with none mentions nobody.
   const mentions =
@@ -161,10 +156,7 @@ export function messageOf(
     id: message.id,
     where: { chatId: chatOf(source), kind: source.type === "user" ? "direct" : "group" },
     // LINE leaves out a group member who has not agreed to share their id.
-    sender: {
-      accountId: source.userId ?? "",
-      ...(senderName ? { name: senderName } : {}),
-    },
+    sender: { accountId: source.userId ?? "" },
     content: {
       text: textOf(message),
       attachments: attachmentsOf(message),

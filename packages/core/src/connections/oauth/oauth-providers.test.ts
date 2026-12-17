@@ -3,11 +3,11 @@ import {
   normalizeShopifyShopDomain,
   getEnabledOAuthProviders,
   OAUTH_PROVIDERS,
-  OAUTH_PROVIDER_DESCRIPTORS,
   ROME_CLOUD_REFRESHABLE_PROVIDERS,
   showGithubAppOAuth,
   showGoogleOAuth,
   showMicrosoftOAuth,
+  showNotionOAuth,
   isOAuthProvider,
   isEnabledOAuthProvider,
 } from "./oauth-providers.js";
@@ -17,20 +17,13 @@ describe("oauth-providers", () => {
     SHOW_GOOGLE_OAUTH: process.env.SHOW_GOOGLE_OAUTH,
     SHOW_MICROSOFT_OAUTH: process.env.SHOW_MICROSOFT_OAUTH,
     SHOW_GITHUB_APP_OAUTH: process.env.SHOW_GITHUB_APP_OAUTH,
+    SHOW_NOTION_OAUTH: process.env.SHOW_NOTION_OAUTH,
   };
 
   afterEach(() => {
     for (const [name, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
-    }
-  });
-
-  it("exposes descriptors for every listed provider", () => {
-    for (const id of OAUTH_PROVIDERS) {
-      expect(OAUTH_PROVIDER_DESCRIPTORS[id].id).toBe(id);
-      expect(OAUTH_PROVIDER_DESCRIPTORS[id].label).toBeTruthy();
-      expect(OAUTH_PROVIDER_DESCRIPTORS[id].description).toBeTruthy();
     }
   });
 
@@ -45,6 +38,7 @@ describe("oauth-providers", () => {
     delete process.env.SHOW_GOOGLE_OAUTH;
     delete process.env.SHOW_MICROSOFT_OAUTH;
     delete process.env.SHOW_GITHUB_APP_OAUTH;
+    delete process.env.SHOW_NOTION_OAUTH;
 
     expect(showGoogleOAuth()).toBe(false);
     expect(getEnabledOAuthProviders()).toEqual(["github", "github_app", "shopify"]);
@@ -56,6 +50,7 @@ describe("oauth-providers", () => {
     process.env.SHOW_GOOGLE_OAUTH = "true";
     delete process.env.SHOW_MICROSOFT_OAUTH;
     delete process.env.SHOW_GITHUB_APP_OAUTH;
+    delete process.env.SHOW_NOTION_OAUTH;
 
     expect(showGoogleOAuth()).toBe(true);
     expect(getEnabledOAuthProviders()).toEqual(["google", "github", "github_app", "shopify"]);
@@ -82,6 +77,15 @@ describe("oauth-providers", () => {
     // Its user access token lasts 8 hours; the OAuth app's never expires.
     expect(ROME_CLOUD_REFRESHABLE_PROVIDERS.has("github_app")).toBe(true);
     expect(ROME_CLOUD_REFRESHABLE_PROVIDERS.has("github")).toBe(false);
+  });
+
+  it("offers Notion only when its flag is truthy, keeping existing grants loadable", () => {
+    delete process.env.SHOW_NOTION_OAUTH;
+    expect(showNotionOAuth()).toBe(false);
+    expect(isEnabledOAuthProvider("notion")).toBe(false);
+    expect(OAUTH_PROVIDERS).toContain("notion");
+    process.env.SHOW_NOTION_OAUTH = "true";
+    expect(isEnabledOAuthProvider("notion")).toBe(true);
   });
 
   it("normalizes a Shopify store from a handle, its domain, or its admin URL", () => {

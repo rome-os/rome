@@ -349,11 +349,11 @@ export function OverviewView({
                   href={cloudDashboardUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="group inline-flex min-w-0 items-center gap-1.5 rounded-4 font-mono text-aux text-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="group inline-flex min-w-0 items-center gap-1.5 rounded-4 font-mono text-aux text-foreground transition-colors hover:text-primary-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="truncate">{snapshot.cloudUrl}</span>
                   <ExternalLink
-                    className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+                    className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary-text"
                     aria-hidden
                   />
                 </a>

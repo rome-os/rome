@@ -128,7 +128,9 @@ describe("signer", () => {
     expect(lines).toHaveLength(21);
     const entry = JSON.parse(lines[0]);
     expect(Object.keys(entry)).toEqual(["at", "jti"]);
-    expect(lines.join("")).not.toContain("eyJ");
+    // A jti is random base64url and can start with "eyJ" by chance, so look for a whole
+    // token: three dot-separated base64url parts.
+    expect(lines.join("\n")).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/);
   });
 
   it("makes the socket reachable by other users", async () => {

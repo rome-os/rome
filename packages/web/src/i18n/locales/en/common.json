@@ -41,6 +41,7 @@
     "newChat": "New chat",
     "mainChat": "Main chat",
     "olderTopics": "Older · {{count}}",
+    "channelChats": "Channels · {{count}}",
     "conciergeSection": "Main chat and topic chats",
     "mainChatUnavailable": "Could not load the main chat",
     "conciergeUnread_one": "{{name}}, {{label}} unread message",
@@ -191,6 +192,7 @@
   },
   "thisComputer": {
     "label": "Let Rome use this Mac",
+    "label_windows": "Let Rome use this PC",
     "grantAccess": "Grant access",
     "grantHint": "Permissions are incomplete, so Computer Use can't work fully.",
     "keepDisplayOn": "Keep display on",
@@ -202,9 +204,12 @@
     },
     "tooltip": {
       "connected": "Rome can use this Mac",
+      "connected_windows": "Rome can use this PC",
       "connecting": "Connecting…",
       "offline": "Rome cannot reach this Mac right now",
+      "offline_windows": "Rome cannot reach this PC right now",
       "disabled": "Rome cannot use this Mac",
+      "disabled_windows": "Rome cannot use this PC",
       "limited": {
         "connected": "Connected · Off",
         "connecting": "Connecting… · Off",
@@ -258,8 +263,11 @@
     "retry": "Retry",
     "reload": "Reload",
     "appAvailable": "Update Mac app to {{version}}",
+    "appAvailable_windows": "Update Windows app to {{version}}",
     "appAvailableFull": "Update Rome for Mac to {{version}}",
+    "appAvailableFull_windows": "Update Rome for Windows to {{version}}",
     "appConfirmTitle": "Update Rome for Mac to {{version}}?",
+    "appConfirmTitle_windows": "Update Rome for Windows to {{version}}?",
     "appConfirm": "Restart and update"
   },
   "upgradeBanner": {

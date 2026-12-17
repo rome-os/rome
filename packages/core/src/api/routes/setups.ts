@@ -17,7 +17,7 @@
 // and re-attaches a duplicate start.
 
 import { Hono, type Context } from "hono";
-import { currentSessionActor } from "../../access/session-actor.js";
+import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
@@ -45,10 +45,23 @@ function crossOriginBlocked(c: Context): Response | null {
 
 /** The Rome Cloud account of the person this request runs for, when they
  *  signed in through Rome Cloud: a member, or a guardian whose seat is bound
- *  to a Rome Cloud account. */
+ *  to a Rome Cloud account. A community account's is an account on its
+ *  platform, never one of Rome Cloud's. */
 export async function requestRomeCloudAccount(): Promise<string | undefined> {
   const actor = await currentSessionActor();
-  return actor && "accountId" in actor ? actor.accountId : undefined;
+  return actor?.kind === "visitor" || actor?.kind === "guardian" ? actor.accountId : undefined;
+}
+
+/**
+ * Who is starting a connect and from which chat, for what Rome posts once it
+ * is connected. A client names the chat its connect card is in; Rome checks
+ * it is that person's when it posts.
+ */
+async function originOf(chatId: unknown): Promise<{ owner: string | null; fromChat?: string }> {
+  return {
+    owner: await currentChatOwner().catch(() => null),
+    ...(typeof chatId === "string" && chatId.trim() ? { fromChat: chatId.trim() } : {}),
+  };
 }
 
 export function setupsRoutes(deps: ApiDeps): Hono {
@@ -59,8 +72,11 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
     const body = await c.req
-      .json<{ force?: unknown; another?: unknown; returnOrigin?: unknown }>()
-      .catch(() => ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown });
+      .json<{ force?: unknown; another?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .catch(
+        () =>
+          ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown; chatId?: unknown },
+      );
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
@@ -68,6 +84,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         registry: requireConnectionRegistry(deps),
         manager: requireSetupManager(deps),
         offered: kindOffered,
+        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
       },
       {
         idOrKind: c.req.param("id"),
@@ -76,6 +93,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         another: body.another === true,
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),
+        ...(await originOf(body.chatId)),
       },
     );
     if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
@@ -111,13 +129,19 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       });
     }
     const body = await c.req
-      .json<{ force?: unknown; returnOrigin?: unknown }>()
-      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown });
+      .json<{ force?: unknown; returnOrigin?: unknown; chatId?: unknown }>()
+      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown; chatId?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
-      { registry, manager: requireSetupManager(deps), offered: kindOffered },
       {
+        registry,
+        manager: requireSetupManager(deps),
+        offered: kindOffered,
+        ...(deps.connectOrigins ? { origins: deps.connectOrigins } : {}),
+      },
+      {
+        ...(await originOf(body.chatId)),
         idOrKind,
         grant: descriptor.grant,
         // Cancels the live setup and starts over, as the grant's setup route does.

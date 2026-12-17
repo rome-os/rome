@@ -1,0 +1,48 @@
+name: Merge gate
+
+# The recheck workflow finds a pull request's run by this name.
+run-name: "Merge gate #${{ github.event.pull_request.number }}"
+
+# Decides whether a pull request may merge without a person. Once `main`
+# requires this check, auto-merge waits on it. Rules: docs/authoring/prs.md#merging.
+#
+# It runs on the three pull request events a ruleset's required workflow gets
+# (opened, reopened, synchronize), so that `main` can require this file from
+# `main` and a branch's edit of it changes nothing. Everything else that changes
+# the verdict re-runs it through merge-gate-recheck.yml. The script that judges
+# is checked out from main, and no step runs code from the pull request.
+
+on:
+  # Every base, not `main` alone: a pull request retargeted to `main` keeps the
+  # verdict it already has, so that verdict has to be a real one.
+  pull_request:
+
+permissions:
+  contents: read
+  # Labels live on the issue side of a pull request.
+  issues: write
+  pull-requests: write
+
+# Runs for one pull request queue and never cancel one that has started. Every
+# run reads the pull request as it is when the run starts, so the last one to
+# finish, which is the one GitHub reads, saw the latest state.
+concurrency:
+  group: merge-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  merge-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/merge-gate.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/merge-gate.mjs

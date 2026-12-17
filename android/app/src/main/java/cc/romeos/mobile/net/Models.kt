@@ -1,0 +1,608 @@
+package cc.romeos.mobile.net
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+// Wire types of the instance API the app reads, as ios/Rome/Networking/Models.swift
+// reads them. Every field a server may leave out is optional, and unknown fields are
+// ignored, so a newer server never breaks an older app.
+
+val RomeJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+/** One Rome on the Rome Cloud account (`GET v1/instances`). */
+@Serializable
+data class CloudInstance(
+    val id: String,
+    val name: String,
+    val slug: String = "",
+    val origin: String,
+    val status: String,
+    /** `owner`, or `visitor` for a Rome shared with this account. */
+    val role: String? = null,
+) {
+    val isRunning: Boolean get() = status == "running"
+    /** Rome Cloud is setting it up: a new Rome, or one starting again. */
+    val isSettingUp: Boolean get() = status == "provisioning" || status == "starting"
+    /** Its setup failed; Rome Cloud's dashboard tries it again. */
+    val setupFailed: Boolean get() = status == "failed"
+    val isVisitor: Boolean get() = role == "visitor"
+}
+
+/** `GET /concierge/session`: the main Chat's id. */
+@Serializable
+data class ConciergeSessionInfo(val id: String, val unread: Int = 0)
+
+/** A Concierge chat: the main Chat, or a topic chat. An untitled one has an empty name. */
+@Serializable
+data class ConciergeChat(
+    val id: String,
+    val name: String = "",
+    val main: Boolean = false,
+    val unread: Int? = null,
+    val activityAt: String? = null,
+    val pinnedAt: String? = null,
+    val appId: String? = null,
+    /** What the Concierge does in this chat now; absent when idle or on an older instance. */
+    val activity: kotlinx.serialization.json.JsonObject? = null,
+    /** Its owner's main chat with app [appId], which is never archived or deleted. */
+    val appMain: Boolean = false,
+    /** In the drawer's Older group, as the instance decides it. */
+    val older: Boolean = false,
+    /** Archived: listed only by `GET /concierge/chats?status=archived`. */
+    val archived: Boolean = false,
+)
+
+/**
+ * `GET /concierge/chats/:id/follows-and-tasks`: what archiving or deleting a topic chat
+ * would move to the main Chat or stop, and, while it is archived, the follows its archive
+ * moved there.
+ */
+@Serializable
+data class ConciergeChatWork(
+    val follows: List<Follow> = emptyList(),
+    val openTasks: List<OpenTask> = emptyList(),
+    val movedFollows: List<Follow> = emptyList(),
+) {
+    @Serializable
+    data class Follow(val source: String = "", val label: String = "", val target: String = "")
+
+    @Serializable
+    data class OpenTask(val id: String = "", val title: String = "")
+
+    val isEmpty: Boolean get() = follows.isEmpty() && openTasks.isEmpty()
+}
+
+/** `GET /concierge/chats`: the main chat first, then the topic chats in the drawer's order (pinned first). */
+@Serializable
+data class ConciergeChatsResponse(val chats: List<ConciergeChat> = emptyList())
+
+/** One stored message. `content` is a JSON array of parts, or plain text on old rows. */
+@Serializable
+data class ChatMessage(
+    val id: String,
+    val sessionId: String,
+    val turnId: String? = null,
+    val role: String,
+    val content: String,
+    val createdAt: String,
+    val traceSummary: TraceSummary? = null,
+    val sender: MessageSender? = null,
+    /** `failed` or `unknown`: the message was not (or may not have been) handed to the agent. */
+    val inputState: String? = null,
+    /** The emoji the Concierge reacted to a guardian message with. */
+    val reaction: String? = null,
+    /** Rome's status on a guardian message of its Chat: `working` or `failed`. It shows over the reaction. */
+    val status: String? = null,
+    /** The first message of the reply chain this one is in (docs/domains/chats.md#chat-thread). */
+    val chatThreadId: String? = null,
+) {
+    val isUser: Boolean get() = role == "user"
+    val isTrace: Boolean get() = role == "trace"
+
+    /** Sent in by a routine, an app or an agent, not written by the guardian. */
+    val isAutomated: Boolean get() = isUser && sender?.kind == "automated"
+}
+
+@Serializable
+data class MessageSender(val kind: String? = null, val sourceType: String? = null, val name: String? = null)
+
+@Serializable
+data class TraceSummary(
+    val totalSteps: Int? = null,
+    val turnStatus: String? = null,
+    val stoppedByUser: Boolean? = null,
+    val terminalError: String? = null,
+)
+
+/** `GET /chat/sessions/:id/messages?limit=&before=`: oldest first. */
+@Serializable
+data class MessagePage(val messages: List<ChatMessage> = emptyList(), val nextCursor: String? = null)
+
+/** `GET /chat/sessions/:id/messages/:messageId/thread`: a window of one reply chain, oldest first. */
+@Serializable
+data class ThreadPage(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val hasNewer: Boolean = false)
+
+/** `POST /chat/sessions/:id/turns`. */
+@Serializable
+data class CreatedTurn(val turnId: String? = null, val inputId: String? = null, val disposition: String? = null)
+
+/** One in-flight turn of `GET /chat/sessions/:id/turns`. */
+@Serializable
+data class ActiveTurn(val turnId: String, val status: String? = null, val quiet: Boolean? = null)
+
+/** One row of `GET /chat/sessions`: what a task card reads of its task chat. */
+@Serializable
+data class ChatSession(
+    val id: String,
+    val name: String = "",
+    val running: Boolean? = null,
+    /** The chat waits on the guardian (a question or an approval) and no turn runs. */
+    val awaitingGuardian: Boolean? = null,
+)
+
+/** `GET /approvals/:id`: whether an approval is answered. A stored `approval_card` part always says `pending`. */
+@Serializable
+data class ApprovalRecord(
+    val id: String,
+    val status: String,
+    val executionState: String? = null,
+    val executionError: String? = null,
+)
+
+/** `GET /voice-input`. */
+@Serializable
+data class VoiceInputInfo(
+    val available: Boolean = false,
+    /** Where speech becomes text; null while Rome cannot name it, or from an older instance. */
+    val place: Place? = null,
+) {
+    /** The speech provider, such as "Soniox", and the host Rome sends the audio to. */
+    @Serializable
+    data class Place(val provider: String = "", val host: String = "")
+}
+
+/** A file the guardian sends with a message. */
+class OutgoingFile(val name: String, val mimeType: String, val bytes: ByteArray)
+
+// The Agent page: a chat's task list (`GET /chats/:chatId/tasks`) and outputs
+// (`GET /chat/sessions/:id/outputs`). Each row is read on its own, so one the app
+// cannot read drops alone, never the list.
+
+/** A task as its row shows it. Times are epoch milliseconds (an ISO string reads too: see [millisOf]). */
+@Serializable
+data class TaskDto(
+    val id: String,
+    val title: String = "",
+    /** `needs_you`, `active`, `later` or `ended`. */
+    val status: String = "",
+    /** Why an ended task ended: `done`, `failed`, `stopped`, `no_response`. */
+    val endReason: String? = null,
+    val openWait: kotlinx.serialization.json.JsonObject? = null,
+    val waitingSince: kotlinx.serialization.json.JsonPrimitive? = null,
+    val laterAt: kotlinx.serialization.json.JsonPrimitive? = null,
+    val chat: TaskChatRef? = null,
+    val createdAt: kotlinx.serialization.json.JsonPrimitive? = null,
+    val updatedAt: kotlinx.serialization.json.JsonPrimitive? = null,
+    val completedAt: kotlinx.serialization.json.JsonPrimitive? = null,
+)
+
+/** A time as the server writes it, epoch milliseconds or ISO 8601, as epoch milliseconds; null for none. */
+fun millisOf(value: kotlinx.serialization.json.JsonElement?): Long? {
+    val p = value as? kotlinx.serialization.json.JsonPrimitive ?: return null
+    if (p is kotlinx.serialization.json.JsonNull) return null
+    if (!p.isString) return p.content.toDoubleOrNull()?.toLong()
+    return runCatching { java.time.Instant.parse(p.content).toEpochMilli() }.getOrNull()
+}
+
+@Serializable
+data class TaskChatRef(val id: String, val name: String = "")
+
+/** One task chat as a task link draws it: its current name and its status (`GET /chats/:chatId/task-links`). */
+@Serializable
+data class TaskLinkInfo(
+    val id: String,
+    val name: String = "",
+    /** `needs_you`, `active`, `later` or `ended`; one this build does not know reads as active. */
+    val status: String = "active",
+    /** Why an ended task ended: `done`, `failed`, `stopped`, `no_response`. */
+    val endReason: String? = null,
+)
+
+/** A task's repeat: `HH:mm` on some days (null: every day). */
+@Serializable
+data class TaskSchedule(val at: String, val days: List<String>? = null)
+
+/** A pending check: when it runs (epoch ms), and whether it repeats. */
+@Serializable
+data class TaskCheckRef(val id: String, val at: Long? = null, val recurring: Boolean = false)
+
+@Serializable
+data class PendingCheck(
+    val id: String,
+    val name: String = "",
+    val at: Long? = null,
+    val waitingFor: String? = null,
+    val createdAt: kotlinx.serialization.json.JsonPrimitive? = null,
+)
+
+@Serializable
+data class RoutineTrigger(val type: String = "other", val localTime: String? = null, val rrule: String? = null, val date: String? = null, val eventName: String? = null)
+
+@Serializable
+data class RoutineRun(val status: String = "")
+
+@Serializable
+data class RoutineFrom(val id: String = "", val title: String = "")
+
+/** One row of a task list group, by its `kind`. */
+sealed interface TaskRow {
+    /** When it was made, in epoch milliseconds, for its menu's header. */
+    val createdAt: Long?
+
+    data class Task(val task: TaskDto, val schedule: TaskSchedule?, val check: TaskCheckRef?) : TaskRow {
+        override val createdAt get() = millisOf(task.createdAt)
+    }
+    data class Check(val check: PendingCheck) : TaskRow {
+        override val createdAt get() = millisOf(check.createdAt)
+    }
+    data class Follow(
+        val source: String,
+        val label: String,
+        val target: String,
+        val state: String,
+        val digestTimes: List<String>,
+        val nextAt: Long?,
+        override val createdAt: Long?,
+    ) : TaskRow
+    data class Routine(
+        val id: String,
+        val name: String,
+        val trigger: RoutineTrigger,
+        val enabled: Boolean,
+        val nextRunAt: Long?,
+        val lastRun: RoutineRun?,
+        val fromTask: RoutineFrom?,
+        override val createdAt: Long?,
+    ) : TaskRow
+}
+
+/** A group of the task list: `needs_you`, `active`, `later`, `scheduled` or `ended` (paged, with its `total`). */
+data class TaskGroup(val key: String, val items: List<TaskRow>, val total: Int?, val nextCursor: String?)
+
+/** One file the chat's agent wrote or showed (`ChatOutputDto`). */
+@Serializable
+data class ChatOutput(
+    val id: String,
+    /** `written` or `shown`. */
+    val kind: String = "written",
+    val name: String = "",
+    val mimeType: String? = null,
+    val fileKind: String? = null,
+    val at: String = "",
+    val missing: Boolean = false,
+    /** The task chat that made it, for a Concierge chat's list. */
+    val from: OutputFrom? = null,
+    /** `/api/...` route of the file's bytes; null when it cannot be read. */
+    val contentUrl: String? = null,
+    val thumbnailUrl: String? = null,
+)
+
+@Serializable
+data class OutputFrom(val chatId: String, val name: String = "")
+
+@Serializable
+data class ChatOutputsResponse(val outputs: List<ChatOutput> = emptyList(), val indexing: Boolean = false)
+
+/**
+ * A topic chat's working folder (`WorkingFolder` in the API types): a project in the
+ * instance's projects folder, or a folder on a computer. The Concierge starts the chat's
+ * tasks in one of them.
+ */
+@Serializable
+data class WorkingFolder(
+    /** `project` or `device`. */
+    val kind: String,
+    /** A project's name in the projects folder, or a real path on the device. */
+    val path: String,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+) {
+    val isDevice: Boolean get() = kind == DEVICE
+
+    /** The same folder whatever the server named its device. */
+    val id: String get() = if (isDevice) "d:${deviceId.orEmpty()}:$path" else "p:$path"
+
+    /** The folder's own name: the path's last part. */
+    val name: String get() = path.split('/', '\\').lastOrNull { it.isNotEmpty() } ?: path
+
+    /** As a client sends it (`WorkingFolderInput`): a project path, or a device and a path. */
+    val input: kotlinx.serialization.json.JsonObject
+        get() = kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(kind))
+            if (isDevice) put("deviceId", kotlinx.serialization.json.JsonPrimitive(deviceId.orEmpty()))
+            put("path", kotlinx.serialization.json.JsonPrimitive(path))
+        }
+
+    companion object {
+        const val PROJECT = "project"
+        const val DEVICE = "device"
+
+        fun project(name: String) = WorkingFolder(PROJECT, name)
+
+        fun device(id: String, name: String, path: String) = WorkingFolder(DEVICE, path, deviceId = id, deviceName = name)
+    }
+}
+
+/** The list with `folder` added once, at the end. */
+fun List<WorkingFolder>.adding(folder: WorkingFolder): List<WorkingFolder> = if (any { it.id == folder.id }) this else this + folder
+
+/**
+ * `GET /chat/locations`: the places a working folder can be picked from. `devices` is null
+ * when Rome could not read the device list in time; it already leaves out devices with no
+ * folders, such as phones.
+ */
+@Serializable
+data class ChatLocations(val projects: Catalog = Catalog(), val devices: List<Device>? = null) {
+    @Serializable
+    data class Project(val name: String, val displayName: String? = null) {
+        val label: String get() = displayName ?: name
+    }
+
+    @Serializable
+    data class Catalog(val projects: List<Project> = emptyList())
+
+    @Serializable
+    data class Device(val id: String, val name: String, val platform: String? = null)
+
+    /** The projects a folder can be picked from: the default project, where every chat runs when none is picked, is no folder to add. */
+    val pickableProjects: List<Project> get() = projects.projects.filter { it.name != DEFAULT_PROJECT }
+
+    /** Whether there is anything to pick at all. */
+    val hasPlaces: Boolean get() = pickableProjects.isNotEmpty() || !devices.isNullOrEmpty()
+
+    companion object {
+        const val DEFAULT_PROJECT = "default"
+    }
+}
+
+/** `GET /devices/:deviceId/files`: one folder on a computer. */
+@Serializable
+data class DeviceFolderListing(
+    /** Real path, symlinks resolved. */
+    val path: String,
+    /** Null at the filesystem root. */
+    val parent: String? = null,
+    val entries: List<Entry> = emptyList(),
+) {
+    @Serializable
+    data class Entry(
+        val name: String,
+        val type: String = "",
+        /** Sent when the request asked for hidden entries; an older instance sends none and keeps them, so a dot name counts as hidden then. */
+        val hidden: Boolean? = null,
+    ) {
+        val isHidden: Boolean get() = hidden ?: name.startsWith(".")
+    }
+
+    /**
+     * The folders a search shows, in name order: with no search, the ones not hidden; with
+     * one, every folder whose name matches, hidden or not.
+     */
+    fun folders(matching: String = ""): List<String> {
+        val query = matching.trim()
+        return entries
+            .filter { it.type == "dir" && if (query.isEmpty()) !it.isHidden else it.name.contains(query, ignoreCase = true) }
+            .map { it.name }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+}
+
+/** One app on the instance, as `GET /api/apps` lists it. Every field but the id is optional, so an older server keeps decoding. */
+@Serializable
+data class InstalledApp(
+    val id: String,
+    val displayName: String? = null,
+    /** `/api/apps/<id>/icon` when the app has one. */
+    val iconUrl: String? = null,
+    /** `/full/apps/<id>`, set only when the app is running and has a page. */
+    val fullHref: String? = null,
+    val hideInLauncher: Boolean? = null,
+    /** The app shows on the launcher. An older server leaves it out, and the app works it out from `hideInLauncher`. */
+    val isInLauncher: Boolean? = null,
+) {
+    val name: String get() = displayName ?: id
+
+    /** The server's `isInLauncher`, or an older server's rule: off for `user-skills` and for an app that sets `hideInLauncher`. */
+    val inLauncher: Boolean get() = isInLauncher ?: (hideInLauncher != true && id != "user-skills")
+}
+
+@Serializable
+data class AppList(val apps: List<InstalledApp> = emptyList())
+
+/**
+ * Who is signed in, as `GET /auth/me` names them, read as iOS and the web's profile menu read
+ * it: the guardian's display name (null when none is set, which shows as "Guardian"), or a
+ * visitor's email.
+ */
+data class AccountIdentity(val guardian: Boolean, val name: String?)
+
+/** A decision the Concierge recorded in a chat: an authorization or a lasting correction, with the guardian's words it rests on. */
+@Serializable
+data class ChatDecision(
+    val id: String,
+    /** What was decided, in one line. */
+    val text: String = "",
+    /** The guardian's words it rests on. */
+    val source: String = "",
+    val scope: String? = null,
+    val taskId: String? = null,
+    /** When it was recorded, as an ISO 8601 time. */
+    val at: String = "",
+)
+
+/**
+ * `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's settings, the main
+ * chat's or a topic chat's. The main chat's name is always "Main chat".
+ */
+@Serializable
+data class ChatSettings(
+    val name: String = "",
+    val workingFolders: List<WorkingFolder> = emptyList(),
+    /** The guardian's own notes for the chat's work; empty for none. */
+    val notes: String? = null,
+    /** What the Concierge recorded in the chat, oldest first. */
+    val decisions: List<ChatDecision>? = null,
+    /** The caller is the chat's own person, the only one who changes its instructions. */
+    val canChangeInstructions: Boolean? = null,
+)
+
+/** What a settings save sends: a null field stays as it is. */
+data class ChatSettingsUpdate(
+    /** A topic chat's new name; the main chat keeps its own. */
+    val name: String? = null,
+    val workingFolders: List<WorkingFolder>? = null,
+    /** The folders as last read: the server answers 409 when they changed. */
+    val expectedWorkingFolders: List<WorkingFolder>? = null,
+    val notes: String? = null,
+    /** The notes as last read: the server answers 409 when they changed. */
+    val expectedNotes: String? = null,
+    val removeDecisions: List<String>? = null,
+) {
+    val isEmpty: Boolean get() = this == ChatSettingsUpdate()
+
+    val body: JsonObject
+        get() = JsonObject(
+            buildMap {
+                name?.let { put("name", JsonPrimitive(it)) }
+                workingFolders?.let { put("workingFolders", JsonArray(it.map(WorkingFolder::input))) }
+                expectedWorkingFolders?.let { put("expectedWorkingFolders", JsonArray(it.map(WorkingFolder::input))) }
+                notes?.let { put("notes", JsonPrimitive(it)) }
+                expectedNotes?.let { put("expectedNotes", JsonPrimitive(it)) }
+                removeDecisions?.let { put("removeDecisions", JsonArray(it.map(::JsonPrimitive))) }
+            },
+        )
+}
+
+/**
+ * `GET /ai-tools/status`: the AI accounts chats run on (Claude, ChatGPT), each with its login,
+ * usage and quota, a ChatGPT device-code login in progress, and the default model
+ * (docs/domains/agents.md#default-provider), as iOS's `AIToolsStatus` reads it.
+ */
+@Serializable
+data class AiToolsStatus(
+    val claude: Provider? = null,
+    val codex: Provider? = null,
+    val codexDeviceLogin: DeviceLogin? = null,
+    val defaultProvider: DefaultState? = null,
+) {
+    @Serializable
+    data class Window(val usedPercent: Double? = null, val resetsAt: String? = null)
+
+    @Serializable
+    data class Usage(val fiveHour: Window? = null, val sevenDay: Window? = null)
+
+    @Serializable
+    data class Provider(
+        val loggedIn: Boolean? = null,
+        val usage: Usage? = null,
+        val quotaExhausted: Boolean? = null,
+        /** The login expired or was revoked: logging in again fixes it. */
+        val needsReauth: Boolean? = null,
+        /** When the usage limit ends, while [quotaExhausted]. */
+        val quotaExhaustedUntil: String? = null,
+        /** How Claude is let in: `stored-compatible` and `environment` are API keys, with no usage or logout here. */
+        val authMethod: String? = null,
+    ) {
+        val usesApiKey: Boolean get() = authMethod == "stored-compatible" || authMethod == "environment"
+    }
+
+    /** A ChatGPT device-code login in progress. */
+    @Serializable
+    data class DeviceLogin(
+        val running: Boolean? = null,
+        val userCode: String? = null,
+        val verificationUrl: String? = null,
+        /** Why the last login did not complete: expired or declined. */
+        val lastError: String? = null,
+    )
+
+    /** The provider chats that follow the default run on; absent from a server before the default existed. */
+    @Serializable
+    data class DefaultState(
+        /** `anthropic`, `openai` or `rome_credits`; null while none is set. */
+        val provider: String? = null,
+        val signedIn: SignedIn? = null,
+        /** Whether Rome credits could run chats once no AI account is logged in. */
+        val romeCreditsUsable: Boolean? = null,
+        /** How many chats follow the default, so a change of it would move them. */
+        val followingChats: Int? = null,
+    ) {
+        @Serializable
+        data class SignedIn(
+            val anthropic: Boolean? = null,
+            val openai: Boolean? = null,
+            @SerialName("rome_credits") val romeCredits: Boolean? = null,
+        )
+    }
+
+    fun provider(account: AiAccount): Provider? = if (account == AiAccount.ChatGpt) codex else claude
+}
+
+/** The two AI accounts the guardian logs in to, by the default provider each one is. */
+enum class AiAccount(val wire: String, val route: String, val brand: String) {
+    ChatGpt("openai", "codex", "ChatGPT"),
+    Claude("anthropic", "claude", "Claude"),
+    ;
+
+    val other: AiAccount get() = if (this == ChatGpt) Claude else ChatGpt
+
+    companion object {
+        fun of(wire: String?): AiAccount? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/** The default provider's wire name for Rome credits. */
+const val ROME_CREDITS = "rome_credits"
+
+/** `POST /ai-tools/codex/device-login/start`: the code to enter, and where. */
+@Serializable
+data class DeviceLoginCode(val userCode: String? = null, val verificationUrl: String? = null)
+
+/** `GET /ai-tools/rome-credits`: the account's Rome credits, in microdollars as decimal strings; null with none. */
+@Serializable
+data class RomeCreditsResponse(val credits: Credits? = null) {
+    @Serializable
+    data class Credits(
+        val availableMicros: String? = null,
+        val balanceMicros: String? = null,
+        val grantedMicros: String? = null,
+        val enabled: Boolean? = null,
+    ) {
+        /** What is left, in dollars; null when the server does not say. */
+        val availableDollars: Double? get() = (availableMicros ?: balanceMicros)?.toDoubleOrNull()?.div(1_000_000)
+    }
+}
+
+/** `GET /dashboard-access`: the team's emails, and which of them have signed in at least once. */
+@Serializable
+data class TeamMembers(val cloudEmailAccess: List<String> = emptyList(), val joined: List<String>? = null)
+
+/** A chat's share link (`GET /chat/shares`): what it opens, its title, and the chat it was made from as named now. */
+@Serializable
+data class ChatShareLink(
+    val id: String,
+    val url: String,
+    val title: String? = null,
+    val createdAt: String? = null,
+    val chatId: String? = null,
+    /** The chat's name now; the main Chat's is "Chat". */
+    val chatName: String? = null,
+)

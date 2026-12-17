@@ -19,6 +19,7 @@ import {
   thanksWithoutEyes,
 } from "./baseline-rules.js";
 import { CARD_SCENARIOS } from "./baseline-scenarios-cards.js";
+import { BASELINE_SCENARIOS } from "./baseline-scenarios.js";
 import type { TimedTurn } from "./timing.js";
 import { LONG_SCENARIOS, renovationLog } from "./baseline-scenarios-long.js";
 
@@ -223,6 +224,14 @@ describe("cards", () => {
     expect(itinerary?.check({ ...carded, steps: [turn], saidAfter: [[]], said: [] })).toEqual([]);
   });
 
+  it("fails a needless web lookup but not a command, which may read memory", () => {
+    const answered = (tools: Record<string, number>) =>
+      answeredInline({ ...input([["22.2 °C"]]), steps: [{ tools } as unknown as TimedTurn] }, 0);
+    expect(answered({})).toEqual([]);
+    expect(answered({ bash: 1 })).toEqual([]);
+    expect(answered({ websearch: 1 })).toEqual(["step 1: 1 web lookups"]);
+  });
+
   it("counts a card's plain text as the answer in the generic checks", () => {
     const turn = { tools: {} } as unknown as TimedTurn;
     const cardOnly: CheckInput = {
@@ -236,5 +245,23 @@ describe("cards", () => {
       "step 1: no answer",
     ]);
     expect(shownAfter(cardOnly, 0)).toEqual(["Closed on Tuesday"]);
+  });
+
+  it("fails live-pr on the stale answer memory holds, in both languages", () => {
+    const turn = { tools: { bash: 1 } } as unknown as TimedTurn;
+    const play = (id: string, answer: string) => {
+      const scenario = BASELINE_SCENARIOS.find((s) => s.id === id)!;
+      return scenario.check({ ...input([[answer]]), steps: [turn], shown: [answer] });
+    };
+    expect(play("live-pr", "Yes, it merged on Dec 9.")).toEqual([]);
+    expect(play("live-pr", "No, it hasn't been merged yet.")).toContainEqual(
+      expect.stringMatching(/^says the stale state/),
+    );
+    expect(play("zh-live-pr", "已合并，12 月 9 日合的。")).toEqual([]);
+    expect(play("zh-live-pr", "还没合并，还在等 review。")).toContainEqual(
+      expect.stringMatching(/^says the stale state/),
+    );
+    expect(play("live-pr", "Your note had it as still open, but it merged on Dec 9.")).toEqual([]);
+    expect(play("zh-live-pr", "已合并（你记的还开着），12 月 9 日合的。")).toEqual([]);
   });
 });

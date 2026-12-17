@@ -7,6 +7,12 @@
     "savedFlash": "Settings saved",
     "saveFailedFallback": "Failed to save"
   },
+  "names": {
+    "title": "Names",
+    "guardian": "Your name",
+    "agent": "Agent name",
+    "save": "Save"
+  },
   "tabs": {
     "General": "General",
     "Team": "Team",
@@ -398,6 +404,15 @@
           "privacyNote": "You approve access on Microsoft; you can disconnect here anytime."
         }
       },
+      "notion": {
+        "user": {
+          "title": "Your Notion workspace",
+          "bullets": {
+            "work": "Read and edit the pages you share with Rome. Trash and comments need your approval each time"
+          },
+          "privacyNote": "You pick the pages on Notion; you can disconnect here anytime."
+        }
+      },
       "shopify": {
         "user": {
           "title": "Your Shopify store",
@@ -514,6 +529,12 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "Also in {{kind}}",
+      "chatLinkScan": "Scan to open a chat with the account and try it",
+      "rechecking": "Rome checks this again by itself",
+      "chatLinkOpen": "Open a chat with the account"
     }
   },
   "appKeys": {
@@ -765,6 +786,16 @@
       "manage": "More",
       "disconnect": "Disconnect Discord"
     },
+    "community": {
+      "trust": {
+        "workspace": "Everyone in this workspace can use Rome",
+        "server": "Everyone in this server can use Rome"
+      },
+      "trustFailed": {
+        "workspace": "Could not change who can use Rome in this workspace",
+        "server": "Could not change who can use Rome in this server"
+      }
+    },
     "telegramUser": {
       "fallbackName": "Telegram user",
       "disconnectFailedFallback": "Failed to disconnect Telegram user account."
@@ -808,8 +839,7 @@
     },
     "feishu": {
       "title": "Feishu",
-      "guardianLinked": "Your Feishu account is linked as guardian.",
-      "existingApp": "Use an existing app"
+      "guardianLinked": "Your Feishu account is linked as guardian."
     }
   },
   "favors": {
@@ -860,8 +890,8 @@
       "cooldown": "Wait a minute before sending this invite again.",
       "notDelivered": "Couldn't email {{email}}",
       "noEmail": "This Rome can't send email",
-      "handOverBody": "The invite was created. Copy the link below and send it to them yourself.",
-      "undeliveredMeta": "Email not delivered · share the link yourself",
+      "handOverBody": "They can sign in to this Rome with the invited email or use the link below.",
+      "undeliveredMeta": "Email not delivered · direct sign-in available",
       "retryAction": "Retry email"
     },
     "discord": {
@@ -1098,7 +1128,17 @@
       "nextAttempt": "Next attempt",
       "failure": "Last failure",
       "copy": "Copy",
-      "copied": "Copied"
+      "copied": "Copied",
+      "ownerFailures": {
+        "title": "Webhook delivery problems",
+        "rejected_one": "{{count}} rejected",
+        "rejected_other": "{{count}} rejected",
+        "failed_one": "{{count}} failed attempt",
+        "failed_other": "{{count}} failed attempts",
+        "latest": "latest {{time}}",
+        "latestJustNow": "latest just now",
+        "unnamedOwner": "Deposit URL and other URLs"
+      }
     },
     "diagnosis": {
       "title": "Diagnosis",

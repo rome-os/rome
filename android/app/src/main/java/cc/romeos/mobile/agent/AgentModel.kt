@@ -1,0 +1,126 @@
+package cc.romeos.mobile.agent
+
+import cc.romeos.mobile.net.ChatOutput
+import cc.romeos.mobile.net.TaskGroup
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+
+/** The Agent page's tabs. */
+enum class AgentTab { Tasks, Outputs }
+
+/**
+ * The line under the Concierge's name while it does something in a chat (`ConciergeActivity`
+ * on the wire). `busy` animates the mascot. Idle, or a kind this version does not know,
+ * shows no line.
+ */
+sealed interface ActivityLine {
+    val busy: Boolean
+
+    /** One of Rome's own lines, by its key: `needsYou`, `working` or a tool's name. */
+    data class Known(val key: String, override val busy: Boolean) : ActivityLine
+    /** The task it runs, with how many more run beside it. */
+    data class Tasks(val title: String, val more: Int) : ActivityLine {
+        override val busy get() = true
+    }
+
+    companion object {
+        /** The tools the Concierge names while it uses them. An unknown one reads as working. */
+        val TOOLS = setOf(
+            "startingTask", "messagingTask", "readingChat", "stoppingTask", "updatingTasks",
+            "startingTopic", "checkingFollows", "searchingWeb", "readingPage", "tidyingUp",
+        )
+
+        fun of(activity: JsonObject?): ActivityLine? {
+            fun s(key: String) = (activity?.get(key) as? JsonPrimitive)?.contentOrNull
+            return when (s("kind")) {
+                "needsYou" -> Known("needsYou", busy = false)
+                "working" -> Known("working", busy = true)
+                "tool" -> Known(s("tool")?.takeIf { it in TOOLS } ?: "working", busy = true)
+                "tasks" -> s("title")?.let { Tasks(it, (activity?.get("more") as? JsonPrimitive)?.doubleOrNull?.toInt() ?: 0) }
+                else -> null
+            }
+        }
+    }
+}
+
+/** The task list's groups, in the order the panel shows them. */
+object TaskGroups {
+    val ORDER = listOf("needs_you", "active", "later", "scheduled", "ended")
+
+    fun ordered(groups: List<TaskGroup>): List<TaskGroup> =
+        groups.filter { it.key in ORDER && it.items.isNotEmpty() }.sortedBy { ORDER.indexOf(it.key) }
+
+    /** The header's Tasks button shows a dot while anything waits on the guardian. */
+    fun needsYou(groups: List<TaskGroup>): Boolean = groups.any { it.key == "needs_you" && it.items.isNotEmpty() }
+}
+
+/** What kind of file an output is, for its icon and its line. */
+enum class OutputType { Document, Spreadsheet, Page, Picture, Audio, Video, Code, File;
+
+    val media: Boolean get() = this == Picture || this == Audio || this == Video
+
+    companion object {
+        private val CODE = setOf(
+            "js", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "kt", "swift", "c", "h", "cpp", "cs", "php",
+            "sh", "json", "yaml", "yml", "toml", "xml", "sql", "css", "scss",
+        )
+
+        /** By the server's file kind, else the name's extension; checked in the same order iOS checks it. */
+        fun of(output: ChatOutput): OutputType {
+            val ext = output.name.substringAfterLast('.', "").lowercase()
+            val kind = output.fileKind ?: output.mimeType?.substringBefore('/')
+            return when {
+                kind == "pdf" || kind == "docx" -> Document
+                ext in setOf("md", "markdown", "txt", "doc", "pptx", "ppt") -> Document
+                ext in setOf("csv", "tsv", "xlsx", "xls") -> Spreadsheet
+                ext in setOf("html", "htm") -> Page
+                kind == "image" -> Picture
+                kind == "audio" -> Audio
+                kind == "video" -> Video
+                ext in CODE -> Code
+                else -> File
+            }
+        }
+    }
+}
+
+/** What a task list row is called. */
+object TaskRows {
+    /** A follow is named by what it follows; its service's name leads its line instead. */
+    fun title(row: cc.romeos.mobile.net.TaskRow): String = when (row) {
+        is cc.romeos.mobile.net.TaskRow.Task -> row.task.title
+        is cc.romeos.mobile.net.TaskRow.Check -> row.check.name
+        is cc.romeos.mobile.net.TaskRow.Follow -> row.target
+        is cc.romeos.mobile.net.TaskRow.Routine -> row.name
+    }
+}
+
+object Outputs {
+    /** A thumbnail's width in a row: one the server makes (160, 320, 900 or 2048). */
+    const val THUMB_WIDTH = 160
+
+    /**
+     * Where an output's thumbnail loads from: its `/api/...` link on the instance, with the
+     * width the server needs added to whatever query it already has; null for any other link.
+     */
+    fun thumbnailAddress(origin: String, url: String, width: Int = THUMB_WIDTH): String? {
+        if (!url.startsWith("/api/") || url.startsWith("//")) return null
+        return origin.trimEnd('/') + url + (if ('?' in url) "&" else "?") + "w=$width"
+    }
+
+    /** Past this many outputs, the tab offers All, Files and Media. */
+    const val FILTER_FROM = 10
+
+    /** An output's name as a title: dashes and underscores read as spaces, first letter up, extension kept. */
+    fun title(name: String): String {
+        val dot = name.lastIndexOf('.')
+        val (base, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+        val spaced = base.replace('-', ' ').replace('_', ' ').trim()
+        return spaced.replaceFirstChar { it.uppercaseChar() } + ext
+    }
+
+    /** How a tap opens it: a page or a drawing goes to the share sheet, since a viewer would run its script. */
+    fun shares(output: ChatOutput): Boolean = cc.romeos.mobile.chat.LinkedFile.sharedOnly(output.name)
+}

@@ -60,7 +60,7 @@ export type WhatsAppConnectionStatus = "disconnected" | "connecting" | "open";
  * `useMultiFileAuthState` (still used by the transient pairing socket the
  * channels API drives). The registry injects a custom in-memory provider whose
  * `saveCreds` write-through is `kit.persist` (see
- * `connections/integrations/whatsapp-auth-state.ts`).
+ * `connections/kinds/whatsapp/auth-state.ts`).
  */
 export type WhatsAppAuthProvider = () => Promise<{
   state: AuthenticationState;

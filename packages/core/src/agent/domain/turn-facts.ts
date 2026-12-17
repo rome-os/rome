@@ -18,12 +18,23 @@ export interface TurnActor {
   readonly accountId?: string;
   /** The guardian's seat. */
   readonly userId?: string;
+  /** A community account, by its platform's id. */
+  readonly account?: { readonly platform: string; readonly id: string };
+  /** The installation a community account belongs to. */
+  readonly installationId?: string;
 }
 
 /** Whether two inputs speak for the same person, or both for no one. */
 export function sameActor(a: TurnActor | undefined, b: TurnActor | undefined): boolean {
   if (!a || !b) return a === b;
-  return a.kind === b.kind && a.accountId === b.accountId && a.userId === b.userId;
+  return (
+    a.kind === b.kind &&
+    a.accountId === b.accountId &&
+    a.userId === b.userId &&
+    a.account?.platform === b.account?.platform &&
+    a.account?.id === b.account?.id &&
+    a.installationId === b.installationId
+  );
 }
 
 /**
@@ -58,6 +69,7 @@ export interface TurnFacts {
   /** Where the running turn stands, else where the session does. */
   threadContext(): ThreadContext | undefined;
   sharedContext(): Record<string, unknown> | undefined;
+  turnSharedContext?(): Record<string, unknown> | undefined;
   /** The level the running turn pushes its messages at, or undefined when it pushes none. */
   pushLevel(): PushLevel | undefined;
   /** Who the running turn acts for, or undefined for a turn no person started. */

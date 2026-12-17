@@ -449,6 +449,17 @@ final class Workspace {
         return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
     }
 
+    /// The app a tap on a chat's avatar opens: an app chat's, once the chat
+    /// exists and while the app has a page, as Apps opens it. One the apps
+    /// list does not hold, such as an app that ships with Rome, is opened at
+    /// `/full/apps/<id>`. Nil for a blank topic chat, a chat with no app and
+    /// a stopped app: the tap opens the Agent page then.
+    func headerApp(_ chatId: String?) -> InstalledApp? {
+        guard let chatId, let app = chatApp(chatId) else { return nil }
+        if apps.contains(where: { $0.id == app.id }) && app.fullHref == nil { return nil }
+        return app
+    }
+
     /// A Concierge chat's settings, as the server has them.
     func chatSettings(_ chatId: String) async throws -> ChatSettings {
         try await backend.chatSettings(chatId: chatId)
@@ -535,14 +546,18 @@ final class Workspace {
 
     /// Where a link to chat `id` opens: the main Chat, a topic chat or a task
     /// chat, from the lists already read, else from the chat list read again
-    /// (a topic chat just started is in neither yet). Nil for a chat the app
-    /// does not open, such as another agent's, or one it cannot find.
+    /// (a topic chat just started is in neither yet), else from the chat's own
+    /// read, which also finds another person's Concierge chat and an archived
+    /// one that no list holds. Nil for a chat the app does not open, such as
+    /// another agent's, or one it cannot find.
     func chatLinkTarget(_ id: String) async -> SearchHitTarget? {
         if isMainChat(id) { return .main }
         if topics.chat(id) != nil || archivedTopics.contains(id) { return .topic(id) }
         if let known = taskChats.chats[id], let target = Self.chatLinkTarget(known) { return target }
         await taskChats.refresh()
-        guard let session = taskChats.chats[id], let target = Self.chatLinkTarget(session) else { return nil }
+        var found = taskChats.chats[id]
+        if found == nil { found = try? await backend.chatSession(id) }
+        guard let session = found, let target = Self.chatLinkTarget(session) else { return nil }
         if case .topic = target {
             if archivedTopics.note(session) { topics.remove(id) } else { topics.refresh() }
         }
@@ -552,9 +567,11 @@ final class Workspace {
     /// What kind of chat `session` is, for a link to it: a task chat, a
     /// Concierge topic chat, or nil for any other agent's chat.
     nonisolated static func chatLinkTarget(_ session: ChatSession) -> SearchHitTarget? {
-        if session.triggerKind == ChatSession.taskChatTrigger { return .taskChat(session.id, title: session.name) }
-        if session.agentName == ChatSession.conciergeAgent { return .topic(session.id) }
-        return nil
+        switch session.chatKind {
+        case "task": return .taskChat(session.id, title: session.name)
+        case "topic", "main": return .topic(session.id)
+        default: return nil
+        }
     }
 
     /// Whether topic chat `chatId` is archived: it opens read only.
@@ -842,15 +859,27 @@ final class AppModel {
         case signingIn
         case connecting(host: String)
         case stopped(instanceName: String)
+        /// Rome Cloud is setting the instance up; it opens once it runs.
+        case settingUp(instanceName: String)
+        /// The instance's setup failed: Rome Cloud's dashboard tries it again.
+        case setupFailed(instanceName: String)
         case noInstance
         case ready
 
-        /// Signed in, with no instance to open: one stopped, or none listed.
+        /// Signed in, with no instance to open: one stopped, being set up or
+        /// whose setup failed, or none listed.
         var waitsOnAnInstance: Bool {
             switch self {
-            case .stopped, .noInstance: return true
+            case .stopped, .settingUp, .setupFailed, .noInstance: return true
             default: return false
             }
+        }
+
+        /// The page for `instance`, which does not run.
+        static func waiting(on instance: CloudInstance) -> Phase {
+            if instance.isSettingUp { return .settingUp(instanceName: instance.name) }
+            if instance.setupFailed { return .setupFailed(instanceName: instance.name) }
+            return .stopped(instanceName: instance.name)
         }
 
         /// Not on the sign-in screen: the phone may be a device. The sign-in
@@ -1430,12 +1459,16 @@ final class AppModel {
 
     /// Picks and opens an instance. The one this device opened last wins, then
     /// the only running one, then the first running one.
-    func openInstance(preferring id: String?) async {
+    /// `quietly`: the page waiting on an instance looks again. Only a change
+    /// shows, and a list that cannot be read leaves the page as it is.
+    func openInstance(preferring id: String?, quietly: Bool = false) async {
         let account = cloud.account.stamp()
         do {
             let list = try await cloud.listInstances()
             // Signed out or into another account meanwhile: that one decides.
             guard account.isCurrent else { return }
+            // Left the page meanwhile: a quiet look changes nothing.
+            if quietly, !phase.waitsOnAnInstance { return }
             take(list)
             // A tapped push or widget link for a stopped instance: its stopped page at once.
             if let wanted = pendingInstanceID, wanted == id,
@@ -1457,7 +1490,7 @@ final class AppModel {
             let chosen = running.first { $0.id == id } ?? running.first { $0.id == remembered } ?? running.first
             guard let chosen else {
                 if let stopped = list.first(where: { $0.id == (id ?? remembered) }) ?? list.first {
-                    phase = .stopped(instanceName: stopped.name)
+                    phase = .waiting(on: stopped)
                 } else {
                     phase = .noInstance
                 }
@@ -1466,6 +1499,7 @@ final class AppModel {
             await connect(to: chosen)
         } catch {
             guard account.isCurrent else { return }
+            if quietly, error as? AuthError != .cloudUnauthorized { return }
             if error as? AuthError == .cloudUnauthorized {
                 // A local Rome stays open: Rome Cloud signs out only its own.
                 if !opensLocal { phase = .signedOut }
@@ -1618,6 +1652,13 @@ final class AppModel {
         #endif
     }
 
+    /// The page waiting on an instance looks at Rome Cloud's list again,
+    /// with no opening screen: one that runs now opens.
+    func checkQuietly() async {
+        guard phase.waitsOnAnInstance else { return }
+        await openInstance(preferring: stoppedInstanceID, quietly: true)
+    }
+
     func retry() async {
         signInError = nil
         browserSignIn = nil
@@ -1694,7 +1735,8 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, opened files, recent apps, update prompts already answered, the folded topic chats,
+    /// pictures, opened files, recent apps, what apps' pages keep,
+    /// update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1714,6 +1756,8 @@ final class AppModel {
         InstanceRelease.removeAll()
         // The account picture, fetched through the shared session.
         URLCache.shared.removeAllCachedResponses()
+        // What the instances' pages and apps keep on the disk.
+        AppWebStore.removeAll()
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstance)
         UserDefaults.standard.removeObject(forKey: Defaults.lastInstanceRecord)
         KeptIdentity.removeAll()

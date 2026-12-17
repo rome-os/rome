@@ -17,7 +17,8 @@ import { artifactOwnerId } from "@/lib/artifact-name";
 import { prettyAgentName } from "@/lib/agent-name";
 import { resolveAppToOpen } from "@/lib/chat-helpers";
 import { deleteSession } from "@/lib/chat-api";
-import { chatPath, MAIN_CHAT_PATH } from "@/lib/chat-session";
+import { chatPath, isConciergeChatKind, MAIN_CHAT_PATH } from "@/lib/chat-session";
+import { useChatKind } from "@/hooks/use-chat-kind";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
 import { SessionAvatar } from "@/components/chat/SessionAvatar";
@@ -38,7 +39,7 @@ import { ChatWidget } from "./ChatWidget";
 import { DesktopWidget } from "./DesktopWidget";
 import { ProjectsWidget } from "./ProjectsWidget";
 import { ChatComponent } from "@/components/chat/ChatComponent";
-import { useConciergeChatId, useConciergeChats, useConciergeName } from "@/hooks/use-concierge";
+import { useConciergeChatId, useConciergeName } from "@/hooks/use-concierge";
 import { COMPACT_WIDTH, ToolWorkspace } from "./ToolWorkspace";
 import { useToolTrace } from "./tool-trace";
 import { getWidgetFullHref } from "./widget-links";
@@ -64,6 +65,11 @@ import {
   WorkspaceContextRegistryContext,
 } from "./workspace-context";
 import { createWorkspaceEventBus, WorkspaceEventBusContext } from "./workspace-event-bus";
+import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
+import {
+  ASK_ROME_COMMENT_EVENT,
+  type AskRomeComment,
+} from "@/components/chat/reply/comment-sources";
 import { createWorkspaceStore, WorkspaceStoreContext } from "./workspace-store";
 
 // App widgets render their real installed-app identity (icon + display name),
@@ -289,10 +295,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
 
   // An app chat opens with its app's tab shown, once each time it is entered
   // and its layout is in (docs/domains/chats.md#app-chat).
-  const conciergeChats = useConciergeChats();
-  const appChatAppId = urlSessionId
-    ? conciergeChats.find((chat) => chat.id === urlSessionId)?.appId
-    : undefined;
+  const appChatAppId = useChatKind(urlSessionId)?.appId;
   const appChatAppIdRef = useRef(appChatAppId);
   appChatAppIdRef.current = appChatAppId;
   const appShownForRef = useRef<string | null>(null);
@@ -443,14 +446,10 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     forkable,
   } = useSessionIdentity(chatSessionId);
   const conciergeName = useConciergeName();
-  const isConcierge =
-    chatSessionId !== undefined &&
-    (chatSessionId === conciergeChatId || conciergeChats.some((chat) => chat.id === chatSessionId));
+  const openKind = useChatKind(chatSessionId);
+  const isConcierge = openKind ? isConciergeChatKind(openKind.kind) : false;
   // The main chat goes by the guardian's name for the agent, not the session name the server stores.
-  const isMainConcierge =
-    chatSessionId !== undefined &&
-    (chatSessionId === conciergeChatId ||
-      conciergeChats.some((chat) => chat.id === chatSessionId && chat.main));
+  const isMainConcierge = openKind?.kind === "main";
   const chatName = isMainConcierge ? conciergeName : sessionName;
   // The chat a guardian names is the one they keep a tab on, so the name
   // outranks the route's own title. Claimed here rather than in FreePage so it
@@ -472,90 +471,104 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     navigate(forkable ? "/chat" : MAIN_CHAT_PATH);
   }, [chatSessionId, forkable, navigate]);
 
+  // Ask Rome in a file's preview beside the chat puts its comment in the
+  // chat's composer, as an app's tab does. A chat not made yet takes none.
+  const fileAskRome = useMemo<FileAskRomeTarget | null>(
+    () =>
+      chatSessionId
+        ? { add: (comment) => eventBus.emit<AskRomeComment>(ASK_ROME_COMMENT_EVENT, comment) }
+        : null,
+    [chatSessionId, eventBus],
+  );
+
   return (
     <WorkspaceEventBusContext.Provider value={eventBus}>
-      <WorkspaceStoreContext.Provider value={workspaceStore}>
-        <WorkspaceContextRegistryContext.Provider value={workspaceContextRegistry}>
-          <ToolWorkspace
-            placements={placements}
-            view={toolView}
-            selectTool={selectTool}
-            setCollapsed={setToolsCollapsed}
-            addWidget={addWidget}
-            removeWidget={handleRemoveWidget}
-            openTab={openTab}
-            closeTab={closeTab}
-            label={widgetLabel}
-            icon={(widget) => <WidgetIcon widget={widget} />}
-            content={(widget, dragging) => (
-              <WidgetContent widget={widget} dragging={dragging} sessionId={chatSessionId} />
-            )}
-            fullHref={getWidgetFullHref}
-            // App tiles navigate inside a frozen iframe, so persist the live
-            // route before the link is followed; the href then carries it.
-            onOpenIntent={flushAppLink}
-            activations={toolActivations}
-            taskChat={(id, onGone) => (
-              <ChatComponent
-                sessionId={id}
-                onSessionCreated={() => {}}
-                onSessionNotFound={onGone}
-              />
-            )}
-          >
-            <ChatWidget
-              sessionId={chatSessionId}
-              onSessionChosen={handleSessionChosen}
-              onSessionLayout={handleSessionLayout}
-              initialProjectName={initialProjectName}
-              initialDeviceFolder={initialDeviceFolder}
-              initialAgentMention={initialAgentMention}
-              initialDraftText={initialDraftText}
-              initialSkillName={initialSkillName}
-            />
-            {/* A portal: it renders in the mobile header, and sits here so it
-                reads the pane's open state. */}
-            <SlotContent name="mobileHeader">
-              {isConcierge ? (
-                // The chat floats its own header once it shows, and the
-                // shell's bar steps aside for it; until then the bar stays
-                // empty rather than naming the chat twice.
-                <div className="min-w-0 flex-1" />
-              ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <SessionAvatar
-                    iconUrl={pinnedAgentMention?.iconUrl}
-                    label={pinnedAgentMention?.appLabel}
-                    model={model}
-                    reasoningEffort={reasoningEffort}
-                  />
-                  {sessionLoading ? (
-                    <SessionLoadingTitle />
-                  ) : (
-                    <span className="truncate text-ui text-foreground">
-                      {chatName?.trim() || pinnedAgentMention?.appLabel || t("recentChats.newChat")}
-                    </span>
-                  )}
-                  {/* Same label as the desktop navbar. */}
-                  {sessionName?.trim() && pinnedAgentMention && (
-                    <span className="shrink-0 truncate text-aux text-muted-foreground">
-                      {pinnedAgentMention.appLabel}
-                    </span>
-                  )}
-                </div>
+      <FileAskRomeContext.Provider value={fileAskRome}>
+        <WorkspaceStoreContext.Provider value={workspaceStore}>
+          <WorkspaceContextRegistryContext.Provider value={workspaceContextRegistry}>
+            <ToolWorkspace
+              placements={placements}
+              view={toolView}
+              selectTool={selectTool}
+              setCollapsed={setToolsCollapsed}
+              addWidget={addWidget}
+              removeWidget={handleRemoveWidget}
+              openTab={openTab}
+              closeTab={closeTab}
+              label={widgetLabel}
+              icon={(widget) => <WidgetIcon widget={widget} />}
+              content={(widget, dragging) => (
+                <WidgetContent widget={widget} dragging={dragging} sessionId={chatSessionId} />
               )}
-              <MobileChatMenu
-                chatSessionId={chatSessionId}
-                // The main chat is never deleted.
-                deletable={!isMainConcierge}
-                onShare={() => eventBus.emit("share:start", {})}
-                onDelete={() => void handleDeleteSession()}
+              fullHref={getWidgetFullHref}
+              // App tiles navigate inside a frozen iframe, so persist the live
+              // route before the link is followed; the href then carries it.
+              onOpenIntent={flushAppLink}
+              activations={toolActivations}
+              taskChat={(id, onGone) => (
+                <ChatComponent
+                  sessionId={id}
+                  onSessionCreated={() => {}}
+                  onSessionNotFound={onGone}
+                />
+              )}
+            >
+              <ChatWidget
+                sessionId={chatSessionId}
+                onSessionChosen={handleSessionChosen}
+                onSessionLayout={handleSessionLayout}
+                initialProjectName={initialProjectName}
+                initialDeviceFolder={initialDeviceFolder}
+                initialAgentMention={initialAgentMention}
+                initialDraftText={initialDraftText}
+                initialSkillName={initialSkillName}
               />
-              <ToolsToggle unread={toolView.unreadIds.length > 0} />
-            </SlotContent>
-          </ToolWorkspace>
-        </WorkspaceContextRegistryContext.Provider>
-      </WorkspaceStoreContext.Provider>
+              {/* A portal: it renders in the mobile header, and sits here so it
+                reads the pane's open state. */}
+              <SlotContent name="mobileHeader">
+                {isConcierge ? (
+                  // The chat floats its own header once it shows, and the
+                  // shell's bar steps aside for it; until then the bar stays
+                  // empty rather than naming the chat twice.
+                  <div className="min-w-0 flex-1" />
+                ) : (
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <SessionAvatar
+                      iconUrl={pinnedAgentMention?.iconUrl}
+                      label={pinnedAgentMention?.appLabel}
+                      model={model}
+                      reasoningEffort={reasoningEffort}
+                    />
+                    {sessionLoading ? (
+                      <SessionLoadingTitle />
+                    ) : (
+                      <span className="truncate text-ui text-foreground">
+                        {chatName?.trim() ||
+                          pinnedAgentMention?.appLabel ||
+                          t("recentChats.newChat")}
+                      </span>
+                    )}
+                    {/* Same label as the desktop navbar. */}
+                    {sessionName?.trim() && pinnedAgentMention && (
+                      <span className="shrink-0 truncate text-aux text-muted-foreground">
+                        {pinnedAgentMention.appLabel}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <MobileChatMenu
+                  chatSessionId={chatSessionId}
+                  // The main chat is never deleted.
+                  deletable={!isMainConcierge}
+                  onShare={() => eventBus.emit("share:start", {})}
+                  onDelete={() => void handleDeleteSession()}
+                />
+                <ToolsToggle unread={toolView.unreadIds.length > 0} />
+              </SlotContent>
+            </ToolWorkspace>
+          </WorkspaceContextRegistryContext.Provider>
+        </WorkspaceStoreContext.Provider>
+      </FileAskRomeContext.Provider>
     </WorkspaceEventBusContext.Provider>
   );
 }

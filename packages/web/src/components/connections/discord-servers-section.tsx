@@ -9,6 +9,7 @@ import {
   SectionHeading,
   SectionTitle,
 } from "@rome-os/ui/page";
+import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { DetailPaneActions } from "@/components/connections/detail-pane";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,10 @@ interface DiscordServer {
   serverName: string;
   /** Its icon on Discord's CDN, or null when it has none. */
   serverIcon: string | null;
+  /** Its installation, or null while Rome Cloud names none. */
+  installationId: string | null;
+  /** Whether someone trusts the installation. */
+  trusted: boolean;
 }
 
 const BASE = "/api/connections/discord-app";
@@ -142,12 +147,14 @@ export function DiscordServersSection({
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
   const load = useCallback(async () => {
     try {
       const response = await fetch(`${BASE}/servers`);
       if (!response.ok) throw new Error(String(response.status));
       const data = (await response.json()) as { servers: DiscordServer[] };
       setServers(data.servers);
+      setReads((n) => n + 1);
       setLoadError(false);
     } catch {
       setLoadError(true);
@@ -250,17 +257,29 @@ export function DiscordServersSection({
         <ul className="grid gap-2">
           {servers?.map((server) => (
             <li key={server.serverId} className="grid">
-              <Card className="flex-row items-center gap-3 p-3">
-                <Mark name={server.serverName || "?"} icon={server.serverIcon} />
-                <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
-                  {server.serverName || server.serverId}
-                </span>
-                {removing === server.serverId ? (
-                  <span className="text-aux text-muted-foreground">
-                    {t("channels.discordApp.removing")}
+              <Card className="gap-3 p-3">
+                <div className="flex items-center gap-3">
+                  <Mark name={server.serverName || "?"} icon={server.serverIcon} />
+                  <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
+                    {server.serverName || server.serverId}
                   </span>
-                ) : (
-                  serverMenu(server)
+                  {removing === server.serverId ? (
+                    <span className="text-aux text-muted-foreground">
+                      {t("channels.discordApp.removing")}
+                    </span>
+                  ) : (
+                    serverMenu(server)
+                  )}
+                </div>
+                {server.installationId && (
+                  <CommunityTrustSwitch
+                    community="server"
+                    installationId={server.installationId}
+                    trusted={server.trusted}
+                    readAt={reads}
+                    disabled={removing === server.serverId}
+                    onChanged={load}
+                  />
                 )}
               </Card>
             </li>

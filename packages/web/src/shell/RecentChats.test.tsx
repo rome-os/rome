@@ -16,6 +16,7 @@ import {
   fakeSocketLiveEventsClient,
 } from "@/test/fake-websocket";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
+import type { ConciergeChatDto } from "@rome/api-types/concierge";
 import { chatSessionTopicName } from "@rome/api-types/live-events";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { RecentChats } from "./RecentChats";
@@ -24,7 +25,7 @@ import { RecentChats } from "./RecentChats";
 // serve; each test that needs the entry sets the id here.
 const concierge = rs.hoisted(() => ({
   chatId: null as string | null,
-  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number }>,
+  chats: [] as ConciergeChatDto[],
   // Reads the Concierge's list from the server, so a refetch shows.
   fromServer: false,
 }));
@@ -39,6 +40,15 @@ rs.mock("@/hooks/use-concierge", () => ({
   }),
   useConciergeChats: () =>
     concierge.fromServer ? conciergeModule.useConciergeChats() : concierge.chats,
+  // The topic chats as the server lists them under the status filter: in
+  // `concierge.chats` order, an archived one only under archived and all.
+  useTopicChats: (status: "active" | "archived" | "all", scope: "mine" | "all" = "mine") =>
+    concierge.fromServer
+      ? conciergeModule.useTopicChats(status, scope)
+      : concierge.chats.filter(
+          (chat) =>
+            !chat.main && (status === "all" || (status === "archived") === Boolean(chat.archived)),
+        ),
 }));
 
 beforeAll(async () => {
@@ -77,6 +87,7 @@ interface MockSession {
   pinnedAt?: string | null;
   agentName?: string;
   triggerKind?: string;
+  kind?: string;
   /** What `GET /chat/sessions/:id` adds for a task chat: the Concierge chat it reports to. */
   taskOf?: { conciergeChatId: string; conciergeChatName: string; main: boolean };
   deviceFolder?: { deviceId: string; deviceName: string; platform: string | null; path: string };
@@ -92,6 +103,7 @@ function sessionRow(id: string, name: string, extra: Partial<MockSession> = {}):
     unread: false,
     projectName: "default",
     projectPath: "default",
+    kind: "common",
     ...extra,
   };
 }
@@ -208,8 +220,8 @@ describe("RecentChats", () => {
     concierge.chatId = "concierge";
     mockSessions(
       [
-        { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
-        { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge" },
+        { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge", kind: "main" },
+        { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge", kind: "task" },
         sessionRow("mine", "My own chat"),
       ],
       { agentName: "Milo" },
@@ -234,11 +246,12 @@ describe("RecentChats", () => {
       { id: "topic-1", name: "Trips", main: false, unread: 0 },
     ];
     mockSessions([
-      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
-      { ...sessionRow("topic-1", "Trips"), agentName: "core:concierge" },
+      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge", kind: "main" },
+      { ...sessionRow("topic-1", "Trips"), agentName: "core:concierge", kind: "topic" },
       {
         ...sessionRow("task-1", "Find flights"),
         triggerKind: "concierge",
+        kind: "task",
         taskOf: { conciergeChatId: "topic-1", conciergeChatName: "Trips", main: false },
       },
     ]);
@@ -252,9 +265,9 @@ describe("RecentChats", () => {
     concierge.chatId = "concierge";
     seedChatListMode({ mode: "chat" });
     mockSessions([
-      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge" },
-      { ...sessionRow("topic-1", "Calendar"), agentName: "core:concierge" },
-      { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge" },
+      { ...sessionRow("concierge", "Concierge"), agentName: "core:concierge", kind: "main" },
+      { ...sessionRow("topic-1", "Calendar"), agentName: "core:concierge", kind: "topic" },
+      { ...sessionRow("task-1", "Find flights"), triggerKind: "concierge", kind: "task" },
       sessionRow("mine", "My own chat"),
       { ...sessionRow("fork-1", "A fork"), parentSessionId: "mine" },
     ]);
@@ -283,7 +296,7 @@ describe("RecentChats", () => {
         ...extra,
       }) as MockSession;
     mockSessions([
-      row("task-1", "Find flights", { triggerKind: "concierge" }),
+      row("task-1", "Find flights", { triggerKind: "concierge", kind: "task" }),
       row("mine", "My own chat"),
     ]);
     renderRecentChats();
@@ -317,7 +330,7 @@ describe("RecentChats", () => {
             unread: false,
             projectName: "default",
             projectPath: "default",
-            ...(id === "task-1" ? { triggerKind: "concierge" } : {}),
+            ...(id === "task-1" ? { triggerKind: "concierge", kind: "task" } : {}),
           }) as MockSession,
       ),
     );
@@ -388,6 +401,7 @@ describe("RecentChats", () => {
         projectPath: "default",
         archivedAt: "2026-07-09T13:00:00.000Z",
         triggerKind: "concierge",
+        kind: "task",
       } as MockSession,
       {
         id: "old",
@@ -593,6 +607,7 @@ describe("RecentChats", () => {
     const topic = (id: string, name: string, extra: Partial<MockSession> = {}) => ({
       ...sessionRow(id, name),
       agentName: "core:concierge",
+      kind: "topic",
       ...extra,
     });
 
@@ -606,22 +621,27 @@ describe("RecentChats", () => {
       ];
     });
 
-    it("lists pinned topic chats first, the latest pin on top, each with a pin", async () => {
-      mockSessions([
-        topic("concierge", "Concierge"),
-        topic("topic-old", "Old pin", {
-          activityAt: "2026-07-01T10:00:00.000Z",
-          pinnedAt: "2026-07-02T10:00:00.000Z",
-        }),
-        topic("topic-new", "New pin", {
-          activityAt: "2026-07-01T09:00:00.000Z",
+    it("draws pinned topic chats in the server's order, each with a pin", async () => {
+      concierge.chats = [
+        { id: "concierge", name: "Concierge", main: true, unread: 0 },
+        {
+          id: "topic-new",
+          name: "New pin",
+          main: false,
+          unread: 0,
           pinnedAt: "2026-07-03T10:00:00.000Z",
-        }),
-        // The latest activity, but not pinned: under the pins.
-        topic("topic-busy", "Busy", { activityAt: "2026-07-09T10:00:00.000Z" }),
-      ]);
+        },
+        {
+          id: "topic-old",
+          name: "Old pin",
+          main: false,
+          unread: 0,
+          pinnedAt: "2026-07-02T10:00:00.000Z",
+        },
+        { id: "topic-busy", name: "Busy", main: false, unread: 0, pinnedAt: null },
+      ];
+      mockSessions([topic("concierge", "Concierge")]);
       const { container } = renderRecentChats();
-      // The pins come with the chat list, after the Concierge's own list.
       await waitFor(() =>
         expect(
           screen.getByRole("link", { name: "New pin" }).querySelector("[data-topic-pinned]"),
@@ -635,6 +655,7 @@ describe("RecentChats", () => {
     });
 
     it("pins and unpins a topic chat from its menu", async () => {
+      concierge.chats[1] = { ...concierge.chats[1]!, pinnedAt: "2026-07-02T10:00:00.000Z" };
       const spy = mockSessions([
         topic("concierge", "Concierge"),
         topic("topic-old", "Old pin", { pinnedAt: "2026-07-02T10:00:00.000Z" }),
@@ -658,6 +679,16 @@ describe("RecentChats", () => {
 
     it("shows an archived topic chat unpinned, with no pin in its menu", async () => {
       localStorage.setItem("rome-recent-chats-status-filter", "archived");
+      concierge.chats = [
+        {
+          id: "old-topic",
+          name: "Old topic",
+          main: false,
+          unread: 0,
+          pinnedAt: null,
+          archived: true,
+        },
+      ];
       mockSessions([
         topic("concierge", "Concierge"),
         topic("old-topic", "Old topic", {
@@ -835,6 +866,7 @@ describe("RecentChats", () => {
               ? [
                   sessionRow("old-topic", "Old topic", {
                     agentName: "core:concierge",
+                    kind: "topic",
                     archivedAt: "2026-07-08T12:00:00.000Z",
                   }),
                 ]
@@ -852,6 +884,15 @@ describe("RecentChats", () => {
     };
     const unarchive = async (user: ReturnType<typeof userEvent.setup>) => {
       localStorage.setItem("rome-recent-chats-status-filter", "archived");
+      concierge.chats = concierge.chats.filter((chat) => chat.id !== "old-topic");
+      concierge.chats.push({
+        id: "old-topic",
+        name: "Old topic",
+        main: false,
+        unread: 0,
+        pinnedAt: null,
+        archived: true,
+      });
       renderRecentChats();
       await user.click(await screen.findByRole("button", { name: "Actions for Old topic" }));
       await user.click(await screen.findByRole("menuitem", { name: "Unarchive chat" }));
@@ -1145,6 +1186,103 @@ describe("RecentChats", () => {
     });
   });
 
+  it.each([
+    false,
+    true,
+  ])("refreshes foreign topics on running and stop, initially listed %s", async (initiallyListed) => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    localStorage.setItem("rome-recent-chats-scope", "all");
+    let title = "Foreign topic";
+    let listed = initiallyListed;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/concierge/chats"))
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Main chat", main: true, unread: 0 },
+            ...(listed ? [{ id: "foreign", name: title, main: false, unread: 0 }] : []),
+          ],
+        });
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      if (url.startsWith("/api/chat/sessions?")) return Response.json([]);
+      if (url === "/api/chat/sessions/foreign")
+        return Response.json({
+          id: "foreign",
+          name: title,
+          agentName: "core:concierge",
+          kind: "topic",
+          createdAt: "2026-07-01T00:00:00.000Z",
+          activityAt: "2026-07-02T00:00:00.000Z",
+        });
+      return Response.json({});
+    }) as typeof fetch);
+    FakeWebSocket.instances = [];
+    renderRecentChats("/chat/concierge", fakeSocketLiveEventsClient());
+    if (initiallyListed) expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    else {
+      await screen.findByRole("link", { name: "Main chat" });
+      expect(screen.queryByRole("link", { name: title })).toBeNull();
+    }
+    listed = true;
+    let socket!: FakeWebSocket;
+    act(() => {
+      socket = acceptLatestSocket();
+    });
+    act(() =>
+      socket.receive({
+        type: "event",
+        topic: "chat.status",
+        event: "session_running",
+        data: { sessionId: "foreign", running: true },
+      }),
+    );
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    title = "Foreign renamed";
+    act(() =>
+      socket.receive({
+        type: "event",
+        topic: "chat.status",
+        event: "session_running",
+        data: { sessionId: "foreign", running: false },
+      }),
+    );
+    expect(await screen.findByRole("link", { name: title })).toBeTruthy();
+  });
+
+  it("passes All chats to the Concierge list, then returns to My chats", async () => {
+    concierge.chatId = "concierge";
+    concierge.fromServer = true;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/concierge/chats")) {
+        const all = new URL(url, "http://localhost").searchParams.get("scope") === "all";
+        return Response.json({
+          chats: [
+            { id: "concierge", name: "Main chat", main: true, unread: 0 },
+            { id: "own-topic", name: "Own topic", main: false, unread: 0 },
+            ...(all ? [{ id: "other-topic", name: "Other topic", main: false, unread: 0 }] : []),
+          ],
+        });
+      }
+      if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
+      if (url.startsWith("/api/chat/sessions")) return Response.json([]);
+      return Response.json({});
+    }) as typeof fetch);
+    const user = userEvent.setup();
+    renderRecentChats();
+    expect(await screen.findByRole("link", { name: "Own topic" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Other topic" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "List settings" }));
+    await user.click(screen.getByRole("menuitem", { name: "All chats" }));
+    expect(await screen.findByRole("link", { name: "Other topic" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "List settings" }));
+    await user.click(screen.getByRole("menuitem", { name: "My chats" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Other topic" })).toBeNull());
+    expect(screen.getByRole("link", { name: "Own topic" })).toBeTruthy();
+  });
+
   it("defaults to My chats and persists a scope toggle across remounts", async () => {
     const fetchSpy = mockSessions([]);
     const user = userEvent.setup();
@@ -1317,7 +1455,7 @@ describe("RecentChats", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/chat/sessions")) return Response.json([]);
-      if (url === "/api/concierge/chats") {
+      if (url === "/api/concierge/chats?includeChannelChats=1") {
         conciergeCalls += 1;
         return Response.json({
           chats: [
@@ -2089,6 +2227,7 @@ describe("RecentChats", () => {
       id,
       name,
       agentName: "core:concierge",
+      kind: "topic",
       createdAt: "2026-07-01T00:00:00.000Z",
       activityAt: "2026-07-08T10:00:00.000Z",
       lastSeenActivityAt: null,
@@ -2105,6 +2244,7 @@ describe("RecentChats", () => {
       concierge.chats = [
         { id: "concierge", name: "Concierge", main: true, unread: 0 },
         { id: "topic-1", name: "Live topic", main: false, unread: 0 },
+        { id: "topic-2", name: "Old topic", main: false, unread: 0, archived: true },
       ];
       mockSessions([
         topic("concierge", "Concierge"),
@@ -2147,31 +2287,18 @@ describe("RecentChats", () => {
     });
   });
 
-  it("lists every topic chat latest first, with no More row", async () => {
+  it("lists every topic chat in the server's order, with no More row", async () => {
     concierge.chatId = "concierge";
     concierge.chats = [
       { id: "concierge", name: "Concierge", main: true, unread: 0 },
-      ...Array.from({ length: 7 }, (_, index) => ({
-        id: `topic-${index + 1}`,
-        name: `Topic ${index + 1}`,
+      ...[7, 6, 5, 4, 3, 2, 1].map((n) => ({
+        id: `topic-${n}`,
+        name: `Topic ${n}`,
         main: false,
         unread: 0,
       })),
     ];
-    // The list's activity times decide the order: topic 7 moved last.
-    mockSessions(
-      concierge.chats.slice(1).map((chat, index) => ({
-        id: chat.id,
-        name: chat.name,
-        agentName: "core:concierge",
-        createdAt: "2026-07-01T00:00:00.000Z",
-        activityAt: new Date(Date.UTC(2026, 6, 2 + index)).toISOString(),
-        lastSeenActivityAt: null,
-        unread: false,
-        projectName: "default",
-        projectPath: "default",
-      })) as MockSession[],
-    );
+    mockSessions([]);
     renderRecentChats();
 
     await waitFor(() =>
@@ -2188,10 +2315,12 @@ describe("RecentChats", () => {
     concierge.chatId = "concierge";
     concierge.fromServer = true;
     const unread: Record<string, number> = {};
+    const older = new Set(["topic-1"]);
     const topics = Array.from({ length: 6 }, (_, index) => ({
       id: `topic-${index + 1}`,
       name: `Topic ${index + 1}`,
       agentName: "core:concierge",
+      kind: "topic",
       createdAt: "2026-07-01T00:00:00.000Z",
       activityAt: new Date(Date.UTC(2026, 6, 2 + index)).toISOString(),
       lastSeenActivityAt: null,
@@ -2199,11 +2328,10 @@ describe("RecentChats", () => {
       projectName: "default",
       projectPath: "default",
     }));
-    topics[0].activityAt = "2026-06-01T00:00:00Z";
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/chat/sessions")) return Response.json(topics);
-      if (url === "/api/concierge/chats") {
+      if (url === "/api/concierge/chats?includeChannelChats=1") {
         return Response.json({
           chats: [
             { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -2212,6 +2340,7 @@ describe("RecentChats", () => {
               name: t.name,
               main: false,
               unread: unread[t.id] ?? 0,
+              ...(older.has(t.id) ? { older: true } : {}),
             })),
           ],
         });
@@ -2235,8 +2364,8 @@ describe("RecentChats", () => {
       ),
     ).toEqual([]);
 
-    topics[0].activityAt = new Date(Date.now()).toISOString();
     unread["topic-1"] = 2;
+    older.delete("topic-1");
     act(() =>
       socket.receive({
         type: "event",
@@ -2266,9 +2395,9 @@ describe("RecentChats", () => {
       ...extra,
     });
     const chats = [
-      chat("concierge", { agentName: "core:concierge" }),
-      chat("topic-1", { agentName: "core:concierge" }),
-      chat("task-1", { agentName: "core:concierge", triggerKind: "concierge" }),
+      chat("concierge", { agentName: "core:concierge", kind: "main" }),
+      chat("topic-1", { agentName: "core:concierge", kind: "topic" }),
+      chat("task-1", { agentName: "core:concierge", triggerKind: "concierge", kind: "task" }),
       chat("chat-1"),
     ];
     const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
@@ -2278,7 +2407,7 @@ describe("RecentChats", () => {
       const one = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
       if (one) return Response.json(chats.find((each) => each.id === one));
       if (url.startsWith("/api/chat/sessions")) return Response.json(chats);
-      if (url === "/api/concierge/chats") {
+      if (url === "/api/concierge/chats?includeChannelChats=1") {
         return Response.json({
           chats: [
             { id: "concierge", name: "Concierge", main: true, unread: 0 },
@@ -2310,19 +2439,23 @@ describe("RecentChats", () => {
           data: { sessionId, running: false },
         }),
       );
-    const before = calls("/api/concierge/chats");
+    const before = calls("/api/concierge/chats?includeChannelChats=1");
     const lists = listCalls();
 
     for (const id of ["task-1", "chat-1"]) stop(id);
     await waitFor(() => expect(calls("/api/chat/sessions/chat-1")).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(calls("/api/concierge/chats")).toBe(before);
+    expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before);
 
     // In Concierge mode the main chat's turn may have started or renamed a topic chat.
     stop("concierge");
-    await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 1));
+    await waitFor(() =>
+      expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 1),
+    );
     stop("topic-1");
-    await waitFor(() => expect(calls("/api/concierge/chats")).toBe(before + 2));
+    await waitFor(() =>
+      expect(calls("/api/concierge/chats?includeChannelChats=1")).toBe(before + 2),
+    );
     expect(calls("/api/chat/sessions/topic-1")).toBe(1);
     // Each chat's row was read alone: no list again.
     expect(listCalls()).toBe(lists);

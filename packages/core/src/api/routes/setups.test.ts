@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 // the grant off the real disk / `gh` binary AND deterministic — an un-mocked
 // `gh` spawn (ENOENT) is slow enough on a loaded CI runner to push the `done`
 // transition past the poll's default timeout (the terminal write awaits custody).
-rs.mock("../../connections/integrations/github-shell-integration.js", () => ({
+rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
   syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
   clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
 }));
@@ -37,12 +37,12 @@ import {
   createFeishuDescriptor,
   type FeishuPendingMaterial,
 } from "../../connections/kinds/feishu/descriptor.js";
-import { makeOAuthProviderDescriptor } from "../../connections/integrations/oauth-providers.js";
+import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
 import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js";
 import type { Credential, ProfileRecord } from "../../connections/types.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";
-import { setupsRoutes } from "./setups.js";
+import { requestRomeCloudAccount, setupsRoutes } from "./setups.js";
 import { ApprovalsRepository } from "../../apps/repositories/approvals.js";
 import { connectionsRoutes } from "./connections.js";
 
@@ -1103,5 +1103,19 @@ describe("POST /connections/:idOrKind/start", () => {
       expect(res.status).toBe(409);
       expect(json.error).toMatch(/Rome Cloud/);
     });
+  });
+});
+
+describe("requestRomeCloudAccount", () => {
+  it("names a member's Rome Cloud account, and never a community account's platform id", async () => {
+    const member = { kind: "visitor" as const, accountId: "acct-ada", email: "ada@example.com" };
+    expect(await runWithSessionActor(member, requestRomeCloudAccount)).toBe("acct-ada");
+    const community = {
+      kind: "community" as const,
+      account: { platform: "discord", id: "tao" },
+      installationId: "inst-1",
+      role: "member" as const,
+    };
+    expect(await runWithSessionActor(community, requestRomeCloudAccount)).toBeUndefined();
   });
 });

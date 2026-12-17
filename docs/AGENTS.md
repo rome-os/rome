@@ -8,7 +8,8 @@ Durable design documentation for Rome. [README.md](README.md) maps what lives wh
 - After changing prose in `docs/`, run `pnpm lint:prose`. Vale checks the rules from WRITING.md that a machine can decide, against the baseline in `scripts/prose-baseline.mjs`. The same check covers comments in `.ts` and `.tsx` sources.
 - Before writing a rulebook for a content type, read [authoring/authoring.md](authoring/authoring.md) — the format, admission, eviction, and intake it must carry.
 - When writing an entry in `domains/`, `concepts/`, `principles/`, or `architecture/`, read that family's rulebook: [authoring/domains.md](authoring/domains.md), [authoring/concepts.md](authoring/concepts.md), [authoring/principles.md](authoring/principles.md), [authoring/architecture.md](authoring/architecture.md).
-- When writing or changing a doc in `design/`, read [design/template.md](design/template.md), and start from its six headings alone.
+- When writing or changing a doc in `design/`, read [design/template.md](design/template.md), and start from its six headings alone. A doc already in the component format (Purpose, Terms, Contract, Required interface, Decisions), such as [design/mailbox.md](design/mailbox.md), keeps it, and [design/between-components.md](design/between-components.md) holds what several components do only together.
+- When writing or changing a doc in `product/`, or changing behavior a doc there states, read [product/writing-guide.md](product/writing-guide.md).
 - When a change touches sign-in, accounts, permissions, sharing, tokens or calls from outside systems, read the threat models in [`threats/`](threats/writing-guide.md) and keep each defense they name.
 - When recording a standing decision — the choice, the rejected alternatives, and the forces between them — write an ADR in [`adrs/`](authoring/adrs.md), one file per decision keyed by filename.
 - When filing a GitHub issue, read [authoring/github-issues.md](authoring/github-issues.md).

@@ -126,6 +126,51 @@ describe("kindEntries", () => {
       expect(entries.map((entry) => entry.kind)).toEqual(["github"]);
       expect(entries[0]!.otherWays).toBeUndefined();
     });
+
+    it("names the tile GitHub whichever way is connected", () => {
+      const byApp = kindEntries([view("github"), account("github_app", "a1", working)], excludes);
+      expect(byApp.map((entry) => [entry.kind, entry.name])).toEqual([["github_app", "GitHub"]]);
+      const byOAuth = kindEntries([account("github", "h1", working), view("github_app")], excludes);
+      expect(byOAuth.map((entry) => [entry.kind, entry.name])).toEqual([["github", "GitHub"]]);
+    });
+
+    it("keeps each kind's own name when both have an account", () => {
+      const entries = kindEntries(
+        [account("github", "h1", working), account("github_app", "a1", working)],
+        excludes,
+      );
+      expect(entries.map((entry) => [entry.kind, entry.name])).toEqual([
+        ["github", "GITHUB"],
+        ["github_app", "GITHUB_APP"],
+      ]);
+    });
+  });
+
+  it("marks an account Rome is still asking the platform about, and only that one", () => {
+    const [app] = kindEntries(
+      [account("github_app", "a1", working, { checking: true })],
+      noExcludes,
+    );
+    expect(app!.accounts).toEqual([
+      { id: "a1", name: null, handle: null, status: working, checking: true },
+    ]);
+    const [settled] = kindEntries([account("github_app", "a1", working)], noExcludes);
+    expect(settled!.accounts[0]).not.toHaveProperty("checking");
+  });
+
+  it("passes on an account's settings to check and its chat link, and leaves out an empty list", () => {
+    const toCheck = { id: "line.groups", params: {}, text: "In X, make sure Y", url: null };
+    const chatLink = { url: "https://line.me/R/ti/p/@rome", qr: "data:image/png;base64,AA" };
+    const [line] = kindEntries(
+      [account("line", "l1", working, { settingsToCheck: [toCheck], chatLink })],
+      noExcludes,
+    );
+    expect(line!.accounts[0]).toMatchObject({ settingsToCheck: [toCheck], chatLink });
+    const [bare] = kindEntries(
+      [account("line", "l1", working, { settingsToCheck: [] })],
+      noExcludes,
+    );
+    expect(bare!.accounts[0]).not.toHaveProperty("settingsToCheck");
   });
 
   describe("a kind this Rome does not offer, such as a deprecated one", () => {

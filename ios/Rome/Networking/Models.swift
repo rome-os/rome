@@ -14,6 +14,10 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     var name: String
     var agentName: String?
     var triggerKind: String?
+    /// What kind the chat is, as core decides it (docs/domains/chats.md#chat-kind):
+    /// `main`, `topic`, `task`, `fork`, `common` or `visitor`. Absent from an
+    /// older server; read ``chatKind``.
+    var kind: String?
     var archivedAt: String?
     var activityAt: String?
     var unread: Bool?
@@ -44,10 +48,19 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     /// What a task chat is started by.
     static let taskChatTrigger = "concierge"
 
-    /// An archived Concierge topic chat, as the web's chat list tells one:
-    /// the Concierge's agent, and not a task chat.
+    /// The chat's kind: what the server says, else, from an older server that
+    /// says none, what its own dashboard worked out from the chat's agent and
+    /// trigger. The only place the app tells kinds apart.
+    var chatKind: String {
+        if let kind { return kind }
+        if triggerKind == Self.taskChatTrigger { return "task" }
+        if id == conciergeChatID { return "main" }
+        return agentName == Self.conciergeAgent ? "topic" : "other"
+    }
+
+    /// An archived Concierge topic chat.
     var isArchivedTopicChat: Bool {
-        archivedAt != nil && agentName == Self.conciergeAgent && triggerKind != Self.taskChatTrigger && id != conciergeChatID
+        archivedAt != nil && chatKind == "topic"
     }
 }
 
@@ -379,10 +392,25 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// The chat is its owner's main chat with an app, which is never archived
     /// or deleted. Absent for every other chat and on older instances.
     var appMain: Bool? = nil
+    /// The topic chat is in the drawer's Older group, as the instance
+    /// decides it. Absent for every other chat and on older instances.
+    var older: Bool? = nil
+    /// The chat on a connection is in the drawer's Channels group, as the
+    /// instance decides it: every one that is not pinned. It wins over
+    /// `older`. Absent for every other chat and on instances before it,
+    /// which fold one into Older.
+    var channels: Bool? = nil
+    /// The topic chat is archived. Absent for every other chat and on
+    /// instances older than `?status=archived`, which list active chats.
+    var archived: Bool? = nil
+    /// Where a chat on a connection is: a Discord or Slack chat the Concierge
+    /// answers, read here and spoken in on its platform. Listed only when the
+    /// list asks with `includeChannelChats=1`; nil for every other chat.
+    var connection: ChatConnection? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain, older, channels, archived, connection }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil, older: Bool? = nil, channels: Bool? = nil, archived: Bool? = nil, connection: ChatConnection? = nil) {
         self.id = id
         self.name = name
         self.main = main
@@ -392,6 +420,10 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         self.pinnedAt = pinnedAt
         self.appId = appId
         self.appMain = appMain
+        self.older = older
+        self.channels = channels
+        self.archived = archived
+        self.connection = connection
     }
 
     init(from decoder: Decoder) throws {
@@ -405,6 +437,10 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         pinnedAt = try? container.decodeIfPresent(String.self, forKey: .pinnedAt)
         appId = try? container.decodeIfPresent(String.self, forKey: .appId)
         appMain = try? container.decodeIfPresent(Bool.self, forKey: .appMain)
+        older = try? container.decodeIfPresent(Bool.self, forKey: .older)
+        channels = try? container.decodeIfPresent(Bool.self, forKey: .channels)
+        archived = try? container.decodeIfPresent(Bool.self, forKey: .archived)
+        connection = try? container.decodeIfPresent(ChatConnection.self, forKey: .connection)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -418,6 +454,45 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
         try container.encodeIfPresent(appId, forKey: .appId)
         try container.encodeIfPresent(appMain, forKey: .appMain)
+        try container.encodeIfPresent(older, forKey: .older)
+        try container.encodeIfPresent(channels, forKey: .channels)
+        try container.encodeIfPresent(archived, forKey: .archived)
+        try container.encodeIfPresent(connection, forKey: .connection)
+    }
+}
+
+/// Where a chat on a connection is, as `GET /concierge/chats` and
+/// `GET /chat/sessions/:id` give it.
+struct ChatConnection: Codable, Hashable, Sendable {
+    /// The platform, such as `discord`, while the instance records its account.
+    var platform: String? = nil
+    /// The platform's mark, light and dark.
+    var iconUrl: String? = nil
+    var iconDarkUrl: String? = nil
+    /// The platform's name for the chat, such as a channel's name.
+    var place: String? = nil
+    /// A DM, rather than a channel or a thread.
+    var direct: Bool? = nil
+    /// Whether the Concierge answers there now: false once its account is
+    /// no longer connected, when it can still be read.
+    var reachable: Bool
+
+    /// The platform's mark.
+    var iconURLs: ConnectorIconURLs { ConnectorIconURLs(light: iconUrl, dark: iconDarkUrl) }
+
+    /// The platform as its people name it, such as "Discord".
+    var platformName: String {
+        guard let platform, !platform.isEmpty else { return "" }
+        switch platform {
+        case "whatsapp": return "WhatsApp"
+        case "wechat": return "WeChat"
+        default: return platform.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    /// Where it is in one line: "Discord · plans", or the platform for a DM.
+    var placeLine: String {
+        [platformName, direct == true ? "" : (place ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -540,7 +615,8 @@ enum ConciergeActivity: Hashable, Sendable {
     }
 }
 
-/// `GET /concierge/chats`: the main chat first, then the topic chats, oldest first.
+/// `GET /concierge/chats`: the main chat first, then the topic chats in the
+/// drawer's order, each marked when it is in Older.
 struct ConciergeChatsResponse: Codable, Sendable {
     var chats: [ConciergeChat]
     /// The guardian's unread messages across these chats, the app icon's
@@ -964,6 +1040,9 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     /// `local` (made here), `appstore` (installed) or `builtin` (ships with Rome).
     var origin: String?
     var hideInLauncher: Bool?
+    /// The app shows on the launcher. An older server leaves it out, and the
+    /// app works it out from `hideInLauncher` (`AppLinks.isInLauncher`).
+    var isInLauncher: Bool?
     var status: String?
     /// The rest is what the app's menu reads (`AppAction.menu`), as the web's
     /// app menu does. An older server may leave any of it out: the entry it
@@ -980,6 +1059,10 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     var hasFrontend: Bool?
     /// `/apps/<id>`, the app's page inside the dashboard.
     var href: String?
+    /// Whether the menu offers Remix and Pin. An older server leaves them
+    /// out, and the app works them out itself (`AppAction`).
+    var canRemix: Bool?
+    var canPin: Bool?
 
     var name: String { displayName ?? id }
 }
@@ -993,6 +1076,17 @@ struct AppUpgrade: Codable, Hashable, Sendable {
     var availableVersion: String
     /// What `POST /apps` takes back to upgrade, as the server wrote it.
     var targetSource: JSONValue
+}
+
+/// `GET /sidebar`: the dashboard sidebar's pins, in order.
+struct SidebarPins: Codable, Sendable {
+    var pins: [SidebarPin]
+}
+
+/// One sidebar pin: an app, or one of the dashboard's own pages ("builtin").
+struct SidebarPin: Codable, Sendable {
+    var type: String
+    var id: String
 }
 
 struct AppUpgrades: Codable, Sendable {
@@ -1257,6 +1351,9 @@ struct ChatSettings: Codable, Equatable, Sendable {
     /// The caller is the chat's own person, the only one who changes its
     /// instructions.
     var canChangeInstructions: Bool? = nil
+    /// The chat keeps its name, as a chat on a connection keeps its
+    /// platform's. Absent from older instances.
+    var fixedName: Bool? = nil
 }
 
 /// A decision the Concierge recorded in a chat: an authorization or a

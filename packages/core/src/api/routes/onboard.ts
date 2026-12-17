@@ -15,6 +15,7 @@ import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { isInstanceLinked } from "../../instance/instance-identity.js";
 import { getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
+import { hasPendingEmailInvite } from "../../access/team-invites.js";
 import { isOnTeam } from "../../access/team.js";
 import {
   guardianSeatCreated,
@@ -53,7 +54,9 @@ export function onboardRoutes(deps: ApiDeps): Hono {
       romeCloudConfigured: getRomeCloudOrigin() !== null,
       instanceEnrolled: isInstanceLinked(),
       hasSession: session !== null || visitorHasDashboardAccess,
-      dashboardVisitorAccessEnabled: deps.dashboardAccessState.hasCloudEmailAccess(),
+      dashboardVisitorAccessEnabled:
+        deps.dashboardAccessState.hasCloudEmailAccess() ||
+        (await hasPendingEmailInvite(deps.dashboardAccessStore)),
     });
 
     return c.json(state);

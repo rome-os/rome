@@ -11,6 +11,7 @@
  */
 
 import type { AccountLink } from "@rome/api-types/account-agents";
+import type { AccountValue } from "@rome/api-types/connected-accounts";
 import type {
   Account,
   ApiConnection,
@@ -50,6 +51,8 @@ export interface ConnectionSlot {
   /** The kind of link an agent has to this slot's account, or null when its
    *  kind of connection takes none. */
   link: AccountLink | null;
+  /** The account the backing connection reaches, as core names it. */
+  account?: AccountValue | null;
   /** The chat rules this slot's kind offers on its group chats. Empty or
    *  absent where it offers none, and the slot then shows no chat rules. */
   chatRules?: ChatSettingField[];
@@ -83,9 +86,6 @@ export interface ConnectionCard {
    *  `otherWays`, such as Rome's OAuth app under Rome's GitHub App. */
   advanced?: ConnectionCard[];
 }
-
-/** The kinds whose detail is the OAuth ceremony. */
-const OAUTH_SERVICES = new Set(["github", "github_app", "google", "microsoft", "shopify"]);
 
 /** Whether a kind's detail lists its accounts, each with its own fix and
  *  Disconnect, rather than showing the one account's own detail. */
@@ -147,16 +147,17 @@ export function connectionIdentitySubtitle(
   );
 }
 
-/** The copy key a kind's slot renders under. */
-export function slotKeyOf(service: string): SlotKey {
-  return OAUTH_SERVICES.has(service) ? "user" : "bot";
+/** The copy key a kind's slot renders under: a sign-in reaches the
+ *  guardian's own account, a setup reaches a bot. */
+export function slotKeyOf(connectsThrough: ApiConnection["connectsThrough"]): SlotKey {
+  return connectsThrough === "sign-in" ? "user" : "bot";
 }
 
 function toSlots(connection: ApiConnection): ConnectionSlot[] {
   return Object.keys(connection.grants).map((grant) => {
     const display = connection.display[grant] ?? null;
     return {
-      key: slotKeyOf(connection.connectionKind),
+      key: slotKeyOf(connection.connectsThrough),
       connectionId: connection.id,
       grant,
       state: connection.state,
@@ -165,6 +166,7 @@ function toSlots(connection: ApiConnection): ConnectionSlot[] {
       identity: foldIdentity(display),
       activeSetupCid: connection.setups[grant] ?? null,
       link: connection.link ?? null,
+      account: connection.account ?? null,
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
     };
   });
@@ -177,7 +179,7 @@ export function accountCard(connection: ApiConnection, route: string): Connectio
     service: connection.connectionKind,
     kindLabel: connection.kindLabel,
     label: connection.kindLabel,
-    kind: OAUTH_SERVICES.has(connection.connectionKind) ? "oauth" : "channel",
+    kind: connection.connectsThrough === "sign-in" ? "oauth" : "channel",
     slots: toSlots(connection),
     connect: connection.connect,
     agent: connection.agent ?? null,

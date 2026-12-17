@@ -179,7 +179,7 @@ class UpdateManager {
   async installUpdate(): Promise<UpdateStatus> {
     // The state check alone does not make this idempotent: the first call
     // leaves the state at "downloaded", so a second would reach
-    // quitAndInstall again. There are several ways in — the Rome menu, its
+    // quitAndInstall again. There are several ways in — the app menu's Updates, its
     // Check for Updates… dialog and the open Rome's sidebar — and more than one
     // can be on screen for one download.
     if (this.installRequested) {
@@ -301,7 +301,7 @@ class UpdateManager {
     }
   }
 
-  /** "Automatically Check for Updates": off, only a check asked for runs. */
+  /** "Update Automatically": off, only a check asked for runs. */
   setAutoCheck(enabled: boolean): void {
     const now = new Date().toISOString();
     getDb()

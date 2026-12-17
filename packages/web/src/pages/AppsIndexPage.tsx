@@ -28,7 +28,6 @@ import { AppStoreSheet } from "@/components/AppStoreSheet";
 import { SlotContent, useSlotOutlet } from "@/components/slot";
 import { getBuiltinAppIcon } from "@/lib/builtin-app-icons";
 import { TileIcon } from "@/components/app-tile-icon";
-import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import { cn } from "@/lib/utils";
 import { ListToolbar } from "@rome-os/ui/layout-list";
@@ -256,11 +255,11 @@ function GhostTile({ icon, label, onClick }: GhostTileProps) {
     >
       <span
         aria-hidden
-        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-16 border border-dashed border-border-strong text-primary sm:h-16 sm:w-16"
+        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-16 border border-dashed border-border-strong text-primary-text sm:h-16 sm:w-16"
       >
         {icon}
       </span>
-      <span className={cn(TILE_NAME_CLASS, "font-medium text-primary")}>{label}</span>
+      <span className={cn(TILE_NAME_CLASS, "font-medium text-primary-text")}>{label}</span>
     </button>
   );
 }
@@ -279,7 +278,7 @@ function SectionHeader({ title, count }: SectionHeaderProps) {
     <div className="flex items-center gap-2">
       <SectionTitle>{title}</SectionTitle>
       {count !== null && count > 0 ? (
-        <span className="rounded-full bg-primary/10 px-2 py-1 text-badge text-primary">
+        <span className="rounded-full bg-primary/10 px-2 py-1 text-badge text-primary-text">
           {count}
         </span>
       ) : null}
@@ -342,8 +341,7 @@ export default function AppsIndexPage() {
   // `null` while the installed list is still loading — kept distinct from the
   // empty array so the skeleton (loading) and the empty state (no matches) don't
   // collide. Filtering applies live once the list lands.
-  // Carriers (e.g. user-skills) and apps that opt out are not destinations.
-  const launcherApps = apps === null ? null : apps.filter((app) => !isHiddenInLauncher(app));
+  const launcherApps = apps === null ? null : apps.filter((app) => app.isInLauncher);
   const visibleApps = launcherApps === null ? null : launcherApps.filter(matchesApp);
   // The grid is sectioned by the server-derived provenance (`AppOrigin`):
   // apps built on this instance, App Store installs, and the built-in group,

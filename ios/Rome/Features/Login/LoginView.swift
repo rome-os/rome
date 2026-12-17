@@ -14,6 +14,10 @@ struct LoginView: View {
     /// The browser sign-in running: its button shows progress.
     @State private var signingInWith: CloudSignInEntry?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// How often a Rome being set up is looked up again, while its page shows.
+    static let setupCheckEvery: Duration = .seconds(5)
 
     var body: some View {
         Group {
@@ -21,7 +25,7 @@ struct LoginView: View {
                 // Large text: the page scrolls, and the button keeps its own room.
                 ScrollView {
                     VStack(spacing: 20) {
-                        Mascot(blinks: true).frame(width: 64)
+                        Mascot(alive: settingUp, blinks: true).frame(width: 64)
                         center
                     }
                     .padding(.horizontal, 24)
@@ -43,7 +47,7 @@ struct LoginView: View {
                 ZStack {
                     Palette.bg
                     // Where the launch and opening screens draw it, so the logo never moves.
-                    Mascot(blinks: true)
+                    Mascot(alive: settingUp, blinks: true)
                         .frame(width: Mascot.width)
                         .overlay(alignment: .top) {
                             center
@@ -62,14 +66,43 @@ struct LoginView: View {
                 }
             }
         }
+        // Signed in with no Rome to open: Settings is out of reach, so the
+        // account's way out sits in the corner, away from the page's action.
+        .overlay(alignment: .topTrailing) {
+            if model.phase.waitsOnAnInstance {
+                accountMenu
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .transition(.opacity)
+            }
+        }
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: model.phase)
         .animation(.easeOut(duration: 0.2), value: model.signInError)
+        // Only on this page, and only in the foreground: Rome Cloud's list
+        // again every few seconds, with no opening screen. A Rome that runs
+        // now opens.
+        .task(id: checksSetup) {
+            guard checksSetup else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.setupCheckEvery)
+                guard !Task.isCancelled else { return }
+                await model.checkQuietly()
+            }
+        }
         #if DEBUG
         .confirmationDialog("Debug", isPresented: $showDebugMenu) {
             Button("Open demo data") { model.openDemo() }
         }
         #endif
     }
+
+    /// Rome Cloud is setting up the Rome this page waits on.
+    private var settingUp: Bool {
+        if case .settingUp = model.phase { return true }
+        return false
+    }
+
+    private var checksSetup: Bool { settingUp && scenePhase == .active }
 
     @ViewBuilder
     private var center: some View {
@@ -80,6 +113,28 @@ struct LoginView: View {
                 Text("Your Rome is updating")
                     .romeFont(20, .semibold)
                 Text("It opens here once the update finishes.")
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+            }
+            .multilineTextAlignment(.center)
+            .transition(.opacity)
+        case .settingUp:
+            VStack(spacing: 6) {
+                Text("Setting up your Rome")
+                    .romeFont(20, .semibold)
+                Text("It opens here once it is ready.")
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+                ProgressView()
+                    .padding(.top, 14)
+            }
+            .multilineTextAlignment(.center)
+            .transition(.opacity)
+        case .setupFailed:
+            VStack(spacing: 6) {
+                Text("Could not set up your Rome")
+                    .romeFont(20, .semibold)
+                Text("Try again in Rome Cloud.")
                     .romeFont(15)
                     .foregroundStyle(Palette.sub)
             }
@@ -154,7 +209,7 @@ struct LoginView: View {
                         // White in both schemes, outlined here as the others
                         // are: the system outline does not follow a capsule.
                         .signInWithAppleButtonStyle(.white)
-                        .frame(height: 54)
+                        .frame(height: ProviderButton.height(for: typeSize))
                         .clipShape(Capsule())
                         .overlay { ProviderButton.outline(colorScheme) }
                         .disabled(model.phase == .signingIn)
@@ -168,7 +223,7 @@ struct LoginView: View {
                         signOutButton
                     }
                 }
-            case .stopped, .noInstance:
+            case .stopped, .noInstance, .settingUp, .setupFailed:
                 // Why the list is short now: taken off a Rome's allow-list.
                 if let error = model.signInError {
                     HStack(spacing: 6) {
@@ -180,13 +235,11 @@ struct LoginView: View {
                     .padding(.vertical, 7)
                     .background(Palette.dangerSoft, in: Capsule())
                 }
-                SecondaryButton(title: "Try again") { Task { await model.retry() } }
-                // Signed in with no Rome to open: Settings is out of reach, so
-                // the account can be deleted from here. Side by side when they
-                // fit, stacked at large text sizes.
-                ViewThatFits {
-                    HStack(spacing: 24) { signOutButton; deleteAccountButton }
-                    VStack(spacing: 0) { signOutButton; deleteAccountButton }
+                switch model.phase {
+                // It opens by itself: nothing to try again.
+                case .settingUp: EmptyView()
+                case .setupFailed: SecondaryButton(title: "Open Rome Cloud") { openRomeCloud() }
+                default: SecondaryButton(title: "Try again") { Task { await model.retry() } }
                 }
             default:
                 EmptyView()
@@ -203,12 +256,37 @@ struct LoginView: View {
         browserSignIn == nil ? [.signIn] : [.openInBrowser, .tryAgain, .signOut]
     }
 
-    private var deleteAccountButton: some View {
-        Button("Delete account") { AccountDeletion.openPage(webAuthenticationSession, model: model) }
-            .romeFont(17)
-            .foregroundStyle(Palette.destructive)
-            .frame(minHeight: 44)
+    /// The dashboard, in the browser session the sign-in used, so it opens
+    /// signed in. Coming back looks the Rome up again.
+    private func openRomeCloud() {
+        Task {
+            // The page never calls back: the guardian closes it either way.
+            _ = try? await webAuthenticationSession.authenticate(
+                using: CloudPages.dashboard(origin: model.cloud.origin),
+                callbackURLScheme: CloudAuth.callbackScheme,
+                preferredBrowserSession: .shared
+            )
+            await model.checkQuietly()
+        }
+    }
+
+    private var accountMenu: some View {
+        Menu {
+            Button { Task { await model.signOut() } } label: {
+                Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+            Button(role: .destructive) { AccountDeletion.openPage(webAuthenticationSession, model: model) } label: {
+                Label("Delete account", systemImage: "trash")
+            }
             .accessibilityHint("Opens your Rome Cloud account page")
+        } label: {
+            Image(systemName: "ellipsis")
+                .romeFont(17, .semibold)
+                .foregroundStyle(Palette.fg)
+                .frame(width: 44, height: 44)
+                .glassSurface(Circle(), interactive: true)
+        }
+        .accessibilityLabel("More")
     }
 
     /// The App Review account's way in: an email and password on Rome Cloud,
@@ -301,10 +379,28 @@ private struct ProviderButton: View {
     var disabled = false
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Sign in with Apple sizes its title from its height and ignores the
+    /// text size, so the height grows with the text size instead: Apple's
+    /// recommended 44 pt holds a 17 pt title, as the app's other buttons
+    /// have. It never goes below 44 pt, the smallest tap target, and stops
+    /// at the app's 54 pt button height, the room the page keeps for three
+    /// buttons above the mascot's caption.
+    static func height(for typeSize: DynamicTypeSize) -> CGFloat {
+        ScaledFont.scaled(44, for: followed(typeSize))
+    }
+
+    /// From the default text size (44 pt) to the one that reaches 54 pt.
+    private static let sizes: ClosedRange<DynamicTypeSize> = .large ... .xxLarge
+
+    private static func followed(_ typeSize: DynamicTypeSize) -> DynamicTypeSize {
+        min(max(typeSize, sizes.lowerBound), sizes.upperBound)
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Group {
                     if loading {
                         Spinner(size: 16, lineWidth: 2.2, color: .black, trackOpacity: 0.2)
@@ -312,16 +408,17 @@ private struct ProviderButton: View {
                         Image(decorative: provider.mark).resizable().scaledToFit()
                     }
                 }
-                .frame(width: 17, height: 17)
+                .frame(width: markSize, height: markSize)
                 // Sign in with Apple's title at this height.
                 Text(provider.title)
-                    .romeFont(21, .medium)
+                    .romeFont(17, .medium)
+                    .dynamicTypeSize(Self.sizes)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .foregroundStyle(.black)
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(height: Self.height(for: typeSize))
             .background(.white, in: Capsule())
             .overlay { Self.outline(colorScheme) }
             .opacity(loading ? 0.85 : (disabled ? 0.4 : 1))
@@ -332,11 +429,16 @@ private struct ProviderButton: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: loading)
     }
 
-    /// The white button's black outline, on a light page only.
+    private var markSize: CGFloat { ScaledFont.scaled(17, for: Self.followed(typeSize)) }
+
+    /// Google's outline for its white button, softer than black.
+    private static let stroke = Color(red: 0x74 / 255, green: 0x77 / 255, blue: 0x75 / 255)
+
+    /// The white button's outline, on a light page only.
     @ViewBuilder
     static func outline(_ scheme: ColorScheme) -> some View {
         if scheme == .light {
-            Capsule().strokeBorder(.black, lineWidth: 1).allowsHitTesting(false)
+            Capsule().strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false)
         }
     }
 }

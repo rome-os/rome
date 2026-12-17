@@ -17,6 +17,7 @@ import {
 } from "../connections/kinds/slack-app/deposit.js";
 import { chatPromptFacts } from "../core/chat-prompt-facts.js";
 import { channelMessageOf } from "../chats/connected-accounts/channel-message.js";
+import { drainable } from "../connections/test-fixtures.js";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -90,26 +91,27 @@ describe("a new session in a Slack app chat (R13, option b)", () => {
 
     let onFrame: ((frame: MailboxFrame) => Promise<{ status: number }>) | null = null;
     const connect = () => {
-      const adapter = new SlackAppAdapter({
-        channel: "slack_app",
-        teamId: TEAM,
-        botUserId: BOT,
-        depositKey: DEPOSIT_KEY,
-        bound: async () => true,
-        deliveryAttempts: 4,
-        api: {
-          postMessage: async () => ({ ts: "9.0" }),
-          openDirectMessage: async () => "D_NEW",
-          userName: async () => ({ displayName: "Ouou", username: "ouou" }),
-          conversationHistory: slack.conversationHistory,
-          conversationReplies: async () => ({ messages: [] }),
-          memberChannels: async () => ({ channels: [] }),
-          addReaction: async () => {},
-          removeReaction: async () => {},
-          postEphemeral: async () => {},
-        },
-        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
-      });
+      const adapter = drainable(
+        new SlackAppAdapter({
+          channel: "slack_app",
+          teamId: TEAM,
+          botUserId: BOT,
+          depositKey: DEPOSIT_KEY,
+          bound: async () => true,
+          api: {
+            postMessage: async () => ({ ts: "9.0" }),
+            openDirectMessage: async () => "D_NEW",
+            userName: async () => ({ displayName: "Ouou", username: "ouou" }),
+            conversationHistory: slack.conversationHistory,
+            conversationReplies: async () => ({ messages: [] }),
+            memberChannels: async () => ({ channels: [] }),
+            addReaction: async () => {},
+            removeReaction: async () => {},
+            postEphemeral: async () => {},
+          },
+          readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+        }),
+      );
       onFrame = (frame) => adapter.handleFrame(frame);
       adapter.onInbound(() => {});
       return adapter;
@@ -177,26 +179,27 @@ describe("a new session in a Slack app chat (R13, option b)", () => {
     for (let i = 0; i < 20; i++) {
       slack.said.push({ ts: inSecond(600 + i), user: MEMBER, text: `later ${i}` });
     }
-    const adapter = new SlackAppAdapter({
-      channel: "slack_app",
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      api: {
-        postMessage: async () => ({ ts: "9.0" }),
-        openDirectMessage: async () => "D_NEW",
-        userName: async () => ({ displayName: "Ouou", username: "ouou" }),
-        conversationHistory: slack.conversationHistory,
-        conversationReplies: async () => ({ messages: [] }),
-        memberChannels: async () => ({ channels: [] }),
-        addReaction: async () => {},
-        removeReaction: async () => {},
-        postEphemeral: async () => {},
-      },
-      readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
-    });
+    const adapter = drainable(
+      new SlackAppAdapter({
+        channel: "slack_app",
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        bound: async () => true,
+        api: {
+          postMessage: async () => ({ ts: "9.0" }),
+          openDirectMessage: async () => "D_NEW",
+          userName: async () => ({ displayName: "Ouou", username: "ouou" }),
+          conversationHistory: slack.conversationHistory,
+          conversationReplies: async () => ({ messages: [] }),
+          memberChannels: async () => ({ channels: [] }),
+          addReaction: async () => {},
+          removeReaction: async () => {},
+          postEphemeral: async () => {},
+        },
+        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+      }),
+    );
     adapter.onInbound(() => {});
     await adapter.start();
     const facts = chatPromptFacts({
@@ -230,26 +233,27 @@ describe("a mention inside a Slack thread (R14)", () => {
     const conversationReplies = rs.fn(async () => ({ messages: thread }));
     const delivered: ChannelMessage[] = [];
     let onFrame: ((frame: MailboxFrame) => Promise<{ status: number }>) | null = null;
-    const adapter = new SlackAppAdapter({
-      channel: "slack_app",
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      api: {
-        postMessage: async () => ({ ts: "9.0" }),
-        openDirectMessage: async () => "D_NEW",
-        userName: async () => ({}),
-        conversationHistory: async () => ({ messages: [], hasMore: false }),
-        conversationReplies,
-        memberChannels: async () => ({ channels: [] }),
-        addReaction: async () => {},
-        removeReaction: async () => {},
-        postEphemeral: async () => {},
-      },
-      readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
-    });
+    const adapter = drainable(
+      new SlackAppAdapter({
+        channel: "slack_app",
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        bound: async () => true,
+        api: {
+          postMessage: async () => ({ ts: "9.0" }),
+          openDirectMessage: async () => "D_NEW",
+          userName: async () => ({}),
+          conversationHistory: async () => ({ messages: [], hasMore: false }),
+          conversationReplies,
+          memberChannels: async () => ({ channels: [] }),
+          addReaction: async () => {},
+          removeReaction: async () => {},
+          postEphemeral: async () => {},
+        },
+        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+      }),
+    );
     onFrame = (frame) => adapter.handleFrame(frame);
     adapter.onInbound((message) => void delivered.push(channelMessageOf(message, "slack_app")));
     await adapter.start();
@@ -306,26 +310,27 @@ describe("a mention inside a Slack thread (R14)", () => {
         };
       },
     );
-    const adapter = new SlackAppAdapter({
-      channel: "slack_app",
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      api: {
-        postMessage: async () => ({ ts: "9.0" }),
-        openDirectMessage: async () => "D_NEW",
-        userName: async () => ({}),
-        conversationHistory: async () => ({ messages: [], hasMore: false }),
-        conversationReplies: conversationReplies as never,
-        memberChannels: async () => ({ channels: [] }),
-        addReaction: async () => {},
-        removeReaction: async () => {},
-        postEphemeral: async () => {},
-      },
-      readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
-    });
+    const adapter = drainable(
+      new SlackAppAdapter({
+        channel: "slack_app",
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        bound: async () => true,
+        api: {
+          postMessage: async () => ({ ts: "9.0" }),
+          openDirectMessage: async () => "D_NEW",
+          userName: async () => ({}),
+          conversationHistory: async () => ({ messages: [], hasMore: false }),
+          conversationReplies: conversationReplies as never,
+          memberChannels: async () => ({ channels: [] }),
+          addReaction: async () => {},
+          removeReaction: async () => {},
+          postEphemeral: async () => {},
+        },
+        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+      }),
+    );
     await adapter.start();
     // Rome's record: id 3 is the first mention, id 30 the second, each kept
     // by its message id in the thread.
@@ -377,27 +382,28 @@ describe("a mention inside a Slack thread (R14)", () => {
     const conversationReplies = rs.fn(async (_teamId: string, input: { ts: string }) => ({
       messages: threads[input.ts] ?? [],
     }));
-    const adapter = new SlackAppAdapter({
-      channel: "slack_app",
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      api: {
-        postMessage: async () => ({ ts: "9.0" }),
-        openDirectMessage: async () => "D_NEW",
-        userName: async () => ({}),
-        conversationHistory: async () => ({ messages: [], hasMore: false }),
-        conversationReplies: conversationReplies as never,
-        memberChannels: async () => ({ channels: [] }),
-        addReaction: async () => {},
-        removeReaction: async () => {},
-        postEphemeral: async () => {},
-      },
-      // Slack's pacing, scaled down: one thread read per 300 ms.
-      repliesGate: new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 }),
-    });
+    const adapter = drainable(
+      new SlackAppAdapter({
+        channel: "slack_app",
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        bound: async () => true,
+        api: {
+          postMessage: async () => ({ ts: "9.0" }),
+          openDirectMessage: async () => "D_NEW",
+          userName: async () => ({}),
+          conversationHistory: async () => ({ messages: [], hasMore: false }),
+          conversationReplies: conversationReplies as never,
+          memberChannels: async () => ({ channels: [] }),
+          addReaction: async () => {},
+          removeReaction: async () => {},
+          postEphemeral: async () => {},
+        },
+        // Slack's pacing, scaled down: one thread read per 300 ms.
+        repliesGate: new SlackReadGate({ intervalMs: 300, maxWaitMs: 300 }),
+      }),
+    );
     await adapter.start();
     const keys: Record<number, string> = {
       1: `${tsOf(100)}:${tsOf(102)}`,
@@ -432,26 +438,27 @@ describe("a mention inside a Slack thread (R14)", () => {
   it("names no thread on a mention that is not in one, nor on a reply in a direct message", async () => {
     const delivered: ChannelMessage[] = [];
     let onFrame: ((frame: MailboxFrame) => Promise<{ status: number }>) | null = null;
-    const adapter = new SlackAppAdapter({
-      channel: "slack_app",
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      api: {
-        postMessage: async () => ({ ts: "9.0" }),
-        openDirectMessage: async () => "D_NEW",
-        userName: async () => ({}),
-        conversationHistory: async () => ({ messages: [], hasMore: false }),
-        conversationReplies: async () => ({ messages: [] }),
-        memberChannels: async () => ({ channels: [] }),
-        addReaction: async () => {},
-        removeReaction: async () => {},
-        postEphemeral: async () => {},
-      },
-      readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
-    });
+    const adapter = drainable(
+      new SlackAppAdapter({
+        channel: "slack_app",
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        bound: async () => true,
+        api: {
+          postMessage: async () => ({ ts: "9.0" }),
+          openDirectMessage: async () => "D_NEW",
+          userName: async () => ({}),
+          conversationHistory: async () => ({ messages: [], hasMore: false }),
+          conversationReplies: async () => ({ messages: [] }),
+          memberChannels: async () => ({ channels: [] }),
+          addReaction: async () => {},
+          removeReaction: async () => {},
+          postEphemeral: async () => {},
+        },
+        readGate: new SlackReadGate({ intervalMs: 0, maxWaitMs: 0 }),
+      }),
+    );
     onFrame = (frame) => adapter.handleFrame(frame);
     adapter.onInbound((message) => void delivered.push(channelMessageOf(message, "slack_app")));
     await adapter.start();

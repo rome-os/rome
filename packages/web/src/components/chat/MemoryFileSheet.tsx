@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { FileBrowserPage } from "@/components/file-browser-page";
 import { useResolvedSelection } from "@/components/file-browser/hooks/useResolvedSelection";
+import { ClosingAskRome } from "@/components/file-ask-rome";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { getMemoryAutoSavePolicy } from "@/lib/memory-autosave";
@@ -72,17 +73,20 @@ export function MemoryFileSheet({
           {/* Mounted once the link resolves, so the root never flashes first. A
               path that is not there lands on the root. */}
           {path !== null && settled && (
-            <FileBrowserPage
-              apiBasePath="/api/memory"
-              autoSave={getMemoryAutoSavePolicy}
-              embedded
-              externalSelection={selection ?? { path: MEMORY_ROOT, type: "directory" }}
-              leaveGuard={leaveGuard}
-              logicalRootPath={MEMORY_ROOT}
-              rootLabel={tFiles("memory.rootLabel")}
-              searchPlaceholder={tFiles("memory.searchPlaceholder")}
-              sidebarHeading={tFiles("memory.sidebarHeading")}
-            />
+            // The sheet covers the chat: Ask Rome in the file closes it, so the composer shows.
+            <ClosingAskRome close={close}>
+              <FileBrowserPage
+                apiBasePath="/api/memory"
+                autoSave={getMemoryAutoSavePolicy}
+                embedded
+                externalSelection={selection ?? { path: MEMORY_ROOT, type: "directory" }}
+                leaveGuard={leaveGuard}
+                logicalRootPath={MEMORY_ROOT}
+                rootLabel={tFiles("memory.rootLabel")}
+                searchPlaceholder={tFiles("memory.searchPlaceholder")}
+                sidebarHeading={tFiles("memory.sidebarHeading")}
+              />
+            </ClosingAskRome>
           )}
         </div>
       </Sheet>

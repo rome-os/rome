@@ -7,7 +7,9 @@ Apps are the extension system. An app bundles related [agents](agents.md), [acti
 - Only manifest-declared artifacts are loaded. An artifact not listed in the manifest does not exist as far as the runtime is concerned.
 - Disabling an app removes its artifacts (agents, actions, skills, hooks) from the running registries. Enabling it puts them back.
 - First-party apps (shipped with Rome) are required and immutable to users: they cannot be uninstalled or replaced, and enable/disable is the only user control — except the system app, which cannot be disabled either ([boot convergence](../architecture/app-lifecycle.md#boot-convergence)).
-- `app.yaml#hideInLauncher: true` keeps an app off the dashboard's launcher surfaces: the Apps page, the sidebar, search, and the app picker. The app still loads, and its pages still open by URL or from a chat link.
+- `app.yaml#hideInLauncher: true` keeps an app off the launcher surfaces: the Apps page, the sidebar, search, and the app picker. So does being `user-skills`, the app the import-skill skill installs skills into. The app still loads, and its pages still open by URL or from a chat link.
+- Core answers whether an app shows on the launcher, whether its menu offers Remix, and whether it offers Pin, as `isInLauncher`, `canRemix` and `canPin` on the app card, next to `canToggle`, `canUninstall` and `canPublish`. The dashboard and the iOS app draw those answers and repeat none of the rules.
+- Core holds the dashboard sidebar's pins in order. `GET /api/sidebar` lists them. Pinning an app or a dashboard page, or unpinning it, is one write, `PUT` or `DELETE /api/sidebar/pins/:type/:id`, that keeps every other pin in its place and answers the new list. Core refuses to pin an app the sidebar cannot hold: one off the launcher, without a page, or not running.
 
 **Not to be confused with:**
 
@@ -96,7 +98,7 @@ The caller is the request identity an app observes: the [guardian](../design/acc
 - The web-side caller is advisory, for UI gating only. Enforcement lives server-side.
 - The SDKs ship the standard visitor gate, so apps do not re-implement it. An anonymous caller receives the wire-stable `visitor_auth_required` error, and app frontends key on that code to start visitor sign-in.
 - A caller holding both a guardian and a visitor session resolves as the guardian.
-- What an agent does in a turn the app starts is what the app gave it, whoever the caller is. An app whose visitors can reach an agent chooses that agent's tools and actions with them in mind. `actions: ["*"]` includes Rome's own read tools, such as the people, device and routine lists.
+- What an agent does in a turn the app starts is what the app gave it, whoever the caller is. An app whose visitors can reach an agent chooses that agent's tools and actions with them in mind. `actions: ["*"]` includes Rome's own read tools, such as the people and routine lists. The device list answers only the guardian's turns.
 - A visitor session may carry a favor credential. It stays host-side — app code can cause the runtime to spend it, never read it.
 
 **Not to be confused with:**
@@ -315,7 +317,7 @@ A remix is a new project directory populated with code from an App Store app, wh
 
 **Contracts:**
 
-- The Apps page derives remixability from the installed `app.yaml#includeSource` field. The Store entry checks `sourceAvailable`. Core still requires `includeSource` in the downloaded bundle.
+- Core offers Remix for an installed Store app whose installed `app.yaml#includeSource` is true. The Store entry checks `sourceAvailable`. Core still requires `includeSource` in the downloaded bundle.
 - A remix always receives a new app id and a new authoring directory. It never updates or overwrites the installed source app.
 - A scoped remix name maps to a path-safe local app id. For example, `@ray/calendar` maps to `ray-calendar`.
 - Core copies installed code locally. For a Store pin not installed locally, it downloads, verifies, and extracts the bundle without installing the source. Both paths copy the complete code root without assuming a `src/` layout. Creation does not install the new app either.
@@ -436,12 +438,14 @@ The page runs sandboxed with no preload, the same as an app on the Desktop, and 
 
 ## Event sources
 
+Deprecated: events of a connection come from Connections, and no app shipped with Rome declares `eventSources` ([ADR](../adrs/act-and-watch-live-in-core.md)). An app made outside Rome may still declare it. Not yet true: the connector app still declares `provider:event:github.*`, and Rome reads event sources only from app manifests, until rome-os/rome#3552 moves them.
+
 An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). The connector app declares `provider:event:github.*`, keyed by `repository.full_name` or `organization.login`.
 
 **Contracts:**
 
 - A `defer` on a declared event calls the `ensureAction` before it creates the wait, and fails with the action's reason when the subscription cannot be made. The filter must cover every field of one `keys` entry.
-- A `defer` on an event no app declares always creates the wait. When nothing has emitted the event since Rome started, the result carries a warning, because the event catalog starts empty on every start and cannot tell a misspelled name from an event that has not happened yet.
+- A `defer` on an event that neither Connections nor an app declares always creates the wait. When nothing has emitted the event since Rome started, the result carries a warning, because the event catalog starts empty on every start and cannot tell a misspelled name from an event that has not happened yet.
 - Rome runs one subscribing call per event source at a time, because a provider subscription can be shared state that two concurrent calls would overwrite.
 - Rome never removes a subscription that a wait created, because other routines may depend on it.
 - `search_event_catalog` lists every declared type, even one not yet emitted, with `subscribable` and `keys`. Its `match` input calls the `ensureAction` in check-only mode (`dryRun`) and reports `active` per type. Without `match` it makes no provider calls.

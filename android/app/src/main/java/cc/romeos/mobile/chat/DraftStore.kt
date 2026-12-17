@@ -1,0 +1,395 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.WorkingFolder
+import java.io.File
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** What the guardian left in a chat's composer: the text, the picked files, and the message it replies to. */
+data class Draft(val text: String, val files: List<PickedFile>, val replyTo: Quote? = null) {
+    /** Nothing worth keeping: no text and no file. */
+    val isEmpty: Boolean get() = text.isBlank() && files.isEmpty()
+}
+
+/** A chat's unsent messages, merged oldest first, and the slots they came from (`slots` also names ones that got through). */
+class Unsent(val draft: Draft, val slots: List<String>)
+
+/**
+ * One draft per chat of one Rome, kept on this phone only (DraftStore on iOS).
+ *
+ * Each chat has a live slot, saved a moment after each edit, and a slot per message being
+ * sent, removed once the server takes it. The live slot never holds a sent message, so it
+ * comes back the moment the chat opens (`live`). A send that fails, or is cut off when the
+ * app is killed, comes back once the chat's messages are read and show it did not get through
+ * (`unsent`): it merges into what the composer holds, and from then on the live slot is the
+ * only draft (`adopt`). Files are kept beside the text, in a folder Android never backs up.
+ *
+ * All disk work runs on one thread, in the order it was asked for, so a late save can never
+ * bring back a draft that was sent or discarded. A slot changes hands by writing the new one
+ * first and removing the old one only once that worked: an app killed in between, or a full
+ * disk, leaves the text twice rather than nowhere. Once the store is closed it takes no more
+ * disk work, so nothing comes back after the sign-out wipe, which is queued behind the rest.
+ *
+ * `shown`: where a restored picture is copied for the composer and the pending bubble to
+ * draw, as the picker's own address is gone after a restart.
+ */
+class DraftStore(
+    val root: File,
+    val instance: String,
+    private val scope: CoroutineScope,
+    private val shown: File,
+) {
+    /** Sends of this chat screen still going or failed: their bubble shows, so they do not come back as a draft too. */
+    private val unsettled = mutableSetOf<String>()
+    /** The latest composer of each chat not yet written. */
+    private val pending = mutableMapOf<String, Draft>()
+    private val debounce = mutableMapOf<String, Job>()
+    private val closed = AtomicBoolean(false)
+
+    init {
+        // Nothing on screen draws a copy made for an earlier store.
+        onDisk { shown.deleteRecursively() }
+    }
+
+    // Reading
+
+    /** The chat's draft as the composer left it: the unwritten save, else the live slot. Needs nothing from the server. */
+    suspend fun live(chat: String): Draft? {
+        pending[chat]?.let { return it }
+        val folder = folder(chat)
+        return value(null) { read(File(folder, LIVE)) }
+    }
+
+    /**
+     * The chat's unsent messages, oldest first, for once its messages are read: a slot whose
+     * message is among `sent` (the ids of the guardian's messages the chat holds) got through
+     * and brings nothing back, and a send whose bubble still shows is left alone. Null when
+     * there are none. Nothing is removed until `adopt`.
+     */
+    suspend fun unsent(chat: String, sent: Set<String>): Unsent? {
+        val going = unsettled.map(::safe).toSet()
+        val stored = sent.map(::safe).toSet()
+        val folder = folder(chat)
+        return value(null) {
+            val slots = (folder.listFiles() ?: emptyArray())
+                .filter { it.name.startsWith(SENDING) && it.name.removePrefix(SENDING) !in going }
+                .sortedBy { File(it, MANIFEST).lastModified() }
+            if (slots.isEmpty()) return@value null
+            val drafts = slots.mapNotNull { slot -> read(slot)?.takeIf { slot.name.removePrefix(SENDING) !in stored } }
+            Unsent(merged(drafts).copy(replyTo = replyOf(drafts)), slots.map { it.name })
+        }
+    }
+
+    /**
+     * The composer took the unsent messages in: `draft` becomes the live slot, pictures past four
+     * wait in a slot of their own, and only once both are written do the `slots` go. Returns
+     * what the composer shows.
+     */
+    fun adopt(chat: String, draft: Draft, slots: List<String>): Draft {
+        debounce.remove(chat)?.cancel()
+        pending.remove(chat)
+        val (kept, rest) = fitting(draft.files)
+        val fitted = draft.copy(files = kept)
+        val folder = folder(chat)
+        onDisk {
+            val live = File(folder, LIVE)
+            val restKept = rest.isEmpty() || write(File(folder, SENDING + "kept-" + UUID.randomUUID()), Draft("", rest))
+            val liveKept = if (fitted.isEmpty) live.deleteRecursively() else write(live, fitted)
+            if (restKept && liveKept) for (slot in slots) File(folder, slot).deleteRecursively()
+            removeIfEmpty(folder)
+        }
+        return fitted
+    }
+
+    // Writing
+
+    /** Keeps the composer as it is, written a moment later; an empty one clears the live slot. */
+    fun save(chat: String, draft: Draft) {
+        pending[chat] = draft
+        debounce.remove(chat)?.cancel()
+        debounce[chat] = scope.launch {
+            delay(SAVE_DELAY_MS)
+            commit(chat)
+        }
+    }
+
+    /** Writes every pending save now, without the wait: the chat is left or the app goes to the background. */
+    fun writeNow() {
+        for (chat in pending.keys.toList()) commit(chat)
+    }
+
+    /** Writes every pending save now, and waits for the disk. */
+    suspend fun flush() {
+        writeNow()
+        value(Unit) {}
+    }
+
+    /**
+     * A message is going out: kept until `delivered`. `fromComposer`: it came out of the
+     * composer just now, so the live slot goes at once, with no wait a kill could cut off.
+     * A retry goes under the same id and writes the same slot again, which keeps what it
+     * held when it cannot be written.
+     */
+    fun sending(chat: String, inputId: String, text: String, files: List<PickedFile>, replyTo: Quote?, fromComposer: Boolean) {
+        unsettled += inputId
+        val folder = folder(chat)
+        if (fromComposer) {
+            debounce.remove(chat)?.cancel()
+            pending.remove(chat)
+        }
+        onDisk {
+            // With the reply it was for, so a relaunch takes it back there. The live slot goes
+            // only once the message is safe in its own.
+            val kept = write(File(folder, SENDING + safe(inputId)), Draft(text, files, replyTo))
+            if (kept && fromComposer) File(folder, LIVE).deleteRecursively()
+        }
+    }
+
+    /** The server took the message: its slot goes. */
+    fun delivered(chat: String, inputId: String) {
+        unsettled -= inputId
+        handedOver(chat, inputId)
+    }
+
+    /**
+     * A blank page's message went on to the chat made for it, which keeps it in a slot of its
+     * own now (written first): the blank page's slot goes, while the message is still going.
+     */
+    fun handedOver(chat: String, inputId: String) {
+        val folder = folder(chat)
+        onDisk {
+            File(folder, SENDING + safe(inputId)).deleteRecursively()
+            removeIfEmpty(folder)
+        }
+    }
+
+    /**
+     * A blank page's first messages did not start its chat: they go back into its composer
+     * (takeBack on iOS). The live slot takes them, before what was typed meanwhile, and only
+     * once it is written do their own slots go.
+     */
+    fun takeBack(chat: String, inputIds: List<String>, draft: Draft) {
+        unsettled -= inputIds.toSet()
+        debounce.remove(chat)?.cancel()
+        val typed = pending.remove(chat)
+        val folder = folder(chat)
+        onDisk {
+            val live = File(folder, LIVE)
+            val merged = combined(listOfNotNull(draft, typed ?: read(live)))
+            if (write(live, merged)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
+        }
+    }
+
+    /** A failed send's bubble left the screen: the next time the chat opens, it comes back into the composer. */
+    fun release(inputId: String) {
+        unsettled -= inputId
+    }
+
+    // A new topic chat's working folders
+
+    /**
+     * The working folders a new topic chat's blank page picked, kept beside the drafts until its
+     * first message starts the chat with them (NewTopicFolders on iOS), and wiped with them.
+     */
+    suspend fun newTopicFolders(): List<WorkingFolder> = value(emptyList()) {
+        runCatching { json.decodeFromString(FOLDERS, newTopicFile().readText()) }.getOrDefault(emptyList())
+    }
+
+    fun keepNewTopicFolders(folders: List<WorkingFolder>) {
+        val file = newTopicFile()
+        onDisk {
+            if (folders.isEmpty()) {
+                file.delete()
+            } else {
+                runCatching {
+                    file.parentFile?.mkdirs()
+                    atomically(file) { it.writeText(json.encodeToString(FOLDERS, folders)) }
+                }
+            }
+        }
+    }
+
+    private fun newTopicFile() = File(File(root, safe(instance)), NEW_TOPIC_FOLDERS)
+
+    /**
+     * No more disk work: the account signed out, another Rome opened, or the app closed. What
+     * the composer holds is written first; work already queued still runs, and a sign-out wipe
+     * queued after it removes it all.
+     */
+    fun close() {
+        writeNow()
+        closed.set(true)
+    }
+
+    // Plumbing
+
+    private fun commit(chat: String) {
+        debounce.remove(chat)?.cancel()
+        val draft = pending.remove(chat) ?: return
+        val folder = folder(chat)
+        onDisk {
+            val live = File(folder, LIVE)
+            if (draft.isEmpty) {
+                live.deleteRecursively()
+                removeIfEmpty(folder)
+            } else {
+                write(live, draft)
+            }
+        }
+    }
+
+    private fun folder(chat: String) = File(File(root, safe(instance)), safe(chat))
+
+    /** Queues disk work, unless the store is closed. */
+    private fun onDisk(work: () -> Unit) {
+        if (closed.get()) return
+        diskScope.launch { work() }
+    }
+
+    private suspend fun <T> value(fallback: T, work: () -> T): T =
+        if (closed.get()) fallback else withContext(disk) { work() }
+
+    /**
+     * Writes a slot: each file named by its id, written once; typing rewrites only the small
+     * manifest. False when it could not be written (a full disk), so the slot it replaces stays.
+     */
+    private fun write(slot: File, draft: Draft): Boolean =
+        try {
+            slot.mkdirs()
+            val wanted = draft.files.map { safe(it.id) }.toSet()
+            slot.listFiles()?.filter { it.name != MANIFEST && it.name !in wanted }?.forEach { it.delete() }
+            for (picked in draft.files) {
+                val file = File(slot, safe(picked.id))
+                if (!file.exists()) atomically(file) { it.writeBytes(picked.file.bytes) }
+            }
+            val manifest = Manifest(
+                text = draft.text,
+                files = draft.files.map { FileEntry(it.id, it.file.name, it.file.mimeType) },
+                reply = draft.replyTo?.let { ReplyEntry(it.messageId, it.author, it.name, it.text) },
+            )
+            atomically(File(slot, MANIFEST)) { it.writeText(json.encodeToString(Manifest.serializer(), manifest)) }
+            true
+        } catch (_: Exception) {
+            false
+        }
+
+    /** A slot's draft; a restored picture is copied where the composer can draw it. */
+    private fun read(slot: File): Draft? {
+        val manifest = runCatching { json.decodeFromString(Manifest.serializer(), File(slot, MANIFEST).readText()) }.getOrNull() ?: return null
+        val files = manifest.files.mapNotNull { entry ->
+            val file = File(slot, safe(entry.id))
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@mapNotNull null
+            // Only a picture is drawn from its address; another file shows by its name.
+            val address = if (Upload(entry.name, "").isImage) {
+                val copy = File(shown, safe(entry.id))
+                if (!copy.exists()) runCatching { shown.mkdirs(); copy.writeBytes(bytes) }
+                "file://" + copy.absolutePath
+            } else {
+                ""
+            }
+            PickedFile(OutgoingFile(entry.name, entry.mimeType, bytes), address, id = entry.id)
+        }
+        val reply = manifest.reply?.let { Quote(it.messageId, it.author, it.name, it.text) }
+        return Draft(manifest.text, files, reply)
+    }
+
+    @Serializable
+    private class Manifest(val text: String, val files: List<FileEntry> = emptyList(), val reply: ReplyEntry? = null)
+
+    @Serializable
+    private class FileEntry(val id: String, val name: String, val mimeType: String)
+
+    @Serializable
+    private class ReplyEntry(val messageId: String, val author: String? = null, val name: String? = null, val text: String = "")
+
+    companion object {
+        const val SAVE_DELAY_MS = 300L
+        /** Up to this many pictures go with one message, as the composer allows. */
+        const val PHOTO_LIMIT = 4
+        private const val LIVE = "live"
+        private const val SENDING = "sending-"
+        private const val MANIFEST = "draft.json"
+        private const val NEW_TOPIC_FOLDERS = "new-topic-folders.json"
+        private val FOLDERS = kotlinx.serialization.builtins.ListSerializer(WorkingFolder.serializer())
+        /** Where a Rome opened past Rome Cloud (debug builds) keeps its drafts: never swept by Cloud's list. */
+        private const val LOCAL_PREFIX = "local-"
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** Every draft file of every store, one at a time, in order. */
+        private val disk = Executors.newSingleThreadExecutor { Thread(it, "rome-drafts") }.asCoroutineDispatcher()
+        private val diskScope = CoroutineScope(SupervisorJob() + disk)
+
+        /** The draft instance of a Rome opened past Rome Cloud. */
+        fun localInstance(host: String) = LOCAL_PREFIX + host
+
+        /** Sign-out: every Rome's drafts, after any disk work already asked for. */
+        fun removeAll(root: File, shown: File) {
+            diskScope.launch {
+                root.deleteRecursively()
+                shown.deleteRecursively()
+            }
+        }
+
+        /** Drafts of Romes the account no longer has. Local ones stay. */
+        fun removeInstances(root: File, keeping: Set<String>) {
+            val kept = keeping.map(::safe).toSet()
+            diskScope.launch {
+                root.listFiles()?.filter { it.name !in kept && !it.name.startsWith(safe(LOCAL_PREFIX)) }?.forEach { it.deleteRecursively() }
+            }
+        }
+
+        /** Texts joined by a blank line, files in order. */
+        internal fun merged(drafts: List<Draft>): Draft = Draft(
+            text = drafts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n"),
+            files = drafts.flatMap { it.files },
+        )
+
+        /** Drafts joined: texts by a blank line, files in order, and the reply only when all of them had it. */
+        fun combined(drafts: List<Draft>): Draft = merged(drafts).copy(replyTo = replyOf(drafts))
+
+        /** The reply a merged draft goes back to: only when everything in it replied to that one message. */
+        internal fun replyOf(drafts: List<Draft>): Quote? {
+            val parts = drafts.filter { !it.isEmpty }
+            val first = parts.firstOrNull()?.replyTo ?: return null
+            return first.takeIf { parts.all { it.replyTo?.messageId == first.messageId } }
+        }
+
+        /** The files a message takes: every file, and pictures up to four; the rest wait. */
+        internal fun fitting(files: List<PickedFile>): Pair<List<PickedFile>, List<PickedFile>> {
+            var pictures = 0
+            return files.partition { !Upload(it.file.name, "").isImage || ++pictures <= PHOTO_LIMIT }
+        }
+
+        /** A folder name from a host or an id: letters, digits, - and _ stay; everything else is percent-encoded. */
+        fun safe(name: String): String {
+            val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20").replace(".", "%2E").replace("*", "%2A")
+            return encoded.ifEmpty { "_" }
+        }
+
+        private fun removeIfEmpty(dir: File) {
+            if (dir.list()?.isEmpty() == true) dir.delete()
+        }
+
+        private fun atomically(file: File, write: (File) -> Unit) {
+            val temp = File(file.parentFile, file.name + ".tmp")
+            write(temp)
+            if (!temp.renameTo(file)) {
+                file.delete()
+                if (!temp.renameTo(file)) throw java.io.IOException("cannot write ${file.name}")
+            }
+        }
+    }
+}

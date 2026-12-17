@@ -1,0 +1,98 @@
+package cc.romeos.mobile.chat
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The same links as the iOS app's `AppLinks.chatLink` tests, for the files a reply links to. */
+class ChatLinksTest {
+    private val origin = "https://me.romeos.cc"
+
+    private fun link(text: String, origin: String? = this.origin) = ChatLinks.classify(text, origin)
+
+    private fun file(link: String, name: String, logical: String? = null) = ChatLink.File(LinkedFile(link, name, logical))
+
+    @Test fun projectAndMemoryPathsAreFilesReadWithTheSession() {
+        assertEquals(
+            file("/api/projects/asset?path=projects/default/my%20report.md", "my report.md", "projects/default/my report.md"),
+            link("/projects/default/my%20report.md"),
+        )
+        assertEquals(
+            file("/api/projects/asset?path=projects/a/%E6%8A%A5%E5%91%8A.pdf", "报告.pdf", "projects/a/报告.pdf"),
+            link("https://me.romeos.cc/projects/a/%E6%8A%A5%E5%91%8A.pdf"),
+        )
+        // A folder is resolved before it downloads.
+        assertEquals(file("/api/memory/asset?path=memory/journal", "journal", "memory/journal"), link("/memory/journal/"))
+        // A `+` stays a `+` on the server.
+        assertEquals(
+            file("/api/projects/asset?path=projects/demo/C%2B%2B%20notes.md", "C++ notes.md", "projects/demo/C++ notes.md"),
+            link("/projects/demo/C%2B%2B%20notes.md"),
+        )
+        assertEquals(file("/api/projects/asset?path=projects/a/b.csv", "b.csv", "projects/a/b.csv"), link("/projects/a/b.csv", origin = null))
+    }
+
+    @Test fun aStoredAssetIsAFile() {
+        val stored = "0123456789abcdef0123456789abcdef.png"
+        assertEquals(file("/api/assets/$stored", stored), link("/api/assets/$stored"))
+        assertEquals(file("/api/assets/$stored", stored), link("https://me.romeos.cc/api/assets/$stored?w=900"))
+        assertEquals(ChatLink.Page("https://me.romeos.cc/api/assets/a/b.png"), link("/api/assets/a/b.png"))
+    }
+
+    @Test fun aPathOnTheInstancesDiskIsTheProjectOrMemoryFileItNames() {
+        val budget = file("/api/projects/asset?path=projects/demo/budget.csv", "budget.csv", "projects/demo/budget.csv")
+        assertEquals(budget, link("/home/rome/.rome/default/projects/demo/budget.csv"))
+        assertEquals(budget, link("file:///home/rome/.rome/default/projects/demo/budget.csv"))
+        assertEquals(budget, link("/rome-home/.rome/default/projects/demo/budget.csv"))
+        assertEquals(budget, link("https://me.romeos.cc/rome-home/.rome/default/projects/demo/budget.csv"))
+        assertEquals(file("/api/memory/asset?path=memory/notes.md", "notes.md", "memory/notes.md"), link("file:///Users/lin/.rome/work/memory/notes.md"))
+        assertEquals(ChatLink.UnopenableFile, link("/tmp/run.log"))
+        assertEquals(ChatLink.UnopenableFile, link("/Users/lin/Desktop/a.csv"))
+        assertEquals(ChatLink.UnopenableFile, link("file:///etc/hosts"))
+        assertEquals(ChatLink.UnopenableFile, link("/home/rome/.rome/default/projects"))
+    }
+
+    @Test fun otherLinksOpenAsTheSystemOpensThem() {
+        assertEquals(ChatLink.Page("https://me.romeos.cc/settings/models"), link("/settings/models"))
+        assertEquals(ChatLink.Page("https://me.romeos.cc/projects"), link("/projects"))
+        assertEquals(ChatLink.Other, link("/settings/models", origin = null))
+        assertEquals(ChatLink.Other, link("https://example.com/projects/a.pdf"))
+        assertEquals(ChatLink.Other, link("http://me.romeos.cc/projects/a.pdf"))
+        assertEquals(ChatLink.Other, link("mailto:a@b.c"))
+        assertEquals(ChatLink.Other, link("//example.com/a.pdf"))
+    }
+
+    @Test fun opensByWhatTheFileIs() {
+        assertEquals(FileOpening.Picture, LinkedFile("/api/assets/a.JPG", "a.JPG").opening)
+        assertEquals(FileOpening.View, LinkedFile("/api/assets/a.pdf", "a.pdf").opening)
+        assertEquals(FileOpening.View, LinkedFile("/api/assets/a.mp4", "a.mp4").opening)
+        assertEquals(FileOpening.Share, LinkedFile("/api/assets/a.html", "a.html").opening)
+        assertEquals(FileOpening.Share, LinkedFile("/api/assets/a.svg", "a.svg").opening)
+    }
+
+    @Test fun encodesStrictlyAndDecodesAsUtf8() {
+        assertEquals("projects/C%2B%2B/a%2Bb.md", ChatLinks.strict("projects/C++/a+b.md"))
+        assertEquals("a+b 报告%zz", ChatLinks.decode("a+b%20%E6%8A%A5%E5%91%8A%zz"))
+    }
+
+    /** The same hrefs as the iOS app's `TaskLink` tests. */
+    @Test fun aTaskLinkNamesItsTaskChat() {
+        assertEquals("abc-123", TaskLinks.chatId("#rome-task=abc-123"))
+        assertEquals("a/b c", TaskLinks.chatId("#rome-task=a%2Fb%20c"))
+        assertEquals("a+b", TaskLinks.chatId("#rome-task=a+b"))
+        // Another page's fragment, no id, or an id that does not decode is no task link.
+        assertEquals(null, TaskLinks.chatId("https://example.com/#rome-task=c1"))
+        assertEquals(null, TaskLinks.chatId("#rome-task="))
+        assertEquals(null, TaskLinks.chatId("#rome-task=%E0%A4%A"))
+        assertEquals(null, TaskLinks.chatId("#rome-task=%FF"))
+        assertEquals(null, TaskLinks.chatId(null))
+        // It opens the task chat, not a page; a broken one reads as any other link.
+        assertEquals(ChatLink.Task("c1"), link("#rome-task=c1"))
+        assertEquals(ChatLink.Other, link("#rome-task="))
+    }
+
+    @Test fun findsTheTaskChatsATextLinksTo() {
+        val text = "On it: [Flights](#rome-task=c1) and [Hotels](#rome-task=c2), not [a page](https://example.com) or [c1 again](#rome-task=c1)."
+        assertEquals(setOf("c1", "c2"), TaskLinks.ids(text))
+        assertEquals(emptySet<String>(), TaskLinks.ids("No links here"))
+        assertEquals(setOf("a b"), TaskLinks.ids("[x](#rome-task=a%20b)\n[y](#rome-task=%E0%A4%A)"))
+    }
+}

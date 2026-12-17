@@ -25,7 +25,10 @@ export interface Entrance<Person> {
   /** `commands`, reached only by someone let in, and told whom as. Anyone
    *  else is told so and gets no suggestions. `platform` is the one the
    *  commands are run on. */
-  commands<C extends { sender: { accountId: string } }, All extends RunCommands<C, Person>>(
+  commands<
+    C extends { sender: { accountId: string; installation?: string } },
+    All extends RunCommands<C, Person>,
+  >(
     platform: string,
     commands: All & RunCommands<C, Person>,
   ): Omit<All, "ran"> & { ran(command: C): Promise<string> };
@@ -48,8 +51,9 @@ export function entrance<Person>(entry: EntryPort<Person>): Entrance<Person> {
   return {
     message: (sender) => ask(sender, "message"),
     commands(platform, commands) {
-      const entryOf = async (command: { sender: { accountId: string } }) => {
-        const answer = await ask({ platform, id: command.sender.accountId }, "command");
+      const entryOf = async (command: { sender: { accountId: string; installation?: string } }) => {
+        const { accountId: id, installation } = command.sender;
+        const answer = await ask({ platform, id, installation }, "command");
         return answer.kind === "entered" ? answer : null;
       };
       return {

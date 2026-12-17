@@ -52,7 +52,7 @@ export function useSettingsConnections(enabled: boolean) {
     },
     enabled,
     staleTime: 0,
-    refetchInterval: (query) => refreshInterval(query.state.data?.connections),
+    refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
     retry: false,
   });
 

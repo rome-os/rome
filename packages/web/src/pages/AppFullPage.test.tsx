@@ -7,6 +7,7 @@ import * as React from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
+import { AuthGate } from "@/shell/AuthGate";
 import AppFullPage from "./AppFullPage";
 
 // The real host imports the app's bundle; the page under test only places it.
@@ -101,6 +102,8 @@ beforeEach(() => {
         }
         return Response.json(manifestFor(member));
       }
+      if (url === "/api/health") return Response.json({ status: "ok" });
+      if (url === "/api/bootstrap") return Response.json({ phase: "ready" });
       if (url === "/api/concierge/chats" && init?.method === "POST") {
         return Response.json({
           id: "concierge-app-1",
@@ -124,6 +127,16 @@ afterEach(() => {
 function Where() {
   const location = useLocation();
   return <div data-testid="where">{location.pathname + location.search}</div>;
+}
+
+/** A link within the app, as the app's own navigation moves. */
+function Go({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      Go
+    </button>
+  );
 }
 
 /** The browser's Back button. */
@@ -195,6 +208,78 @@ describe("a shared app's page", () => {
 
     await waitFor(() => expect(where()).toContain("/full/apps/notes?chat"));
     expect(calls).not.toContain("POST /api/concierge/chats");
+  });
+});
+
+describe("opening an app's page", () => {
+  function renderGated(path: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/full/apps/:appId/*"
+              element={
+                <AuthGate>
+                  <AppFullPage />
+                </AuthGate>
+              }
+            />
+          </Routes>
+          <Go to="/full/apps/notes/b" />
+          <Back />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+  const manifestReads = () =>
+    calls.filter((call) => call === "GET /api/apps/notes/manifest").length;
+
+  it("asks for the app's manifest once, sharing AuthGate's read", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/trips");
+
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+    expect(manifestReads()).toBe(1);
+  });
+
+  it("shares the read for a route with an encoded slash", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/a%2Fb");
+
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+    expect(manifestReads()).toBe(1);
+  });
+
+  it("says the app failed to load when its manifest is not JSON", async () => {
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/health") return Response.json({ status: "ok" });
+        if (url === "/api/bootstrap") return Response.json({ phase: "ready" });
+        return new Response("<!doctype html>", { status: 200 });
+      }),
+    );
+    renderGated("/full/apps/notes");
+
+    expect(await screen.findByText("Failed to load app")).toBeTruthy();
+  });
+
+  it("keeps the app mounted as Back and Forward move between its routes", async () => {
+    guardianManifests = [guardianManifest("aaa", "1.0.0")];
+    renderGated("/full/apps/notes/a");
+    await waitFor(() => expect(host.mounts).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(manifestReads()).toBe(2));
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(manifestReads()).toBe(3));
+
+    // Let the reads settle before checking the app was never mounted again.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.mounts).toHaveLength(1);
   });
 });
 

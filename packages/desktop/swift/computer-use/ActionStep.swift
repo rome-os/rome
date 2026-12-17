@@ -86,6 +86,51 @@ enum ActionStep: Decodable {
         }
     }
 
+    /// Graphemes of keyboard input the step queues in the target app, or nil when it sends none.
+    var queuedKeys: Int? {
+        guard case .input(let input) = self else { return nil }
+        switch input.operation {
+        case .text(let text): return text.count
+        case .key: return 1
+        case .click, .drag, .scroll: return nil
+        }
+    }
+
+    /// Whether the step can move keyboard focus before earlier keys reach the old target.
+    var movesFocus: Bool {
+        switch self {
+        case .element: return true
+        case .scroll: return false
+        case .input(let input):
+            switch input.operation {
+            case .click: return true
+            case .key: return !input.flags.isEmpty
+            case .drag, .scroll, .text: return false
+            }
+        }
+    }
+
+    /// Tracks queued keyboard input across steps until a focus-moving step drains it.
+    /// Keys are posted asynchronously, while an AX action runs at once and can move focus mid-text.
+    struct KeyDrain {
+        private(set) var pendingKeys = 0
+
+        /// How long to let earlier posted keys drain before `step`, or nil when it need not wait.
+        mutating func delay(before step: ActionStep) -> TimeInterval? {
+            let wait: TimeInterval?
+            if pendingKeys > 0, step.movesFocus {
+                wait = min(0.25, 0.04 + Double(pendingKeys) * 0.004)
+                pendingKeys = 0
+            } else {
+                wait = nil
+            }
+            if let keys = step.queuedKeys {
+                pendingKeys += keys
+            }
+            return wait
+        }
+    }
+
     static func run(_ steps: [Self], execute: (Self) throws -> Void) throws {
         for (index, step) in steps.enumerated() {
             do { try execute(step) }
@@ -101,7 +146,7 @@ func waitForWindow<Value: Equatable>(beforeObservationBy actionDeadline: TimeInt
                                      now: () -> TimeInterval, sleep: (TimeInterval) -> Void,
                                      sample: (TimeInterval) throws -> Value?) rethrows -> Bool {
     // A screenshot can spend three seconds finding the window and three seconds capturing it, after the AX read.
-    let observationReserve: TimeInterval = screenshot ? 7 : 1
+    let observationReserve: TimeInterval = (screenshot ? 7 : 1) + Windows.appLookupSeconds
     let deadline = min(now() + 5, actionDeadline - observationReserve)
     var changed = now()
     var previous: Value?

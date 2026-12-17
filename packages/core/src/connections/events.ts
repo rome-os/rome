@@ -16,7 +16,8 @@ export interface ConnectionRef {
  *  the connection.
  *
  *  - `connected`: the connection was saved for the first time. `profile` and
- *    `account` are the grant's, and absent when it was minted holding no grant.
+ *    `account` are the grant's, and absent when it was minted holding no grant;
+ *    `granted` says it holds one.
  *  - `fixed`: a grant replaced the grant of a connection that already
  *    existed. `profile` is the new grant's profile, and `account` the account
  *    it reaches, when it names one.
@@ -31,6 +32,7 @@ export type ConnectionEvent =
       connection: ConnectionRecord;
       profile?: ProfileRecord;
       account?: GrantAccount;
+      granted?: true;
     }
   | {
       kind: "fixed";

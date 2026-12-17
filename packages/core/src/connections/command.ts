@@ -13,7 +13,7 @@ export interface Command {
   /** The chat it was run in. */
   readonly where: Pick<MessageWhere, "chatId" | "kind" | "name" | "thread">;
   /** Who ran it. */
-  readonly sender: Pick<MessageSender, "accountId" | "name">;
+  readonly sender: Pick<MessageSender, "accountId" | "name" | "installation">;
   /** The account the platform delivered it to: the connection's own. */
   readonly receivedBy: string;
   /** The command's name, then each subcommand's: `["channel", "agent", "set"]`. */

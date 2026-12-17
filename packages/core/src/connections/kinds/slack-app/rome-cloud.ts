@@ -35,6 +35,9 @@ export interface SlackAppWorkspace {
   installerUserId?: string;
   /** When it was bound, in epoch ms. A reinstall binds it again. */
   boundAt: number;
+  /** The id of this binding, an installation, which each bind gives anew;
+   *  absent when Rome Cloud gave none. */
+  installationId?: string;
 }
 
 export interface SlackAppConnected {
@@ -100,6 +103,7 @@ function workspacesOf(value: unknown): SlackAppWorkspace[] {
             botUserId: row.botUserId,
             ...(isString(row.installerUserId) ? { installerUserId: row.installerUserId } : {}),
             boundAt: Number(row.boundAt) || 0,
+            ...(isString(row.installationId) ? { installationId: row.installationId } : {}),
           },
         ]
       : [],

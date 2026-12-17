@@ -20,7 +20,7 @@ enum NewTopicAppCopy {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let rank = Dictionary(recent.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return apps
-            .filter { $0.fullHref != nil && $0.hideInLauncher != true }
+            .filter { $0.fullHref != nil && AppLinks.isInLauncher($0) }
             .filter { query.isEmpty || $0.name.lowercased().contains(query) || $0.id.lowercased().contains(query) }
             .sorted { a, b in
                 let ra = rank[a.id] ?? Int.max, rb = rank[b.id] ?? Int.max

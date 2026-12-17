@@ -12,6 +12,7 @@ struct DrawerView: View {
     var onTopicGone: (String) -> Void = { _ in }
     /// How many topic chats show; a scroll near the end adds a page.
     @State private var topicLimit = TopicChatsStore.pageSize
+    @State private var channelsLimit = TopicChatsStore.pageSize
     @State private var olderLimit = TopicChatsStore.pageSize
     @State private var archivedLimit = TopicChatsStore.pageSize
     /// Archive or Delete from a row, while it is read and asked.
@@ -87,14 +88,15 @@ struct DrawerView: View {
 
     /// The same items as the chat's header "…" (`TopicHeaderMenu`): Settings,
     /// which renames it too, Pin, Archive and Delete; an archived chat only
-    /// Unarchive and Delete; an app's main chat only Settings and Pin. No row has swipe actions: these are seldom used,
+    /// Unarchive and Delete; an app's main chat and a chat on a connection
+    /// only Settings and Pin. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {
-        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true).items, id: \.self) { item in
+        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true, onConnection: chat.connection != nil).items, id: \.self) { item in
             switch item {
             case .settings:
-                Button { settings = ChatSettingsRequest(chatId: chat.id, appMain: chat.appMain == true) } label: { Label("Settings", systemImage: "gearshape") }
+                Button { settings = ChatSettingsRequest(chatId: chat.id, appMain: chat.appMain == true, connection: chat.connection) } label: { Label("Settings", systemImage: "gearshape") }
             case .pin:
                 TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
             case .archive:
@@ -191,15 +193,17 @@ struct DrawerView: View {
             let chats = topics.chats
             let archived = workspace.archivedTopics.chats
             let openId: String? = if case .topic(let id) = section { id } else { nil }
-            let groups = TopicChatsStore.groups(chats, lastActive: topics.lastActive, pinnedAt: topics.pinnedAt, held: topics.heldCurrent)
+            let groups = TopicChatsStore.groups(chats, held: topics.heldCurrent)
             let rows = folded ? TopicChatsStore.foldedRows(chats, openId: openId) : TopicChatsStore.page(
                 groups.current, limit: topicLimit, pinnedAt: topics.pinnedAt, openId: openId
             )
+            let channelsShown = TopicChatsStore.shownCount(groups.channels.count, limit: channelsLimit, openIndex: groups.channels.firstIndex { $0.id == openId })
             let olderShown = TopicChatsStore.shownCount(groups.older.count, limit: olderLimit, openIndex: groups.older.firstIndex { $0.id == openId })
             let archivedShown = TopicChatsStore.shownCount(archived.count, limit: archivedLimit, openIndex: archived.firstIndex { $0.id == openId })
             // Where the open chat is, so its group opens to show it. One in
             // neither list yet is unlisted, so the key changes once it is.
             let openPlace: OpenPlace = openId.map { id in
+                if groups.channels.contains(where: { $0.id == id }) { return .channels }
                 if groups.older.contains(where: { $0.id == id }) { return .older }
                 if archived.contains(where: { $0.id == id }) { return .archived }
                 return chats.contains { $0.id == id } ? .current : .unlisted
@@ -217,6 +221,26 @@ struct DrawerView: View {
                         .onAppear { topicLimit += TopicChatsStore.pageSize }
                         .accessibilityHidden(true)
                         .drawerRow()
+                }
+                // No unread or running state on the group's row: its chats
+                // show theirs once it opens (docs/domains/chats.md#chat-list).
+                if !folded && !groups.channels.isEmpty {
+                    DrawerGroupRow(title: "Channels", count: groups.channels.count, expanded: topics.channelsExpanded) {
+                        toggle { topics.setChannelsExpanded(!topics.channelsExpanded) }
+                    }
+                    .accessibilityIdentifier("channel-chats-header")
+                    .drawerRow()
+                    if topics.channelsExpanded {
+                        ForEach(groups.channels.prefix(channelsShown)) { chat in topicRow(chat) }
+                        if channelsShown < groups.channels.count {
+                            Color.clear
+                                .frame(height: 1)
+                                .id("channels-\(channelsShown)")
+                                .onAppear { channelsLimit = channelsShown + TopicChatsStore.pageSize }
+                                .accessibilityHidden(true)
+                                .drawerRow()
+                        }
+                    }
                 }
                 if !folded && !groups.older.isEmpty {
                     DrawerGroupRow(title: "Older", count: groups.older.count, expanded: topics.olderExpanded) {
@@ -260,6 +284,7 @@ struct DrawerView: View {
             .onChange(of: OpenKey(id: openId, place: openPlace), initial: true) { _, key in
                 topics.noteOpen(key.id)
                 switch key.place {
+                case .channels where !topics.channelsExpanded: topics.setChannelsExpanded(true)
                 case .older where !topics.olderExpanded: topics.setOlderExpanded(true)
                 case .archived where !topics.archivedExpanded: topics.setArchivedExpanded(true)
                 default: break
@@ -275,7 +300,7 @@ struct DrawerView: View {
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
             .sheet(item: $settings) { asked in
-                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain)
+                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
             }
 
             // The open Rome behind its latest release, or updating in the
@@ -327,7 +352,7 @@ struct DrawerView: View {
 
 /// Which group of the drawer's list holds the open chat.
 private enum OpenPlace: Hashable {
-    case none, unlisted, current, older, archived
+    case none, unlisted, current, channels, older, archived
 }
 
 private struct OpenKey: Hashable {
@@ -335,8 +360,8 @@ private struct OpenKey: Hashable {
     let place: OpenPlace
 }
 
-/// The Older and Archived rows under the topic chats, as the web's Older
-/// row: a chevron in the icon column that turns as it opens in place, then
+/// The Channels, Older and Archived rows under the topic chats, as the web's
+/// group rows: a chevron in the icon column that turns as it opens in place, then
 /// the name and how many chats it holds, in the muted text color.
 private struct DrawerGroupRow: View {
     let title: LocalizedStringKey
@@ -447,7 +472,13 @@ private struct TopicItem: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Group {
-                    if let app, let backend {
+                    if let connection = chat.connection {
+                        // A chat on a connection keeps its platform's mark.
+                        ConnectorMark(urls: connection.iconURLs, label: connection.platformName, size: 20)
+                            .overlay(alignment: .topTrailing) {
+                                if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                            }
+                    } else if let app, let backend {
                         AppIcon(app: app, backend: backend, size: 20)
                             .overlay(alignment: .topTrailing) {
                                 if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
@@ -464,7 +495,7 @@ private struct TopicItem: View {
                 Text(verbatim: TopicChatsStore.title(chat))
                     // The highlight shows the selection; the weight stays.
                     .romeFont(16)
-                    .foregroundStyle(muted ? Palette.sub : Palette.fg)
+                    .foregroundStyle(muted || chat.connection?.reachable == false ? Palette.sub : Palette.fg)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if unread > 0 {

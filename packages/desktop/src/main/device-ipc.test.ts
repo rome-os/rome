@@ -117,7 +117,7 @@ describe("Computer use confirmation", () => {
     expect(dialog.showMessageBox).toHaveBeenCalledWith(
       window,
       expect.objectContaining({
-        message: expect.stringMatching(/let Rome use this Mac/i),
+        message: expect.stringMatching(/let Rome use this (Mac|PC)/i),
         buttons: ["Cancel", "Turn On"],
         defaultId: 0,
         cancelId: 0,
@@ -228,7 +228,7 @@ describe("The open Rome's session", () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 
-  it("signs out as the Rome menu does", async () => {
+  it("signs out as the app menu's Log Out does", async () => {
     const { handlers, confirmSignOut } = registerAccount(async () => undefined);
     await expect(handlers.get("account:signOut")!(from(ORIGIN))).resolves.toBe(true);
     expect(confirmSignOut).toHaveBeenCalledTimes(1);

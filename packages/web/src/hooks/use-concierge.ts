@@ -6,14 +6,14 @@ import type {
   WorkingFolderInput,
 } from "@rome/api-types/concierge";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { invalidateChatSessions } from "@/hooks/use-chat-sessions";
 import { fetchJson } from "@/lib/fetch-json";
 import { LIVE_QUERY_OPTIONS, patchQueries } from "@/lib/query-client";
 import { useSettings } from "@/hooks/use-settings";
 import { mainAgentDisplayName } from "@/lib/agent-name";
 
-export { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "@/lib/chat-session";
+export { CONCIERGE_AGENT_ID } from "@/lib/chat-session";
 /** The guardian's main Concierge chat's id. A visitor's main chat has its own, which the server answers. */
 export const CONCIERGE_CHAT_ID = "concierge";
 /** The Concierge chat and its unread count; invalidate it to recount. */
@@ -143,25 +143,78 @@ export function useConciergeChats(): ConciergeChatDto[] {
   return useConciergeChatsQuery().data?.chats ?? [];
 }
 
+export function conciergeChatsQueryKey(
+  status: "active" | "archived" | "all",
+  scope: "mine" | "all",
+) {
+  if (status !== "active") return [...CONCIERGE_CHATS_QUERY_KEY, status, scope];
+  return scope === "mine" ? CONCIERGE_CHATS_QUERY_KEY : [...CONCIERGE_CHATS_QUERY_KEY, scope];
+}
+
 /**
  * The query behind {@link useConciergeChats}, for a reader that tells a list
  * still loading (`data` undefined) from an empty one.
  */
-export function useConciergeChatsQuery() {
+export function useConciergeChatsQuery(scope: "mine" | "all" = "mine", enabled = true) {
   return useQuery({
-    queryKey: CONCIERGE_CHATS_QUERY_KEY,
+    enabled,
+    queryKey: conciergeChatsQueryKey("active", scope),
     queryFn: ({ signal }) =>
-      fetchJson<ConciergeChatsResponse>("/api/concierge/chats", { signal, fallback: "" }),
+      fetchJson<ConciergeChatsResponse>(
+        // The chats on connections are listed among the topic chats, which
+        // this dashboard opens read-only (docs/domains/chats.md#chat-on-a-connection).
+        scope === "mine"
+          ? "/api/concierge/chats?includeChannelChats=1"
+          : "/api/concierge/chats?scope=all&includeChannelChats=1",
+        { signal, fallback: "" },
+      ),
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,
   });
 }
 
 /**
+ * The topic chats under the chat list's status filter, as the server lists
+ * them: in list order, each marked when it is in Older
+ * (docs/domains/chats.md#topic-chat) or Channels (docs/domains/chats.md#chat-list). Empty while the list is loading, except
+ * that `all` shows the active list until its own arrives.
+ * `active` reads the list {@link useConciergeChats} reads; `archived` and
+ * `all` read one of their own, which the same invalidations refetch.
+ */
+export function useTopicChats(
+  status: "active" | "archived" | "all",
+  scope: "mine" | "all" = "mine",
+): ConciergeChatDto[] {
+  const active = useConciergeChatsQuery(scope);
+  const other = useQuery({
+    queryKey: [...CONCIERGE_CHATS_QUERY_KEY, status, scope],
+    queryFn: ({ signal }) =>
+      fetchJson<ConciergeChatsResponse>(
+        `/api/concierge/chats?status=${status}&scope=${scope}&includeChannelChats=1`,
+        {
+          signal,
+          fallback: "",
+        },
+      ),
+    enabled: status !== "active",
+    ...LIVE_QUERY_OPTIONS,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+  // Until `all` is first read, the active list stands in for it.
+  const data =
+    status === "active"
+      ? active.data
+      : (other.data ?? (status === "all" ? active.data : undefined));
+  const chats = data?.chats;
+  return useMemo(() => (chats ?? []).filter((chat) => !chat.main), [chats]);
+}
+
+/**
  * Clears chat `id`'s unread count wherever this tab holds it: the main chat's
  * badge and the Concierge's chat list, whose unread total drops by the same
  * count until the server says the next one (docs/domains/chats.md#app-icon-badge).
- * A read mark changes nothing else, so nothing is fetched again for it.
+ * A topic chat that was outside Older can belong in it once read, and only the
+ * server decides that, so the chat lists are read again for such a chat alone.
  */
 export async function markConciergeChatReadInCache(
   queryClient: QueryClient,
@@ -170,17 +223,23 @@ export async function markConciergeChatReadInCache(
   await patchQueries<ConciergeSession>(queryClient, CONCIERGE_SESSION_QUERY_KEY, (session) =>
     session?.id === id && session.unread !== 0 ? { ...session, unread: 0 } : session,
   );
+  let mayTurnOlder = false;
   await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) => {
     const read = data?.chats.find((chat) => chat.id === id && chat.unread !== 0);
     if (!data || !read) return data;
+    if (!read.main && !read.pinnedAt && !read.older && !read.channels && !read.archived) {
+      mayTurnOlder = true;
+    }
     return {
       ...data,
       chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
-      ...(data.unreadTotal === undefined
+      // A chat on a connection's count is its row's alone, never in the total.
+      ...(data.unreadTotal === undefined || read.connection
         ? {}
         : { unreadTotal: Math.max(0, data.unreadTotal - read.unread) }),
     };
   });
+  if (mayTurnOlder) void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
 }
 
 /**
@@ -189,18 +248,21 @@ export async function markConciergeChatReadInCache(
  * again. A chat the list already holds stays as it is.
  */
 export function listConciergeChatInCache(queryClient: QueryClient, chat: ConciergeChatDto): void {
-  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) =>
-    data?.chats.some((listed) => listed.id === chat.id)
-      ? data
-      : { ...data, chats: [...(data?.chats ?? []), chat] },
-  );
+  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) => {
+    const chats = data?.chats ?? [];
+    if (chats.some((listed) => listed.id === chat.id)) return data;
+    // Until the list is read again, where the newest unpinned chat goes:
+    // after the main chat and the pinned ones.
+    const at = chats.findIndex((listed) => !listed.main && !listed.pinnedAt);
+    const index = at === -1 ? chats.length : at;
+    return { ...data, chats: [...chats.slice(0, index), chat, ...chats.slice(index)] };
+  });
 }
 
 /**
- * Refetches both lists a topic chat's row reads: the Concierge's own list,
- * which carries names and unread counts, and the chat list, which carries
- * activity times and the archived topic chats. Call it after anything that
- * changes a topic chat, so the two never disagree about one.
+ * Refetches the Concierge's lists, which the topic chats' rows read, and the
+ * chat list, which other views read a topic chat from. Call it after
+ * anything that changes a topic chat.
  */
 export function refreshTopicChats(queryClient: QueryClient): Promise<void> {
   return Promise.all([

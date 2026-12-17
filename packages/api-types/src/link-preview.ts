@@ -1,0 +1,68 @@
+// The card the dashboard shows while the pointer rests on a link in a chat
+// (docs/domains/chats.md#link-preview). Core decides which links have one and
+// what it says. The dashboard draws it and decides nothing.
+
+/** Where an issue or a pull request stands, as GitHub shows it. */
+export type GithubItemStatus =
+  /** An issue or a pull request that is open. */
+  | "open"
+  /** A pull request still marked as a draft. */
+  | "draft"
+  /** A pull request that was merged. */
+  | "merged"
+  /** A pull request closed without merging. */
+  | "closed"
+  /** An issue closed as completed. */
+  | "completed"
+  /** An issue closed as not planned or as a duplicate. */
+  | "not_planned";
+
+/** Who wrote an issue, a pull request or a commit. */
+export interface GithubPerson {
+  /** The GitHub login, else the name in the commit. */
+  name: string;
+  avatarUrl: string | null;
+}
+
+export interface GithubIssuePreview {
+  kind: "github_issue" | "github_pull";
+  /** `owner/repo`. */
+  repo: string;
+  number: number;
+  title: string;
+  status: GithubItemStatus;
+  author: GithubPerson | null;
+  /** When it was opened, ISO 8601. */
+  createdAt: string;
+}
+
+export interface GithubCommitPreview {
+  kind: "github_commit";
+  repo: string;
+  /** The full commit hash. */
+  sha: string;
+  /** The first line of the commit message. */
+  title: string;
+  author: GithubPerson | null;
+  /** When it was authored, ISO 8601. */
+  committedAt: string;
+}
+
+export interface GithubRepoPreview {
+  kind: "github_repo";
+  repo: string;
+  description: string | null;
+  private: boolean;
+  stars: number;
+  language: string | null;
+  ownerAvatarUrl: string | null;
+}
+
+export type LinkPreview = GithubIssuePreview | GithubCommitPreview | GithubRepoPreview;
+
+/** `GET /api/link-preview?url=`. Null when the link has no card: a link core
+ *  does not preview, or one it cannot read now, such as a private repository
+ *  the GitHub connection does not reach, or no GitHub connection at all. */
+export interface LinkPreviewResponse {
+  preview: LinkPreview | null;
+}

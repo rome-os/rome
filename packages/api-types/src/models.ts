@@ -85,6 +85,17 @@ export const LEGACY_MODEL_SELECTIONS = {
   "gpt-5-6-luna": "openai/gpt-5.6-luna",
 } as const satisfies Record<string, ModelSelectionId>;
 
+/**
+ * Codex's strong models, best first: GPT-6.3 Astra, else GPT-6.1 Sol, else
+ * GPT-5.6 Terra, which every plan serves. Rome runs the first one the account
+ * may use. docs/domains/agents.md#model-strength
+ */
+export const CODEX_STRONG_SELECTIONS = [
+  "openai/gpt-6.3-astra",
+  "openai/gpt-6.1-sol",
+  "openai/gpt-5.6-terra",
+] as const satisfies readonly ModelSelectionId[];
+
 export function isModelSelectionId(value: unknown): value is ModelSelectionId {
   return typeof value === "string" && MODEL_CATALOG.some((entry) => entry.id === value);
 }

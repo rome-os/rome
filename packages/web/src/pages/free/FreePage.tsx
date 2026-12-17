@@ -26,8 +26,9 @@ export function MainChatRedirect() {
 }
 
 /**
- * The home address opens the chat the rail's Chat entry would: the main chat
- * in Concierge mode, else the last ordinary chat. The chat list follows the
+ * The home address opens the main chat in Concierge mode, where the rail's
+ * Chat entry opens the Concierge chat last opened instead, and the last
+ * ordinary chat in Chat mode, as the rail does. The chat list follows the
  * open chat, so opening the main chat here would put a guardian who left the
  * list in Chat mode back in Concierge mode. It waits for the chat list's
  * layout, so a Rome with Agent only never opens a blank ordinary chat first.

@@ -567,7 +567,7 @@ describe("continuation notice through Sessions", () => {
     [
       true,
       "anthropic/claude-opus-5-5[1m]",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.3-astra",
       "anthropic",
       "openai",
       "concierge",
@@ -581,7 +581,14 @@ describe("continuation notice through Sessions", () => {
       "concierge",
     ],
     // A topic chat is a Concierge chat like the main one.
-    [true, "anthropic/claude-opus-5-5[1m]", "openai/gpt-6.1-sol", "anthropic", "openai", "topic-1"],
+    [
+      true,
+      "anthropic/claude-opus-5-5[1m]",
+      "openai/gpt-6.3-astra",
+      "anthropic",
+      "openai",
+      "topic-1",
+    ],
     [false, "anthropic/claude-sonnet-5-5", "openai/gpt-6-luna", "anthropic", "openai", CHAT],
     [false, "openai/gpt-6-luna", "anthropic/claude-sonnet-5-5", "openai", "anthropic", CHAT],
   ] as const)("cold background resume concierge=%s %s to %s (%s to %s) in %s", async (concierge, from, to, source, target, chatId) => {

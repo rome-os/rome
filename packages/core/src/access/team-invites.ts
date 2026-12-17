@@ -24,13 +24,14 @@ export const RESEND_COOLDOWN_MS = 60_000;
 /** One invite link as the settings record keeps it. */
 export interface StoredInvite {
   id: string;
+  readonly email: string | null;
   /** The secret in the link. Only the team reads it back, to copy the link again. */
   token: string;
   /** Who made the link, as the email names them. Null when Rome knew no name. */
   inviter: string | null;
   createdAt: number;
   expiresAt: number;
-  /** The address the link was last emailed to. It only delivers the link: anyone who signs in through it joins. */
+  /** The address the link was last emailed to. Null until a send succeeds. */
   sentTo: string | null;
   sentAt: number | null;
   /** The address the last email did not reach, so the team can retry it. Null once one gets through. */
@@ -71,6 +72,7 @@ export function invitePath(token: string): string {
 export function newInvite(inviter: string | null, now: number): StoredInvite {
   return {
     id: randomUUID(),
+    email: null,
     token: newInviteToken(),
     inviter,
     createdAt: now,
@@ -102,6 +104,7 @@ export function inviteUrl(invite: StoredInvite): string | null {
 export function inviteView(invite: StoredInvite): TeamInvite {
   return {
     id: invite.id,
+    invitedEmail: invite.email,
     path: invitePath(invite.token),
     url: inviteUrl(invite),
     expiresAt: new Date(invite.expiresAt).toISOString(),
@@ -136,6 +139,8 @@ function parseInvite(raw: unknown): StoredInvite | null {
   if (typeof r.createdAt !== "number" || typeof r.expiresAt !== "number") return null;
   return {
     id: r.id,
+    // Older records kept the recipient only in the delivery fields.
+    email: normalizeVisitorEmail(r.email === undefined ? (r.failedTo ?? r.sentTo) : r.email),
     token: r.token,
     inviter: typeof r.inviter === "string" && r.inviter ? r.inviter : null,
     createdAt: r.createdAt,
@@ -189,7 +194,7 @@ export interface TeamInviteDelivery {
     text: string;
     html: string;
   }): Promise<InviteMailOutcome>;
-  /** Tells the guardian that `email` joined through an invite link. */
+  /** Tells the guardian that `email` joined through an invite. */
   joined(email: string): Promise<void>;
 }
 
@@ -237,10 +242,23 @@ export function teamInviteDelivery(ports: TeamInviteDeliveryPorts): TeamInviteDe
       }
     },
     async joined(email) {
-      await ports.notify(`${email} joined your Rome through an invite link.`);
+      await ports.notify(`${email} joined your Rome.`);
     },
   };
 }
+
+/** The sign-in page can offer member sign-in before the first member joins. */
+export async function hasPendingEmailInvite(
+  store: Pick<DashboardAccessStore, "invites">,
+  email?: string,
+): Promise<boolean> {
+  const normalized = normalizeVisitorEmail(email);
+  return (await store.invites(Date.now())).some(
+    (invite) => invite.email !== null && (email === undefined || invite.email === normalized),
+  );
+}
+
+export type InviteClaim = string | { by: "email" };
 
 export interface RedeemDeps {
   dashboardAccessStore: Pick<DashboardAccessStore, "redeemInvite">;
@@ -250,21 +268,17 @@ export interface RedeemDeps {
   db: Parameters<DashboardAccessState["load"]>[0];
 }
 
-/**
- * Makes `email` a member through the link with `token`, which then stops
- * working. False when no working link has that secret, or the team is full.
- * The caller first checks that `email` is not already on the team.
- */
+/** The caller verifies the email and checks that the person is new to the team. */
 export async function redeemInvite(
   deps: RedeemDeps,
-  token: string,
+  claim: InviteClaim,
   email: string,
 ): Promise<boolean> {
-  const saved = await deps.dashboardAccessStore.redeemInvite(token, email, Date.now());
+  const saved = await deps.dashboardAccessStore.redeemInvite(claim, email, Date.now());
   if (!saved) return false;
   await deps.dashboardAccessState.load(deps.db);
   deps.visitorAllowListSync.push(saved);
-  log.info("member joined through an invite link", { revision: saved.revision });
+  log.info("member joined through an invite", { revision: saved.revision });
   // The sign-in goes on without waiting: a slow push must not hold the new
   // member at the callback. A failed push is only logged.
   void Promise.resolve()

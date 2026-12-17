@@ -1,9 +1,29 @@
 import { WebSocket, type RawData } from "ws";
 import { createLogger } from "../logger.js";
 import type { RomeAppCaller } from "@rome-os/app-runtime";
-import { RELAY_DRAINED_HEADER, stripInternalHeaders, type ServerFrame } from "./protocol.js";
+import {
+  type ClientFrame,
+  PROTOCOL_HEADER,
+  type RequestOutcome,
+  type ServerFrame,
+} from "./protocol.js";
+import { answerOfStatus, appApiRequestOf, destinationOf, mailboxRequest } from "./router.js";
 
-// The drainer is the relay's trusted client. Its contract: it acknowledges
+// The drainer is the relay's trusted client. It asks the relay at connect to
+// send requests, and answers each by its id from its handler's status: 2xx
+// taken; 408, 409, 425, 429 and 503 not yet; any other 4xx but 404 and 405
+// rejected; anything else, a throw, or no answer within REQUEST_TIMEOUT_MS,
+// failed. The relay sends one request per path at a time and keeps the ones
+// answered not yet or failed, so requests of different paths are answered side
+// by side (design issue #3322, D10). Every service that has no URL of its own
+// yet posts to the mailbox's bare URL, which is one path, so a request there
+// keeps the old contract's bounds: a failure is answered not yet and tried
+// again, each attempt gets at most DELIVERY_ATTEMPT_TIMEOUT_MS, and
+// DELIVERY_BUDGET_MS after it first arrived it is answered rejected, which
+// drops it.
+//
+// A relay that predates requests sends events instead. For those the contract
+// is the old one: it acknowledges
 // every event it receives within DELIVERY_BUDGET_MS of its first attempt,
 // whatever the local handler does, so the relay needs no budget of its own. Handlers are untrusted: one may fail, answer anything, throw or
 // never return, and none of that holds the mailbox past the budget. Within the
@@ -27,8 +47,6 @@ const log = createLogger("relay-drainer");
 const PING_INTERVAL_MS = 30_000;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const DELIVERY_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 60_000] as const;
-/** The most times a drain delivers one event before it drops it. */
-export const DELIVERY_ATTEMPTS = 1 + DELIVERY_RETRY_DELAYS_MS.length;
 /**
  * How long a drain keeps delivering one event, from its first attempt, before
  * it acks and drops it.
@@ -36,6 +54,10 @@ export const DELIVERY_ATTEMPTS = 1 + DELIVERY_RETRY_DELAYS_MS.length;
 export const DELIVERY_BUDGET_MS = 120_000;
 /** How long one attempt may take before it counts as failed. */
 const DELIVERY_ATTEMPT_TIMEOUT_MS = 30_000;
+/** How long a drainer waits on its handler for one request before it answers
+ *  failed. The relay counts a request unanswered after 5 minutes as failed, so
+ *  this answers first. */
+const REQUEST_TIMEOUT_MS = 4 * 60_000;
 
 /** Reconnect timing. Injectable so reconnect tests can compress the schedule. */
 export interface DrainTiming {
@@ -50,6 +72,9 @@ export interface DrainTiming {
    * from one mailbox). A connection only proves itself by staying up.
    */
   stableResetMs: number;
+  /** How long after a request on the mailbox's bare URL first arrives it is
+   *  answered rejected. DELIVERY_BUDGET_MS when left out. */
+  bareBudgetMs?: number;
 }
 
 export const DEFAULT_DRAIN_TIMING: DrainTiming = {
@@ -127,21 +152,7 @@ export interface RelayReplayRequest {
  *     challenge param on the query would otherwise see a malformed request).
  */
 export function buildRelayReplayRequest(drain: RelayDrain, event: DrainEvent): RelayReplayRequest {
-  const headers = { ...event.headers };
-  stripInternalHeaders(headers);
-  headers[RELAY_DRAINED_HEADER] = "1";
-  const queryStart = event.path.indexOf("?");
-  return {
-    method: event.method,
-    path: drain.targetPath,
-    headers,
-    query: new URLSearchParams(queryStart >= 0 ? event.path.slice(queryStart + 1) : ""),
-    body: event.body ?? undefined,
-    // The depositor is an external webhook sender — never a session-bearing
-    // browser — so a replay is always anonymous, regardless of what identity
-    // headers the depositor tried to send (stripped above).
-    caller: { kind: "anonymous" },
-  };
+  return appApiRequestOf(mailboxRequest(event, []), drain.targetPath);
 }
 
 export interface RelayFailure {
@@ -149,6 +160,25 @@ export interface RelayFailure {
   seq: number | null;
   status: number | null;
   error: string | null;
+}
+
+/** How many owners `ownerFailures` names before it counts the rest as one. */
+const OWNERS_COUNTED = 32;
+
+/** The rejections and failures Rome answered for one owner (#3322 D12).
+ *  `owner` is the name the request's URL gave, such as `slack_app` or
+ *  `apps/connector`. It is null for the mailbox's URL with no name, for a URL
+ *  whose name Rome cannot read, and for every owner past the first
+ *  `OWNERS_COUNTED`. */
+export interface RelayOwnerFailures {
+  owner: string | null;
+  /** Requests Rome refused: the mailbox deletes each. */
+  rejected: number;
+  /** Failed tries: the mailbox sends the request again, up to its limit, so
+   *  one request can count several times. */
+  failed: number;
+  /** The latest of them, with when Rome answered it. */
+  last: RelayFailure & { at: number };
 }
 
 /** Live health of one drain connection, surfaced to the dashboard. */
@@ -177,6 +207,9 @@ export interface RelayDrainStatus {
   } | null;
   /** Latest non-2xx or thrown delivery, including terminal drops. */
   lastDeliveryFailure: RelayFailure | null;
+  /** The rejections and failures Rome answered, per owner, since this
+   *  connection started. */
+  ownerFailures: RelayOwnerFailures[];
 }
 
 /**
@@ -266,6 +299,11 @@ class DrainConnection {
     deadline: number;
   } | null = null;
   private lastDeliveryFailure: RelayDrainStatus["lastDeliveryFailure"] = null;
+  private readonly ownerFailures = new Map<string | null, RelayOwnerFailures>();
+  // Requests with their handler, so stop() lets each answer before it closes.
+  private readonly answering = new Set<Promise<void>>();
+  // When each request on the bare URL first arrived, by its id.
+  private readonly bareFirstSeen = new Map<number, number>();
 
   constructor(
     private readonly drain: RelayDrain,
@@ -285,7 +323,15 @@ class DrainConnection {
     // Let a delivery that is already in flight finish and ack on the still-open
     // socket. Retry waits are cancelled above, so shutdown never waits through
     // a retry budget.
-    await this.queue.catch(() => {});
+    // A request still with its handler after one attempt's time is left
+    // unanswered: the relay sends it again.
+    await Promise.all([
+      this.queue.catch(() => {}),
+      Promise.race([
+        Promise.all(this.answering),
+        new Promise((resolve) => setTimeout(resolve, DELIVERY_ATTEMPT_TIMEOUT_MS).unref()),
+      ]),
+    ]);
     this.connected = false;
     this.connectedSince = null;
     try {
@@ -312,6 +358,7 @@ class DrainConnection {
           ? { seq: this.delivery.seq, nextAttemptAt: this.delivery.retryAt }
           : null,
       lastDeliveryFailure: this.lastDeliveryFailure,
+      ownerFailures: [...this.ownerFailures.values()],
     };
   }
 
@@ -329,7 +376,9 @@ class DrainConnection {
     url.username = "";
     url.password = "";
     const ws = new WebSocket(url.toString(), {
-      headers: { Authorization: `Bearer ${this.drain.drainKey}` },
+      // Answer each request by its id (design issue #3322, D10). A relay that
+      // predates it ignores the header and sends events to acknowledge.
+      headers: { Authorization: `Bearer ${this.drain.drainKey}`, [PROTOCOL_HEADER]: "answers" },
       handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
     });
     this.ws = ws;
@@ -347,7 +396,7 @@ class DrainConnection {
       }, this.timing.stableResetMs);
       log.info("relay drain connected", { target: this.drain.targetAppId });
     });
-    ws.on("message", (data: RawData) => this.enqueue(data.toString(), ws));
+    ws.on("message", (data: RawData) => this.receive(data.toString(), ws));
     ws.on("error", (err: Error) => {
       if (this.ws !== ws) return;
       this.lastTransportError = err.message;
@@ -399,6 +448,139 @@ class DrainConnection {
       this.cancelDeliveryWaits(true);
       if (!this.stopped) this.scheduleReconnect();
     });
+  }
+
+  /** Answers a request at once, beside the others in flight: the relay sends
+   *  one per path at a time, so each path keeps its order. Queues anything
+   *  else behind the frames before it. */
+  private receive(raw: string, source: WebSocket): void {
+    let frame: ServerFrame | null = null;
+    try {
+      frame = JSON.parse(raw) as ServerFrame;
+    } catch {
+      // not JSON: left to the queue, which ignores it
+    }
+    if (frame?.type === "request") {
+      const answering = this.answerRequest(frame, source)
+        .catch((err) =>
+          log.error("relay drain request handler crashed", {
+            target: this.drain.targetAppId,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        )
+        .finally(() => this.answering.delete(answering));
+      this.answering.add(answering);
+      return;
+    }
+    this.enqueue(raw, source);
+  }
+
+  /** Hands one request to its handler and answers the relay by its id. A
+   *  handler that throws or outlasts REQUEST_TIMEOUT_MS is answered failed. */
+  private async answerRequest(
+    frame: Extract<ServerFrame, { type: "request" }>,
+    source: WebSocket,
+  ): Promise<void> {
+    if (this.stopped || this.ws !== source) return;
+    const event: DrainEvent = {
+      seq: frame.id,
+      method: frame.method,
+      headers: frame.headers,
+      body: frame.body != null ? Buffer.from(frame.body, "base64") : null,
+      path: frame.path,
+    };
+    // A request on the bare URL is delivered until its deadline, each attempt
+    // no longer than DELIVERY_ATTEMPT_TIMEOUT_MS, and dropped there.
+    const deadline = destinationOf(frame.path).to === "bare" ? this.bareDeadline(frame.id) : null;
+    let status: number | null = null;
+    let error: string | null = null;
+    let outcome: RequestOutcome = "failed";
+    // Set when the request ran out of its budget: a timer may fire a moment
+    // before the clock reads the deadline, so the timeout itself says so.
+    let budgetSpent = deadline !== null && Date.now() >= deadline;
+    if (!budgetSpent) {
+      const startedAt = Date.now();
+      const timeoutMs =
+        deadline === null
+          ? REQUEST_TIMEOUT_MS
+          : Math.min(DELIVERY_ATTEMPT_TIMEOUT_MS, deadline - startedAt);
+      const endsAtDeadline = deadline !== null && timeoutMs === deadline - startedAt;
+      try {
+        status = (await withTimeout((signal) => this.deliver(this.drain, event, signal), timeoutMs))
+          .status;
+        outcome = answerOfStatus(status);
+      } catch (err) {
+        if (status === null) error = err instanceof Error ? err.message : String(err);
+        if (err instanceof AttemptTimedOut && endsAtDeadline) budgetSpent = true;
+      }
+    }
+    const handlerFailed = outcome === "failed" || outcome === "rejected";
+    if (deadline !== null && outcome !== "taken" && outcome !== "rejected") {
+      if (budgetSpent || Date.now() >= deadline) {
+        error ??= "dropped: delivery budget spent";
+        outcome = "rejected";
+      } else {
+        // Within its budget a failure is tried again on the old schedule, not
+        // counted toward the relay's five.
+        outcome = "not_yet";
+      }
+    }
+    if (deadline !== null && (outcome === "taken" || outcome === "rejected")) {
+      this.bareFirstSeen.delete(frame.id);
+    }
+    if (outcome === "taken") {
+      this.deliveredCount += 1;
+      this.lastEventAt = Date.now();
+    } else if (handlerFailed || outcome !== "not_yet") {
+      this.lastDeliveryFailure = { seq: frame.id, status, error };
+      log.warn("relay drain request not taken", {
+        target: this.drain.targetAppId,
+        id: frame.id,
+        outcome,
+        status,
+        error,
+      });
+    }
+    const sent = this.send({ type: "answer", id: frame.id, outcome }, source);
+    // An answer the mailbox never got changes nothing there, so it is not counted.
+    if (sent && (outcome === "rejected" || outcome === "failed")) {
+      this.countOwnerFailure(frame.path, outcome, { seq: frame.id, status, error });
+    }
+  }
+
+  private countOwnerFailure(
+    path: string,
+    outcome: "rejected" | "failed",
+    failure: RelayFailure,
+  ): void {
+    const destination = destinationOf(path);
+    const named = destination.to === "owner" ? destination.owner : null;
+    // The name comes from whoever posted, so past the first few owners every
+    // new name counts as no name.
+    const owner =
+      this.ownerFailures.has(named) || this.ownerFailures.size < OWNERS_COUNTED ? named : null;
+    const counts = this.ownerFailures.get(owner) ?? {
+      owner,
+      rejected: 0,
+      failed: 0,
+      last: { ...failure, at: 0 },
+    };
+    counts[outcome] += 1;
+    counts.last = { ...failure, at: Date.now() };
+    this.ownerFailures.set(owner, counts);
+  }
+
+  /** When a request on the bare URL is dropped: its budget after it first
+   *  arrived, so it cannot hold every service behind it for longer. */
+  private bareDeadline(id: number): number {
+    const now = Date.now();
+    for (const [seen, at] of this.bareFirstSeen) {
+      // The relay drops a request a day after it first sent it.
+      if (now - at > 24 * 60 * 60_000) this.bareFirstSeen.delete(seen);
+    }
+    const firstSeen = this.bareFirstSeen.get(id) ?? now;
+    this.bareFirstSeen.set(id, firstSeen);
+    return firstSeen + (this.timing.bareBudgetMs ?? DELIVERY_BUDGET_MS);
   }
 
   private enqueue(raw: string, source: WebSocket): void {
@@ -560,11 +742,19 @@ class DrainConnection {
   }
 
   private ack(seq: number, source: WebSocket): void {
-    if (!this.isCurrentSocket(source)) return;
+    this.send({ type: "ack", seq }, source);
+  }
+
+  /** Whether the frame went out on `source`, the socket still current. */
+  private send(frame: ClientFrame, source: WebSocket): boolean {
+    if (!this.isCurrentSocket(source)) return false;
     try {
-      source.send(JSON.stringify({ type: "ack", seq }));
+      source.send(JSON.stringify(frame));
+      return true;
     } catch {
-      // socket gone; event stays un-acked and replays on the next reconnect
+      // Socket gone: the relay sends what is unanswered again on the next
+      // connect.
+      return false;
     }
   }
 
@@ -672,13 +862,19 @@ function retryAfterMs(value: string | null | undefined): number {
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - Date.now()) : 0;
 }
 
+class AttemptTimedOut extends Error {
+  constructor(ms: number) {
+    super(`delivery timed out after ${ms} ms`);
+  }
+}
+
 /** Rejects and aborts `work`'s signal when it takes longer than `ms`. */
 function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      const error = new Error(`delivery timed out after ${ms} ms`);
+      const error = new AttemptTimedOut(ms);
       controller.abort(error);
       reject(error);
     }, ms);

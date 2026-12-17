@@ -24,7 +24,7 @@ const TOKEN_GROUPS: TokenGroup[] = [
   },
   { name: "Text", tokens: ["muted-foreground", "subtle-foreground"] },
   { name: "Border & Input", tokens: ["border", "border-strong", "border-subtle", "ring", "input"] },
-  { name: "Primary", tokens: ["primary", "primary-foreground", "primary-hover"] },
+  { name: "Primary", tokens: ["primary", "primary-foreground", "primary-hover", "primary-text"] },
   { name: "Brand (our violet)", tokens: ["brand", "brand-fg"] },
   {
     name: "shadcn-named (contract)",

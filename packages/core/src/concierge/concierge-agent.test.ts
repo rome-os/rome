@@ -169,7 +169,7 @@ describe("the Concierge agent", () => {
     expect(each).toContain(
       "When you interpreted what they said, the same line carries your reading",
     );
-    expect(each).toContain("👍 for a plain yes or an instruction you only note");
+    expect(each).toContain("👍 for a plain yes, 👌 for an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
     // Rome derives 👀 (docs/domains/chats.md#status): the Concierge neither sets nor clears it.
     expect(prompt).not.toContain("👀");
@@ -416,7 +416,7 @@ describe("the Concierge agent", () => {
     const instructions = section("## Chat instructions");
     for (const text of [
       "Memory holds facts about the guardian and is the same in every chat; tasks read it themselves",
-      "Each chat, the main chat and every topic chat, has its own instructions, shown in its `<chat_instructions>` header",
+      "Each chat, the main chat, every topic chat and every chat on a connection, has its own instructions, shown in its `<chat_instructions>` header",
       "Its tasks get them too",
       "an authorization they give, or a correction they mean to last, with `addDecisions`, once",
       "read the class from that case and this conversation, or with no case, take the plainest reading, record it, and say in your one line what you took it to cover so they can correct it; never ask first",
@@ -539,12 +539,14 @@ describe("the Concierge agent", () => {
     expect(prompt).toContain("one that is not this chat's and not one of its tasks");
   });
 
-  it("looks up quick facts itself, a few searches at most, and never scrapes with the shell", () => {
-    expect(concierge.tools).toContain("WebSearch");
-    expect(concierge.tools).not.toContain("WebFetch");
-    expect(prompt).toContain("At most three searches a turn");
-    expect(prompt).toContain("Everything else is a task: more of the web than a quick search");
-    expect(prompt).toContain("Never fetch pages with the shell");
+  it("checks what its tools can tell it, with no cap on the web, and hands work on", () => {
+    expect(concierge.tools).toEqual(expect.arrayContaining(["Bash", "WebSearch", "WebFetch"]));
+    expect(prompt).toContain("Check what a tool can tell you before you answer from memory");
+    expect(prompt).toContain("a PR's state with `gh`");
+    expect(prompt).toContain("Everything else is a task: work on files outside memory, code");
+    expect(prompt).not.toContain("At most three searches a turn");
+    expect(prompt).not.toContain("Never fetch pages with the shell");
+    expect(prompt).not.toContain("more of the web than a quick search");
   });
 
   it("can find and delete the routine that watches a task row", () => {
@@ -567,7 +569,7 @@ describe("the Concierge agent", () => {
     const rule = line("  - Defaults:");
     for (const text of [
       "for a new follow, the catalog defaults",
-      "its saved `kinds[].on`, `options` and `preference`",
+      "its saved `kinds[].on`, `options`, `preference` and `delivery`",
       "keep saved false values, empty lists and a cleared preference",
       "a catalog default only for what it lacks",
       "with the guardian's asked-for changes on top",
@@ -584,7 +586,7 @@ describe("the Concierge agent", () => {
       '`<service_connected service="…"/>` arrives',
       "ask with ONE `ask_question` card built from the service's watch catalog",
       "Never save a follow before their answer",
-      "Ask for the target first when it names something the guardian has not, such as which repositories",
+      "Ask for the target first when the catalog needs one the guardian has not named",
       "call `core:concierge_follow` (new) or `core:concierge_following_configure` (change)",
     ])
       expect(following).toContain(text);
@@ -671,4 +673,17 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("<not_started");
     expect(prompt.match(/^# Tasks$/gm)).toHaveLength(1);
   });
+});
+
+it("does not treat the collected inbox store as complete mailbox history", () => {
+  expect(prompt).toContain("not sent mail, archived mail or older history");
+  expect(prompt).toContain("An empty result never proves");
+  expect(prompt).toContain("start a task to search provider metadata");
+});
+
+it("keeps unified mail guidance on main rather than on every app agent", () => {
+  const main = readFileSync(resolve(here, "../../agents/main.yaml"), "utf8");
+  const shared = readFileSync(resolve(here, "../agent/domain/system-prompt.ts"), "utf8");
+  expect(main).toContain("core:source_records_query");
+  expect(shared).not.toContain("- For collected mail, read lists");
 });

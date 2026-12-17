@@ -5,7 +5,7 @@ import {
   getComposioStatus,
   logoutComposio,
   startComposioLogin,
-} from "../../connections/integrations/composio-cli.js";
+} from "../../connections/composio/composio-cli.js";
 import {
   RELAY_SETTING_KEY,
   buildRelayStatus,

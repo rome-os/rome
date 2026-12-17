@@ -41,6 +41,7 @@
     "newChat": "新对话",
     "mainChat": "主对话",
     "olderTopics": "更早 · {{count}}",
+    "channelChats": "频道 · {{count}}",
     "conciergeSection": "主对话和话题对话",
     "mainChatUnavailable": "无法加载主对话",
     "conciergeUnread_one": "{{name}}，{{label}} 条未读消息",
@@ -191,6 +192,7 @@
   },
   "thisComputer": {
     "label": "让 Rome 使用这台 Mac",
+    "label_windows": "让 Rome 使用这台电脑",
     "grantAccess": "去授权",
     "grantHint": "当前权限不完善，无法使用完整的 computer use 能力",
     "keepDisplayOn": "保持屏幕常亮",
@@ -202,9 +204,12 @@
     },
     "tooltip": {
       "connected": "Rome 可以使用这台 Mac",
+      "connected_windows": "Rome 可以使用这台电脑",
       "connecting": "正在连接…",
       "offline": "Rome 暂时连不上这台 Mac",
+      "offline_windows": "Rome 暂时连不上这台电脑",
       "disabled": "Rome 不能使用这台 Mac",
+      "disabled_windows": "Rome 不能使用这台电脑",
       "limited": {
         "connected": "已连接 · 已关闭",
         "connecting": "正在连接… · 已关闭",
@@ -258,8 +263,11 @@
     "retry": "重试",
     "reload": "重新加载",
     "appAvailable": "更新 Mac app 到 {{version}}",
+    "appAvailable_windows": "更新 Windows app 到 {{version}}",
     "appAvailableFull": "将 Rome for Mac 更新到 {{version}}",
+    "appAvailableFull_windows": "将 Rome for Windows 更新到 {{version}}",
     "appConfirmTitle": "将 Rome for Mac 更新到 {{version}}？",
+    "appConfirmTitle_windows": "将 Rome for Windows 更新到 {{version}}？",
     "appConfirm": "重启并更新"
   },
   "upgradeBanner": {

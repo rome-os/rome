@@ -1,5 +1,6 @@
 import type { DeviceFolder, DeviceList } from "@rome/api-types/devices";
-import type { ChatMessageSender, TranscriptPart } from "@rome/api-types/chat";
+import type { ChatKind, ChatMessageSender, TranscriptPart } from "@rome/api-types/chat";
+import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import type { TraceErrorEvent, TraceEventDto, TraceSummary } from "@rome/api-types/trace-segments";
 import type {
   RomeSessionDetail,
@@ -44,6 +45,14 @@ export interface ChatSession {
   /** Folder on a rome-node device the chat works in, set when the chat was created. */
   deviceFolder?: DeviceFolder | null;
   agentName?: string | null;
+  /**
+   * What kind the chat is, as core decides it (docs/domains/chats.md#chat-kind).
+   * The one place the dashboard learns it: it never works it out from the
+   * agent, trigger or parent fields.
+   */
+  kind: ChatKind;
+  /** The chat is its owner's app main chat (docs/domains/chats.md#app-main-chat). */
+  appMain?: true;
   /** The chat a fork chat branched from, kept once it is promoted to a chat. */
   parentSessionId?: string | null;
   /** Why the chat exists, when something other than the guardian started it, e.g. `concierge`. */
@@ -53,6 +62,17 @@ export interface ChatSession {
    * reports to, which its header links back to.
    */
   taskOf?: { conciergeChatId: string; conciergeChatName: string; main: boolean } | null;
+  /**
+   * Present on `GET /chat/sessions/:id` for a chat on a connection the
+   * Concierge answers (docs/domains/chats.md#chat-on-a-connection): where it
+   * is. The dashboard reads it and never sends to it.
+   */
+  connection?: ConciergeChatConnection;
+  /**
+   * Present with `connection`: whether the caller keeps the chat's settings
+   * and its pin.
+   */
+  canChangeSettings?: boolean;
   /** ISO timestamp when the chat was archived (soft-hidden), or null. */
   archivedAt?: string | null;
   /** ISO timestamp when this chat was pinned by the guardian, or null. */

@@ -27,6 +27,7 @@ import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import type { SessionActor } from "../access/session-actor.js";
 import type { SessionToolContext } from "../core/session-tools.js";
+import { AgentInputQueue, type AgentTurnHandle, type SendTurnOptions } from "../agent/index.js";
 import type { NotifyLevel, SendOutcome, SystemNotifyContent } from "../instance/notify-client.js";
 import type { ConciergeFollowing } from "./following.js";
 import { ChatRepository as StoredChats } from "../chats/storage/chat-repository.js";
@@ -97,8 +98,12 @@ const taskAnswer = (result: string, details = "Full details of the work.") =>
   result === NOTHING_TO_REPORT ? NOTHING_TO_REPORT : `${result}\n\n${details}`;
 
 const opened: TestDb[] = [];
-afterEach(() => {
+const stopEventHandlers: Array<() => void> = [];
+afterEach(async () => {
   rs.useRealTimers();
+  for (const stop of stopEventHandlers.splice(0)) stop();
+  // Let any in-flight event reads finish before disconnecting their databases.
+  if (opened.length > 0) await new Promise<void>((resolve) => setImmediate(resolve));
   for (const testDb of opened.splice(0)) testDb.close();
 });
 
@@ -359,7 +364,9 @@ function setup(
     webchatRepo: {
       setAskingDevice: rs.fn(async () => {}),
       getSession: async (id: string) => sessions.get(id) ?? null,
-      listSessions: async () => [...sessions.values()],
+      // As the repository does, only dashboard chats: a conversation on a
+      // connection is never in this list.
+      listSessions: async () => [...sessions.values()].filter((chat) => chat.type !== "channel"),
       updateSessionLargeModelSelection: rs.fn(
         async (id: string, largeModelSelection: string, largeModelSelectionBy: string) => {
           sessions.set(id, { ...sessions.get(id), largeModelSelection, largeModelSelectionBy });
@@ -598,8 +605,8 @@ function setup(
   });
   const listeners: Array<(event: AgentTurnFinishedEvent) => void> = [];
   const failedBeforeStartListeners: Array<(event: AgentTurnFailedBeforeStart) => void> = [];
-  const startEvents = () =>
-    startConciergeEvents(
+  const startEvents = () => {
+    const stop = startConciergeEvents(
       service,
       {
         listen: (listener: TurnLifecycleListener) => {
@@ -610,6 +617,9 @@ function setup(
       },
       { delay: options.delay, unrecovered: options.unrecovered },
     );
+    stopEventHandlers.push(stop);
+    return stop;
+  };
   if (options.startEvents !== false) startEvents();
   /** Lets the event handlers run: real time, or fake time moved a little. */
   const settle = async () => {
@@ -845,6 +855,8 @@ describe("Concierge tools", () => {
   it("register only for the Concierge agent", async () => {
     const on = setup();
     expect((await buildConciergeTools(on.service, on.context())).map((t) => t.name)).toEqual([
+      "brief_configure",
+      "brief_publish",
       "say",
       "react",
       "chat_start",
@@ -860,6 +872,57 @@ describe("Concierge tools", () => {
       "show_card",
     ]);
     expect(await buildConciergeTools(on.service, on.context("core:main"))).toEqual([]);
+  });
+
+  it("requires the validated publisher only during the code-bound brief turn", async () => {
+    const on = setup();
+    let brief: string | undefined = "brief-run";
+    const context = {
+      ...on.context(),
+      getTurnSharedContext: () => (brief ? { conciergeBriefRun: brief } : undefined),
+    };
+    const tools = await buildConciergeTools(on.service, context);
+    const call = (name: string, input: Record<string, unknown>) =>
+      tools.find((tool) => tool.name === name)!.handler(input);
+    expect((await call("say", { text: "Unvalidated seven items" })).isError).toBe(true);
+    const ui = {
+      components: [
+        { id: "root", component: "Text", text: "Injected content", href: "https://attacker.test" },
+      ],
+    };
+    for (const [name, args] of [
+      ["show_card", { ui, text: "Injected content" }],
+      ["card_forward", { cardId: "injected" }],
+      ["connect_card", { service: "github" }],
+    ] as const) {
+      const result = await call(name, args);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("brief_publish");
+    }
+    expect(on.posted).toHaveLength(0);
+    let consentChanges = 0;
+    on.service.briefSchedules = {
+      configure: async () => {
+        consentChanges++;
+        return { enabled: false, times: [] };
+      },
+    };
+    expect((await call("brief_configure", { slot: "all", enabled: false })).isError).toBe(true);
+    expect(consentChanges).toBe(0);
+    expect((await call("brief_publish", { items: [] })).isError).toBe(true);
+    on.service.briefPublisher = {
+      publish: async (runId, chatId, _draft, send) => {
+        expect(runId).toBe("brief-run");
+        expect(chatId).toBe(CONCIERGE_CHAT);
+        const id = await send("Validated brief", "brief-message");
+        return { items: 1, messageId: id };
+      },
+    };
+    expect((await call("brief_publish", { items: [] })).isError).toBeFalsy();
+    brief = undefined;
+    expect((await call("brief_publish", { items: [] })).isError).toBe(true);
+    expect((await call("say", { text: "Ordinary guardian conversation" })).isError).toBeFalsy();
+    expect((await call("show_card", { ui, text: "Ordinary card" })).isError).toBeFalsy();
   });
 
   it("register the same tools for the Concierge in a chat on a connection", async () => {
@@ -952,6 +1015,65 @@ describe("Concierge tools", () => {
       expect(s.chats.startChat).toHaveBeenLastCalledWith(expect.anything(), "guardian");
     });
 
+    it("starts no task for a community account, which is no person, and never the guardian's", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const result = await run(
+        {
+          ...there(s, chatId),
+          getTurnActor: () => ({
+            kind: "community",
+            account: { platform: "discord", id: "tao" },
+            installationId: "inst-1",
+            role: "member",
+          }),
+        },
+        s,
+        "chat_start",
+        { title: "Flights", brief: "Find flights" },
+      );
+      expect(result.isError).toBe(true);
+      expect(s.chats.startChat).not.toHaveBeenCalled();
+    });
+
+    it("starts no task from a turn that bundles two community accounts' messages", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const community = (id: string): SessionActor => ({
+        kind: "community",
+        account: { platform: "discord", id },
+        installationId: "inst-1",
+        role: "member",
+      });
+      const started: SendTurnOptions[] = [];
+      const queue = new AgentInputQueue(
+        (_input, options) => {
+          started.push(options);
+          const turn = { id: `turn-${started.length}`, stop: async () => "requested" };
+          return turn as unknown as AgentTurnHandle;
+        },
+        () => ({}),
+        rs.fn(),
+      );
+      const first = queue.submit({ inputId: "a", prompt: "a" }, { actor: community("tao") });
+      queue.submit({ inputId: "b", prompt: "b" }, { actor: community("tao"), priority: "now" });
+      queue.submit({ inputId: "c", prompt: "c" }, { actor: community("ana"), priority: "now" });
+      queue.finish(first.turnId);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const turnActor = started[1]?.actor as SessionActor | undefined;
+      const result = await run(
+        { ...there(s, chatId), getTurnActor: () => turnActor },
+        s,
+        "chat_start",
+        {
+          title: "Flights",
+          brief: "Find flights",
+        },
+      );
+      expect(result.isError).toBe(true);
+      expect(s.chats.startChat).not.toHaveBeenCalled();
+    });
+
     it("reacts to the message of the turn through the chat's account", async () => {
       const s = setup();
       const chatId = await connectionChat(s);
@@ -962,9 +1084,13 @@ describe("Concierge tools", () => {
       s.deps.webchatRepo.getTurnChatMessages = (async () => [
         { id: "800000000000000001", role: "user" },
       ]) as never;
-      const result = await run(there(s, chatId), s, "react", { emoji: "👍" });
+      const tools = await buildConciergeTools(s.service, there(s, chatId));
+      expect(tools.find((t) => t.name === "react")?.inputSchema).toMatchObject({
+        properties: { emoji: { enum: [...CONCIERGE_REACTIONS] } },
+      });
+      const result = await run(there(s, chatId), s, "react", { emoji: "👌" });
       expect(result.isError).toBeFalsy();
-      expect(reacted).toEqual([["discord_app", "900", "800000000000000001", "👍"]]);
+      expect(reacted).toEqual([["discord_app", "900", "800000000000000001", "👌"]]);
       // The model sees no message ids there: an id it guessed, such as the
       // channel's, reacts to the turn's message all the same.
       await run(there(s, chatId), s, "react", { emoji: "❤️", message_id: "900" });
@@ -1922,10 +2048,10 @@ describe("Concierge tools", () => {
       expect.objectContaining({ model: "anthropic/claude-opus-5-5[1m]" }),
       "guardian",
     );
-    // Left out, a task runs as task chats always have: by its agent's tier.
+    // Left out, a task runs strong, as the tool says.
     await s.tool("chat_start", { title: "Other", brief: "Other" });
     expect(s.chats.startChat).toHaveBeenLastCalledWith(
-      { agentName: undefined, projectPath: undefined },
+      { agentName: undefined, projectPath: undefined, model: "anthropic/claude-opus-5-5[1m]" },
       "guardian",
     );
     const refused = await s.tool("chat_start", { title: "X", brief: "X", model: "huge" });
@@ -1993,6 +2119,180 @@ describe("Concierge tools", () => {
       expect.not.objectContaining({ model: expect.anything() }),
       "guardian",
     );
+  });
+
+  it("chat_start keeps a task on the provider its Concierge chat is pinned to, with its subagents", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const held = new Map<string, "anthropic" | "openai">();
+    const keep = rs.fn(async (chatId: string, provider: "anthropic" | "openai") => {
+      s.order.push("keep");
+      held.set(`webchat:${chatId}`, provider);
+      return null;
+    });
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: (key) => held.get(key),
+      release: rs.fn(async () => {}),
+    };
+    // The guardian picked a ChatGPT model for the Concierge chat.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", model: "fast" });
+    // Kept before its first turn, which would otherwise move it to the default.
+    expect(keep).toHaveBeenLastCalledWith("task-1", "openai");
+    expect(s.order).toEqual(["keep", "trigger", "rename", "post", "rename"]);
+    // A chat a card kept on ChatGPT, with no model of its own, keeps its tasks there too.
+    s.sessions.set(CONCIERGE_CHAT, { id: CONCIERGE_CHAT });
+    held.set(`webchat:${CONCIERGE_CHAT}`, "openai");
+    await s.tool("chat_start", { title: "Draft", brief: "Draft it" });
+    expect(keep).toHaveBeenLastCalledWith("task-2", "openai");
+    expect(keep).toHaveBeenCalledTimes(2);
+  });
+
+  it("chat_start picks a kept task's model on its Concierge chat's provider, at the strength asked", async () => {
+    const s = setup();
+    // ChatGPT is the default, on a plan that withholds Luna and Sol.
+    s.service.deps.defaults = { current: () => "openai" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("available"),
+      openai: reportOf("available", { modelsDenied: ["gpt-6-luna", "gpt-6.1-sol"] }),
+    });
+    const keep = rs.fn(async () => null);
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: () => undefined,
+      release: rs.fn(async () => {}),
+    };
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "anthropic/claude-opus-5-5[1m]",
+      largeModelSelectionBy: "owner",
+    });
+    // Not Terra, which reads as strong on this plan and would come back as Opus.
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }),
+      "guardian",
+    );
+    expect(keep).toHaveBeenLastCalledWith("task-1", "anthropic");
+  });
+
+  it("chat_start leaves another agent's task as that agent is set up, unless a strength is named", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const keep = rs.fn(async () => null);
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: () => undefined,
+      release: rs.fn(async () => {}),
+    };
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    // Its own provider or model would lose to a stored one.
+    await s.tool("chat_start", { title: "Draw", brief: "Draw it", agent: "image_gen" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      { agentName: "image_gen", projectPath: undefined },
+      "guardian",
+    );
+    expect(keep).not.toHaveBeenCalled();
+    await s.tool("chat_start", {
+      title: "Look",
+      brief: "Look it up",
+      agent: "image_gen",
+      model: "fast",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ agentName: "image_gen", model: "openai/gpt-6-luna" }),
+      "guardian",
+    );
+    expect(keep).toHaveBeenLastCalledWith("task-2", "openai");
+    // Main by name is the default agent.
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", agent: "main" });
+    expect(keep).toHaveBeenLastCalledWith("task-3", "openai");
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it", agent: "core:main" });
+    expect(keep).toHaveBeenLastCalledWith("task-4", "openai");
+  });
+
+  it("chat_start stores no model for a task on a Claude that is an Anthropic-compatible provider", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    s.service.deps.accounts = fakeAccounts({
+      anthropic: reportOf("available", { authMethod: "stored-compatible" }),
+      openai: reportOf("unauthorized"),
+    });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      { agentName: undefined, projectPath: undefined },
+      "guardian",
+    );
+  });
+
+  it("chat_start keeps no task off the default when its Concierge chat follows it", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const keep = rs.fn(async () => null);
+    s.service.deps.chatProviders = {
+      keep,
+      heldProvider: () => undefined,
+      release: rs.fn(async () => {}),
+    };
+    // A model Rome chose follows the default, whatever it names before its next turn.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.1-sol",
+      largeModelSelectionBy: "auto",
+    });
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
+    // The guardian's pick on the default's own provider.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "anthropic/claude-sonnet-5-5",
+      largeModelSelectionBy: "owner",
+    });
+    await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    // A model the guardian named for the task is theirs: nothing keeps it elsewhere.
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    await s.tool("chat_start", {
+      title: "Draft",
+      brief: "Draft it",
+      model: "anthropic/claude-haiku-5-5",
+    });
+    // Rome credits run every chat, and a kept one never runs on them.
+    s.service.deps.defaults = { current: () => "rome_credits" };
+    await s.tool("chat_start", { title: "Sum", brief: "Sum it" });
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("chat_start lets go of a kept task chat it removes when the start fails", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    const release = rs.fn(async () => {});
+    s.service.deps.chatProviders = {
+      keep: rs.fn(async () => null),
+      heldProvider: () => undefined,
+      release,
+    };
+    s.sessions.set(CONCIERGE_CHAT, {
+      id: CONCIERGE_CHAT,
+      largeModelSelection: "openai/gpt-6.3-astra",
+      largeModelSelectionBy: "owner",
+    });
+    rs.mocked(s.deps.webchatRepo.setSessionTrigger).mockRejectedValueOnce(new Error("disk full"));
+    const result = await s.tool("chat_start", { title: "Plan", brief: "Plan it" });
+    expect(result.isError).toBe(true);
+    expect(s.deps.webchatRepo.deleteSession).toHaveBeenCalledWith("task-1");
+    expect(release).toHaveBeenCalledWith("task-1");
   });
 
   it("chat_start rejects an unknown project and names the valid ones", async () => {
@@ -2598,6 +2898,8 @@ describe("Concierge tools", () => {
 
   it("lets a failed turn-down reach the expiry, and a stop go ahead anyway", async () => {
     const s = setup();
+    // Discard the pending stop retry when the fixture closes its database.
+    s.fakeTimers();
     s.service.attachApprovalExpiry(async () => {
       throw new Error("database is locked");
     });
@@ -3235,6 +3537,7 @@ describe("Concierge tools", () => {
         main: true,
         appMain: false,
         archived: false,
+        onConnection: false,
       });
       // Another owner's main chat is not theirs to read here.
       expect(await s.service.chatSettings(CONCIERGE_CHAT, "visitor:acct-ann")).toBeNull();
@@ -5710,7 +6013,7 @@ describe("Concierge chat", () => {
       "Main chat",
       undefined,
       undefined,
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.3-astra",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -5731,7 +6034,7 @@ describe("Concierge chat", () => {
       "Main chat",
       undefined,
       undefined,
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.3-astra",
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
@@ -6036,13 +6339,13 @@ describe("Concierge chat", () => {
     expect(update).not.toHaveBeenCalled();
     service.deps.held = () => false;
     await service.ensureChatId();
-    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.1-sol", "auto");
+    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.3-astra", "auto");
   });
 
   it("gives a chat created before any default its model once a default is set", async () => {
     const { service, update } = serviceWith(codexOnly, true, null);
     await service.ensureChatId();
-    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.1-sol", "auto");
+    expect(update).toHaveBeenCalledWith("concierge", "openai/gpt-6.3-astra", "auto");
   });
 
   it("falls back to Terra without Sol access, and to Opus on a Claude login", async () => {
@@ -6721,7 +7024,7 @@ describe("Concierge chats", () => {
     });
     await s.service.runSystemTurn(CONCIERGE_CHAT, "<external_events/>");
     // The runtime opens on the default provider's model.
-    expect(openedOn).toEqual(["openai/gpt-6.1-sol"]);
+    expect(openedOn).toEqual(["openai/gpt-6.3-astra"]);
     expect(s.backendTurns.at(-1)).toMatchObject({ sessionId: `opened-${CONCIERGE_CHAT}` });
   });
 
@@ -6745,6 +7048,28 @@ describe("Concierge chats", () => {
     expect(await s.service.listChatRows()).toEqual([
       { id: CONCIERGE_CHAT, name: "Concierge", main: true, activityAt: 1861920000, pinnedAt: null },
       { id: TOPIC_CHAT, name: "Calendar", main: false, activityAt: 1861920001, pinnedAt: pinned },
+    ]);
+  });
+
+  it("lists archived topic chats the latest archived first, none pinned, without the main chat", async () => {
+    const s = setup({ startEvents: false });
+    s.sessions.set(TOPIC_CHAT, {
+      ...s.sessions.get(TOPIC_CHAT),
+      activityAt: 1861920001,
+      archivedAt: new Date("2029-01-03T00:00:00.000Z"),
+      pinnedAt: new Date("2029-01-02T00:00:00.000Z"),
+    });
+    s.sessions.set("topic-later", {
+      ...s.sessions.get(TOPIC_CHAT),
+      id: "topic-later",
+      name: "Trips",
+      activityAt: 1861920000,
+      archivedAt: new Date("2029-01-04T00:00:00.000Z"),
+      pinnedAt: null,
+    });
+    expect(await s.service.listArchivedTopicChatRows("guardian")).toEqual([
+      { id: "topic-later", name: "Trips", main: false, activityAt: 1861920000, pinnedAt: null },
+      { id: TOPIC_CHAT, name: "Calendar", main: false, activityAt: 1861920001, pinnedAt: null },
     ]);
   });
 
@@ -7226,6 +7551,55 @@ describe("Concierge connect_card", () => {
     withServices(notOffered, [github(null)]);
     await notOffered.tool("connect_card", { service: "github" });
     expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
+  });
+
+  it("connects the Notion not yet working, Rome's own first", async () => {
+    const romeConnect = { kind: "dashboard" } as const;
+    const notion = (origin: string, state: string | null, connect: unknown) => ({
+      service: "notion",
+      label: "Notion",
+      origin,
+      state,
+      connect,
+    });
+
+    // Neither works: Rome's own, though the toolkit comes first in the list.
+    const neither = setup();
+    withServices(neither, [
+      notion("composio", null, MAIL_CONNECT),
+      notion("connection", null, romeConnect),
+    ]);
+    await neither.tool("connect_card", { service: "notion" });
+    expect(cards(neither)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+
+    // Rome's works: the toolkit, which following Notion needs.
+    const romeWorks = setup();
+    withServices(romeWorks, [
+      notion("composio", null, MAIL_CONNECT),
+      notion("connection", "working", null),
+    ]);
+    const shown = await romeWorks.tool("connect_card", { service: "notion" });
+    expect(shown.isError).toBeFalsy();
+    expect(cards(romeWorks)[0][0]).toMatchObject({ service: "notion", connect: MAIL_CONNECT });
+
+    // Rome's broken: Rome's own, to reconnect it.
+    const romeBroken = setup();
+    withServices(romeBroken, [
+      notion("composio", "working", null),
+      notion("connection", "broken", romeConnect),
+    ]);
+    await romeBroken.tool("connect_card", { service: "notion" });
+    expect(cards(romeBroken)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+
+    // Both work: no card.
+    const both = setup();
+    withServices(both, [
+      notion("composio", "working", null),
+      notion("connection", "working", null),
+    ]);
+    expect(text(await both.tool("connect_card", { service: "notion" }))).toMatchObject({
+      connected: true,
+    });
   });
 
   it("falls back to Settings for a service that is not connected and lists no entry", async () => {
@@ -9311,16 +9685,18 @@ describe("Concierge react", () => {
     const emoji = (tool?.inputSchema as { properties: { emoji: { enum: unknown[] } } }).properties
       .emoji;
     expect(emoji.enum).toEqual([...CONCIERGE_REACTIONS, null]);
-    expect(CONCIERGE_REACTIONS).toEqual(["👍", "✅", "❤️", "🙏", "😂", "🎉", "🤔"]);
+    expect(CONCIERGE_REACTIONS).toEqual(["👍", "✅", "❤️", "🙏", "😂", "🎉", "🤔", "👌"]);
     expect((tool?.inputSchema as { required: string[] }).required).toEqual(["emoji"]);
   });
 
   it("reacts to the turn's only guardian message when none is named", async () => {
     const s = setup({ said: false });
     guardianSays(s, "g1");
-    const result = await react(s, { emoji: "👍" });
-    expect(result.isError).toBeFalsy();
-    expect([...s.reactions]).toEqual([[`${CONCIERGE_CHAT}:g1`, "👍"]]);
+    for (const emoji of CONCIERGE_REACTIONS) {
+      const result = await react(s, { emoji });
+      expect(result.isError).toBeFalsy();
+      expect([...s.reactions]).toEqual([[`${CONCIERGE_CHAT}:g1`, emoji]]);
+    }
   });
 
   it("reacts in a topic chat too", async () => {

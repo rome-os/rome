@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { routinesRoutes } from "./routines.js";
-import { runWithSessionActor } from "../../access/session-actor.js";
+import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
 import { createTestDb, buildTestDeps, type TestDb } from "../../test/helpers.js";
 import { RoutineRunsRepository } from "../../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../../db/repositories/routines.js";
@@ -892,6 +892,101 @@ describe("Routines API", () => {
     // The routine must survive the refused delete.
     const [row] = await testDb.db.select().from(routines).where(eq(routines.id, id));
     expect(row).toBeDefined();
+  });
+
+  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either, but not a legacy digest", async () => {
+    const own = [
+      {
+        id: "follow",
+        key: "concierge-follow:github:rome-os/rome:push",
+        name: "Follow rome-os/rome (GitHub)",
+      },
+      { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
+      {
+        id: "visitor-brief",
+        key: "concierge-brief:concierge-v-1:daily",
+        name: "Daily briefs",
+        createdBy: { kind: "visitor", accountId: "ann", email: "ann@example.com" },
+      },
+      // A brief whose creator could not be resolved still names its owner.
+      {
+        id: "anonymous-brief",
+        key: "concierge-brief:concierge-v-2:daily",
+        name: "Daily briefs",
+        args: { owner: "visitor:ann" },
+        createdBy: { kind: "anonymous" },
+      },
+      { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
+    ];
+    // An owner whose custom schedule stayed on the digest path keeps it as a routine.
+    const legacy = { id: "digest", key: "concierge-digest:21:30", name: "Digest at 21:30" };
+    for (const row of [...own, legacy, { id: "mine", key: null, name: "Water the plants" }]) {
+      await testDb.db.insert(routines).values({
+        ...row,
+        enabled: true,
+        trigger: {
+          type: "schedule",
+          tzid: "UTC",
+          tzMode: "floating",
+          localTime: "08:00",
+          rrule: "FREQ=DAILY",
+        },
+        actionName: "some_action",
+        args: {},
+        createdAt: new Date(),
+        ...row,
+      });
+    }
+
+    // Each person sees only their own briefs.
+    const listAs = async (actor: SessionActor) =>
+      (
+        (await (await runWithSessionActor(actor, () => app.request("/routines"))).json()) as {
+          id: string;
+          system?: string;
+        }[]
+      )
+        .map((r) => [r.id, r.system ?? null])
+        .sort();
+    expect(await listAs({ kind: "guardian", userId: "g", via: "cookie" })).toEqual([
+      ["brief", "brief"],
+      ["digest", null],
+      ["held", "brief"],
+      ["mine", null],
+    ]);
+    expect(
+      await listAs({ kind: "visitor", accountId: "ann", email: "ann@example.com" } as SessionActor),
+    ).toEqual([
+      ["anonymous-brief", "brief"],
+      ["digest", null],
+      ["mine", null],
+      ["visitor-brief", "brief"],
+    ]);
+    for (const enabled of [false, true]) {
+      const patch = await app.request("/routines/digest", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      expect(patch.status).toBe(200);
+      expect(((await patch.json()) as { enabled: boolean }).enabled).toBe(enabled);
+    }
+
+    for (const { id } of own) {
+      for (const body of [{ enabled: false }, { name: "Mine now" }]) {
+        const patch = await app.request(`/routines/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(patch.status).toBe(400);
+        expect(((await patch.json()) as { error: string }).error).toMatch(/Rome's own routines/);
+      }
+      const del = await app.request(`/routines/${id}`, { method: "DELETE" });
+      expect(del.status).toBe(403);
+      const [row] = await testDb.db.select().from(routines).where(eq(routines.id, id));
+      expect(row).toMatchObject({ enabled: true });
+    }
   });
 });
 

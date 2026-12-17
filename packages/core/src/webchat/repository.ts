@@ -7,7 +7,12 @@ import type {
   MessageReactionEvent,
   WorkingFolder,
 } from "@rome/api-types/concierge";
-import { PRIVATE_CHILD_TRIGGER_KIND, privateChildren, shownSql } from "./privacy.js";
+import {
+  CONCIERGE_AGENT_ID,
+  PRIVATE_CHILD_TRIGGER_KIND,
+  privateChildren,
+  shownSql,
+} from "./privacy.js";
 import {
   ChatOutputsRepository,
   OutputCalls,
@@ -43,6 +48,7 @@ import {
   romeAgentMessagePlatformIds,
   romeAgentMessages,
   romeAgentTraceBlocks,
+  romeSystemPrompts,
   sessions,
   webchatTurnFeedback,
   webchatWorkspaceLayouts,
@@ -52,6 +58,7 @@ import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
+  isChannelConversation,
   isWebchatChat,
   romeSessionKind,
   storedSessionType,
@@ -318,6 +325,12 @@ interface TraceReadOptions {
   sessionActivityCutoff?: Date;
   /** Reads only these trace messages (stub and blocks). Other traces of the session stay unread. */
   messageIds?: readonly string[];
+  /**
+   * A trace with a summary stored by this version comes back with it as
+   * `summary` and none of its blocks, which only a read that needs its summary
+   * may ask for. One stored by another version counts as none.
+   */
+  storedSummaryVersion?: number;
 }
 
 /**
@@ -384,7 +397,19 @@ export function pageStartingWithAMessage<T extends { role: string }>(rows: T[]):
 /** How many messages older than a `through` message a page holds, so it opens with some context. */
 export const THROUGH_CONTEXT_MESSAGES = 5;
 
-function traceReadFields(archivedSessionIds: string[]) {
+/**
+ * The summary JSON stored by `version` (see {@link WebChatRepository.storeTraceSummary}),
+ * or null: none asked for, none stored, or one stored by another version.
+ */
+function storedTraceSummary(version: number | undefined) {
+  if (version === undefined) return sql<string | null>`NULL`;
+  const stored = romeAgentMessages.traceSummary;
+  return sql<string | null>`CASE WHEN json_valid(${stored})
+    AND json_extract(${stored}, '$.version') = ${version}
+    THEN json_extract(${stored}, '$.summary') END`;
+}
+
+function traceReadFields(archivedSessionIds: string[], summaryVersion?: number) {
   const idle = archivedSessionIds.length
     ? sql<boolean>`${romeAgentMessages.role} = 'trace' AND ${inArray(romeAgentMessages.sessionId, archivedSessionIds)}`.mapWith(
         Boolean,
@@ -398,15 +423,35 @@ function traceReadFields(archivedSessionIds: string[]) {
     id: romeAgentMessages.id,
     traceArchived: archived,
     content: sql<string>`CASE WHEN ${archived} THEN '[]' ELSE ${romeAgentMessages.content} END`,
+    traceSummary: storedTraceSummary(summaryVersion),
   };
 }
 
-function traceContentResult(row: { id: string; content: string; traceArchived: boolean }) {
+/**
+ * A trace as a read returns it. A read with stored summaries also returns the
+ * stored `summary`, or `blockCount`, how many block rows `content` was merged
+ * from, which {@link WebChatRepository.storeTraceSummary} checks.
+ */
+function traceContentResult(
+  row: { id: string; content: string; traceArchived: boolean; traceSummary: string | null },
+  blocks: readonly string[] = [],
+  withStoredSummaries = false,
+): { id: string; content: string; summary?: string; blockCount?: number; traceArchived?: true } {
+  const summary = withStoredSummaries && !row.traceArchived ? row.traceSummary : null;
   return {
     id: row.id,
-    content: row.content,
+    content: summary === null ? mergeTraceContent(row.content, blocks) : "[]",
+    ...(summary !== null ? { summary } : withStoredSummaries ? { blockCount: blocks.length } : {}),
     ...(row.traceArchived ? { traceArchived: true } : {}),
   };
+}
+
+/** Whether a read leaves out the blocks of this trace: archived, or summed up already. */
+function skipsTraceBlocks(
+  stub: { traceArchived: boolean; traceSummary: string | null },
+  withStoredSummaries = false,
+): boolean {
+  return stub.traceArchived || (withStoredSummaries && stub.traceSummary !== null);
 }
 
 const webchatMessageSelectFields = {
@@ -437,6 +482,8 @@ const sessionSelectFields = {
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
   triggerKind: romeSessions.triggerKind,
+  // A promoted fork keeps its parent, which makes it a fork chat.
+  parentSessionId: romeSessions.parentSessionId,
   archivedAt: romeSessions.archivedAt,
   pinnedAt: romeSessions.pinnedAt,
   appId: romeSessions.appId,
@@ -714,9 +761,77 @@ function extractTraceAccountingTotals(content: string): TraceAccountingTotals {
  * no block rows (persisted before `rome_agent_trace_blocks` existed) the stub
  * content — the full legacy array — is returned untouched.
  */
-function mergeTraceContent(stubContent: string, blockContents: string[]): string {
+function mergeTraceContent(stubContent: string, blockContents: readonly string[]): string {
   if (blockContents.length === 0) return stubContent;
   return `[${blockContents.join(",")}]`;
+}
+
+/** Block contents by trace message, in the order the rows come. */
+function groupTraceBlocks(rows: readonly { messageId: string; content: string }[]) {
+  const byMessage = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = byMessage.get(row.messageId);
+    if (list) list.push(row.content);
+    else byMessage.set(row.messageId, [row.content]);
+  }
+  return byMessage;
+}
+
+/**
+ * `block` as it is stored, and the hash its system prompt is stored by. A
+ * session_init block's prompt goes to rome_system_prompts, once per content,
+ * added to `prompts` by its hash, and the block keeps the rest.
+ */
+function storedTraceBlock(
+  block: unknown,
+  prompts: Map<string, string>,
+): { block: unknown; systemPromptRef: string | null } {
+  if (!block || typeof block !== "object") return { block, systemPromptRef: null };
+  const { systemPrompt, ...rest } = block as Record<string, unknown>;
+  if (rest.type !== "session_init" || typeof systemPrompt !== "string") {
+    return { block, systemPromptRef: null };
+  }
+  const hash = createHash("sha256").update(systemPrompt).digest("hex");
+  prompts.set(hash, systemPrompt);
+  return { block: rest, systemPromptRef: hash };
+}
+
+/**
+ * The SQL for the content of a block row of `table`, as readers see it: a
+ * block that names a stored system prompt gets it back as `systemPrompt`.
+ * trace-archive-worker.ts repeats this, as the worker imports no other module.
+ */
+export function traceBlockContentSql(table: string): string {
+  return `CASE WHEN ${table}.system_prompt_ref IS NULL THEN ${table}.content
+    ELSE json_set(${table}.content, '$.systemPrompt',
+      (SELECT p.content FROM rome_system_prompts p WHERE p.hash = ${table}.system_prompt_ref)) END`;
+}
+
+/** {@link traceBlockContentSql} for a select from `romeAgentTraceBlocks`. */
+const traceBlockContent = sql<string>`${sql.raw(traceBlockContentSql('"rome_agent_trace_blocks"'))}`;
+
+/**
+ * Deletes, inside `tx`, the stored system prompts among `hashes` that no
+ * trace block names any more. Run after deleting blocks that named them.
+ */
+export function forgetUnusedSystemPrompts(tx: DrizzleTx, hashes: readonly string[]): void {
+  for (const hash of new Set(hashes)) {
+    tx.run(sql`
+      DELETE FROM ${romeSystemPrompts} WHERE hash = ${hash}
+        AND NOT EXISTS (SELECT 1 FROM ${romeAgentTraceBlocks} WHERE system_prompt_ref = ${hash})
+    `);
+  }
+}
+
+/** The system prompts the blocks of sessions `ids` name. */
+function systemPromptRefsOf(tx: DrizzleTx, ids: readonly string[]): string[] {
+  return tx
+    .all<{ ref: string }>(sql`
+      SELECT DISTINCT system_prompt_ref AS ref FROM ${romeAgentTraceBlocks}
+      WHERE session_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+        AND system_prompt_ref IS NOT NULL
+    `)
+    .map((row) => row.ref);
 }
 
 /** Max rows per INSERT batch, keeping bound parameters well under SQLite limits. */
@@ -860,6 +975,7 @@ function decodeProjectSessionCursor(cursor: string | undefined): ProjectSessionC
 }
 
 export class WebChatRepository {
+  private readonly backendMessageWrites = new Map<string, Promise<StoredWebchatMessage>>();
   private messageInsertedListeners = new Set<WebchatMessageInsertedListener>();
   private sessionNameChangedListeners = new Set<WebchatSessionNameChangedListener>();
 
@@ -1375,7 +1491,9 @@ export class WebChatRepository {
    * here too, so they go in the same transaction.
    */
   protected deleteSessionRows(tx: DrizzleTx, ids: string[]): void {
+    const prompts = systemPromptRefsOf(tx, ids);
     tx.delete(romeAgentTraceBlocks).where(inArray(romeAgentTraceBlocks.sessionId, ids)).run();
+    forgetUnusedSystemPrompts(tx, prompts);
     tx.delete(romeAgentMessages).where(inArray(romeAgentMessages.sessionId, ids)).run();
     tx.delete(romeAgentMessagePlatformIds)
       .where(inArray(romeAgentMessagePlatformIds.sessionId, ids))
@@ -1581,6 +1699,40 @@ export class WebChatRepository {
     return row?.at == null ? null : Number(row.at) * 1000;
   }
 
+  /**
+   * The chats on connections a Concierge session ran in, not archived, the
+   * latest activity first: what a Concierge chat list may show of them
+   * (docs/domains/chats.md#chat-on-a-connection). A row no Concierge session
+   * ran in, such as the row of a channel a platform thread's row was made
+   * under, is not one. Which Concierge answers each now is the caller's to ask.
+   * With `id`, only that chat, when it is one.
+   */
+  async listConciergeConnectionChats(options: { id?: string } = {}) {
+    const { messageCount: _count, ...fields } = sessionSelectFields;
+    return this.db
+      .select({
+        ...fields,
+        type: romeSessions.type,
+        sourceChannel: romeSessions.sourceChannel,
+        sourceThreadId: romeSessions.sourceThreadId,
+        sourceThreadName: romeSessions.sourceThreadName,
+        sourceThreadType: romeSessions.sourceThreadType,
+        parentSessionId: romeSessions.parentSessionId,
+      })
+      .from(romeSessions)
+      .where(
+        and(
+          options.id === undefined ? undefined : eq(romeSessions.id, options.id),
+          isChannelConversation,
+          isNull(romeSessions.archivedAt),
+          isNotNull(romeSessions.sourceChannel),
+          isNotNull(romeSessions.sourceThreadId),
+          sql`exists (select 1 from ${sessions} where ${sessions.chatId} = ${romeSessions.id} and ${sessions.agentName} in (${CONCIERGE_AGENT_ID}, 'concierge'))`,
+        ),
+      )
+      .orderBy(desc(romeSessions.activityAt), desc(romeSessions.createdAt), desc(romeSessions.id));
+  }
+
   /** Omit ownerKey to list all owners. NULL matches none, and the guardian includes NULL-owned sessions. */
   /** `visibleTo` keeps only the chats a list shows that owner. */
   async listSessions(
@@ -1738,6 +1890,18 @@ export class WebChatRepository {
       .update(romeSessions)
       .set({ pinnedAt: null })
       .where(and(eq(romeSessions.id, id), isWebchatChat));
+  }
+
+  /**
+   * Pins or unpins a chat on a connection, whose row is a channel's rather
+   * than a dashboard chat's (docs/domains/chats.md#chat-on-a-connection). The
+   * caller checks that it is one.
+   */
+  async setConnectionChatPinned(id: string, pinned: boolean, options: { now?: Date } = {}) {
+    await this.db
+      .update(romeSessions)
+      .set({ pinnedAt: pinned ? (options.now ?? new Date()) : null })
+      .where(and(eq(romeSessions.id, id), isChannelConversation));
   }
 
   async listProjectPaths() {
@@ -2602,16 +2766,35 @@ export class WebChatRepository {
     sessionId: string,
     turnId: string,
     parts: TranscriptPart[],
-    options: { replyTo?: string } = {},
+    options: { replyTo?: string; id?: string } = {},
   ): Promise<StoredWebchatMessage> {
-    return this.insertBackendMessage(
-      sessionId,
-      turnId,
-      "assistant",
-      parts,
-      undefined,
-      options.replyTo,
-    );
+    const insert = () =>
+      this.insertBackendMessage(sessionId, turnId, "assistant", parts, options.id, options.replyTo);
+    if (!options.id) return insert();
+    const key = JSON.stringify([sessionId, options.id]);
+    const content = JSON.stringify(parts);
+    const check = (message: StoredWebchatMessage) => {
+      if (
+        message.role !== "assistant" ||
+        message.content !== content ||
+        message.sessionId !== sessionId
+      ) {
+        throw new Error("Backend message id already belongs to different content");
+      }
+      return message;
+    };
+    const pending = this.backendMessageWrites.get(key);
+    if (pending) return check(await pending);
+    const write = (async () => {
+      const previous = await this.getReplyTarget(sessionId, options.id as string);
+      return previous ? check(previous) : insert();
+    })();
+    this.backendMessageWrites.set(key, write);
+    try {
+      return await write;
+    } finally {
+      if (this.backendMessageWrites.get(key) === write) this.backendMessageWrites.delete(key);
+    }
   }
 
   /**
@@ -2655,13 +2838,16 @@ export class WebChatRepository {
    */
   protected writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const totals = emptyTraceAccountingTotals();
+    const prompts = new Map<string, string>();
     const blockRows = input.blocks.map((block, i) => {
       accumulateBlockAccounting(totals, block);
+      const stored = storedTraceBlock(block, prompts);
       return {
         messageId: input.messageId,
         seq: input.startSeq + i,
         sessionId: input.sessionId,
-        content: JSON.stringify(block),
+        content: JSON.stringify(stored.block),
+        systemPromptRef: stored.systemPromptRef,
       };
     });
     const hasProjectionDelta = totals.hasAccounting;
@@ -2727,11 +2913,24 @@ export class WebChatRepository {
           .onConflictDoNothing({ target: romeAgentMessages.id })
           .run();
       }
+      for (const [hash, content] of prompts) {
+        tx.insert(romeSystemPrompts)
+          .values({ hash, content, createdAt: now })
+          .onConflictDoNothing({ target: romeSystemPrompts.hash })
+          .run();
+      }
       for (let i = 0; i < blockRows.length; i += TRACE_BLOCK_INSERT_CHUNK) {
         tx.insert(romeAgentTraceBlocks)
           .values(blockRows.slice(i, i + TRACE_BLOCK_INSERT_CHUNK))
           .run();
       }
+      // The trace changed, so its stored summary no longer says what it holds.
+      tx.update(romeAgentMessages)
+        .set({ traceSummary: null })
+        .where(
+          and(eq(romeAgentMessages.id, input.messageId), isNotNull(romeAgentMessages.traceSummary)),
+        )
+        .run();
       if (hasProjectionDelta) {
         tx.update(romeAgentMessages)
           .set({
@@ -2802,6 +3001,8 @@ export class WebChatRepository {
       .update(romeAgentMessages)
       .set({
         content,
+        // A rewritten trace is summed up again on its next read.
+        traceSummary: null,
         cacheReadTokens: accounting?.hasAccounting ? accounting.cacheReadTokens : null,
         cacheWriteTokens: accounting?.hasAccounting ? accounting.cacheWriteTokens : null,
         costUsd: accounting?.hasCost ? accounting.costUsd : null,
@@ -2964,6 +3165,18 @@ export class WebChatRepository {
     return new Map(rows.flatMap((row) => (row.actor ? [[row.id, row.actor] as const] : [])));
   }
 
+  /**
+   * Who said each of `ids` that a person said on the platform of chat on a
+   * connection `sessionId`: their account there and the name the platform
+   * gave. None for a dashboard chat, and for a session kept outside Chats.
+   */
+  async getConnectionSpeakers(
+    _sessionId: string,
+    _ids: readonly string[],
+  ): Promise<Map<string, { accountId: string; name: string | null }>> {
+    return new Map();
+  }
+
   /** The account that said each message of a session, or each of `ids`, in a
    * chat on a connection: none of Rome's own. A session kept outside Chats
    * records no account. */
@@ -3076,8 +3289,9 @@ export class WebChatRepository {
       : [];
     const onlyIds = options.messageIds;
     if (onlyIds && onlyIds.length === 0) return [];
+    const withSummaries = options.storedSummaryVersion !== undefined;
     const stubs = await this.db
-      .select(traceReadFields(archivedSessionIds))
+      .select(traceReadFields(archivedSessionIds, options.storedSummaryVersion))
       .from(romeAgentMessages)
       .where(
         and(
@@ -3086,38 +3300,26 @@ export class WebChatRepository {
           onlyIds ? inArray(romeAgentMessages.id, [...onlyIds]) : undefined,
         ),
       );
-    if (stubs.length === 0 || archivedSessionIds.length > 0) return stubs.map(traceContentResult);
-
-    if (!stubs.some((stub) => !stub.traceArchived)) return stubs.map(traceContentResult);
+    const unread = stubs.filter((stub) => !skipsTraceBlocks(stub, withSummaries));
+    const result = (blocksByMessage: Map<string, string[]>) =>
+      stubs.map((stub) =>
+        traceContentResult(stub, blocksByMessage.get(stub.id) ?? [], withSummaries),
+      );
+    if (unread.length === 0) return result(new Map());
+    const readIds = onlyIds || withSummaries ? unread.map((stub) => stub.id) : undefined;
     const blockRows = await this.db
-      .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
+      .select({ messageId: romeAgentTraceBlocks.messageId, content: traceBlockContent })
       .from(romeAgentTraceBlocks)
       .innerJoin(romeAgentMessages, eq(romeAgentMessages.id, romeAgentTraceBlocks.messageId))
       .where(
         and(
           eq(romeAgentTraceBlocks.sessionId, sessionId),
           isNull(romeAgentMessages.traceArchiveId),
-          onlyIds ? inArray(romeAgentTraceBlocks.messageId, [...onlyIds]) : undefined,
+          readIds ? inArray(romeAgentTraceBlocks.messageId, readIds) : undefined,
         ),
       )
       .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
-    if (blockRows.length === 0) return stubs.map(traceContentResult);
-
-    const blocksByMessage = new Map<string, string[]>();
-    for (const row of blockRows) {
-      const list = blocksByMessage.get(row.messageId);
-      if (list) {
-        list.push(row.content);
-      } else {
-        blocksByMessage.set(row.messageId, [row.content]);
-      }
-    }
-    return stubs.map((stub) => ({
-      ...traceContentResult(stub),
-      content: stub.traceArchived
-        ? "[]"
-        : mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
-    }));
+    return result(groupTraceBlocks(blockRows));
   }
 
   async getTraceContentsByTurns(
@@ -3162,6 +3364,7 @@ export class WebChatRepository {
         sessionId: romeAgentMessages.sessionId,
         turnId: romeAgentMessages.turnId,
         content: romeAgentMessages.content,
+        traceSummary: storedTraceSummary(accountingOnly ? undefined : options.storedSummaryVersion),
       })
       .from(romeAgentMessages)
       .where(
@@ -3182,47 +3385,73 @@ export class WebChatRepository {
         stub.turnId !== null && refsByKey.has(traceTurnKey(stub.sessionId, stub.turnId)),
     );
     if (stubs.length === 0) return [];
+    // Archived stubs are filtered out above, so only a stored summary skips blocks.
+    const withSummaries = !accountingOnly && options.storedSummaryVersion !== undefined;
+    const unread = stubs.filter(
+      (stub) => !skipsTraceBlocks({ ...stub, traceArchived: false }, withSummaries),
+    );
 
-    const blockRows = await this.db
-      .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
-      .from(romeAgentTraceBlocks)
-      .where(
-        and(
-          inArray(
-            romeAgentTraceBlocks.messageId,
-            stubs.map((stub) => stub.id),
-          ),
-          accountingOnly
-            ? inArray(
-                sql`json_extract(${romeAgentTraceBlocks.content}, '$.type')`,
-                ARCHIVE_KEEP_BLOCK_TYPES,
-              )
-            : undefined,
-        ),
-      )
-      .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
-    const blocksByMessage = new Map<string, string[]>();
-    for (const row of blockRows) {
-      const list = blocksByMessage.get(row.messageId);
-      if (list) {
-        list.push(row.content);
-      } else {
-        blocksByMessage.set(row.messageId, [row.content]);
-      }
-    }
+    const blockRows =
+      unread.length === 0
+        ? []
+        : await this.db
+            .select({
+              messageId: romeAgentTraceBlocks.messageId,
+              content: traceBlockContent,
+            })
+            .from(romeAgentTraceBlocks)
+            .where(
+              and(
+                inArray(
+                  romeAgentTraceBlocks.messageId,
+                  unread.map((stub) => stub.id),
+                ),
+                accountingOnly
+                  ? inArray(
+                      sql`json_extract(${romeAgentTraceBlocks.content}, '$.type')`,
+                      ARCHIVE_KEEP_BLOCK_TYPES,
+                    )
+                  : undefined,
+              ),
+            )
+            .orderBy(asc(romeAgentTraceBlocks.messageId), asc(romeAgentTraceBlocks.seq));
+    const blocksByMessage = groupTraceBlocks(blockRows);
 
     return stubs.map((stub) => ({
-      id: stub.id,
+      ...traceContentResult(
+        { ...stub, traceArchived: false },
+        blocksByMessage.get(stub.id) ?? [],
+        withSummaries,
+      ),
       sessionId: stub.sessionId,
       turnId: stub.turnId,
-      content: mergeTraceContent(stub.content, blocksByMessage.get(stub.id) ?? []),
     }));
+  }
+
+  /**
+   * Keeps the summary JSON of trace `messageId`, made by `version` from its
+   * `blockCount` blocks, so a read of it reads no blocks. Kept only while the
+   * trace still has those blocks: one written since the read makes the summary
+   * out of date.
+   */
+  async storeTraceSummary(
+    messageId: string,
+    summary: string,
+    blockCount: number,
+    version: number,
+  ): Promise<void> {
+    await this.db.run(sql`
+      UPDATE ${romeAgentMessages}
+      SET trace_summary = json_object('version', ${version}, 'summary', json(${summary}))
+      WHERE id = ${messageId} AND role = 'trace'
+        AND (SELECT count(*) FROM ${romeAgentTraceBlocks} WHERE message_id = ${messageId}) = ${blockCount}
+    `);
   }
 
   /** Ordered block contents for one trace message; empty for legacy traces. */
   private async getTraceBlockContents(messageId: string): Promise<string[]> {
     const rows = await this.db
-      .select({ content: romeAgentTraceBlocks.content })
+      .select({ content: traceBlockContent })
       .from(romeAgentTraceBlocks)
       .where(eq(romeAgentTraceBlocks.messageId, messageId))
       .orderBy(asc(romeAgentTraceBlocks.seq));
@@ -3674,7 +3903,9 @@ export class WebChatRepository {
     // One transaction so trace block rows can't outlive (or orphan) their
     // stub message rows — same crash-safety contract as deleteSession.
     await this.db.transaction((tx) => {
+      const prompts = systemPromptRefsOf(tx, [sessionId]);
       tx.delete(romeAgentTraceBlocks).where(eq(romeAgentTraceBlocks.sessionId, sessionId)).run();
+      forgetUnusedSystemPrompts(tx, prompts);
       tx.delete(romeAgentMessages).where(eq(romeAgentMessages.sessionId, sessionId)).run();
       tx.delete(romeAgentMessagePlatformIds)
         .where(eq(romeAgentMessagePlatformIds.sessionId, sessionId))

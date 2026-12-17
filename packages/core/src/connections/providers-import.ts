@@ -11,9 +11,10 @@ import {
   githubGrantProfileSchema,
   googleGrantProfileSchema,
   microsoftGrantProfileSchema,
+  notionGrantProfileSchema,
   shopifyGrantProfileSchema,
   type OAuthProviderGrantProfile,
-} from "./integrations/oauth-providers.js";
+} from "./oauth/descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Credential, SecretRecord } from "./types.js";
 
@@ -97,6 +98,11 @@ export function grantProfileFromBundle(
       // Microsoft serves no avatar URL and mints no handle.
       return microsoftGrantProfileSchema.parse(
         withScopes(pickRawKeys(account, ["subject", "displayName", "email"])),
+      );
+    case "notion":
+      // `login` is the workspace name; `subject` the bot that names this grant.
+      return notionGrantProfileSchema.parse(
+        withScopes(pickRawKeys(account, [...IDENTITY_KEYS, "login"])),
       );
     case "github":
     case "github_app":

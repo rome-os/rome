@@ -21,7 +21,7 @@ interface FixtureApp {
   iconUrl: string;
   origin: "local" | "builtin" | "appstore";
   installedAt: string | null;
-  hideInLauncher?: boolean;
+  isInLauncher: boolean;
 }
 
 function fixture(id: string, displayName: string, extra: Partial<FixtureApp> = {}): FixtureApp {
@@ -36,6 +36,7 @@ function fixture(id: string, displayName: string, extra: Partial<FixtureApp> = {
     iconUrl: `/api/apps/${id}/icon`,
     origin: "local",
     installedAt: null,
+    isInLauncher: true,
     ...extra,
   };
 }
@@ -167,8 +168,7 @@ describe("Recent apps on the rail", () => {
         fixture("a", "Alpha"),
         fixture("b", "Bravo", { installedAt: minutesAgo(1) }),
         fixture("sys", "System Thing", { origin: "builtin", installedAt: minutesAgo(1) }),
-        fixture("user-skills", "User Skills", { installedAt: minutesAgo(1) }),
-        fixture("quiet", "Quiet App", { installedAt: minutesAgo(1), hideInLauncher: true }),
+        fixture("quiet", "Quiet App", { installedAt: minutesAgo(1), isInLauncher: false }),
       ],
       { a: minutesAgo(30) },
     );
@@ -182,7 +182,7 @@ describe("Recent apps on the rail", () => {
       .map((link) => link.getAttribute("aria-label"));
     expect(labels.slice(-2)).toEqual(["Bravo", "Alpha"]);
     expect(labels).not.toContain("System Thing");
-    expect(labels).not.toContain("User Skills");
+    expect(labels).not.toContain("Quiet App");
     expect(labels).not.toContain("Quiet App");
     const bravo = screen.getByRole("link", { name: "Bravo" });
     expect(bravo.previousElementSibling?.getAttribute("data-orientation")).toBe("horizontal");

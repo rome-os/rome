@@ -249,6 +249,17 @@ struct TaskListView: View {
                 last: last,
                 onAction: onAction
             )
+        case .brief(let brief):
+            TaskListPlainRow(
+                symbol: "newspaper",
+                title: String(localized: "Daily briefs"),
+                line: pending.map(TaskListWords.pending) ?? TaskListWords.brief(brief, now: now),
+                created: nil,
+                dimmed: !brief.enabled,
+                actions: actions,
+                last: last,
+                onAction: onAction
+            )
         }
     }
 }
@@ -331,12 +342,13 @@ extension TaskListAction {
     var destructive: Bool { self == .stop || self == .delete }
 }
 
-/// A row that opens nothing: a reminder, a follow or a routine. Its actions
-/// are in its long-press menu.
+/// A row that opens nothing: a reminder, a follow, a routine or the daily
+/// briefs. Its actions are in its long-press menu.
 struct TaskListPlainRow: View {
     /// The SF Symbol of its kind, in the slot a task row's status mark takes,
     /// so every row's title starts on one line: a reminder a clock, a follow
-    /// radio waves, a routine a flowchart, as the web's Clock, Radio and Workflow.
+    /// radio waves, a routine a flowchart and the daily briefs a newspaper,
+    /// as the web's Clock, Radio, Workflow and Newspaper.
     let symbol: String
     let title: String
     let line: String

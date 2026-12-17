@@ -63,7 +63,11 @@ const ctx = () =>
     },
   }) as never;
 const env = (relay: string | null = MAILBOX): WatchEnv =>
-  ({ app: { appContext: ctx() }, relayDepositUrl: async () => relay }) as unknown as WatchEnv;
+  ({
+    app: { appContext: ctx() },
+    relayDepositUrl: async () => relay,
+    relayEndpointUrl: async (service: string) => relay && `${relay}/apps/connector/${service}`,
+  }) as unknown as WatchEnv;
 const stored = async () =>
   (await db.connection.select().from(emittedEvents)).map((row) => ({
     eventId: row.eventId,
@@ -290,6 +294,7 @@ describe("Google deposits", () => {
 describe("normalizeGoogleMail", () => {
   const message = {
     id: "m1",
+    internalDate: "1797350400000",
     threadId: "t1",
     labelIds: ["INBOX", "CATEGORY_UPDATES"],
     snippet: "Your order &amp; receipt &#39;123&#39;",
@@ -314,6 +319,10 @@ describe("normalizeGoogleMail", () => {
       event: {
         id: `google:${ME}:m1`,
         source: "google",
+        connectionId: "google-1",
+        messageId: "m1",
+        threadId: "t1",
+        occurredAt: 1797350400000,
         kind: "new_mail",
         actor: "Shop <orders@shop.example>",
         subject: "Order shipped",
@@ -408,7 +417,7 @@ describe("the google adapter", () => {
     expect(secret).toMatch(/^[0-9a-f]{64}$/);
     expect(calls[0]).toEqual({
       name: "core:gmail_watch",
-      args: { depositUrl: MAILBOX, depositSecret: secret },
+      args: { depositUrl: `${MAILBOX}/apps/connector/google`, depositSecret: secret },
     });
     expect((await cursor())[ME]).toEqual({ historyId: "500", connectionId: "google-1" });
     // A later check of the running watch catches up on what an announcement missed.

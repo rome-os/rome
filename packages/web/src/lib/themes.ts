@@ -404,6 +404,7 @@ const ember: ThemeDefinition = {
     primary: "var(--orange-650)",
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-850)",
+    "primary-text": "var(--orange-650)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-900)",
@@ -476,11 +477,13 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-700)",
 
-    // On a dark canvas the coral stays and its label turns to ink (6.0:1). A
-    // white label on the coral reads at 3.3:1.
-    primary: "var(--orange-300)",
-    "primary-foreground": "var(--neutral-950)",
-    "primary-hover": "var(--orange-200)",
+    // The fill is the light half's rust, so a sent message and a button keep a
+    // white label (5.1:1). As text the rust reads at only 3.9:1 on this
+    // canvas, so links and highlighted labels keep the coral (6.0:1).
+    primary: "var(--orange-650)",
+    "primary-foreground": "var(--neutral-0)",
+    "primary-hover": "var(--orange-850)",
+    "primary-text": "var(--orange-300)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-950)",
@@ -608,6 +611,7 @@ const ash: ThemeDefinition = {
     primary: "var(--orange-650)",
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-850)",
+    "primary-text": "var(--orange-650)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-900)",
@@ -738,6 +742,7 @@ const slate: ThemeDefinition = {
     primary: "var(--neutral-900)",
     "primary-foreground": "var(--neutral-50)",
     "primary-hover": "var(--neutral-800)",
+    "primary-text": "var(--neutral-900)",
 
     brand: "var(--neutral-900)",
     "brand-fg": "var(--neutral-50)",
@@ -807,6 +812,7 @@ const slate: ThemeDefinition = {
     primary: "var(--neutral-50)",
     "primary-foreground": "var(--neutral-950)",
     "primary-hover": "var(--neutral-250)",
+    "primary-text": "var(--neutral-50)",
 
     brand: "var(--neutral-50)",
     "brand-fg": "var(--neutral-950)",
@@ -921,6 +927,7 @@ const pastelLight = (accent: PastelAccent) =>
     primary: `var(--${accent}-550)`,
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": `var(--${accent}-700)`,
+    "primary-text": `var(--${accent}-550)`,
 
     // Text-safe in light: `text-brand` paints the canvas, a card and a 15% tint of
     // itself, so it takes the deeper step 600 with a white label rather than the
@@ -995,6 +1002,7 @@ const pastelDark = (accent: PastelAccent) =>
     primary: `var(--${accent}-200)`,
     "primary-foreground": "var(--neutral-950)",
     "primary-hover": `var(--${accent}-100)`,
+    "primary-text": `var(--${accent}-200)`,
 
     brand: `var(--${accent}-300)`,
     "brand-fg": "var(--neutral-950)",

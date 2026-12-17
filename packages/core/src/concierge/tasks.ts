@@ -104,6 +104,22 @@ export function inChatPanel(
   return from.id === chatId || (chatId === mainChatIdOf(owner) && from.onConnection === true);
 }
 
+/**
+ * Whether task `row` of `rowOwner` is in chat `chatId`'s panel as `owner`
+ * reads it: the owner's own, and in a chat on a connection every task started
+ * there, whichever member's message started it, since its people share it
+ * (docs/domains/chats.md#chat-on-a-connection).
+ */
+export function inOwnersChatPanel(
+  rowOwner: ConciergeOwner,
+  from: { id: string; onConnection?: true },
+  chatId: string,
+  owner: ConciergeOwner,
+): boolean {
+  if (!inChatPanel(from, chatId, owner)) return false;
+  return rowOwner === owner || (from.onConnection === true && from.id === chatId);
+}
+
 export class ConciergeTasks {
   private notSynced = new Set<string>();
   private facts: TaskFactSources | null = null;
@@ -376,7 +392,7 @@ export class ConciergeTasks {
   ): Promise<ConciergeTaskDto[]> {
     const rows = await this.repo.listForPanel(new Date(now - doneDays * DAY_MS));
     return this.toDtos(
-      rows.filter((row) => row.owner === owner && inChatPanel(row.conciergeChat, chatId, owner)),
+      rows.filter((row) => inOwnersChatPanel(row.owner, row.conciergeChat, chatId, owner)),
     );
   }
 

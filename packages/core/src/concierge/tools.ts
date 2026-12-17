@@ -7,6 +7,7 @@
 // passes on a task chat's card as it is.
 
 import { randomUUID } from "node:crypto";
+import { BRIEF_TEXT_LIMIT } from "./brief.js";
 import { pushBody } from "./push.js";
 import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
@@ -26,6 +27,7 @@ import {
   showCardDescription,
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
+import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import type { SendLanding, SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
@@ -553,9 +555,15 @@ export async function buildConciergeTools(
 
   // Whose a task started this turn is: on a connection, the member whose
   // message started the turn (`actor`), as on the dashboard; the guardian's
-  // for a turn no person started.
+  // for a turn no person started. A task chat is a person's, so a community
+  // account, which is no person, starts none: it would otherwise be the
+  // guardian's, and a community account's work never is
+  // (docs/product/access/between-concepts.md, requirement 6).
   const starterHere = async (actor: SessionActor | undefined) => {
     if (!onConnection) return ownerHere();
+    if (actor?.kind === "community") {
+      throw new Error("Not started: a task belongs to a person, and a community account is none.");
+    }
     return isPerson(actor) ? sessionOwnerKey(actor) : GUARDIAN_OWNER;
   };
 
@@ -641,7 +649,7 @@ export async function buildConciergeTools(
       chats.filter(isConciergeChat).map(async (chat) => ({
         chatId: chat.id,
         title: chat.name,
-        kind: service.isMainChat(chat)
+        kind: isMainConciergeChat(chat)
           ? "main chat"
           : isAppMainChat(chat)
             ? "app main chat"
@@ -976,10 +984,32 @@ export async function buildConciergeTools(
 
   // Says `parts`. A message that replies to `replyTo` shows its quote
   // (docs/domains/chats.md#chat-thread), and joins its thread.
+  const briefRunId = () => {
+    const value = context.getTurnSharedContext?.()?.conciergeBriefRun;
+    return typeof value === "string" ? value : undefined;
+  };
+
+  const assertPublication = (permit?: { runId: string; messageId: string }) => {
+    if (briefRunId() && permit?.runId !== briefRunId())
+      throw new Error("Publish this brief with brief_publish, not say or a card");
+  };
+  const postMessage = (
+    chatId: string,
+    turnId: string,
+    parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
+    options: Parameters<typeof webchatRepo.addBackendMessage>[3] = {},
+    permit?: { runId: string; messageId: string },
+  ) => {
+    assertPublication(permit);
+    return webchatRepo.addBackendMessage(chatId, turnId, parts, options);
+  };
+
   const addMessage = async (
     parts: Parameters<typeof webchatRepo.addBackendMessage>[2],
     replyTo?: { id: string; role: "user" | "assistant"; content: string; senderId?: string | null },
+    publishedBrief?: { runId: string; messageId: string },
   ) => {
+    assertPublication(publishedBrief);
     // On a connection the platform draws only text: the parts' text goes there.
     if (onConnection) {
       const text = parts
@@ -993,11 +1023,15 @@ export async function buildConciergeTools(
           taskCardLine(service.taskCardSources(), card, waitedOn),
         )
       : null;
-    const { id } = await webchatRepo.addBackendMessage(
+    const { id } = await postMessage(
       chatId,
       turnId,
       quote ? [quote, ...parts] : parts,
-      replyTo ? { replyTo: replyTo.id } : {},
+      {
+        ...(replyTo ? { replyTo: replyTo.id } : {}),
+        ...(publishedBrief ? { id: publishedBrief.messageId } : {}),
+      },
+      publishedBrief,
     );
     return id;
   };
@@ -1221,7 +1255,7 @@ export async function buildConciergeTools(
     const id =
       context.widgets === "card"
         ? (
-            await webchatRepo.addBackendMessage(
+            await postMessage(
               chatId,
               turnId,
               [{ type: "task_chat", chatId: taskChatId, title, show: "ask", waitedOn }],
@@ -1269,7 +1303,7 @@ export async function buildConciergeTools(
           `The task chat's card cannot be shown: ${issued.problems.join("; ")}. Nothing was sent. Tell the result yourself with say, replying to the task's start message.`,
         );
       }
-      ({ id } = await webchatRepo.addBackendMessage(
+      ({ id } = await postMessage(
         chatId,
         turnId,
         [{ ...issued.part, forwardedFrom: from }],
@@ -1293,6 +1327,102 @@ export async function buildConciergeTools(
   };
 
   const tools: RomeTool[] = [
+    {
+      name: "brief_configure",
+      description:
+        "Change this owner's unified daily briefs (one routine with morning/evening occurrences) when they ask. Briefs are off until the owner turns them on; turning them on creates the routine. Off pauses the actual routine, not memory. No change affects Health or a task they scheduled.",
+      inputSchema: {
+        type: "object",
+
+        properties: {
+          enabled: { type: "boolean" },
+          times: {
+            type: "array",
+            minItems: 1,
+            maxItems: 2,
+            items: { type: "string" },
+            description:
+              "Exact local HH:mm times: one morning occurrence is required, with at most one optional evening occurrence. One pause control covers both.",
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("brief_configure", input, async (args) => {
+          if (briefRunId())
+            throw new Error("A proactive input cannot change the owner's notification consent");
+          const { chatId } = currentTurn();
+          const chat = await webchatRepo.getSession(chatId);
+          if (onConnection || chat?.appId || !service.briefSchedules)
+            throw new Error("Change private briefs in the owner's private main or topic chat");
+          const owner = await service.ownerOfChat(chatId);
+          if (!owner) throw new Error("No owner");
+          if (args.enabled !== undefined && typeof args.enabled !== "boolean")
+            throw new Error("enabled must be true or false");
+          if (args.enabled === undefined && args.times === undefined)
+            throw new Error("Name whether to enable, pause, or change the time");
+          if (
+            args.times !== undefined &&
+            (!Array.isArray(args.times) || args.times.some((time) => typeof time !== "string"))
+          )
+            throw new Error("times must be an array of local HH:mm values");
+          return service.briefSchedules.configure(
+            owner,
+            args.enabled as boolean | undefined,
+            args.times as string[] | undefined,
+          );
+        }),
+    },
+    {
+      name: "brief_publish",
+      description:
+        "Publish this proactive brief or important-mail batch as one message in your own words. This works only in a code-started brief turn. " +
+        "text is the whole message, in Markdown. Mark the words that tell each item as [words](item:N), using its ref: the code links them to its source, or leaves them plain when it has no link. Write no other links or URLs. " +
+        "items lists every candidate the message tells, with the id and fingerprint supplied. The code checks permissions and that each is still new before sending, and records them as told. No items and no text means silence.",
+      inputSchema: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          text: { type: "string", maxLength: BRIEF_TEXT_LIMIT },
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "fingerprint"],
+              properties: {
+                id: { type: "string" },
+                fingerprint: { type: "string" },
+                deadlineRisk: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["evidenceId", "evidenceFingerprint", "quote", "deadlineAt"],
+                  properties: {
+                    evidenceId: { type: "string" },
+                    evidenceFingerprint: { type: "string" },
+                    quote: { type: "string", maxLength: 500 },
+                    deadlineAt: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      handler: (input) =>
+        runTool("brief_publish", input, async (args) => {
+          const runId = briefRunId();
+          if (!runId || !service.briefPublisher)
+            throw new Error("No active proactive brief in this turn");
+          const { chatId, turnId } = currentTurn();
+          return service.briefPublisher.publish(runId, chatId, args, async (text, messageId) => {
+            const id = await addMessage([{ type: "text", content: text }], undefined, {
+              runId,
+              messageId,
+            });
+            said(chatId, turnId, text);
+            return id;
+          });
+        }),
+    },
     {
       name: "say",
       description: onConnection
@@ -1431,7 +1561,7 @@ export async function buildConciergeTools(
             type: "string",
             enum: TASK_MODELS,
             description:
-              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both follow the default provider. Defaults to strong. " +
+              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both run on the provider this chat runs on. Defaults to strong, or with another agent to how that agent is set up. " +
               "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it.",
           },
           effort: {
@@ -1536,17 +1666,25 @@ export async function buildConciergeTools(
             // The task chat is the owner's, private to them as their Concierge is.
             const requestedModel = optionalEnum(args, "model", TASK_MODELS);
             const effort = optionalEnum(args, "effort", ["low", "high"] as const);
-            // Left out, the task runs as a task chat always has: on its agent's
-            // tier, at the dashboard's effort. A strength is Rome's choice and
-            // follows the default; an exact model is the guardian's and stays.
+            // A strength is Rome's choice and follows the default; an exact
+            // model is the guardian's and stays. Left out, the effort is the
+            // dashboard's.
             const exactModel = isModelSelectionId(requestedModel) ? requestedModel : undefined;
+            // Left out, a task on main runs strong, and one on another agent
+            // runs as that agent is set up, on its own provider or model.
+            const agentName = optionalString(args, "agent");
             const strength =
-              requestedModel === "fast" || requestedModel === "strong" ? requestedModel : undefined;
+              requestedModel === "fast" || requestedModel === "strong"
+                ? requestedModel
+                : exactModel || (agentName && !isCoreMainAgentId(agentName))
+                  ? undefined
+                  : "strong";
+            // A Concierge chat pinned off the default keeps the task it starts
+            // on its provider, so the task runs where the chat runs. Its model
+            // is picked there, so the strength asked for holds.
+            const keptOn = strength ? await service.taskProvider(conciergeChatId) : null;
             const model =
-              exactModel ??
-              (strength
-                ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
-                : undefined);
+              exactModel ?? (strength ? service.taskModel(strength, keptOn) : null) ?? undefined;
             // The chat exists before its first turn runs, so a start that fails
             // is a task chat whose first turn failed: its owner opens it to read
             // what went wrong, and writes in it to try again.
@@ -1562,7 +1700,7 @@ export async function buildConciergeTools(
             }
             const chatId = await service.dashboard.chats.startChat(
               {
-                agentName: optionalString(args, "agent"),
+                agentName,
                 projectPath: deviceFolder ? undefined : projectPath,
                 ...(deviceFolder ? { deviceFolder } : {}),
                 ...(model ? { model } : {}),
@@ -1584,6 +1722,8 @@ export async function buildConciergeTools(
             };
             let made = false;
             try {
+              // Kept before the first turn, which would otherwise move it to the default.
+              if (keptOn) await service.deps.chatProviders?.keep(chatId, keptOn);
               // Marked before the first turn, so that turn's event already sees it.
               await webchatRepo.setSessionTrigger(chatId, {
                 triggerKind: TASK_CHAT_TRIGGER_KIND,
@@ -1617,13 +1757,21 @@ export async function buildConciergeTools(
             } catch (error) {
               const reason = error instanceof Error ? error.message : String(error);
               if (!made) {
-                // No task was made: no chat is left behind.
+                // No task was made: no chat is left behind, nor held.
                 await webchatRepo.deleteSession(chatId).catch((cleanup: unknown) =>
                   log.warn("failed to remove a chat that did not become a task", {
                     chatId,
                     error: cleanup instanceof Error ? cleanup.message : String(cleanup),
                   }),
                 );
+                if (keptOn) {
+                  await service.deps.chatProviders?.release(chatId).catch((cleanup: unknown) =>
+                    log.warn("failed to let go of a chat that did not become a task", {
+                      chatId,
+                      error: cleanup instanceof Error ? cleanup.message : String(cleanup),
+                    }),
+                  );
+                }
                 throw error;
               }
               // A task chat whose first turn failed: it ended failed, and its
@@ -1936,6 +2084,11 @@ export async function buildConciergeTools(
               "What you keep for your later self about the task. The guardian never sees it.",
           },
           archived: { type: "boolean", description: "Archive the task chat, or bring it back." },
+          putOffUntil: {
+            type: "string",
+            description:
+              "Only with putOff true and only when the guardian named when to resume: an ISO date and time with timezone. Never invent a three-day delay.",
+          },
           putOff: {
             type: "boolean",
             description:
@@ -2011,11 +2164,20 @@ export async function buildConciergeTools(
           }
           const now = (await tasks.repo.getWithChat(chatId)) ?? null;
           const status = now ? (await tasks.statusOf([now.row])).get(chatId) : undefined;
+          if (args.putOffUntil !== undefined && args.putOff !== true)
+            throw new Error("putOffUntil requires putOff true");
           if (args.putOff === true) {
             if (status?.status !== "needs_you") {
               throw new Error(`Task chat ${chatId} waits on no answer: nothing to put off.`);
             }
-            service.putOff(chatId, status.waitingSince ?? null);
+            const until = optionalString(args, "putOffUntil");
+            const date = until ? new Date(until) : null;
+            if (
+              date &&
+              (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(until as string))
+            )
+              throw new Error("putOffUntil must be an ISO date with a timezone");
+            await service.putOff(chatId, status.waitingSince ?? null, date);
           }
           return {
             chatId,
@@ -2158,9 +2320,9 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat or a topic chat. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
+        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat, a topic chat or a chat on a connection. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
         "Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
-        "In a topic chat only: name renames it. The main chat keeps its name. " +
+        "In a topic chat only: name renames it. The main chat keeps its name, and a chat on a connection keeps its platform's. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
@@ -2168,7 +2330,7 @@ export async function buildConciergeTools(
           chatId: {
             type: "string",
             description:
-              "The Concierge chat, the main chat or a topic chat. Defaults to the chat you are in.",
+              "The Concierge chat, the main chat, a topic chat or a chat on a connection. Defaults to the chat you are in.",
           },
           name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
           addWorkingFolders: {
@@ -2238,6 +2400,19 @@ export async function buildConciergeTools(
               "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
             );
           }
+          // On a connection anyone in the chat may write, and a working
+          // folder is where its tasks work: only a member of this Rome, in a
+          // message of their own, changes the folders there, as only members
+          // change them on the dashboard.
+          if (
+            onConnection &&
+            (args.addWorkingFolders !== undefined || args.removeWorkingFolders !== undefined) &&
+            !isPerson(actor)
+          ) {
+            throw new Error(
+              "Not changed: on a connection, only a member of this Rome, in their own message, can change the working folders. Nothing was changed.",
+            );
+          }
           if (
             args.notes === undefined &&
             args.addDecisions === undefined &&
@@ -2281,6 +2456,7 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("card_forward", input, async (args) => {
+          assertPublication();
           const cardId = requireString(args, "cardId");
           currentTurn();
           const replyTo = await replyTargetOf(optionalString(args, "replyTo"));
@@ -2361,6 +2537,7 @@ export async function buildConciergeTools(
       },
       handler: (input) =>
         runTool("connect_card", input, async (args) => {
+          assertPublication();
           const wanted = requireString(args, "service");
           const { chatId, turnId } = currentTurn();
           const { connectors } = await service.following.list(await ownerHere());
@@ -2370,8 +2547,14 @@ export async function buildConciergeTools(
           const named = connectors.filter(
             (entry) => entry.label.toLowerCase() === wanted.toLowerCase(),
           );
+          // Where Rome's own connection and a Composio toolkit share a name
+          // (Notion), the one not yet working is the one to connect, Rome's own
+          // first: following Notion still needs the toolkit once Rome's works.
+          const byService = connectors.filter((entry) => entry.service === wanted);
           const asked =
-            connectors.find((entry) => entry.service === wanted) ??
+            byService.find((entry) => entry.origin === "connection" && entry.state !== "working") ??
+            byService.find((entry) => entry.state !== "working") ??
+            byService[0] ??
             (named.length === 1 ? named[0] : undefined);
           // GitHub connects through Rome's GitHub App, as Settings offers it
           // first, unless Rome's OAuth app is the GitHub connection already there.
@@ -2440,7 +2623,7 @@ export async function buildConciergeTools(
               `The card was not shown: ${card.problems.join("; ")}. Fix it and call show_card once more, or say the content with say instead.`,
             );
           }
-          const { id } = await webchatRepo.addBackendMessage(chatId, turnId, [card.part]);
+          const { id } = await postMessage(chatId, turnId, [card.part]);
           said(chatId, turnId, card.part.text);
           await settleAnswered(undefined, undefined);
           return {

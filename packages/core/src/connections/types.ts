@@ -15,7 +15,8 @@ import type {
   ChannelInboundMedia,
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
-import type { NeededSetting } from "@rome/api-types/connection-kinds";
+import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
+import type { ChatLink, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -315,6 +316,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
+  /** When it was made. A disconnect ends it, and connecting again makes another. */
+  readonly createdAt: Date;
   readonly auth: AuthState;
   /**
    * Broken when the grant is degraded, working when it is authorized. Null
@@ -348,6 +351,31 @@ export interface Connection {
  *  so origin verification can HMAC them. */
 export type RawDelivery = { body: Uint8Array; headers: Record<string, string>; json: unknown };
 
+/** A request from the instance's relay mailbox, as a connection gets it. */
+export interface MailboxDelivery {
+  /** Segments below the kind's endpoint, as the URL the platform posts to
+   *  gave them. */
+  path?: readonly string[];
+  headers: Record<string, string>;
+  body: Uint8Array | null;
+}
+
+/** What a mailbox request holds for the connection that reads it: messages,
+ *  and events that are not messages, such as an account link or the platform
+ *  removing Rome's app. */
+export interface MailboxContents {
+  messages: Message[];
+  /** Run in order before the messages are delivered; a throw fails the
+   *  request. A request answered `not_yet` or failed is sent again and every
+   *  event runs again, so each must be safe to repeat. */
+  events?: Array<() => Promise<void>>;
+}
+
+/** A kind's reading of a mailbox request for one connection: `not_mine` when
+ *  no account of this connection signed it, `rejected` when it is signed but
+ *  holds nothing Rome can read, else what it holds (design issue #3322, D15). */
+export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
+
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
@@ -355,6 +383,10 @@ export interface RuntimeKit {
    *  material IN PLACE: no epoch rebuild, no state change, no onUnlocked. */
   persist(material: SecretRecord): Promise<void>;
   registerIngress(handler: (input: unknown) => Promise<unknown>): () => void;
+  /** Reads this connection's requests from the instance's relay mailbox.
+   *  Connections runs what a request holds and delivers its messages through
+   *  the live talker, answering the mailbox once Chats has recorded them. */
+  registerMailboxReader(read: (request: MailboxDelivery) => Promise<MailboxRead>): () => void;
   // kit.webhook() lands in phase 6 — do not add it now.
 }
 
@@ -405,26 +437,11 @@ export interface Talker extends TalkFeatures {
    * held from the platform's event to `deliver`, keeps the rule; the adapter
    * conformance suite checks it.
    *
-   * Acceptance: a Talker that declares {@link Talker.awaitsAcceptance} gets
-   * from `deliver` a promise that settles once the message's consumers have
-   * accepted it. For Chats that means recorded in its chat, or found on
-   * record already. It rejects when a consumer did not accept it: dropped
-   * before it was recorded, failed, or not recorded within
-   * {@link DELIVERY_ACCEPT_TIMEOUT_MS}. A message Rome decides to leave out,
-   * such as one with nothing to answer or from a sender admission refuses,
-   * counts as accepted. Any other Talker gets nothing back, so forwarding
-   * `deliver` from a receive loop never makes the loop wait on recording.
-   * Either way `deliver` returns at once, and awaiting the promise never
-   * holds up the next `deliver`: the order is the order of the calls
-   * (docs/design/connections.md).
+   * `deliver` returns at once and gives nothing to wait on. A connection
+   * that tells its platform only once Chats has a message on record reads
+   * its mailbox requests instead (`RuntimeKit.registerMailboxReader`).
    */
-  start(deliver: (msg: Message) => void | Promise<void>, fault: (err: StreamFault) => void): void;
-  /** Contract: a Talker that sets this tells its platform it has a message
-   *  only after that message's delivery has resolved, and never after one
-   *  that rejected, so the platform delivers it again. Only then does
-   *  `deliver` return the acceptance promise (`start`). Absent means it does
-   *  not wait. */
-  readonly awaitsAcceptance?: boolean;
+  start(deliver: (msg: Message) => void, fault: (err: StreamFault) => void): void;
   /** The settings on the platform this account is missing, as the talker last
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
@@ -502,6 +519,13 @@ export interface ConnectionDescriptor {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
+  /** The settings on the platform an account of this kind needs but Rome
+   *  cannot read there, from its stored profile, for the guardian to make sure
+   *  of. They never make the connection need setup. Absent means none. */
+  settingsToCheck?(record: ProfileRecord): NeededSetting[];
+  /** How to open a chat with the account on its platform, from its stored
+   *  profile; null for a profile that names no such link. */
+  chatLinkOf?(record: ProfileRecord): ChatLink | null;
   /** Which field of the revived profile a mention of the account shows:
    *  the handle unless the kind says otherwise, as Feishu does, whose handle
    *  is its application id. */
@@ -531,6 +555,15 @@ export interface ConnectionDescriptor {
    *  a connection already made keeps working until it is disconnected.
    *  Vocabulary: docs/design/connections.md. */
   deprecated?: boolean;
+  /** True when the Connections list (`GET /connections`'s `kinds`) leaves
+   *  this kind out, with any account of it, while a connection already made
+   *  keeps working. Clients draw the list as core answers it and filter
+   *  nothing. Vocabulary: docs/design/connections.md. */
+  unlisted?: boolean;
+  /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
+   *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
+   *  and the list says why. */
+  needsRomeCloud?: boolean;
   /** True when the guardian can add another account of this connection kind, each
    *  with its own Connection and channel. A connection kind that keeps its stores or
    *  adapter state under one channel, or is a single presence by nature
@@ -575,6 +608,14 @@ export interface ConnectionDescriptor {
    *  declares `{ offers: [] }`, so every rule runs at its default.
    *  Vocabulary: docs/domains/chats.md#chat-rule. */
   chatRules?: KindChatRules;
+  /** The one thing the kind suggests turning on once an account of it is
+   *  connected, shown as a card in the Concierge chat. Absent, it suggests
+   *  nothing. Vocabulary: docs/design/connections.md#suggestion. */
+  suggestion?: ConnectionSuggestion;
+  /** Things the guardian can say once an account of the kind is connected:
+   *  drawn into the suggestion's card, or sent as a message of its own when
+   *  no card shows. Vocabulary: docs/design/connections.md#intro. */
+  intro?: ConnectionIntro;
   capabilities: Partial<{
     talker: {
       build(cred: Credential, kit: RuntimeKit): Talker;

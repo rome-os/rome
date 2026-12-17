@@ -83,6 +83,7 @@ describe("unarmedKinds", () => {
   const env = (active: () => Promise<ActiveTrigger[]>): WatchEnv => ({
     app: {} as AppActionRuntimeDeps,
     relayDepositUrl: async () => "https://relay.example/h/mbox",
+    relayEndpointUrl: async () => null,
     composio: {
       signedIn: async () => true,
       accounts: async () => [],

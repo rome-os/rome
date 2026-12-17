@@ -38,6 +38,9 @@ function answering(handlers: Record<string, () => Response>) {
 const lab: TeamSlackWorkspace = {
   teamId: "T1",
   teamName: "Lab",
+  accountId: "T1/UB",
+  installationId: null,
+  trusted: false,
   you: null,
   guardian: null,
   members: {},

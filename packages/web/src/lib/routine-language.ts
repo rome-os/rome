@@ -1,3 +1,4 @@
+import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 import { artifactLocalName } from "./artifact-name";
 
 // Pure, client-side derivation of every guardian-facing routine sentence from
@@ -38,6 +39,9 @@ export interface Routine {
   // The app that owns this routine, if any. A managed routine can't be deleted
   // from the dashboard (the server refuses too); only the owning app removes it.
   managedBy?: string | null;
+  // Set on Rome's own routines, such as the daily briefs. The page shows them
+  // read-only: the server refuses to pause, rename or delete one.
+  system?: string | null;
   // Optional unique identity a caller assigned (e.g. the chat card that created it).
   key?: string | null;
   enabled: boolean;
@@ -199,9 +203,18 @@ export function describeSchedule(trigger: ScheduleTrigger): string {
       return `Every ${monthName} ${ordinal(Number(r.BYMONTHDAY))} at ${time}${suffix}`;
     }
     if (freq === "DAILY") {
+      let dailyTime = time;
+      try {
+        dailyTime =
+          dailyClockTimes(trigger.rrule, trigger.localTime)
+            ?.map(formatLocalTime12h)
+            .join(" and ") ?? time;
+      } catch {
+        /* Invalid stored rules retain their declared time. */
+      }
       return interval === 1
-        ? `Every day at ${time}${suffix}`
-        : `Every ${interval} days at ${time}${suffix}`;
+        ? `Every day at ${dailyTime}${suffix}`
+        : `Every ${interval} days at ${dailyTime}${suffix}`;
     }
     // Unknown FREQ shape: render the time honestly without inventing a cadence.
     return `On a schedule at ${time}${suffix}`;

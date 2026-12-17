@@ -4,13 +4,19 @@ import CoreGraphics
 import Foundation
 
 func occludingWindow(_ row: [String: Any], bounds: CGRect) -> Failure {
-    guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
-          let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value,
-          let window = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value, window != 0,
-          let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else { return Failure("window_occluded") }
-    let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-    return Failure("window_occluded", occluder: WindowOccluder(pid: pid, bundleId: bundleId, app: app,
-                                                              layer: layer, window: window, bounds: bounds))
+    Failure("window_occluded", occluder: WindowOccluder(row, bounds: bounds))
+}
+
+extension WindowOccluder {
+    /// Nil when the Window Server row does not name its owner and window.
+    init?(_ row: [String: Any], bounds: CGRect) {
+        guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
+              let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value,
+              let window = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value, window != 0,
+              let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else { return nil }
+        let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        self.init(pid: pid, bundleId: bundleId, app: app, layer: layer, window: window, bounds: bounds)
+    }
 }
 
 struct WindowInput {
@@ -235,7 +241,8 @@ struct WindowInput {
                             windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
                             trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
                             notificationFrames: ([String: Any], CGRect) -> [CGRect]? = notificationBannerFrames,
-                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds) throws {
+                            displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds,
+                            executablePath: (pid_t) -> String? = WindowServerRows.executablePath) throws {
         guard target.pid > 0, target.pid != getpid(), target.id != 0, target.visible else {
             throw Failure("window_unavailable")
         }
@@ -291,10 +298,16 @@ struct WindowInput {
             if let frames = notificationFrames(row, bounds) { return frames.first(where: intersectsTarget) }
             return bounds
         }
-        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {
+        func smallOwners(_ snapshot: [[String: Any]]) -> Set<pid_t> {
+            point == nil ? SmallShieldWindows.owners(snapshot, executablePath: executablePath) : []
+        }
+        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?, small: Set<pid_t>) -> Bool {
             // Normal windows can overlap without intercepting PID-directed events.
             if let pid, pid > 0, layer == 0 { return true }
             if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { return true }
+            // Keys go to the target's process, and a window this small hides nothing of it.
+            // A pointer probe inside it still blocks: `small` is empty for pointer input.
+            if let pid, let layer, layer >= CGShieldingWindowLevel(), small.contains(pid) { return true }
             return layer == CGWindowLevelForKey(.cursorWindow) &&
                 row[kCGWindowOwnerName as String] as? String == "Window Server" && pid.map(isWindowServer) == true
         }
@@ -303,10 +316,11 @@ struct WindowInput {
         var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit], recheck: () -> Bool)] = [:]
         var verifiedDockPIDs: [pid_t: () -> Bool] = [:]
         var acceptedOverlays: [CGWindowID: (pid: pid_t?, layer: Int32?, bounds: CGRect)] = [:]
+        let small = smallOwners(rows)
         for (rowIndex, row) in rows[..<index].enumerated() {
             guard let bounds = try intersectingBounds(row) else { continue }
             let pid = ownerPID(row), layer = windowLayer(row)
-            if allowsOverlap(row, pid: pid, layer: layer) { continue }
+            if allowsOverlap(row, pid: pid, layer: layer, small: small) { continue }
             if trustedOverlay(row) {
                 let overlap = target.bounds.intersection(bounds)
                 // Keyboard ownership is checked separately against the focused AX root.
@@ -372,11 +386,12 @@ struct WindowInput {
                 else { throw Failure("window_occluded") }
             }
         }
+        let freshSmall = smallOwners(freshRows)
         for row in freshRows[..<freshTargetIndex] {
             guard let bounds = try intersectingBounds(row) else { continue }
             let id = windowID(row), pid = ownerPID(row), layer = windowLayer(row)
             if let id, exemptedDocks[id] != nil { continue }
-            if allowsOverlap(row, pid: pid, layer: layer) { continue }
+            if allowsOverlap(row, pid: pid, layer: layer, small: freshSmall) { continue }
             if let id, let accepted = acceptedOverlays[id], accepted.pid == pid, accepted.layer == layer,
                accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
                 continue
@@ -397,12 +412,15 @@ struct WindowInput {
         return character.unicodeScalars.map { Array(String($0).utf16) }
     }
 
+    static let textBatchPause: TimeInterval = 0.004
+
     // send validates before dispatching a batch. release can run after send rejects the drag.
     func execute(window: WindowRow, locate: (CGPoint) throws -> CGPoint,
                  lookupKey: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)?,
                  send: (CGPoint?, [CGEvent]) throws -> Void, release: (CGEvent) throws -> Void,
                  approach: (CGPoint) throws -> Void = { _ in },
-                 onPointer: (PointerFeedback) -> Void = { _ in }) throws {
+                 onPointer: (PointerFeedback) -> Void = { _ in },
+                 pace: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws {
         guard let source = CGEventSource(stateID: .privateState) else { throw Failure("action_rejected") }
         var eventNumber = Int.random(in: 1...1_000_000_000)
         func mouse(_ type: CGEventType, at point: CGPoint, button: Button = .left, count: Int = 0) throws -> CGEvent {
@@ -501,17 +519,22 @@ struct WindowInput {
             }
         case .text(let text):
             var events: [CGEvent] = []
+            var sent = false
+            func flush() throws {
+                // Back-to-back batches can overrun a web view's key queue and drop or reorder characters.
+                if sent { pace(Self.textBatchPause) }
+                try send(nil, events)
+                events.removeAll(keepingCapacity: true)
+                sent = true
+            }
             // Some apps consume only the first character of each key event.
             for character in text {
                 for payload in Self.unicodePayloads(character) {
                     events += try key(0, flags: [], chars: payload)
-                    if events.count == 32 {
-                        try send(nil, events)
-                        events.removeAll(keepingCapacity: true)
-                    }
+                    if events.count == 32 { try flush() }
                 }
             }
-            if !events.isEmpty { try send(nil, events) }
+            if !events.isEmpty { try flush() }
         }
     }
 }

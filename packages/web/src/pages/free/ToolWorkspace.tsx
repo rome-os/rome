@@ -409,20 +409,41 @@ export function ToolWorkspace({
     }),
     [tasksActive, open, compact, showTasks, hideTasks, canOpenTask, openTask],
   );
+  const outputsLeaveGuard: LeaveGuard = useRef(null);
+  const outputsOwner = useRef(outputsTab?.targetId);
+  outputsOwner.current = outputsTab?.targetId;
+  // A chat can close or ask for another file while the current editor saves.
+  const pendingOutput = useRef<{ chatId: string } | null>(null);
   const showOutputs = useCallback(
     (chatId: string, outputId?: string, options?: OutputsTabOptions) => {
-      setOutputsSelection((prev) => ({
-        outputId: outputId ?? null,
-        seq: prev.seq + 1,
-        taskChats: options?.taskChats === true,
-      }));
-      openTab("outputs", chatId);
+      const request = { chatId };
+      pendingOutput.current = request;
+      const show = () => {
+        if (pendingOutput.current !== request) return;
+        pendingOutput.current = null;
+        setOutputsSelection((prev) => ({
+          outputId: outputId ?? null,
+          seq: prev.seq + 1,
+          taskChats: options?.taskChats === true,
+        }));
+        openTab("outputs", chatId);
+      };
+      // A different chat replaces the panel before its own edit guard can run.
+      if (outputsOwner.current !== chatId) leaveEditor(outputsLeaveGuard, show);
+      else show();
     },
     [openTab],
   );
-  const hideOutputs = useCallback(() => closeTab("outputs"), [closeTab]);
-  // The tab's own close settles a file being edited in it first.
-  const outputsLeaveGuard: LeaveGuard = useRef(null);
+  const hideOutputs = useCallback(
+    (chatId: string) => {
+      if (pendingOutput.current?.chatId === chatId) pendingOutput.current = null;
+      if (outputsOwner.current !== chatId) return;
+      leaveEditor(outputsLeaveGuard, () => {
+        if (outputsOwner.current === chatId) closeTab("outputs");
+      });
+    },
+    [closeTab],
+  );
   const outputsHost = useMemo<ToolOutputsHost>(
     () => ({ active: outputsActive && open, compact, show: showOutputs, hide: hideOutputs }),
     [outputsActive, open, compact, showOutputs, hideOutputs],
@@ -699,8 +720,9 @@ export function ToolWorkspace({
         else closeTab("trace");
         return done();
       case "outputs":
+        pendingOutput.current = null;
         return leaveEditor(outputsLeaveGuard, () => {
-          hideOutputs();
+          closeTab("outputs");
           done();
         });
       case "tasks":
@@ -884,7 +906,9 @@ export function ToolWorkspace({
                   style={{ "--rome-concierge-header-offset": "0.75rem" } as CSSProperties}
                 >
                   <TaskChatInPaneContext.Provider value={taskChatInPane}>
-                    {taskChat(taskChatId, closeTaskChat)}
+                    <ToolOutputsContext.Provider value={outputsHost}>
+                      {taskChat(taskChatId, closeTaskChat)}
+                    </ToolOutputsContext.Provider>
                   </TaskChatInPaneContext.Provider>
                 </div>
               </TabsContent>

@@ -175,6 +175,27 @@ describe("ChatsWebChatRepository", () => {
     expect((await repo.getUserMessageActors("chat-1", ["in-1"])).size).toBe(1);
   });
 
+  it("records a community account's dashboard line as its own, never the guardian's, and reads it back", async () => {
+    const community = {
+      kind: "community" as const,
+      // A quote and a non-ASCII letter, which JSON.stringify and SQLite's
+      // json_object may escape differently: readers parse, never compare.
+      account: { platform: "discord", id: 'tao:"1é' },
+      installationId: "inst:1",
+      role: "member" as const,
+    };
+    await repo.createSession("chat-1", "Chat");
+    expect(await repo.recordUserInput("in-1", "chat-1", text("Hi"), community)).toBe(true);
+    const said = testDb.db.select().from(chatMessages).get();
+    expect(said?.senderAccountId).not.toBe("guardian");
+    expect((await repo.getUserMessageActors("chat-1")).get("in-1")).toEqual(community);
+
+    // A session in no chat reads the actor its own row keeps.
+    await repo.ensureRomeSession({ id: "fork-1", type: "fork", name: "Fork", agentName: null });
+    expect(await repo.recordUserInput("in-2", "fork-1", text("Hi"), community)).toBe(true);
+    expect((await repo.getUserMessageActors("fork-1")).get("in-2")).toEqual(community);
+  });
+
   it("loads an old message that holds a Computer Use card, as it was stored", async () => {
     await repo.createSession("chat-1", "Mac");
     // A card the removed per-chat approval wrote. Nothing writes one now.
@@ -639,6 +660,15 @@ describe("ChatsWebChatRepository", () => {
     ]);
     expect([...(await repo.getMessageAccounts("channel:discord_app:900", ["3"])).keys()]).toEqual([
       "3",
+    ]);
+    // A person's message that started no turn reads as a notification, and
+    // its speaker is still theirs, so the chat routes draw it as theirs.
+    const lines = await repo.getMessages("channel:discord_app:900");
+    expect(lines.find((line) => line.id === "3")?.role).toBe("notification");
+    const speakers = await repo.getConnectionSpeakers("channel:discord_app:900", ["1", "2", "3"]);
+    expect([...speakers].map(([id, speaker]) => [id, speaker.accountId])).toEqual([
+      ["1", "ana"],
+      ["3", "ben"],
     ]);
   });
 

@@ -42,11 +42,6 @@ export interface SetupRenderProps {
   /** Shows only what the guardian acts on: the fields, a QR code, links and
    *  the buttons, with no instructions, notes or how-to steps. */
   plain?: boolean;
-  /** Answers given ahead for some of a form's fields: those fields stay
-   *  hidden, and their answers go with the guardian's. */
-  preset?: Record<string, string>;
-  /** Shown under a plain view, above its buttons. */
-  aside?: ReactNode;
 }
 
 /** Generic button/heading labels; server copy carries everything else. */
@@ -185,7 +180,14 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const { t } = useTranslation("settings");
   const form = state.status === "awaiting-input" ? state.form : { fields: [] };
   const error = state.status === "awaiting-input" ? state.error : undefined;
-  const [values, setValues] = useState<Record<string, string>>({});
+  // A field starts at the answer the setup already picked, if any.
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      form.fields.flatMap((field) =>
+        field.value !== undefined ? [[field.name, field.value]] : [],
+      ),
+    ),
+  );
   const uid = useId();
 
   const translateFormText = (subkey: string, fallback: string): string =>
@@ -196,9 +198,9 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const setField = (name: string, value: string): void =>
     setValues((prev) => ({ ...prev, [name]: value }));
 
-  const fields = form.fields.filter((field) => !(props.preset && field.name in props.preset));
+  const fields = form.fields;
   const complete = fields.every((f) => (values[f.name] ?? "").trim().length > 0);
-  const submit = () => props.onSubmit({ ...props.preset, ...values });
+  const submit = () => props.onSubmit(values);
   const { plain } = props;
   const instructions =
     form.instructions && !plain ? translateFormText("instructions", form.instructions) : undefined;
@@ -384,7 +386,6 @@ function PlainPresenting(
         </p>
       )}
       <LinkList links={links} />
-      {props.aside}
       {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
       <div className="flex w-full justify-end pt-2">
         <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>

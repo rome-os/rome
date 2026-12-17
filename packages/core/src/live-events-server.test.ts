@@ -151,6 +151,7 @@ describe("live events WebSocket", () => {
     deps = await buildTestDeps(testDb.db);
     nameListeners.clear();
     deps.agentNameEvents = {
+      renamed: () => {},
       subscribe(emit) {
         nameListeners.add(emit);
         return () => {
@@ -581,12 +582,26 @@ describe("live events WebSocket", () => {
   it("never counts a watch unsubscribed before its check resolves", async () => {
     await deps.webchatRepo.createSession("sess-a", "A");
     const phone = await connect({ "x-rome-client": "phone" });
-    phone.send({ type: "subscribe", topic: "chat.watch:sess-a" });
-    phone.send({ type: "unsubscribe", topic: "chat.watch:sess-a" });
-    // Frames run in order, so this one resolving means the watch's check has too.
-    await phone.subscribe("chat.session:sess-a");
-    expect(phoneWatching.isWatching("guardian", "sess-a")).toBe(false);
-    expect(phone.messages.some((m) => m.topic === "chat.watch:sess-a")).toBe(false);
+    let finishWatchCheck!: (exists: boolean) => void;
+    const watchCheck = new Promise<boolean>((resolve) => {
+      finishWatchCheck = resolve;
+    });
+    const sessionLookup = rs.spyOn(runtime, "hasStoredSession").mockReturnValueOnce(watchCheck);
+    try {
+      phone.send({ type: "subscribe", topic: "chat.watch:sess-a" });
+      await rs.waitFor(() => expect(sessionLookup).toHaveBeenCalledWith("sess-a"));
+      phone.send({ type: "unsubscribe", topic: "chat.watch:sess-a" });
+      // The session reply arrives after the server has processed the unsubscribe.
+      await phone.subscribe("chat.session:sess-a");
+      finishWatchCheck(true);
+      await phone.subscribe("apps.catalog");
+
+      expect(phoneWatching.isWatching("guardian", "sess-a")).toBe(false);
+      expect(phone.messages.some((m) => m.topic === "chat.watch:sess-a")).toBe(false);
+    } finally {
+      finishWatchCheck(false);
+      sessionLookup.mockRestore();
+    }
   });
 
   it("releases every source listener when the socket closes", async () => {

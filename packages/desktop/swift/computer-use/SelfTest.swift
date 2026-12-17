@@ -26,6 +26,7 @@ final class SelfTest {
         try test.authenticationPromptRefusal()
         try test.windows()
         try test.windowFocus()
+        try test.appSessionTargets()
         try test.transientWindowChecks()
         try test.popupSurfaces()
         try test.scrollViewports()
@@ -46,6 +47,8 @@ final class SelfTest {
         try test.pointerFeedback()
         try test.accessibilityPointerFrames()
         try test.accessibilityDispatch()
+        try test.batchKeyDrain()
+        try test.textWriteReadback()
         try test.performScrollByPage()
         try test.pointerDrag()
         try test.pointerPulseBursts()
@@ -288,6 +291,7 @@ final class SelfTest {
             14: "/System/Library/CoreServices/ScreenSaverEngine.app/Contents/MacOS/ScreenSaverEngine",
             15: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow",
             16: "/usr/libexec/PrivacySurface",
+            18: "/Library/Input Methods/BaiduIM.app/Contents/MacOS/BaiduIM",
         ]
         func available(_ rows: [[String: Any]], trust: ([String: Any]) -> Bool = { _ in false }) -> Bool {
             DesktopAccess.consoleFailure(rows, sessionAvailable: true, isWindowServer: { $0 == 12 },
@@ -303,6 +307,7 @@ final class SelfTest {
         try expect(!available([[layer: saver, pid: 16]]), "a protected system executable can own a private surface")
         try expect(!available([[layer: saver, pid: 17]]), "an unverifiable high-layer owner fails closed")
         try expect(!available([[layer: CGShieldingWindowLevel(), pid: 13]]), "an untrusted shield level window blocks the console")
+        try smallShieldWindows(paths: paths)
         let maximumLayer = CGWindowLevelForKey(.maximumWindow)
         let sharing = kCGWindowSharingState as String
         let privateOverlay = [layer: maximumLayer, pid: 13, sharing: 0]
@@ -339,18 +344,82 @@ final class SelfTest {
         try rejects("screen_recording_permission_required") { try access.recording(granted: false, required: false) }
     }
 
+    private func smallShieldWindows(paths: [pid_t: String]) throws {
+        let aboveCursor = CGWindowLevelForKey(.cursorWindow) + 1
+        let shield = CGShieldingWindowLevel()
+        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let ime = stackRow(30, 18, CGRect(x: 0, y: 1079, width: 1, height: 1), layer: aboveCursor, owner: "百度输入法")
+        func failure(_ rows: [[String: Any]]) -> Failure? {
+            DesktopAccess.consoleFailure(rows, sessionAvailable: true, isWindowServer: { _ in false },
+                                         executablePath: { paths[$0] }, trustedOverlay: { _ in false })
+        }
+        try expect(failure([ime, stackRow(1, 20, display)]) == nil,
+                   "an input method's 1×1 window above the cursor leaves the console available")
+        let tiles = [stackRow(31, 18, CGRect(x: 0, y: 0, width: 3, height: 3), layer: shield),
+                     stackRow(32, 18, CGRect(x: 10, y: 0, width: 3, height: 3), layer: shield)]
+        try expect(failure(tiles)?.code == "screen_covered", "an owner's small shield windows count together")
+        try expect(failure([stackRow(33, 18, CGRect(x: 0, y: 0, width: 4, height: 4), layer: shield)]) == nil,
+                   "a window at the area limit is small")
+        var unmeasured = ime
+        unmeasured[kCGWindowBounds as String] = nil
+        try expect(failure([unmeasured])?.code == "console_unavailable", "a shield window without bounds fails closed")
+        try expect(failure([stackRow(34, 15, CGRect(x: 0, y: 0, width: 1, height: 1), layer: shield)])?.code == "console_unavailable",
+                   "a small system shield still locks the console")
+        try expect(failure([stackRow(35, 17, CGRect(x: 0, y: 0, width: 1, height: 1), layer: shield)])?.code == "console_unavailable",
+                   "a small window from an unverifiable owner still locks the console")
+
+        let cover = stackRow(36, 13, display, layer: shield, owner: "Overlay")
+        let covered = try require(failure([cover, ime]), "a full-screen cover blocks the console")
+        try expect(covered.code == "screen_covered" && covered.occluder?.pid == 13 && covered.occluder?.app == "Overlay" &&
+                   covered.occluder?.window == 36 && covered.occluder?.bounds == display,
+                   "a third-party cover names its owner and window")
+        let saverRow = [kCGWindowLayer as String: CGWindowLevelForKey(.screenSaverWindow), kCGWindowOwnerPID as String: 15] as [String: Any]
+        try expect(failure([cover, saverRow])?.code == "console_unavailable", "a locked screen behind a cover reports the lock")
+
+        let current = try Wire.request(Data(#"{"v":1,"id":"1","method":"windows","coverCode":true}"#.utf8))
+        let legacy = try Wire.request(Data(#"{"v":1,"id":"1","method":"windows","promptCode":true}"#.utf8))
+        let (reply, _) = try decode(Wire.failure(current, covered))
+        let error = reply["error"] as? [String: Any]
+        let occluder = error?["occluder"] as? [String: Any]
+        try expect(error?["code"] as? String == "screen_covered" && occluder?["pid"] as? Int == 13 &&
+                   occluder?["app"] as? String == "Overlay" && occluder?["window"] as? Int == 36 &&
+                   occluder?["bounds"] as? [Double] == [0, 0, 1920, 1080],
+                   "a host that understands the code gets the covering window on any method")
+        let (legacyReply, _) = try decode(Wire.failure(legacy, covered))
+        try expect(legacyReply["error"] as? [String: String] == ["code": "console_unavailable"],
+                   "an older host gets the old code and no occluder")
+        let (helloReply, _) = try decode(Wire.failure("1", covered.code, promptCode: true, occluder: covered.occluder))
+        try expect(helloReply["error"] as? [String: String] == ["code": "console_unavailable"],
+                   "a hello without coverCode gets the old code")
+        let hello = try Hello(Data(#"{"params":{"sessionApi":8,"coverCode":true}}"#.utf8), preferred: ["en"])
+        let oldHello = try Hello(Data(#"{"params":{"sessionApi":8,"promptCode":true}}"#.utf8), preferred: ["en"])
+        try expect(hello.coverCode && !oldHello.coverCode, "hello carries whether the host understands screen_covered")
+
+        let consent = Failure("screen_capture_prompt_active")
+        let capturing = try Wire.request(Data(#"{"v":1,"id":"1","method":"get","capturePromptCode":true}"#.utf8))
+        let (consentReply, _) = try decode(Wire.failure(capturing, consent))
+        try expect(consentReply["error"] as? [String: String] == ["code": "screen_capture_prompt_active"],
+                   "a host that understands the consent alert gets its code")
+        let (legacyConsent, _) = try decode(Wire.failure(legacy, consent))
+        try expect(legacyConsent["error"] as? [String: String] == ["code": "capture_failed"],
+                   "an older host gets capture_failed for the consent alert")
+        let captureHello = try Hello(Data(#"{"params":{"sessionApi":8,"capturePromptCode":true}}"#.utf8), preferred: ["en"])
+        try expect(captureHello.capturePromptCode && !oldHello.capturePromptCode,
+                   "hello carries whether the host understands screen_capture_prompt_active")
+    }
+
     private func actObservationDeadline() throws {
-        // The host gives the act 44.5 seconds. Another host holds the worker for the first 40.
+        // The host gives the act 44.5 seconds. The queue leaves only a few seconds for settling and reading the result.
         let deadline = 44.5
         for screenshot in [false, true] {
-            var time = 40.0
+            var time = screenshot ? 34.0 : 40.0
             var samples = 0
             let settled = waitForWindow(beforeObservationBy: deadline, screenshot: screenshot, now: { time },
                                         sleep: { time += $0 }) { _ -> Int in
                 samples += 1
                 return samples
             }
-            time += screenshot ? 3.2 : 0.8
+            time += (screenshot ? 6.8 : 0.8) + Windows.appLookupSeconds
             try expect(!settled && time <= deadline,
                        "a moving window leaves time for the trailing observation (screenshot: \(screenshot), reply at \(time))")
         }
@@ -396,6 +465,50 @@ final class SelfTest {
             try Windows.verifyKeyboardTarget(bound, focused: sibling) { sibling }
         }
         try rejects("window_focus_unavailable") { try Windows.verifyKeyboardTarget(bound, focused: nil) }
+    }
+
+    private func appSessionTargets() throws {
+        let numbers = ElementNumbers()
+        let saveA = numbers.allocate()
+        let saveB = numbers.allocate()
+        let menuB = [saveB: "Save"]
+        try rejects("element_unavailable") {
+            _ = try observedElement(saveA, in: menuB, expires: 15, at: 1, belongs: { _ in true })
+        }
+        try expect(Windows.menuTargets("A", focused: "A"), "Save may act on the intended document")
+        try expect(!Windows.menuTargets("A", focused: "B"), "a focus change must block Save")
+        try expect(!Windows.menuTargets("A", focused: nil), "unknown focus must block Save")
+        let binding = UUID().uuidString
+        for (method, params) in [
+            ("bind", ["bundleId": "org.example.app"] as [String: Any]),
+            ("bind", ["bundleId": "org.example.app", "windows": [1, 2]]),
+            ("bind", ["bundleId": "org.example.app", "windows": [] as [Int]]),
+            ("readWindows", ["binding": binding, "windows": [1, 2], "requireAll": true]),
+            ("readWindows", ["binding": binding, "windows": [] as [Int], "requireAll": false]),
+            ("get", ["binding": binding, "window": 2]),
+            ("act", ["binding": binding, "window": 1, "screenshot": true,
+                     "steps": [["type": "key_press", "key": "cmd+s"]]])
+        ] {
+            let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "app", "method": method, "params": params])
+            try Wire.request(data).validateWindowFields()
+        }
+        for (method, params) in [
+            ("bind", ["window": 1] as [String: Any]),
+            ("bind", ["bundleId": "org.example.app", "windows": [1, 1]]),
+            ("bind", ["bundleId": "org.example.app", "windows": [0]]),
+            ("bind", ["bundleId": ""]),
+            ("readWindows", ["binding": binding, "requireAll": false]),
+            ("readWindows", ["binding": binding, "windows": [1, 1], "requireAll": true]),
+            ("readWindows", ["binding": binding, "windows": [0], "requireAll": true]),
+            ("readWindows", ["binding": binding, "windows": [1], "requireAll": true, "screenshot": true]),
+            ("get", ["binding": binding]),
+            ("act", ["binding": binding, "steps": [["type": "key_press", "key": "cmd+s"]]]),
+            ("act", ["binding": binding, "window": 1, "observe": true,
+                     "steps": [["type": "key_press", "key": "cmd+s"]]])
+        ] {
+            let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "invalid", "method": method, "params": params])
+            try rejects("invalid_request") { try Wire.request(data).validateWindowFields() }
+        }
     }
 
     private func transientWindowChecks() throws {
@@ -659,6 +772,137 @@ final class SelfTest {
         try expect(native == 1, "other roles retain their native AX action")
     }
 
+    private func batchKeyDrain() throws {
+        func step(_ json: String) throws -> ActionStep { try JSONDecoder().decode(ActionStep.self, from: Data(json.utf8)) }
+        func delays(_ steps: [ActionStep]) -> [TimeInterval?] {
+            var drain = ActionStep.KeyDrain()
+            return steps.map { drain.delay(before: $0) }
+        }
+        let text = try step(#"{"type":"type_text","text":"Approved by Rome Computer Use"}"#)
+        let shortText = try step(#"{"type":"type_text","text":"abc"}"#)
+        let key = try step(#"{"type":"key_press","key":"tab"}"#)
+        let shortcut = try step(#"{"type":"key_press","key":"cmd+a"}"#)
+        let elementClick = try step(#"{"type":"click","element":3}"#)
+        let point = try step(#"{"type":"click","x":4,"y":5}"#)
+        let setValue = try step(#"{"type":"set_value","element":3,"value":"x"}"#)
+        let perform = try step(#"{"type":"perform","element":3,"action":"AXPress"}"#)
+        let scroll = try step(#"{"type":"scroll","element":3,"pages":1,"direction":"down"}"#)
+        let drag = try step(#"{"type":"drag","x":1,"y":2,"toX":3,"toY":4}"#)
+        for next in [elementClick, point, setValue, perform, shortcut] {
+            try expect(delays([text, next])[1] != nil, "focus-moving steps wait for typed text")
+        }
+        for next in [text, key, scroll, drag] {
+            try expect(delays([text, next])[1] == nil, "steps that keep focus follow typed text at once")
+        }
+        for previous in [elementClick, point, setValue, scroll, drag] {
+            try expect(delays([previous, elementClick])[1] == nil, "only keyboard steps need a drain")
+        }
+        try expect(delays([key, elementClick])[1] == 0.044, "a single key drains briefly")
+        try expect(abs((delays([text, elementClick])[1] ?? 0) - 0.156) < 1e-9,
+                   "the drain grows with the typed graphemes")
+        // Pending keys survive non-draining steps and accumulate across keyboard steps.
+        let acrossScroll = delays([text, scroll, elementClick])
+        try expect(acrossScroll[1] == nil && abs((acrossScroll[2] ?? 0) - 0.156) < 1e-9,
+                   "scroll between type_text and click preserves the pending drain")
+        let textThenTab = delays([text, key, elementClick])
+        try expect(textThenTab[1] == nil && abs((textThenTab[2] ?? 0) - 0.160) < 1e-9,
+                   "plain key_press accumulates onto pending typed graphemes")
+        let consecutiveText = delays([shortText, shortText, elementClick])
+        try expect(consecutiveText[1] == nil && abs((consecutiveText[2] ?? 0) - 0.064) < 1e-9,
+                   "consecutive type_text steps accumulate pending graphemes")
+        let drainedThenClick = delays([shortText, elementClick, point])
+        try expect(abs((drainedThenClick[1] ?? 0) - 0.052) < 1e-9 && drainedThenClick[2] == nil,
+                   "a drain clears pending keys before later clicks")
+        let modifiedKeySequence = delays([shortText, shortcut, elementClick])
+        try expect(abs((modifiedKeySequence[1] ?? 0) - 0.052) < 1e-9 &&
+                   abs((modifiedKeySequence[2] ?? 0) - 0.044) < 1e-9,
+                   "a modified key drains prior text and queues itself for a later focus move")
+        let long = try step(#"{"type":"type_text","text":"\#(String(repeating: "a", count: 4096))"}"#)
+        try expect(delays([long, point])[1] == 0.25, "the drain is capped")
+
+        guard case .input(let typing) = try step(#"{"type":"type_text","text":"\#(String(repeating: "a", count: 40))"}"#)
+        else { throw Failure("self-test: type_text decodes as input") }
+        var order: [String] = []
+        try typing.execute(window: WindowRow(id: 1, pid: 2, bounds: CGRect(x: 0, y: 0, width: 10, height: 10)),
+                           locate: { $0 }, lookupKey: { _, _ in nil }, send: { _, events in order.append("send \(events.count)") },
+                           release: { _ in }, pace: { order.append("pause \($0)") })
+        try expect(order == ["send 32", "pause 0.004", "send 32", "pause 0.004", "send 16"],
+                   "typed text pauses between key batches only")
+    }
+
+    private func textWriteReadback() throws {
+        func run(_ requested: String, before: String?, limit: TimeInterval = 10,
+                 reads: [String?]) throws -> (applied: Bool, sleeps: [TimeInterval]) {
+            var time: TimeInterval = 0
+            var sleeps: [TimeInterval] = []
+            var index = 0
+            let applied = try Windows.confirmTextWrite(
+                requested, before: before, until: limit,
+                now: { time },
+                sleep: { interval in sleeps.append(interval); time += interval },
+                live: {},
+                read: {
+                    let value = reads[min(index, reads.count - 1)]
+                    index += 1
+                    return value
+                }
+            )
+            return (applied, sleeps)
+        }
+        let immediate = try run("EXP-212", before: "", reads: ["EXP-212"])
+        try expect(immediate.applied && immediate.sleeps.isEmpty, "an applied write passes on the first read without sleeping")
+        let delayed = try run("EXP-212", before: "", reads: ["", "", "", "EXP-212"])
+        try expect(delayed.applied && delayed.sleeps.count == 3, "a late async AX update passes once the value changes")
+        let reformatted = try run("1000", before: "", reads: ["", "1,000"])
+        try expect(reformatted.applied && reformatted.sleeps.count == 1, "a reformatted value passes")
+        let rejected = try run("EXP-212", before: "", reads: [""])
+        try expect(!rejected.applied && rejected.sleeps.count == 10 &&
+                   abs(rejected.sleeps.reduce(0, +) - 0.2) < 1e-6,
+                   "an unchanged web input rejects after polling 200 ms")
+        let capped = try run("EXP-212", before: "", limit: 0.05, reads: [""])
+        try expect(!capped.applied && capped.sleeps.count == 3 &&
+                   abs(capped.sleeps.reduce(0, +) - 0.05) < 1e-6,
+                   "polling stops early at the request deadline")
+        let same = try run("same", before: "same", reads: ["same"])
+        try expect(same.applied && same.sleeps.isEmpty, "writing the current value passes without polling")
+        let unreadableBefore = try run("x", before: nil, reads: [""])
+        let unreadableAfter = try run("x", before: "", reads: [nil])
+        try expect(unreadableBefore.applied && unreadableAfter.applied && unreadableAfter.sleeps.count == 10,
+                   "a persistently unreadable value is not judged")
+        let transientNilStillUnchanged = try run("EXP-212", before: "", reads: ["", nil, ""])
+        try expect(!transientNilStillUnchanged.applied && transientNilStillUnchanged.sleeps.count == 10,
+                   "a transient nil sample retries and still rejects an unchanged field")
+        let transientNilThenApplied = try run("EXP-212", before: "", reads: [nil, "EXP-212"])
+        try expect(transientNilThenApplied.applied && transientNilThenApplied.sleeps.count == 1,
+                   "a transient nil followed by the new value passes")
+        // A transient .cannotComplete on the baseline read retries once so unchanged writes are still caught.
+        var baselineCalls = 0
+        let baseline = Windows.readTextBaseline {
+            baselineCalls += 1
+            return baselineCalls == 1 ? (.cannotComplete, nil) : (.success, "")
+        }
+        try expect(baselineCalls == 2 && baseline == "", "baseline read retries once on cannotComplete")
+        let rejectedAfterRetry = try run("EXP-212", before: baseline, reads: [""])
+        try expect(!rejectedAfterRetry.applied, "a recovered empty baseline still catches an unchanged readback")
+        var nonRetryCalls = 0
+        let unsupported = Windows.readTextBaseline {
+            nonRetryCalls += 1
+            return (.attributeUnsupported, nil)
+        }
+        try expect(nonRetryCalls == 1 && unsupported == nil, "unsupported attributes do not retry baseline reads")
+        // If a blocking AX poll pushes time past the request deadline, live() throws instead of rejecting.
+        var blockingTime: TimeInterval = 0
+        try rejects("action_outcome_unknown") {
+            _ = try Windows.confirmTextWrite(
+                "EXP-212", before: "", until: 0.01,
+                now: { blockingTime },
+                sleep: { blockingTime += $0 },
+                live: { if blockingTime >= 0.01 { throw Failure("action_outcome_unknown") } },
+                read: { blockingTime += 0.02; return "" }
+            )
+        }
+    }
+
     private func accessibilityDispatch() throws {
         let window = WindowRow(id: 24, pid: 42, bounds: CGRect(x: 120, y: 80, width: 100, height: 100))
         let frame = CGRect(x: 130, y: 100, width: 20, height: 10)
@@ -771,7 +1015,7 @@ final class SelfTest {
         try expect(sampled == 1 && submissions == 1, "a capture end does not stop a screenshot")
 
         func steps(_ json: String) throws -> [ActionStep] {
-            let data = Data(("{\"v\":1,\"id\":\"s\",\"method\":\"act\",\"params\":{\"binding\":\"b\",\"steps\":" + json + "}}").utf8)
+            let data = Data(("{\"v\":1,\"id\":\"s\",\"method\":\"act\",\"params\":{\"binding\":\"b\",\"window\":1,\"steps\":" + json + "}}").utf8)
             let request = try Wire.request(data)
             try request.validateWindowFields()
             return request.params!.steps!
@@ -821,6 +1065,82 @@ final class SelfTest {
         try expect(Windows.permits("AXShowMenu", listed: ["AXShowMenu"], current: ["AXShowMenu"]) &&
                    !Windows.permits("AXPress", listed: [], current: ["AXPress"]) &&
                    !Windows.permits("AXPress", listed: ["AXPress"], current: []), "perform requires the listed and current action")
+        let initial = try Windows.initialTree { ["tree": "A", "truncated": true, "window": 5] }
+        try expect(initial["tree"] as? String == "A" && initial["truncated"] as? Bool == true && initial["window"] == nil,
+                   "initial trees keep the summary's window number")
+        for (code, expected) in [("capture_failed", "capture_failed"), ("window_unavailable", "window_unavailable"),
+                                 ("binding_unavailable", "window_unavailable"), ("request_timeout", "budget_exhausted")] {
+            let summary = try Windows.initialTree { throw Failure(code) }
+            try expect(summary.count == 1 && summary["readError"] as? String == expected,
+                       "one initial tree can fail without losing the app")
+        }
+        for code in ["screen_recording_permission_required", "accessibility_permission_required", "session_stopped",
+                     "app_blocked", "screen_capture_prompt_active"] {
+            try rejects(code) { _ = try Windows.initialTree { throw Failure(code) } }
+        }
+        let legacyConsentInitial = try Windows.initialTree {
+            throw Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: false)
+        }
+        try expect(legacyConsentInitial.count == 1 && legacyConsentInitial["readError"] as? String == "capture_failed",
+                   "legacy hosts keep per-window capture_failed readError during initial bind reads")
+        try rejects("screen_capture_prompt_active") {
+            _ = try Windows.initialTree {
+                throw Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: true)
+            }
+        }
+        func node(_ index: Int, _ role: String, _ fields: [String: Any] = [:], depth: Int) throws -> String {
+            try Windows.treeLine(index: index, role: role, fields: ["actions": []].merging(fields) { $1 }, depth: depth)
+        }
+        let shell = try ["window", node(1, "AXWindow", ["title": "Calculator"], depth: 0),
+                         node(2, "AXButton", ["description": "close button"], depth: 1),
+                         node(3, "AXToolbar", depth: 1), node(4, "AXTextField", ["value": "apple.com"], depth: 2),
+                         node(5, "AXGroup", depth: 1), node(6, "AXGroup", depth: 2),
+                         "menuBar", node(7, "AXMenuBarItem", ["title": "File"], depth: 0), "popups"].joined(separator: "\n")
+        try expect(Windows.unmountedShell(shell, truncated: false), "a window with only chrome and empty groups is unmounted")
+        try expect(!Windows.unmountedShell(shell, truncated: true), "a truncated read is not called unmounted")
+        for content in try [node(6, "AXButton", ["description": "7"], depth: 2), node(6, "AXWebArea", depth: 2),
+                        node(6, "AXStaticText", ["value": "0"], depth: 2), node(6, "AXGroup", ["description": "Keypad"], depth: 2)] {
+            let mounted = shell.replacingOccurrences(of: try node(6, "AXGroup", depth: 2), with: content)
+            try expect(!Windows.unmountedShell(mounted, truncated: false), "content in the window body counts as mounted")
+        }
+        let mountedTree = shell.replacingOccurrences(of: try node(6, "AXGroup", depth: 2),
+                                                     with: try node(6, "AXButton", ["description": "7"], depth: 2))
+        for (trees, remaining, reads, waits) in [([shell, mountedTree], 5.0, 2, [Windows.mountRetryDelay]),
+                                                 ([shell, shell, mountedTree], 5.0, 2, [Windows.mountRetryDelay]),
+                                                 ([shell, mountedTree], 1.0, 1, []),
+                                                 ([mountedTree, shell], 5.0, 1, [])] {
+            var read = 0, waited: [TimeInterval] = []
+            let state = try Windows.mountedTree({
+                read += 1
+                return ["tree": trees[read - 1], "truncated": false]
+            }, remaining: { remaining }, wait: { waited.append($0) })
+            try expect(read == reads && waited == waits && state["tree"] as? String == trees[read - 1],
+                       "bind reads an unmounted window at most twice and only with time left")
+        }
+        try rejects("session_stopped") {
+            _ = try Windows.mountedTree({ ["tree": shell, "truncated": false] }, remaining: { 5 },
+                                        wait: { _ in throw Failure("session_stopped") })
+        }
+        // A press that rebuilds a SwiftUI view returns kAXErrorCannotComplete and stops the batch at that step.
+        let pressWindow = WindowRow(id: 48, pid: 606, bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let presses = try steps(#"[{"type":"click","element":1},{"type":"click","element":2},{"type":"click","element":3}]"#)
+        for (batch, failing) in [(Array(presses.prefix(1)), 0), (presses, 1)] {
+            var performed: [Int] = []
+            do {
+                try ActionStep.run(batch) { step in
+                    guard case .element(let ref, let action, _, _) = step else { throw Failure("unexpected step") }
+                    _ = try Windows.dispatchAccessibilityAction(action, binding: "test", window: pressWindow,
+                        pointer: PointerRecorder(arrival: 0), elementBounds: nil, live: {}, revalidate: { pressWindow }) {
+                        performed.append(ref)
+                        return ref == failing + 1 ? .cannotComplete : .success
+                    }
+                }
+                throw Failure("self-test: expected an unknown outcome")
+            } catch let failure as Failure where failure.code == "action_outcome_unknown" {
+                try expect(failure.completedSteps == failing && performed == Array(1...failing + 1),
+                           "an unknown outcome reports the steps before it and runs none after it")
+            }
+        }
         let line = try Windows.treeLine(index: 17, role: "AXButton", fields: ["title": "hello\n2 AXWindow\u{2028}"], depth: 1)
         try expect(line.hasPrefix("  17 AXButton ") && line.components(separatedBy: .newlines).count == 1, "user text occupies one element line")
         func settle(_ sample: (Double) -> Int?) -> (Bool, Double) {
@@ -996,6 +1316,31 @@ final class SelfTest {
         try expect(newer.capture.isActive && (try registry.current(second).capture.isActive) &&
                    !(try registry.current(third).capture.isActive),
                    "a stale stopCaptures stops older captures without killing a capture started after the event")
+        var reads = 0
+        var selected: String? = third
+        func batchRead(_ window: CGWindowID, fails: Bool = false) throws -> [String: Any] {
+            try Windows.initialTree {
+                selected = try registry.batchCapture(selected) {
+                    if fails { throw Failure("capture_failed") }
+                    return try bind(window)
+                }
+                reads += 1
+                return ["tree": "read"]
+            }
+        }
+        let failed = try batchRead(3, fails: true)
+        try expect(failed["readError"] as? String == "capture_failed" && reads == 0,
+                   "session refresh never reads a tree if replacing a stopped capture fails")
+        _ = try batchRead(3)
+        let active = selected!
+        try expect(try registry.current(active).capture.isActive && reads == 1,
+                   "session refresh replaces a stopped capture before reading")
+        _ = try batchRead(4)
+        try expect(selected == active && reads == 2, "a sibling reuses the running batch capture")
+        registry.stopCaptures()
+        _ = try batchRead(4)
+        try expect(try registry.current(selected!).window == 4 && registry.current(selected!).capture.isActive,
+                   "observe can restart capture on an added window when the previous window disappeared")
         registry.stopAll()
     }
 
@@ -1222,13 +1567,14 @@ final class SelfTest {
             return try require(decode(frame).0["result"] as? [String: Any], method)
         }
         func bind(_ window: Int) throws -> String {
-            try require(request("bind", ["window": window], owner: "host-\(window % 5)")["binding"] as? String, "binding")
+            try require(request("bind", ["bundleId": "test.\(window)", "windows": [window]], owner: "host-\(window % 5)")["binding"] as? String, "binding")
         }
         let first = try bind(1)
         for window in 2...32 { _ = try bind(window) }
         try rejects("busy") { _ = try bind(33) }
-        try expect(try bind(1) == first && windows.bindingCount == 32 && windows.captureStarts == 32,
-                   "at the shared limit a bind request from the same owner reuses the binding and capture")
+        try rejects("app_in_use") { _ = try bind(1) }
+        try expect(windows.bindingCount == 32 && windows.captureStarts == 32,
+                   "a refused bind leaves every reservation and capture intact")
         _ = try request("unbind", ["binding": first], owner: "host-1")
         _ = try bind(33)
         try expect(windows.bindingCount == 32, "a released capture frees a slot for any host")
@@ -2468,8 +2814,18 @@ final class SelfTest {
                                         isWindowServer: { $0 == 99 },
                                         trustedOverlay: { row in
                 TrustedRemoteOverlay.matches(row) { verified && $0 == 97 ? Self.verifiedRemoteSigning : nil }
-            }, windowHit: hit)
+            }, windowHit: hit, executablePath: { $0 == 96 ? "/Library/Input Methods/BaiduIM.app/Contents/MacOS/BaiduIM" : nil })
         }
+        let imeLayer = CGWindowLevelForKey(.cursorWindow) + 1
+        let imePixel = CGRect(x: bounds.minX, y: bounds.maxY - 1, width: 1, height: 1)
+        let ime = stackRow(20, 96, imePixel, layer: imeLayer, owner: "百度输入法")
+        try verify([ime, expected])
+        try verify([ime, expected], at: point)
+        try rejects("window_occluded") { try verify([ime, expected], at: CGPoint(x: imePixel.midX, y: imePixel.midY)) }
+        let imeTiles = [stackRow(21, 96, CGRect(x: bounds.minX, y: bounds.minY, width: 3, height: 3), layer: imeLayer),
+                        stackRow(22, 96, CGRect(x: bounds.minX + 10, y: bounds.minY, width: 3, height: 3), layer: imeLayer)]
+        try rejects("window_occluded") { try verify(imeTiles + [expected]) }
+        try rejects("window_occluded") { try verify([stackRow(23, 95, imePixel, layer: imeLayer), expected]) }
         try verify([cursor, adjacent, expected, helper], at: point)
         try verify([expected, adjacent, helper])
         try rejects("window_coordinate_out_of_bounds") { try verify([expected], at: CGPoint(x: -70, y: 70)) }
@@ -2814,23 +3170,27 @@ final class SelfTest {
 
     @MainActor
     private func permissionAlertGuide(grants: Set<PermissionStep>) throws {
-        let copy: [(HelperLocale, String, String)] = [
+        let copy: [(HelperLocale, String, String, String)] = [
             (.en, "Close the macOS Accessibility alerts",
-             "Close any Accessibility alert still on screen. If an alert names Rome, click Deny to close it and keep both permissions on."),
+             "Close any Accessibility alert still on screen. If an Accessibility alert names Rome, click Deny to close it and keep both permissions on. If macOS asks to confirm screen access for Rome, click “Allow”.",
+             "Rome has both permissions. If macOS asks to confirm screen access for Rome, click “Allow”."),
             (.zhHans, "关闭 macOS 辅助功能提示",
-             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
+             "关闭屏幕上仍显示的辅助功能提示。如果辅助功能提示提到 Rome，请点击「拒绝」关闭提示，两项权限都会保持开启。若 macOS 请求确认 Rome 的屏幕访问权限，请点击「允许」。",
+             "Rome 已获得两项权限。若 macOS 请求确认 Rome 的屏幕访问权限，请点击「允许」。"),
             (.zhHant, "關閉 macOS 輔助使用提示",
-             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
+             "關閉畫面上仍顯示的輔助使用提示。如果輔助使用提示提到 Rome，請點選「拒絕」關閉提示，兩項權限都會保持開啟。若 macOS 要求確認 Rome 的螢幕取用權限，請點選「允許」。",
+             "Rome 已取得兩項權限。若 macOS 要求確認 Rome 的螢幕取用權限，請點選「允許」。"),
             (.ja, "macOS のアクセシビリティの警告を閉じてください",
-             "画面に残っているアクセシビリティの警告を閉じてください。Rome の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
+             "画面に残っているアクセシビリティの警告を閉じてください。Rome の名前が表示されているアクセシビリティの警告は「拒否」で閉じても、両方の権限が維持されます。macOS が Rome の画面アクセス確認を求めた場合は「許可」をクリックしてください。",
+             "Rome に両方の権限が付与されました。macOS が Rome の画面アクセス確認を求めた場合は「許可」をクリックしてください。"),
         ]
-        for (locale, title, detail) in copy {
+        for (locale, title, detail, completeDetail) in copy {
             let request = try PermissionSetupRequest(["--setup-permissions", "--locale", locale.rawValue], preferred: [])
             var terminated = false
             let guide = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: true) { terminated = true }
             let view = guide.renderForSelfTest()
             try expect(view.title == title && view.detail == detail,
-                       "the guide explains how to close any Accessibility alert in \(locale.rawValue)")
+                       "the guide distinguishes Accessibility Deny from screen-access Allow in \(locale.rawValue)")
             let done = view.done
             try expect(done.isEnabled && done.title == locale[.setupDone] &&
                        done.keyEquivalent == "\u{1b}" && done.keyEquivalentModifierMask.isEmpty,
@@ -2840,6 +3200,9 @@ final class SelfTest {
             try expect(panel.isVisible, "the guide is open with a permission alert")
             done.performClick(nil)
             try expect(!panel.isVisible && terminated, "Done closes the guide and requests termination with an alert present")
+            let complete = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: false).renderForSelfTest()
+            try expect(complete.title == locale[.setupComplete] && complete.detail == completeDetail,
+                       "the completion guide keeps the conditional screen-access Allow hint in \(locale.rawValue)")
         }
 
         let request = try PermissionSetupRequest([], preferred: ["en"])
@@ -2949,6 +3312,42 @@ final class SelfTest {
             row[kCGWindowAlpha as String] = 1.0
             row[kCGWindowIsOnscreen as String] = false
             try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "an offscreen window does not keep the guide waiting")
+
+            let center = userNotificationCenterPath
+            var alert: [String: Any] = [kCGWindowIsOnscreen as String: true, kCGWindowOwnerPID as String: 43,
+                                        kCGWindowLayer as String: 8, kCGWindowAlpha as String: 1.0]
+            try expect(hasScreenCaptureConsentAlert(in: [alert]) { $0 == 43 ? center : nil },
+                       "a top-most UserNotificationCenter panel is the consent alert")
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in "/Applications/Other.app/Contents/MacOS/Other" },
+                       "another app's floating panel is not the consent alert")
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in nil }, "an unreadable owner is not the consent alert")
+            alert[kCGWindowOwnerName as String] = "UserNotificationCenter"
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in "/tmp/UserNotificationCenter" },
+                       "a copied owner name does not pass for the system alert")
+            alert[kCGWindowLayer as String] = 0
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in center }, "a normal-level window is not the alert")
+            alert[kCGWindowLayer as String] = 8
+            alert[kCGWindowAlpha as String] = 0.0
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in center }, "a transparent panel is not the alert")
+            alert[kCGWindowAlpha as String] = 1.0
+            alert[kCGWindowIsOnscreen as String] = false
+            try expect(!hasScreenCaptureConsentAlert(in: [alert]) { _ in center }, "an offscreen panel is not the alert")
+
+            var prewarm = PermissionSetupState(step: nil, granted: [])
+            try expect(!prewarm.takeCapturePrewarm(screenRecording: false), "no ScreenCaptureKit call before Screen Recording is on")
+            try expect(prewarm.takeCapturePrewarm(screenRecording: true), "Screen Recording turns on the pre-warm")
+            try expect(!prewarm.takeCapturePrewarm(screenRecording: true), "the guide pre-warms only once")
+
+            try expect(Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: true).code == "screen_capture_prompt_active",
+                       "a timed-out capture with a consent alert reports screen_capture_prompt_active when negotiated")
+            try expect(Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: false).code == "capture_failed",
+                       "a timed-out capture with a consent alert stays capture_failed for legacy hosts")
+            try expect(Windows.captureTimeoutFailure(alertVisible: false, capturePromptCode: true).code == "capture_failed",
+                       "a timed-out capture without a consent alert stays capture_failed")
+            try expect(Windows.settleIgnoresCaptureFailure(Failure("capture_failed")) &&
+                       Windows.settleIgnoresCaptureFailure(Failure("screen_capture_prompt_active")) &&
+                       !Windows.settleIgnoresCaptureFailure(Failure("window_unavailable")),
+                       "the act settle sampler ignores both capture_failed and screen_capture_prompt_active")
 
             let files = FileManager.default
             let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -3234,6 +3633,10 @@ final class SelfTest {
         try expect(ended.drain() == ["cleanup"] && idle.terminating, "stop and terminate schedule one cleanup")
         idle.updateBindings(false)
         try expect(idle.status()["stop"] as? String == "stop_confirmed", "stop confirms once bindings clear")
+        let covered = Admission()
+        covered.terminate("screen_covered")
+        try expect(covered.locallyStopped, "a covered screen stops admission as a lock does")
+        try rejects("screen_covered") { try covered.begin() }
         let early = Admission()
         _ = early.stop()
         early.whenStopped { ended.record("late observer") }
@@ -3415,7 +3818,7 @@ final class SelfTest {
         }
 
         func hello(_ fd: Int32, _ options: [String: Any], method: String = "hello") throws -> [String: Any] {
-            let reply = try rpc(fd, method, options.merging(["sessionApi": 5]) { _, required in required })
+            let reply = try rpc(fd, method, options.merging(["sessionApi": 8]) { _, required in required })
             if let result = reply["result"] as? [String: Any] {
                 try expect(result["helperPid"] as? pid_t == getpid() && result["instance"] is String &&
                            result["helperProof"] == nil, "hello needs no launch secret")
@@ -3454,7 +3857,7 @@ final class SelfTest {
             try expect(first["status"] as? String == "needs_system_permission" && first["revision"] as? Int == 1 &&
                        first["missing"] as? [String] == ["accessibility", "screen_recording"] && first["guideOpened"] == nil,
                        "the snapshot names both missing grants and opens no guide")
-            for method in ["windows", "bind", "observe", "act", "unbind"] {
+            for method in ["windows", "bind", "get", "act", "unbind"] {
                 try failed(rpc(fd, method), "needs_system_permission")
             }
             let second = try result(rpc(fd, "recheck_access"))
@@ -3686,19 +4089,15 @@ final class SelfTest {
             switch request.method {
             case "bind":
                 lastBindBudget = request.budgetMs
-                let window = try params?.window ?? { throw Failure("invalid_request") }()
-                return try bindings.bind(window, owner: request.owner, stillMatches: { _ in true }, reuse: { held in
-                    _ = try resume(held.id)
-                    return try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]])
-                }, create: {
-                    // A host can leave while its bind runs, after its last check.
-                    if bindDelay > 0 { usleep(bindDelay) }
-                    let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
-                                               makeCapture: makeCapture, onEnd: captureEnded, check: {})
-                    record(id)
-                    windowOf[id] = window
-                    return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
-                })
+                let window = try params?.windows?.first ?? { throw Failure("invalid_request") }()
+                guard bindings.bound(window, stillMatches: { _ in true }) == nil else { throw Failure("app_in_use") }
+                // A host can leave while its bind runs, after its last check.
+                if bindDelay > 0 { usleep(bindDelay) }
+                let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
+                                           makeCapture: makeCapture, onEnd: captureEnded, check: {})
+                record(id)
+                windowOf[id] = window
+                return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
             case "unbind", "act":
                 guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
                     throw Failure("binding_not_found")
@@ -3714,16 +4113,14 @@ final class SelfTest {
                     }
                     streams.withLock { inputs += 1 }
                     var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": 1]
-                    if params?.observe != nil {
-                        let budget = Double(request.budgetMs ?? 9_500) / 1000
-                        var time = 3.0
-                        result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
-                                                          sleep: { time += $0 }, sample: { _ in time })
-                        time += 0.8
-                        result["tree"] = "window"
-                        result["truncated"] = false
-                        observationElapsedMs = Int((time * 1000).rounded())
-                    }
+                    let budget = Double(request.budgetMs ?? 9_500) / 1000
+                    var time = 3.0
+                    result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
+                                                      sleep: { time += $0 }, sample: { _ in time })
+                    time += 0.8
+                    result["tree"] = "window"
+                    result["truncated"] = false
+                    observationElapsedMs = Int((time * 1000).rounded())
                     return try Wire.reply(request.id, result: result)
                 }
                 whileReleasing?()
@@ -3784,15 +4181,17 @@ final class SelfTest {
             return condition()
         }
         let press = [["type": "key_press", "key": "a"]]
-        func act(_ session: String) throws -> Bool { try rpc("act", ["binding": session, "steps": press])["ok"] as? Bool == true }
+        func act(_ session: String, window: Int = 1) throws -> Bool {
+            try rpc("act", ["binding": session, "window": window, "steps": press])["ok"] as? Bool == true
+        }
 
-        try expect(rpc("hello", ["sessionApi": 5, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
+        try expect(rpc("hello", ["sessionApi": 8, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
                    "the app's connection says hello")
         let windows = try require(fake, "fake windows")
-        let first = try binding(rpc("bind", ["window": 1]))
-        let second = try binding(rpc("bind", ["window": 2]))
-        try expect(try binding(rpc("bind", ["window": 1])) == first, "binding the same window again returns its session")
-        try expect(try act(first) && act(second), "each session acts on its window")
+        let first = try binding(rpc("bind", ["bundleId": "test.1", "windows": [1]]))
+        let second = try binding(rpc("bind", ["bundleId": "test.2", "windows": [2]]))
+        try expect(try code(rpc("bind", ["bundleId": "test.1", "windows": [1]])) == "app_in_use", "a duplicate bind is refused")
+        try expect(try act(first) && act(second, window: 2), "each session acts on its window")
 
         let inputsBeforePrompt = windows.inputCount
         try worker.sync {
@@ -3804,7 +4203,7 @@ final class SelfTest {
             }
             try expect(checked && keptRunning != nil, "a password prompt keeps the watchdog running with a window bound")
         }
-        try expect(code(rpc("act", ["binding": first, "steps": press])) == "security_prompt_active" &&
+        try expect(code(rpc("act", ["binding": first, "window": 1, "steps": press])) == "security_prompt_active" &&
                    windows.inputCount == inputsBeforePrompt, "the prompt refuses input on the bound window")
         worker.sync { windows.consoleFailure = nil }
         try expect(try act(first) && windows.inputCount == inputsBeforePrompt + 1,
@@ -3823,7 +4222,7 @@ final class SelfTest {
         let held = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = held }
         try sendBytes(fd, Wire.frame(["v": 1, "id": "running", "method": "act",
-                                      "params": ["binding": second, "steps": press], "queueWaitMs": 2_000]))
+                                      "params": ["binding": second, "window": 2, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply()["event"] as? String == "started", "the act runs on the worker")
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the act holds its running capture")
         windows.endCapture(first)
@@ -3837,11 +4236,11 @@ final class SelfTest {
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hold", "method": "act",
-                                      "params": ["binding": first, "steps": press], "queueWaitMs": 2_000]))
+                                      "params": ["binding": first, "window": 1, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply()["event"] as? String == "started", "an act holds the worker")
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the held act waits")
         try sendBytes(fd, Wire.frame(["v": 1, "id": "queued", "method": "act", "queueWaitMs": 50,
-                                      "params": ["binding": second, "steps": press]]))
+                                      "params": ["binding": second, "window": 2, "steps": press]]))
         let expired = try reply()
         try expect(expired["id"] as? String == "queued" && code(expired) == "queue_timeout",
                    "a queued request expires while the worker is occupied")
@@ -3876,7 +4275,7 @@ final class SelfTest {
             foreignAdmission.terminate()
             _ = foreign.done.wait(timeout: .now() + .seconds(3))
         }
-        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 5]]))
+        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 8]]))
         var event = pollfd(fd: foreign.client, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
         try expect(poll(&event, 1, 2_000) > 0 && recv(foreign.client, &byte, 1, 0) <= 0, "a foreign uid gets no reply")
@@ -3934,11 +4333,11 @@ final class SelfTest {
             try expect((reply["error"] as? [String: String])?["code"] == "invalid_request", "the first request must be hello")
             try closed("a connection that skips hello closes")
         } else {
-            let reply = try rpc("hello", params: ["sessionApi": 5])
+            let reply = try rpc("hello", params: ["sessionApi": 8])
             let result = try require(reply["result"] as? [String: Any], "hello result")
             try expect(result["helperPid"] as? Int32 == pid && result["build"] == nil && result["helperProof"] == nil,
                        "hello needs no secret and reports the helper process")
-            for method in ["windows", "bind", "unbind", "observe", "act"] {
+            for method in ["windows", "bind", "unbind", "get", "act"] {
                 let refused = try rpc(method)
                 try expect((refused["error"] as? [String: String])?["code"] == "desktop_disabled",
                            "test helper refuses \(method) (\(mode))")

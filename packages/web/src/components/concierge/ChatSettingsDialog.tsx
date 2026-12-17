@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { platformName } from "@/lib/connection-chat";
 import { useTranslation } from "react-i18next";
 import { Folder, Laptop, Plus, X } from "lucide-react";
 import {
@@ -26,9 +27,18 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { nothingToPick, useProjectCreator } from "@/hooks/use-project-creator";
-import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
+import { DEFAULT_LARGE_MODEL_SELECTION, DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
-import { ChatApiError, getChatSettings, updateChatSettings } from "@/lib/chat-api";
+import {
+  ChatApiError,
+  getChatSettings,
+  getSession,
+  updateChatSettings,
+  updateSessionModel,
+} from "@/lib/chat-api";
+import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
+import { shownSelection } from "@/components/chat/use-session-identity";
+import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { deviceFolderName } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
 
@@ -76,6 +86,12 @@ interface ChatSettingsDialogProps {
   main?: boolean;
   /** An app main chat's app, whose name it keeps (docs/domains/chats.md#app-main-chat). */
   appName?: string;
+  /**
+   * A chat on a connection's platform, such as `discord`
+   * (docs/domains/chats.md#chat-on-a-connection): its settings are the whole
+   * chat's, for everyone in it, which the dialog says.
+   */
+  connectionPlatform?: string;
   onClose: () => void;
 }
 
@@ -98,10 +114,14 @@ export function ChatSettingsDialog({
   chatId,
   main = false,
   appName,
+  connectionPlatform,
   onClose,
 }: ChatSettingsDialogProps) {
   const keptName = main ? undefined : appName;
-  const keepsName = main || keptName !== undefined;
+  // A chat the server says keeps its name, such as a chat on a connection,
+  // which keeps its platform's.
+  const [fixedName, setFixedName] = useState(false);
+  const keepsName = main || keptName !== undefined || fixedName;
   const { t, i18n } = useTranslation("chat");
   const errorId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -114,6 +134,13 @@ export function ChatSettingsDialog({
   // Decisions taken out here, which go on Save.
   const [removed, setRemoved] = useState<string[]>([]);
   const [canChange, setCanChange] = useState(true);
+  // The chat's model, as its composer's picker sets it; Auto lets Rome choose.
+  const [model, setModel] = useState<string | null>(null);
+  const modelReadRef = useRef<string | null>(null);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const signedIn = useSignedInProviders();
+  // A chat on a connection's model is the whole chat's: only its owner picks it.
+  const canPickModel = !connectionPlatform || canChange;
   const readRef = useRef<Read>({ name: "", folders: [], notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -133,6 +160,17 @@ export function ChatSettingsDialog({
     setError(null);
     setPickerOpen(false);
     setRemoved([]);
+    setModel(null);
+    getSession(chatId)
+      .then((session) => {
+        if (cancelled) return;
+        // As the composer shows it: Auto while the chat follows the default,
+        // even when Rome stored the model it runs.
+        const picked = shownSelection(session) ?? DEFAULT_LARGE_MODEL_SELECTION;
+        modelReadRef.current = picked;
+        setModel(picked);
+      })
+      .catch(() => {});
     getChatSettings(chatId)
       .then((settings) => {
         if (cancelled) return;
@@ -146,6 +184,7 @@ export function ChatSettingsDialog({
         setNotes(settings.notes ?? "");
         setDecisions(settings.decisions ?? []);
         setCanChange(settings.canChangeInstructions !== false);
+        setFixedName(settings.fixedName === true);
         setLoaded(true);
       })
       .catch(() => {
@@ -230,14 +269,20 @@ export function ChatSettingsDialog({
         : {}),
       ...(canChange && removed.length > 0 ? { removeDecisions: removed } : {}),
     };
-    if (Object.keys(update).length === 0) {
+    const nextModel =
+      canPickModel && model !== null && model !== modelReadRef.current ? model : null;
+    if (Object.keys(update).length === 0 && nextModel === null) {
       onClose();
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await updateChatSettings(chatId, update);
+      if (Object.keys(update).length > 0) await updateChatSettings(chatId, update);
+      if (nextModel !== null) {
+        await updateSessionModel(chatId, nextModel);
+        modelReadRef.current = nextModel;
+      }
       // The chat list and the header read the name again.
       emitSessionsChanged();
       onClose();
@@ -282,15 +327,19 @@ export function ChatSettingsDialog({
         }}
       >
         <DialogHeader onClose={onClose} closeLabel={t("chatSettings.cancel")}>
-          <DialogTitle>{main ? t("chatSettings.mainTitle") : t("chatSettings.title")}</DialogTitle>
+          {/* A chat on a connection is no topic: its Settings are only Settings. */}
+          <DialogTitle>
+            {main || connectionPlatform ? t("chatSettings.mainTitle") : t("chatSettings.title")}
+          </DialogTitle>
           <DialogDescription className="sr-only">
-            {main ? t("chatSettings.mainTitle") : t("chatSettings.title")}
+            {main || connectionPlatform ? t("chatSettings.mainTitle") : t("chatSettings.title")}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-5">
           <Field>
             <FieldLabel htmlFor={`${errorId}-name`}>{t("chatSettings.name")}</FieldLabel>
-            {/* The main chat and an app main chat keep their names, shown greyed out. */}
+            {/* The main chat, an app main chat and a chat on a connection keep
+                their names, shown greyed out. */}
             <Input
               ref={nameRef}
               id={`${errorId}-name`}
@@ -298,6 +347,35 @@ export function ChatSettingsDialog({
               disabled={!loaded || keepsName}
               onChange={(event) => setName(event.target.value)}
             />
+            {connectionPlatform ? (
+              <p className="text-aux text-subtle-foreground" data-connection-settings-note>
+                {t("chatSettings.connectionShared", {
+                  platform: platformName(connectionPlatform),
+                })}
+              </p>
+            ) : null}
+          </Field>
+          {/* The same picker as a topic chat's composer, and the same pick. */}
+          <Field>
+            <FieldLabel>{t("chatSettings.model")}</FieldLabel>
+            {model === null ? (
+              <Skeleton className="h-[var(--control-h-md)] w-full" />
+            ) : (
+              <div data-chat-settings-model>
+                <ModelSelectorMenu
+                  appearance="field"
+                  open={modelMenuOpen}
+                  onOpenChange={setModelMenuOpen}
+                  value={model}
+                  onChange={setModel}
+                  disabled={!loaded || !canPickModel}
+                  signedIn={signedIn}
+                />
+              </div>
+            )}
+            {canPickModel ? null : (
+              <FieldDescription>{t("chatSettings.modelOwnerOnly")}</FieldDescription>
+            )}
           </Field>
           <section aria-labelledby={`${errorId}-folders`} className="flex flex-col gap-2">
             <h3 id={`${errorId}-folders`} className="text-ui font-medium text-foreground">

@@ -1,0 +1,119 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+// A release carries the version of its android-vX.Y.Z tag (-PromeVersion=X.Y.Z,
+// see .github/workflows/android-release.yml). The version code follows from it,
+// so a newer release always installs over an older one.
+val romeVersion = providers.gradleProperty("romeVersion").getOrElse("0.1.0")
+val romeVersionCode = romeVersion.split(".").let { parts ->
+    val numbers = parts.map { it.toIntOrNull() ?: -1 }
+    require(numbers.size == 3 && numbers.all { it in 0..999 }) {
+        "romeVersion must be X.Y.Z with each part 0-999, got $romeVersion"
+    }
+    numbers[0] * 1_000_000 + numbers[1] * 1_000 + numbers[2]
+}
+
+// The release key comes from the environment, and only on the release workflow:
+// a PKCS12 keystore with the key "rome", whose key password is the store's.
+// Without it a release build comes out unsigned.
+val releaseKeystore = providers.environmentVariable("ROME_ANDROID_KEYSTORE").orNull
+
+android {
+    namespace = "cc.romeos.mobile"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId = "cc.romeos.mobile"
+        minSdk = 28
+        targetSdk = 37
+        versionCode = romeVersionCode
+        versionName = romeVersion
+        buildConfigField("String", "CLOUD_ORIGIN", "\"https://romeos.cc\"")
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                val password = providers.environmentVariable("ROME_ANDROID_KEYSTORE_PASSWORD").get()
+                storeFile = file(releaseKeystore)
+                storePassword = password
+                keyAlias = "rome"
+                keyPassword = password
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".dev"
+            resValue("string", "app_name", "Rome Dev")
+        }
+        release {
+            resValue("string", "app_name", "Rome")
+            // R8 drops the code and resources the app never reaches. The
+            // libraries bring their own keep rules; proguard-rules.pro holds the app's.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // The languages of res/values-* listed for the system's per-app language page (Android 13+),
+    // which Settings' Language opens.
+    androidResources {
+        generateLocaleConfig = true
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+        resValues = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.process)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.window)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material3.adaptive)
+    implementation(libs.compose.ui.tooling.preview)
+    debugImplementation(libs.compose.ui.tooling)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.svg)
+    implementation(libs.markdown.m3)
+    implementation(libs.markdown.coil3)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
+}

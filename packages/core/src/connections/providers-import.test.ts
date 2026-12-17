@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 // keep them off the real disk / `gh` binary (which would clobber a developer's
 // real gh auth on revoke). Custody firing itself is covered in
 // registry-lifecycle.test.ts.
-rs.mock("./integrations/github-shell-integration.js", () => ({
+rs.mock("./oauth/github-shell-integration.js", () => ({
   syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
   clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
 }));
@@ -36,10 +36,7 @@ import {
   grantProfileFromBundle,
   importProviderBundle,
 } from "./providers-import.js";
-import {
-  OAUTH_PROVIDER_GRANTS,
-  makeOAuthProviderDescriptor,
-} from "./integrations/oauth-providers.js";
+import { OAUTH_PROVIDER_GRANTS, makeOAuthProviderDescriptor } from "./oauth/descriptor.js";
 
 // A fresh drizzle-backed connections repository per test;
 // the ledger shares each test's db (distinct tables), closed after each test.

@@ -7,6 +7,12 @@
     "savedFlash": "设置已保存",
     "saveFailedFallback": "保存失败"
   },
+  "names": {
+    "title": "名称",
+    "guardian": "你的名字",
+    "agent": "智能体名称",
+    "save": "保存"
+  },
   "tabs": {
     "General": "通用",
     "Team": "团队",
@@ -398,6 +404,15 @@
           "privacyNote": "你在 Microsoft 上授权访问，随时可以在这里断开。"
         }
       },
+      "notion": {
+        "user": {
+          "title": "你的 Notion 工作区",
+          "bullets": {
+            "work": "读取和编辑你分享给 Rome 的页面；移进回收站和发评论每次都要你批准"
+          },
+          "privacyNote": "你在 Notion 上选择分享哪些页面，随时可以在这里断开。"
+        }
+      },
       "shopify": {
         "user": {
           "title": "你的 Shopify 店铺",
@@ -514,6 +529,12 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "还要在 {{kind}} 里确认",
+      "chatLinkScan": "扫码打开和这个账号的对话，试一试",
+      "rechecking": "Rome 会自己再检查",
+      "chatLinkOpen": "打开和这个账号的对话"
     }
   },
   "appKeys": {
@@ -765,6 +786,16 @@
       "manage": "更多",
       "disconnect": "断开 Discord"
     },
+    "community": {
+      "trust": {
+        "workspace": "这个工作区里的人都可以使用 Rome",
+        "server": "这个服务器里的人都可以使用 Rome"
+      },
+      "trustFailed": {
+        "workspace": "无法更改这个工作区里谁可以使用 Rome",
+        "server": "无法更改这个服务器里谁可以使用 Rome"
+      }
+    },
     "telegramUser": {
       "fallbackName": "Telegram 用户",
       "disconnectFailedFallback": "断开 Telegram 用户账号失败。"
@@ -808,8 +839,7 @@
     },
     "feishu": {
       "title": "飞书",
-      "guardianLinked": "你的飞书账号已绑定为守护者。",
-      "existingApp": "使用已有应用"
+      "guardianLinked": "你的飞书账号已绑定为守护者。"
     }
   },
   "favors": {
@@ -860,8 +890,8 @@
       "cooldown": "请等一分钟再重发这个邀请。",
       "notDelivered": "没能发邮件给 {{email}}",
       "noEmail": "这个 Rome 不能发邮件",
-      "handOverBody": "邀请已创建。复制下面的链接，自己发给对方。",
-      "undeliveredMeta": "邮件没有送达 · 请自己分享链接",
+      "handOverBody": "对方可以用受邀邮箱直接登录此 Rome，也可以使用下面的链接。",
+      "undeliveredMeta": "邮件未送达 · 可用受邀邮箱直接登录",
       "retryAction": "重发邮件"
     },
     "discord": {
@@ -1098,7 +1128,17 @@
       "nextAttempt": "下次尝试",
       "failure": "最近失败",
       "copy": "复制",
-      "copied": "已复制"
+      "copied": "已复制",
+      "ownerFailures": {
+        "title": "Webhook 投递问题",
+        "rejected_one": "{{count}} 个被拒绝",
+        "rejected_other": "{{count}} 个被拒绝",
+        "failed_one": "{{count}} 次尝试失败",
+        "failed_other": "{{count}} 次尝试失败",
+        "latest": "最近一次：{{time}}",
+        "latestJustNow": "最近一次：刚刚",
+        "unnamedOwner": "投递 URL 及其他 URL"
+      }
     },
     "diagnosis": {
       "title": "诊断",

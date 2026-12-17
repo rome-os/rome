@@ -4,7 +4,7 @@
 
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { composioWebhookTarget, ensureComposioWebhookRegistered } from "../api/composio-webhook.js";
-import { resolveRelayDepositUrl } from "../api/relay-webhook.js";
+import { resolveRelayDepositUrl, resolveRelayEndpointUrl } from "../api/relay-webhook.js";
 import { SettingsStore } from "../api/settings-store.js";
 import { readSessionApiKey } from "../api/composio-login.js";
 import { loadConnectorClient, ROME_USER_ID, subscribeTriggerFeed } from "../shared.js";
@@ -105,6 +105,8 @@ export function liveWatchEnv(deps: AppActionRuntimeDeps): WatchEnv {
   return {
     app: deps,
     relayDepositUrl: () => resolveRelayDepositUrl(deps.appContext.repositories.settings),
+    relayEndpointUrl: (service) =>
+      resolveRelayEndpointUrl(deps.appContext.repositories.settings, service),
     composio: composioEnv(deps),
   };
 }

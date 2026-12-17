@@ -14,6 +14,7 @@ import type { RoutineEngine } from "./engine.js";
 import { listRoutinesWithLastRun } from "./list.js";
 import { insideRoutineRun, startRoutineRun } from "./run-now.js";
 import { type ActionTraceNode, listRoutineRuns, readRoutineRun } from "./runs.js";
+import { systemRoutineOf } from "./system-routine.js";
 import { changeRoutine, updateRoutine } from "./update.js";
 
 export interface RoutineToolDeps
@@ -47,7 +48,7 @@ const runsLimit = z
 export const readRoutines = agentTool({
   name: "system:read_routines",
   description:
-    "See the guardian's routines, one routine, or one of its runs, as the Routines page shows them. Use it when someone asks what routines there are, what a routine does and when it runs, whether it ran, failed or is due, or why a run failed. With no id it lists every routine with what it runs, when, whether it is on and how its latest run went. With a routineId it returns that routine in full with its recent runs, newest first. With a routineId and a runId it returns that run with every action it ran",
+    "See the guardian's routines, one routine, or one of its runs, as the Routines page shows them. Use it when someone asks what routines there are, what a routine does and when it runs, whether it ran, failed or is due, or why a run failed. With no id it lists every routine with what it runs, when, whether it is on and how its latest run went. With a routineId it returns that routine in full with its recent runs, newest first. With a routineId and a runId it returns that run with every action it ran. It also lists Rome's own routines, marked with what they carry out under `system` (collector, follow or brief): the Routines page leaves them out, and they are not paused, renamed or deleted as routines, so read them to tell why mail or a brief did not come",
   sideEffects: "read-only",
   input: z.object({
     routineId: routineId
@@ -68,6 +69,7 @@ export const readRoutines = agentTool({
       return {
         routines: listed.map(({ row, lastRun }) => {
           const routine = toRoutine(row);
+          const system = systemRoutineOf(routine.key);
           return {
             routineId: routine.id,
             // Apps that read routines through ctx.runAction may still read `id`.
@@ -75,6 +77,7 @@ export const readRoutines = agentTool({
             name: routine.name,
             enabled: routine.enabled,
             ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
+            ...(system ? { system } : {}),
             actionName: routine.actionName,
             trigger: routine.trigger,
             lastRun: lastRun ? { status: lastRun.status, firedAt: iso(lastRun.firedAt) } : null,
@@ -236,6 +239,7 @@ async function routineWithRuns(deps: RoutineToolDeps, id: string, limit: number 
   const row = id ? await deps.routines.findById(id) : null;
   if (!row) return toolError(notFound(id));
   const routine = toRoutine(row);
+  const system = systemRoutineOf(routine.key);
   const runs = await listRoutineRuns(deps, id, { limit: limit ?? DEFAULT_RUNS });
   return {
     routine: {
@@ -244,6 +248,7 @@ async function routineWithRuns(deps: RoutineToolDeps, id: string, limit: number 
       name: routine.name,
       enabled: routine.enabled,
       ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
+      ...(system ? { system } : {}),
       actionName: routine.actionName,
       args: routine.args,
       trigger: routine.trigger,

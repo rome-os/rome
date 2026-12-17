@@ -23,7 +23,7 @@ import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { DesktopLocale } from "./locale";
 import type { RuntimeStatus } from "./runtime/provider";
-import { thisMacMessages } from "./this-mac-messages";
+import { enablePromptWords } from "./this-mac-messages";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -36,7 +36,7 @@ interface IpcHandlerOptions {
   locale?: () => DesktopLocale;
   onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
-  /** Asks, then signs out as the Rome menu's Sign Out… does. True once confirmed. */
+  /** Asks, then signs out as the app menu's Log Out… does. True once confirmed. */
   confirmSignOut(): Promise<boolean>;
   /** This computer as a device of the signed-in account. */
   device: {
@@ -182,7 +182,7 @@ export function registerIpcHandlers(
       // A page that could ask again while on or while a prompt is open could wear the person down.
       if (readDeviceEnabled() || enablePrompt) return options.device.status();
       const window = BrowserWindow.fromWebContents(event.sender);
-      const words = thisMacMessages[options.locale?.() ?? "en"].enablePrompt;
+      const words = enablePromptWords(options.locale?.() ?? "en", process.platform);
       const prompt: MessageBoxOptions = {
         type: "question",
         message: words.message,

@@ -30,6 +30,7 @@
 @source "./empty-state.tsx";
 @source "./field.tsx";
 @source "./filter-chip-group.tsx";
+@source "./hover-card.tsx";
 @source "./icon-button.tsx";
 @source "./input.tsx";
 @source "./input-otp.tsx";
@@ -555,7 +556,7 @@
    raw scrims (`bg-black/40`), arbitrary colors — is a regression.
 
    Each token's comment is the author-facing meaning. Reach a token through the
-   utility prefix that fits (`--color-primary` → `bg-primary` / `text-primary` /
+   utility prefix that fits (`--color-primary` → `bg-primary` /
    `border-primary` / `ring-primary`; `--font-serif` → `font-serif`). A
    `-foreground` token is the text/icon color that sits ON its base fill
    (`bg-primary` pairs with `text-primary-foreground`). The status families do
@@ -638,6 +639,10 @@
   --color-primary-foreground: var(--primary-foreground);
   /* Hover state for a `primary` fill. */
   --color-primary-hover: var(--primary-hover);
+  /* `primary` as text or an icon on a canvas, card or tint: links, the
+     highlighted label. Not for text on a `primary` fill (that is
+     `primary-foreground`). Falls back to `primary` for a host that predates it. */
+  --color-primary-text: var(--primary-text, var(--primary));
   /* Legacy alias of `primary` (every built-in theme points both at the same
      color). Don't use in new code — write `primary`. */
   --color-brand: var(--brand);

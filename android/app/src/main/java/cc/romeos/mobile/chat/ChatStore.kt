@@ -1,0 +1,748 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.BuildConfig
+import cc.romeos.mobile.net.ApiException
+import cc.romeos.mobile.net.ApprovalRecord
+import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.LiveEvent
+import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.net.LiveTopic
+import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.RomeJson
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** What the chat on screen shows. */
+data class ChatState(
+    val rows: List<Row> = emptyList(),
+    val loaded: Boolean = false,
+    val failed: Boolean = false,
+    val hasOlder: Boolean = false,
+    val loadingOlder: Boolean = false,
+    /** A turn runs: the composer offers Stop. */
+    val running: Boolean = false,
+    /** The running turn is writing its reply. */
+    val writing: Boolean = false,
+    /** Goes up when a reply or card arrives, live or by a read, so the list can count what came below. */
+    val arrivals: Int = 0,
+    /** What was unread when the chat opened; the rows put "New messages" above its first. Null when nothing was. */
+    val unread: UnreadSummary? = null,
+    /** The reply chain in focus over the chat, while one is open. */
+    val thread: ThreadView? = null,
+    /** A blank page's chat could not be started: the server's reason, or "" when it gave none. */
+    val startFailure: String? = null,
+    /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
+    val takenBack: Draft? = null,
+)
+
+/**
+ * A file picked for the next message, with its local address for the bubble while it uploads.
+ * `id` names it in the chat's draft, which writes each file once.
+ */
+class PickedFile(val file: OutgoingFile, val localUri: String, val id: String = UUID.randomUUID().toString())
+
+/**
+ * What core said to a card's press: `answered` when it answered the agent waiting on the
+ * card (the card locks), a link to open, or the refusal in words a guardian reads.
+ */
+data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: String? = null, val error: String? = null) {
+    companion object {
+        /** Core's reply to a press that went through. */
+        fun of(reply: JsonObject): CardReply = CardReply(
+            ok = true,
+            answered = reply.bool("answered"),
+            open = reply.str("open")?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+        )
+
+        /** A refusal: core and the app say why under `error` or `message`. */
+        fun refused(body: String?): CardReply {
+            val said = runCatching { RomeJson.parseToJsonElement(body.orEmpty()) as? JsonObject }.getOrNull()
+            return CardReply(ok = false, error = said?.str("message")?.takeIf(String::isNotBlank) ?: said?.str("error")?.takeIf(String::isNotBlank))
+        }
+    }
+}
+
+/**
+ * One chat's transcript: its pages, its sends, and its live events. The server sends
+ * every list in its final order, and the store never sorts (TranscriptStore on iOS). The
+ * server never announces the guardian's own message on the socket, so a send reloads the
+ * newest page when its POST returns.
+ *
+ * `concierge`: a Concierge chat (the main Chat or a topic chat), whose sends take the turn
+ * now and whose guardian messages carry the Concierge's marks. A task chat's sends join
+ * its running turn.
+ *
+ * `make`: a new topic chat's blank page, as on iOS. Nothing exists on the server until the
+ * first send: it makes the chat and hands what was sent to the chat's own store, which it
+ * answers. Until then the page reads nothing and its sends wait as pending bubbles.
+ */
+class ChatStore(
+    val sessionId: String,
+    private val api: InstanceApi,
+    private val live: LiveEvents,
+    private val scope: CoroutineScope,
+    val concierge: Boolean = true,
+    /** Where the chat's draft is kept: a send stays there until the server takes it. */
+    private val drafts: DraftStore? = null,
+    private val make: (suspend (ChatStore) -> ChatStore)? = null,
+) {
+    /** A new topic chat's blank page: no chat on the server yet. */
+    val blank: Boolean get() = make != null
+
+    private val _state = MutableStateFlow(ChatState())
+    val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    private var messages: List<ChatMessage> = emptyList()
+    private var pending: List<PendingSend> = emptyList()
+    /** The files of each pending send, by its id, so a failed send goes again whole. */
+    private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
+    /** Stored messages the guardian sent again: their copy takes their place, so they draw nothing. */
+    private val resent = mutableSetOf<String>()
+    private var cursor: String? = null
+    private var subscription: Any? = null
+    /** Only one read of the newest page is in flight; a request during it runs once after it. */
+    private var refreshing: Job? = null
+    private var refreshAgain = false
+    private var stopped = false
+    /** The reply chain in focus. A read for a chain closed since is dropped. */
+    private var thread: ThreadFocus? = null
+    /** The blank page's chat being made; the sends meanwhile go to it too. */
+    private var making: Job? = null
+
+    /** The ids of the guardian's messages held now: a kept send among them got through. */
+    val sentIds: Set<String> get() = messages.filter { it.isUser }.map { it.id }.toSet()
+
+    // The open: what was unread when the chat came on screen (`beginOpen` on iOS). The read
+    // mark is read before the open marks the chat read, and stays fixed while the chat shows.
+    /** Reads the read mark; a read of the chat waits for it. Null between opens. */
+    private var openRead: Job? = null
+    private var openMark: Long? = null
+    /** The newest page came in since the open. */
+    private var openFetched = false
+    private var openedThrough = Long.MIN_VALUE
+    private var openUnread: UnreadAtOpen.Snapshot? = null
+    private var unread: UnreadSummary? = null
+    /** Whether the "N new messages" pill shows; one per open. */
+    val unreadPill = UnreadPill(scope)
+    /** How long an open waits for the read mark before it reads the chat anyway. */
+    var readMarkWait = 2_000L
+
+    /**
+     * Something covers the chat (the Rome's update page): what it shows is not seen, so nothing is
+     * marked read until [releaseReads].
+     */
+    var readsHeld = false
+        private set
+
+    fun holdReads() {
+        readsHeld = true
+    }
+
+    /** The chat shows again: what it holds is read now. */
+    fun releaseReads() {
+        if (!readsHeld) return
+        readsHeld = false
+        markRead()
+    }
+
+    /** `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read. */
+    fun start(empty: Boolean = false) {
+        if (blank || empty) publish { it.copy(loaded = true) }
+        if (blank) return
+        subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
+        beginOpen()
+        refresh()
+    }
+
+    fun stop() {
+        subscription?.let(live::unsubscribe)
+        subscription = null
+        endOpen()
+        closeThread()
+        stopped = true
+        // Their bubbles leave the screen: the chat's draft takes them back.
+        for (send in pending) if (send.failed) drafts?.release(send.id)
+    }
+
+    /**
+     * The chat opened: it came on screen, or the app came back to the front. Reads the read
+     * mark before the open marks the chat read, so the rows can show where the unread
+     * messages start; what the chat holds waits for the next read of the newest page.
+     */
+    fun beginOpen() {
+        if (!concierge || blank || openRead != null) return
+        openFetched = false
+        openedThrough = Long.MIN_VALUE
+        openRead = scope.launch {
+            val mark = withTimeoutOrNull(readMarkWait) { runCatching { api.readMark(sessionId) }.getOrNull() }
+            openMark = mark?.let(UnreadAtOpen::second)
+            settleUnread()
+        }
+    }
+
+    /** The chat closed or went to the background: the line goes, and the next open looks again. */
+    fun endOpen() {
+        openRead?.cancel()
+        openRead = null
+        openMark = null
+        openFetched = false
+        openedThrough = Long.MIN_VALUE
+        openUnread = null
+        unreadPill.reset()
+        if (unread != null) {
+            unread = null
+            publish { it }
+        }
+    }
+
+    /** The app came back to the front: a new open, which the read of the newest page completes. */
+    fun reopen() {
+        beginOpen()
+        refresh()
+    }
+
+    /** Fixes what was unread at open, once the read mark and the newest page are both known. */
+    private fun settleUnread() {
+        val mark = openMark ?: return
+        if (openUnread != null || !openFetched) return
+        openUnread = UnreadAtOpen.Snapshot(mark, openedThrough)
+        summarizeUnread()
+        publish { it }
+    }
+
+    private fun summarizeUnread() {
+        unread = openUnread?.let { UnreadAtOpen.summary(messages, it, hasOlder = cursor != null) }
+        // No line drawn yet, the run going on into an older page: the pill shows as for a line above the screen.
+        if (unread?.let { it.firstId == null } == true) unreadPill.dividerAbove(true)
+    }
+
+    /**
+     * The pill was tapped: older pages come in until the line is drawn. True when it is,
+     * false when the start of the run cannot be found, null when the chat closed meanwhile.
+     */
+    suspend fun revealUnread(): Boolean? {
+        if (unread == null) return null
+        var stalled = 0
+        while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
+            val before = messages.size
+            loadOlderNow()
+            if (messages.size == before) {
+                stalled += 1
+                delay(150)
+            } else {
+                stalled = 0
+            }
+        }
+        val found = unread ?: return null
+        return found.firstId != null
+    }
+
+    /**
+     * Reads the newest page and whether a turn runs, both at once: the list waits one round
+     * trip, not two. A failed read of the turns keeps what was known (iOS `refreshRunning`).
+     */
+    fun refresh() {
+        if (blank) return
+        if (refreshing?.isActive == true) {
+            refreshAgain = true
+            return
+        }
+        refreshing = scope.launch {
+            do {
+                refreshAgain = false
+                try {
+                    val (page, turns) = coroutineScope {
+                        val turns = async {
+                            try {
+                                api.activeTurns(sessionId)
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                null
+                            }
+                        }
+                        api.messages(sessionId) to turns.await()
+                    }
+                    val known = messages.map { it.id }.toSet()
+                    // Replies a read brings count like live ones; the first read only shows the chat.
+                    val arrived = _state.value.loaded && page.messages.any { it.id !in known && !it.isUser && !it.isTrace }
+                    val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null)
+                    if (merged.restarted || !_state.value.loaded) cursor = page.nextCursor
+                    messages = merged.messages
+                    if (thread?.catchUp(page.messages) == true) loadThread(ThreadFocus.Side.After, reconcile = true)
+                    if (openRead != null && !openFetched) {
+                        openFetched = true
+                        openedThrough = UnreadAtOpen.newest(page.messages)
+                        settleUnread()
+                    }
+                    publish {
+                        val running = turns?.any { turn -> turn.quiet != true } ?: it.running
+                        it.copy(
+                            loaded = true,
+                            failed = false,
+                            hasOlder = cursor != null,
+                            running = running,
+                            writing = running && it.writing,
+                            arrivals = it.arrivals + if (arrived) 1 else 0,
+                        )
+                    }
+                    markRead()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    publish { it.copy(failed = !it.loaded) }
+                }
+            } while (refreshAgain)
+        }
+    }
+
+    fun loadOlder() {
+        if (cursor == null || _state.value.loadingOlder) return
+        _state.update { it.copy(loadingOlder = true) }
+        scope.launch { loadOlderNow(started = true) }
+    }
+
+    private suspend fun loadOlderNow(started: Boolean = false) {
+        val before = cursor ?: return
+        if (!started) {
+            if (_state.value.loadingOlder) return
+            _state.update { it.copy(loadingOlder = true) }
+        }
+        try {
+            val page = api.messages(sessionId, before = before)
+            messages = Transcript.prepend(messages, page.messages)
+            cursor = page.nextCursor
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+        summarizeUnread()
+        publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
+    }
+
+    /**
+     * Makes sure `messageId` is held, reading the history down from it when it is not, and
+     * says whether it is. A quote's tap goes to the message it quotes.
+     */
+    suspend fun reveal(messageId: String): Boolean {
+        if (messages.any { it.id == messageId }) return true
+        val page = runCatching { api.messagesThrough(sessionId, messageId) }.getOrNull() ?: return false
+        messages = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null).messages.let { merged ->
+            // The page reaches down to the newest message: it holds everything below the quote.
+            if (merged.none { it.id == messageId }) page.messages else merged
+        }
+        cursor = page.nextCursor
+        publish { it.copy(hasOlder = cursor != null) }
+        return messages.any { it.id == messageId }
+    }
+
+    /**
+     * Sends a message. With no reply picked, a send while a reply chain is in focus answers
+     * the chain's last message with words in it, so it joins the chain.
+     */
+    fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() && files.isEmpty()) return
+        val reply = replyTo ?: thread?.reply?.let(::quoteOf)
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = reply), files, fromComposer = true)
+    }
+
+    /** A message as a reply quotes it: its first words, by who said them. */
+    private fun quoteOf(message: ChatMessage): Quote {
+        val text = Part.parse(message.content).filterIsInstance<Part.Text>().joinToString("\n\n") { it.text }
+        val author = when {
+            message.isAutomated -> "automated"
+            message.isUser -> "guardian"
+            else -> "agent"
+        }
+        return Quote(message.id, author, message.sender?.name.takeIf { message.isAutomated }, Upload.split(text).first)
+    }
+
+    /**
+     * A quote's tap in `row`, the row of message `from`: the reply chain `from` is in opens over
+     * the chat, from the chain's messages the chat holds, and reads its window around `from`.
+     * Returns the quoted message when the server has no chains, so the chat goes to it instead.
+     */
+    suspend fun openThread(from: String, row: String, original: String): String? {
+        if (!concierge || thread != null) return null
+        val root = messages.firstOrNull { it.id == from }?.chatThreadId ?: from
+        val focus = ThreadFocus(from, original, root, row, ThreadFocus.memory(messages, root, from))
+        thread = focus
+        publish { it }
+        return readThread(focus)
+    }
+
+    private suspend fun readThread(focus: ThreadFocus): String? {
+        try {
+            val page = api.threadPage(sessionId, focus.anchor)
+            if (thread !== focus) return null
+            focus.hydrate(page)
+            publish { it }
+            if (focus.reconcilePending) {
+                focus.reconcilePending = false
+                if (!focus.hasNewer) loadThread(ThreadFocus.Side.After, reconcile = true)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (thread !== focus) return null
+            when ((e as? ApiException)?.status) {
+                // No chains on this server, or no right to read it: the quote goes to its original.
+                404, 401, 403 -> {
+                    closeThread()
+                    return focus.original.takeIf { (e as ApiException).status == 404 }
+                }
+                else -> {
+                    focus.failed()
+                    publish { it }
+                }
+            }
+        }
+        return null
+    }
+
+    /** The banner's Retry after the chain's first read failed. */
+    fun retryThread() {
+        val focus = thread ?: return
+        if (focus.read != ThreadRead.Failed) return
+        focus.retry()
+        publish { it }
+        scope.launch { readThread(focus) }
+    }
+
+    /** The chain closes: the chat under it shows again as it was. */
+    fun closeThread() {
+        if (thread == null) return
+        thread = null
+        publish { it }
+    }
+
+    /**
+     * Scrolling to an end of the chain reads 20 more there while the server has more.
+     * `reconcile` reads on from the last message a read confirmed.
+     */
+    fun loadThread(side: ThreadFocus.Side, reconcile: Boolean = false) {
+        val focus = thread ?: return
+        if (focus.read != null || focus.loading) {
+            if (reconcile) focus.reconcilePending = true
+            return
+        }
+        val cursor = focus.cursor(side, reconcile) ?: return
+        focus.loading = true
+        scope.launch {
+            val page = try {
+                api.threadPage(
+                    sessionId,
+                    focus.anchor,
+                    before = cursor.takeIf { side == ThreadFocus.Side.Before },
+                    after = cursor.takeIf { side == ThreadFocus.Side.After },
+                    limit = 20,
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+            focus.loading = false
+            if (thread !== focus) return@launch
+            if (page != null) {
+                focus.take(side, cursor, page)
+                publish { it }
+            }
+            if (focus.reconcilePending) {
+                focus.reconcilePending = false
+                if (!focus.hasNewer) loadThread(ThreadFocus.Side.After, reconcile = true)
+            }
+        }
+    }
+
+    /**
+     * Sends a message again, whole: its text, its files and the message it replies to. A
+     * pending send that failed goes again as it was, under its own id: the server keeps a
+     * message under the id it came with and answers a second send of it with the first, so
+     * a send that got through but whose answer was lost does not show twice (as on iOS). A
+     * message the server stored as failed or unknown goes again as a new message, since the
+     * server would drop it under its old id, with its files read back, and the copy takes its place.
+     */
+    fun retry(rowKey: String) {
+        val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
+        if (failed != null) {
+            // A send going out already goes once.
+            if (!failed.failed) return
+            val again = failed.copy(failed = false)
+            pending = pending.map { if (it.id == again.id) again else it }
+            deliver(again, pendingFiles[again.id].orEmpty())
+            return
+        }
+        val messageId = rowKey.substringBefore(':')
+        val message = messages.firstOrNull { it.id == messageId && it.isUser } ?: return
+        val parts = Part.parse(message.content)
+        val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
+        val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
+        scope.launch {
+            val files = uploads.map { upload ->
+                val bytes = runCatching { api.download(upload.link) }.getOrNull() ?: return@launch
+                PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+            }
+            resent += messageId
+            // The stored message stays in the chat whatever happens to the copy: no draft.
+            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote, keepsDraft = false), files)
+        }
+    }
+
+    /** Takes a send the blank page made this chat for, and sends it as its own. */
+    internal fun carry(send: PendingSend, files: List<PickedFile>) = go(send.copy(failed = false), files)
+
+    /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
+    private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
+        pending = pending + send
+        pendingFiles[send.id] = files
+        deliver(send, files, fromComposer)
+    }
+
+    /**
+     * Posts a pending send, the first time or again. One that `keepsDraft` is kept as the
+     * chat's draft until the server takes it, so a send that fails or is cut off by a kill
+     * comes back into the composer; a retry writes its slot again, under the same id.
+     */
+    private fun deliver(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
+        if (send.keepsDraft) drafts?.sending(sessionId, send.id, send.text, files, send.replyTo, fromComposer)
+        if (blank) {
+            publish { it.copy(startFailure = null) }
+            makeChat()
+            return
+        }
+        publish { it.copy(running = true) }
+        scope.launch {
+            try {
+                api.send(
+                    sessionId,
+                    send.text,
+                    send.id,
+                    priority = if (concierge) "now" else "next",
+                    replyTo = send.replyTo?.messageId,
+                    files = files.map { it.file },
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                pending = pending.map { if (it.id == send.id) it.copy(failed = true) else it }
+                if (stopped) drafts?.release(send.id)
+                publish { it }
+                return@launch
+            }
+            drafts?.delivered(sessionId, send.id)
+            refresh()
+        }
+    }
+
+    /**
+     * Makes the blank page's chat, once: every send waiting then goes to it in order. When it
+     * cannot be made (a picked computer is offline, a project is gone, an app stopped), no
+     * bubble stays, as on iOS: the messages go back into the composer with their files, the
+     * page shows the server's reason, and its picks stay to be changed before the next send.
+     * A page already left keeps them as its draft, for the next blank page.
+     */
+    private fun makeChat() {
+        val make = make ?: return
+        if (making?.isActive == true) return
+        making = scope.launch {
+            val chat = try {
+                make(this@ChatStore)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val sends = pending
+                pending = emptyList()
+                val taken = DraftStore.combined(sends.map { Draft(it.text, pendingFiles.remove(it.id).orEmpty(), it.replyTo) })
+                if (stopped) {
+                    for (send in sends) drafts?.release(send.id)
+                    return@launch
+                }
+                drafts?.takeBack(sessionId, sends.map { it.id }, taken)
+                val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
+                publish { it.copy(startFailure = reason, takenBack = taken) }
+                return@launch
+            }
+            val sends = pending
+            for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
+            // The chat keeps each one as its draft now; the blank page's copy goes.
+            for (send in sends) drafts?.handedOver(sessionId, send.id)
+        }
+    }
+
+    private fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "heic" -> "image/heic"
+        "pdf" -> "application/pdf"
+        "txt", "md" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
+    /** The composer took back what a failed start gave it. */
+    fun tookBack() {
+        publish { it.copy(takenBack = null) }
+    }
+
+    /** Stops every running turn of the chat. */
+    fun stopTurn() {
+        if (blank) return
+        scope.launch {
+            runCatching { api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) } }
+            refresh()
+        }
+    }
+
+    /**
+     * Fires a card's event. Every press goes to core, as on the web and iOS: core checks
+     * the card declares the event, calls the app for a card the agent does not wait on, and
+     * answers the agent for one it does.
+     */
+    suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = try {
+        CardReply.of(api.widgetEvent(widgetId, name, context)).also { refresh() }
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        val body = (e as? ApiException)?.body
+        // Answered already, by another device: the card is done all the same.
+        if (body?.contains("already answered") == true) {
+            refresh()
+            CardReply(ok = true, answered = true)
+        } else {
+            CardReply.refused(body)
+        }
+    }
+
+    /** Approves or rejects, then reads the page again so the card shows the outcome. */
+    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = try {
+        api.resolveApproval(id, approve)
+        refresh()
+        true
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        false
+    }
+
+    /** Whether an approval is answered; null when the instance cannot say now. */
+    suspend fun approval(id: String): ApprovalRecord? = runCatching { api.approval(id) }.getOrNull()
+
+    /** A card's `bind`: a GET in the app's own API, as JSON. */
+    suspend fun appRead(appId: String, path: String): JsonElement? =
+        runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
+
+    private fun markRead() {
+        if (readsHeld || blank) return
+        // A read before the open's read mark is known would erase it.
+        val waiting = openRead
+        scope.launch {
+            if (waiting != null) {
+                waiting.join()
+                // The chat closed, or opened again, while it waited: a read now would clear messages never seen.
+                if (openRead !== waiting) return@launch
+            }
+            runCatching { api.markRead(sessionId) }
+        }
+    }
+
+    private fun handle(event: LiveEvent) {
+        when (event) {
+            is LiveEvent.MessageInsert -> if (event.message.sessionId == sessionId) {
+                val held = messages.firstOrNull { it.id == event.message.id }
+                // A live insert leaves the marks out: keep the ones already known.
+                val message = event.message.copy(
+                    reaction = event.message.reaction ?: held?.reaction,
+                    status = event.message.status ?: held?.status,
+                )
+                messages = Transcript.mergeLive(messages, message)
+                thread?.receive(message)
+                val arrived = held == null && !message.isUser && !message.isTrace
+                publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
+                if (!message.isUser) markRead()
+            }
+            is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
+            is LiveEvent.Running -> if (event.sessionId == sessionId) {
+                publish { it.copy(running = event.running, writing = event.running && it.writing) }
+                // A turn started: its message may come from another device, which the server
+                // never announces. A turn ended: its reply and trace are final now.
+                refresh()
+            }
+            is LiveEvent.Reaction -> if (event.sessionId == sessionId) {
+                messages = messages.map { if (it.id == event.messageId) it.copy(reaction = event.reaction) else it }
+                thread?.let { focus -> focus.messages.firstOrNull { it.id == event.messageId }?.let { focus.receive(it.copy(reaction = event.reaction)) } }
+                publish { it }
+            }
+            is LiveEvent.Status -> if (event.sessionId == sessionId) {
+                messages = messages.map { if (it.id == event.messageId) it.copy(status = event.status) else it }
+                thread?.let { focus -> focus.messages.firstOrNull { it.id == event.messageId }?.let { focus.receive(it.copy(status = event.status)) } }
+                publish { it }
+            }
+            // The server fills each task card's question or approval when it hands a page out.
+            is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
+            LiveEvent.Reconnected -> refresh()
+            else -> Unit
+        }
+    }
+
+    // Report: a reply's Report, from its long-press menu (`TranscriptStore.reporting` on iOS).
+
+    private val _reporting = MutableStateFlow<ReportTarget?>(null)
+
+    /** The reply the Report sheet is open on. */
+    val reporting: StateFlow<ReportTarget?> = _reporting.asStateFlow()
+
+    /** A reply's Report: the sheet opens on it. */
+    fun beginReport(messageId: String, text: String) {
+        _reporting.value = ReportTarget(sessionId, messageId, text)
+    }
+
+    /** The Report sheet closed. */
+    fun endReport() {
+        _reporting.value = null
+    }
+
+    /**
+     * Sends the report as feedback, with the reply's ids and words, so it reaches the same triage
+     * as Settings' Send feedback. Throws when it did not go.
+     */
+    suspend fun sendReport(target: ReportTarget, note: String) {
+        api.sendFeedback(target.body(note), BuildConfig.VERSION_NAME, target.context)
+    }
+
+    private fun publish(change: (ChatState) -> ChatState) {
+        val stored = messages.map { it.id }.toSet()
+        pending = pending.filter { it.id !in stored }
+        pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
+        val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
+        _state.update { change(it).copy(rows = rows, unread = unread, thread = threadView(rows)) }
+    }
+
+    /**
+     * The chain's rows: its messages, then the guardian's sends to it the server has not stored
+     * yet. A reply the chat shows keeps the quote it shows there, so it moves over unchanged, as on iOS.
+     */
+    private fun threadView(chat: List<Row>): ThreadView? {
+        val focus = thread ?: return null
+        val held = focus.messages.map { it.id }.toSet()
+        val sends = pending.filter { it.replyTo?.messageId in held }
+        val shown = chat.filterIsInstance<Row.AgentText>().associateBy { it.key }
+        return ThreadView(
+            anchor = focus.anchor,
+            row = focus.row,
+            rows = Transcript.rows(focus.messages.filter { it.id !in resent }, sends, concierge).map { row ->
+                if (row is Row.AgentText) shown[row.key]?.let { row.copy(quote = it.quote) } ?: row else row
+            },
+            read = focus.read,
+            hasOlder = focus.hasOlder,
+            hasNewer = focus.hasNewer,
+        )
+    }
+}

@@ -2,7 +2,7 @@
   "name": "rome-desktop",
   "version": "0.1.8",
   "private": true,
-  "description": "Rome — the Mac app for Rome Cloud",
+  "description": "Rome — the desktop app for Rome Cloud",
   "main": "dist/main/index.js",
   "scripts": {
     "dev": "pnpm --filter rome-desktop-base-web build && node scripts/dev.mjs",

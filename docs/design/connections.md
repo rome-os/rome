@@ -12,6 +12,8 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 **Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. Today only a device connection can be disabled, through Live access. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
+Once the guardian connects a new account, Rome posts what its kind declares, by one rule wherever it was connected from: the kind's **suggestion** as a card when it can be turned on, else its **intro** as a message, else nothing. Each goes to the Concierge chat Connect was pressed in, else the main chat of the person who pressed it, and only once per person and account.
+
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
 A **device connection** is the same idea for one **capability** of one of the guardian's devices. The guardian turns on **Live access** on the device, which enables the device connection, and an agent can ask the device while it is online. Turning Live access off disables it. It needs setup when the device's own permission is denied.
@@ -22,21 +24,27 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
 | Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
-| Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. |
+| Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. Each binding is another installation, with an id of its own: the same place bound again, after a disconnect or after the app was removed there, is not the installation it was. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
+| Service through Composio | An outside service whose access the guardian gave to their own Composio account, not to Rome, such as Notion. Rome lists it beside its own connections, and the guardian connects and disconnects it there, but Composio keeps the access. |
 | Deprecated kind | A kind Rome does not offer for new accounts, such as the guardian's own Discord bot, whose place Rome's Discord app takes. The guardian cannot connect a new account of it, and a connection already made keeps working until it is disconnected. |
+| Unlisted kind | A kind the Connections list leaves out, with any account of it, such as Agents for now. A connection already made keeps working, but the guardian does not see it in the list, and cannot open its page or disconnect it there. |
 | State | How a connection stands: working, needs setup or broken. Each state has one step that fixes it, and the guardian sees the state with that step. |
 | Working | Rome can do everything the connection's kind offers, such as hear, speak, act and watch. |
 | Needs setup | The platform accepts the access, but a setting on the platform stops some or all of what the connection does. The connection names each setting and where it is changed. Changing it there makes the connection working again. |
 | Setting | One choice on the platform or the device that a connection needs, such as LINE's Use webhook, the repositories a GitHub App is installed on, or the iOS permission for Health. |
+| Setting to check | A setting the connection needs that Rome cannot read on the platform, such as LINE's greeting message. The connection names it and where it is changed, for the guardian to make sure of, and it never changes the state. |
+| Chat link | A link that opens a chat with the account on its platform, with its QR code, such as a LINE account's add-friend link. |
 | Broken | Only reconnecting fixes the connection, as when the platform stops accepting the access after someone changes a Feishu app's secret, or Rome cannot tell which account the access reaches. Rome can neither hear nor speak. |
 | Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. Only device connections can be disabled, through Live access. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
 | Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
 | Command | What someone ran from a platform's own command menu, such as a Discord slash command: who ran it, in which chat, the command and its options. It comes with one way to answer. |
 | Private message | What a connection delivers to one account in a chat so that no other account can read it, such as Slack's "Only visible to you" message. |
-| Watch | What a connection lets Rome hear from an external system without asking, such as a review requested of the guardian on GitHub, or a new mail from a person. |
-| Source | One place that can be watched through a connection, such as a GitHub repository or a mailbox. |
+| Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
+| Source | One place that can be watched through a connection, such as a mailbox. |
+| Suggestion | The one thing a kind suggests turning on once an account of it is connected: following it, such as Gmail's inbox, or a task that runs each day, such as a health summary. Rome shows it once, as a card in the Concierge chat, and a press turns it on without asking the model. The card lists no examples: its note may name one thing to say once it is on. A device declares its capabilities' suggestions in its report. |
+| Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. Rome sends them as a message of its own, once per account, when no suggestion card shows. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
 | Follower | Whoever in Rome follows a source and gets its events. |
 | Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |
@@ -51,12 +59,16 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Behavior at the edges
 
-1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, and each kind's tools. Not yet true.
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, and what can be watched with each watched event. Not yet true.
 2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
 5. **It reports what the platform said and decides nothing from it, when an account connects as when a message arrives.** The text is what the sender wrote, with nothing added. It reports every message the platform delivered and leaves none out. Not yet true for Feishu messages with only media and no text, and for Discord system notices. It names an account by the platform's id, and who the account belongs to is for Rome to work out. A message that is only mentions and a command, such as `/stop`, reports the bare command as its text, with the mentions kept in `mentions`: that is reporting, not deciding. Partly checked: `reports-facts.test.ts` bans the addressing and bot fields. The rest is checked by review.
 6. **It answers each connection's state, with the settings it needs or the reconnect it needs.** Whoever shows a connection shows that answer and works out no state of its own. Not yet true for a device connection, which is still working, off or broken.
+7. **It lists one entry per kind, with that kind's accounts, and a client draws one tile from each.** An entry says how the account that most needs the guardian stands, whether another account can be added and how to start it, and how to reconnect each broken account. A kind that reaches the same account as another is listed under that one as another way, as GitHub for the whole account is under GitHub by repository while neither is connected. Services through Composio are entries too. A client offers the kinds the list offers, and keeps no list of its own for that.
+8. **It says how each kind connects: through a sign-in on the platform's own page, or through Rome's setup.** A client picks the page it shows from that answer. Not yet true for services through Composio, which connect through a sign-in on Composio's page while the list does not say so.
+9. **With each message, command and press it reports the installation that the sender belongs to, or none.** It reports what the platform says, and nothing about who may use Rome. On Slack the sender belongs when Slack says that the account is an account of that workspace and not a guest. An account of another workspace that writes in a shared chat does not belong, and a direct message from an account of the workspace does. On Discord the sender belongs when the message was written in a chat of that server, and a direct message belongs to no server. A bot belongs to none. A kind that is not an official app reports none. When the platform has not answered, or its answer failed, the report is none, and never the app's own place.
+10. **Of Rome's parts, only it holds a connection's credential, signing secret, read position and call rules, for Talk, Act and Watch alike.** No app holds any of them, and a follower asks Connections what can be watched. For a service through Composio, Composio keeps the access, and Connections holds the rest. Not yet true: Act for GitHub, Slack, Gmail, Outlook, Notion, Shopify and the services through Composio, and Watch for GitHub, Gmail, Outlook and Composio's triggers, still live in the Connector app (rome-os/rome#3552).
 
 ## What it uses
 
@@ -74,7 +86,10 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **Needs setup is fixed on the platform, and broken by a reconnect.** The two never hold together: a setting is read through the grant, so while only a reconnect helps, Rome cannot read the settings. Each kind reads its settings from the platform when the connection starts and again from time to time, and reports them as the platform says.
 - **A state names one step.** Working needs none, needs setup needs the named settings changed, and broken needs a reconnect. A disabled connection needs enabling, if the guardian wants it.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
-- **Core answers what a connection is, and the dashboard and the iOS app only show it.** Which kinds Rome offers, what each kind is called, how a connection stands and whether another account can be added come from core. A rule the iOS app would otherwise repeat belongs in core. A frontend keeps only display choices, such as layout and wording.
+- **Core answers what a connection is, and the dashboard and the iOS app only show it.** Which kinds Rome offers, what each kind is called, how a connection stands and whether another account can be added come from core. A rule the iOS app would otherwise repeat belongs in core. So does every rule that filters or hides part of the Connections list, such as an unlisted kind: the `kinds` of core's `GET /api/connections` hold only what the list shows, and the dashboard and the iOS app draw it as given and filter nothing, so an iOS build already installed follows the change. A frontend keeps only display choices, such as layout and wording.
+- **Two kinds that reach one account show as one, named after the account.** GitHub for the whole account and GitHub by repository are listed as GitHub, whichever of the two is connected, because only one can be.
+- **Core says when it is still checking how a connection stands.** Right after Rome's GitHub App connects, GitHub has not yet said which repositories it reaches, so core marks the account as being checked. A check is not a state: the account shows its state, and a client that shows it reads the list again soon.
+- **Each kind reads its own platform's proof that a sender belongs to a place.** Only the kind knows the platform's fields, so one named field carries the answer and no other part reads the proof. Slack does not say in a message whether its sender is a guest, so the Slack kind asks Slack about the account.
 - **Rome Cloud binds an official app installation to a Rome only as [Binding an official app installation to a Rome](official-app-installations.md) says.**
 
 ### Decided against
@@ -90,10 +105,16 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 ### Accepted limits
 
+- **The Slack kind keeps Slack's answer about an account for a few minutes.** Asking Slack for every message of every sender would run into Slack's limits. An account that was made a guest still belongs to the workspace for those minutes.
 - **A message may arrive twice.** A platform can send the same event again, and the repeat has the same id.
 - **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
 - **Rome learns that a device is offline only when an agent asks it.**
-- **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account.
+- **A Discord bot cannot show a private message inside a chat, except in answer to a command.** It sends a direct message to the account. A press on a card in that direct message belongs to no server.
 - **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone as the person who pressed Connect, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
 - **Only one GitHub connection at a time.** GitHub for the whole account and GitHub by repository give `gh` and `git` the same token, so a grant to one is refused while the other is connected, and a sign-in through one then grants nothing.
+- **Rome's own Notion connection reaches one workspace at a time.** With two workspaces connected, a Notion call is refused until the guardian keeps one.
+- **An approval to trash or comment in Notion names a page by its title, or a block by its text.** Rome checks that the title or text still matches before it changes anything, but not the rest of the page.
+
+
+**Connected Gmail and Outlook mailboxes collect metadata independently of Following.** Turning alerts off keeps collection for learning. Disconnecting deletes that connection's collected mail metadata. The [source-record contract](../architecture/source-records.md) defines retention and reading.

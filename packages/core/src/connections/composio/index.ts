@@ -1,7 +1,7 @@
 // The services Composio connects for Rome: which are offered, which are
 // connected, and connecting and disconnecting one. Composio holds the access;
 // Rome signs in to Composio with the key the Composio CLI saved
-// (`connections/integrations/composio-cli.ts`). The Connector app reads the
+// (`connections/composio/composio-cli.ts`). The Connector app reads the
 // same key and acts on the same accounts, which is why both name the same
 // Composio user and alias (`managed-accounts.ts`).
 

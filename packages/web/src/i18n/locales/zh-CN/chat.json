@@ -155,6 +155,9 @@
         "lastFailed": "上次运行失败",
         "fromTask": "来自 {{title}}"
       },
+      "brief": {
+        "title": "每日简报"
+      },
       "actions": {
         "more": "「{{title}}」的更多操作",
         "stop": "停止",
@@ -173,7 +176,9 @@
         "unfollow": "取消关注失败",
         "pause": "暂停定时任务失败",
         "resume": "恢复定时任务失败",
-        "delete": "删除定时任务失败"
+        "delete": "删除定时任务失败",
+        "pauseBrief": "暂停每日简报失败",
+        "resumeBrief": "恢复每日简报失败"
       },
       "endedAt": "结束于 {{when}}",
       "needsYouDot": "有任务需要你",
@@ -239,7 +244,8 @@
     "tooManyComments": "一条消息最多带 {{max}} 条评论，先发送这些吧。",
     "close": "关闭",
     "cancel": "取消",
-    "openApp": "打开 {{name}}"
+    "openApp": "打开 {{name}}",
+    "openFile": "打开 {{name}}"
   },
   "senderGuardian": "守护者",
   "inputState": {
@@ -868,6 +874,7 @@
     },
     "logIn": "登录",
     "switchTo": "切换到 {{target}}",
+    "switchToModel": "切换到 {{provider}}（{{model}}）",
     "useCredits": "改用 Rome 额度",
     "alsoMakeDefault": "同时设为默认",
     "details": "详情",
@@ -909,6 +916,10 @@
     "from": "来自 {{name}}",
     "missing": "已移动或删除",
     "download": "下载",
+    "actionsFor": "{{name}} 的操作",
+    "copyPath": "复制路径",
+    "pathCopied": "已复制路径",
+    "copyFailed": "无法复制路径",
     "noPreview": "这个文件没有预览。",
     "openInNewTab": "在新标签页打开",
     "unavailable": "这个文件无法在这里打开。",
@@ -965,6 +976,19 @@
     "mainChat": "主对话",
     "backTo": "返回{{name}}"
   },
+  "linkPreview": {
+    "status": {
+      "open": "开放中",
+      "draft": "草稿",
+      "merged": "已合并",
+      "closed": "已关闭",
+      "completed": "已关闭",
+      "not_planned": "不计划处理"
+    },
+    "private": "私有",
+    "stars_one": "{{count}} 个星标",
+    "stars_other": "{{count}} 个星标"
+  },
   "searchJump": {
     "missing": "在这个对话里找不到那条消息"
   },
@@ -1006,6 +1030,15 @@
     "noDecisions": "你在这个对话里交给 Rome 决定的事会显示在这里。",
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "删除“{{decision}}”"
+    "removeDecision": "删除“{{decision}}”",
+    "model": "模型",
+    "modelOwnerOnly": "只有这个对话的所有者能选模型。",
+    "connectionShared": "这些设置对这个 {{platform}} 对话里的所有人生效。名称跟随 {{platform}}，不能在这里修改。"
+  },
+  "connectionChat": {
+    "loadFailed": "无法加载这个对话。",
+    "platform": "原平台",
+    "readOnly": "大家在 {{platform}} 上和 Rome 对话。请在那里回复：这个页面不会发送任何消息。",
+    "readOnlyUnreachable": "这个对话的账号已不再连接，仍可阅读记录。"
   }
 }

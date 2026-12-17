@@ -113,8 +113,17 @@ export interface InstalledAppCard {
   canUninstall: boolean;
   /** Projection of the installed app.yaml flag. Missing means false. */
   includeSource?: boolean;
-  /** Projection of the installed app.yaml flag. Missing means false. */
+  /** Projection of the installed app.yaml flag. Missing means false. Read `isInLauncher` instead. */
   hideInLauncher?: boolean;
+  /**
+   * The app shows on the launcher: the Apps page, the sidebar, search and the
+   * app picker. The iOS app meets instances that predate the field.
+   */
+  isInLauncher: boolean;
+  /** The app menu offers Remix. */
+  canRemix: boolean;
+  /** The app menu offers Pin or Unpin. */
+  canPin: boolean;
   /** UI capability hint only; the publish endpoint still enforces store policy. */
   canPublish: boolean;
   accessMode: AppAccessMode;
@@ -144,6 +153,23 @@ export interface InstalledAppCard {
   iconUrl: string | null;
   /** Optional on the wire; consumers must default to `[]`. */
   suggestedChannelBindings?: SuggestedChannelBinding[];
+}
+
+/**
+ * One entry of the dashboard sidebar: an installed app, or one of the
+ * dashboard's own pages, named as the dashboard names it.
+ */
+export interface SidebarPin {
+  type: "app" | "builtin";
+  id: string;
+}
+
+/**
+ * Answer of `GET /api/sidebar`, and of `PUT` and `DELETE
+ * /api/sidebar/pins/:type/:id` after the write: the sidebar's pins, in order.
+ */
+export interface SidebarResponse {
+  pins: SidebarPin[];
 }
 
 export interface AppListResponse {

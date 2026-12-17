@@ -7,17 +7,16 @@ export interface ApplicationMenuOptions {
   showDashboard(): void;
   /** Opens the open Rome's Settings page. */
   openSettings(): void;
-  openAuditLog(): void;
-  /** The Rome menu's title and items, as the tray shows them. */
-  rome(): { label: string; items: Electron.MenuItemConstructorOptions[] };
-  /** The Rome menu is about to open: a chance to read what it shows next. */
+  /** Updates, Logs, Instances and Log Out, shown below Settings. */
+  romeItems(): Electron.MenuItemConstructorOptions[];
+  /** The menu holding the Rome items is about to open: a chance to read what they show next. */
   onRomeMenuWillShow?(): void;
 }
 
 /**
- * Sets the app menu and returns a rebuild for when the Rome menu's contents
- * change. A rebuild while that menu is open waits until it closes, because
- * replacing the menu dismisses it.
+ * Sets the app menu and returns a rebuild for when the Rome items change. A
+ * rebuild while their menu is open waits until it closes, because replacing
+ * the menu dismisses it.
  */
 export function setupApplicationMenu(options: ApplicationMenuOptions): { rebuild(): void } {
   const isMac = process.platform === "darwin";
@@ -41,21 +40,11 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): { rebuild
       click: () => options.openSettings(),
     };
 
-    // This computer's record of the remote requests it ran. Local only: no page can open it.
-    const auditItem: Electron.MenuItemConstructorOptions = {
-      label: "Computer Use Log…",
-      click: () => options.openAuditLog(),
-    };
-
-    const rome = options.rome();
-    const romeItem: Electron.MenuItemConstructorOptions = {
-      label: rome.label,
-      submenu: rome.items,
-    };
+    const romeItems = options.romeItems();
 
     const template: Electron.MenuItemConstructorOptions[] = [
       // App menu (macOS only). Everything about the application itself: its
-      // version, the Rome it opens, its updates and logs.
+      // version, its updates and logs, the Rome it opens.
       ...(isMac
         ? [
             {
@@ -64,8 +53,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): { rebuild
                 { role: "about" as const },
                 { type: "separator" as const },
                 settingsItem,
-                romeItem,
-                auditItem,
+                ...romeItems,
                 { type: "separator" as const },
                 { role: "services" as const },
                 { type: "separator" as const },
@@ -90,9 +78,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): { rebuild
         label: "File",
         submenu: [
           { role: "close" },
-          ...(isMac
-            ? []
-            : [{ type: "separator" as const }, settingsItem, romeItem, auditItem, quitItem]),
+          ...(isMac ? [] : [{ type: "separator" as const }, settingsItem, ...romeItems, quitItem]),
         ],
       },
 
@@ -154,7 +140,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): { rebuild
     ];
 
     const menu = Menu.buildFromTemplate(template);
-    // The menu that holds the Rome menu: the app menu on a Mac, File elsewhere.
+    // The menu that holds the Rome items: the app menu on a Mac, File elsewhere.
     const holder = menu.items[0]?.submenu;
     holder?.on("menu-will-show", () => {
       open = true;

@@ -19,6 +19,9 @@
     "packages/web/public/**",
     "packages/web/mock/public/**",
     "packages/rome-node-web/public/**",
+    // Pele's published build, which the Android app's WebView loads with a
+    // <script> tag to draw diagrams.
+    "android/app/src/main/assets/**",
     // Scaffolding copied into a new app's directory by `rome init`. It is a
     // template, so its imports resolve against the generated app's manifest
     // rather than this workspace.
@@ -31,7 +34,17 @@
 
   // Host tools the runtime shells out to, installed in the container image or
   // on the operator's machine rather than as npm packages.
-  "ignoreBinaries": ["composio", "rg", "lipo", "vale", "gofmt", "flock", "mkfifo", "swift"],
+  "ignoreBinaries": [
+    "composio",
+    "rg",
+    "lipo",
+    "vale",
+    "gofmt",
+    "flock",
+    "mkfifo",
+    "swift",
+    "chcp.com"
+  ],
 
   // Severity decides the exit code: `error` fails the command, while `warn`
   // prints and passes. The export rules are `warn` because a barrel that
@@ -88,6 +101,9 @@
         "src/bin/*.ts",
         "src/api/routes/__fixtures__/**",
         "drizzle.*.config.ts",
+        // Rstest loads the local unit config by flag and the worker setup by path.
+        "rstest.unit.config.ts",
+        "src/test/reset-unit-worker-state.ts",
         // The team verifier's runs, which its run.sh names to rstest and node.
         "src/test/team/*.verify.ts",
         "src/test/team/merge-report.mjs"

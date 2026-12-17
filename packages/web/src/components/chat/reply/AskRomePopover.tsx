@@ -17,12 +17,30 @@ const SETTLE_MS = 250;
 /** What a resting selection quotes, and the range Ask Rome shows above. */
 export interface AskRomePick {
   quotes: DraftQuote[];
-  range: Range;
+  /** The selection, which Ask Rome shows above, unless `rect` places it. */
+  range?: Range;
+  /**
+   * Where the selection is on the page, for one the window's own ranges cannot
+   * place, such as in an editor or a frame.
+   */
+  rect?: () => DOMRect;
 }
 
+/**
+ * What tells Ask Rome a selection changed besides the page's own events, such
+ * as an editor's or a frame's: it calls `down` and `up` as a pointer is
+ * pressed and let go there, and `change` as the selection changes. Answers
+ * what stops it.
+ */
+export type AskRomeEvents = (events: {
+  down: () => void;
+  up: () => void;
+  change: () => void;
+}) => () => void;
+
 /** Ask Rome's state for one surface, as {@link useAskRome} answers it. */
-export interface AskRome {
-  picked: AskRomePick | null;
+export interface AskRome<P extends AskRomePick = AskRomePick> {
+  picked: P | null;
   writing: boolean;
   setWriting: (writing: boolean) => void;
   note: string;
@@ -35,13 +53,15 @@ export interface AskRome {
  * Ask Rome on a selection (docs/domains/chats.md#comment): reads it once it
  * rests, as `read` answers it. While the pointer is down it is still being
  * made, and a note being written keeps the quotes it was opened with. A null
- * `read` offers nothing. `context` is the element the selection lies in.
+ * `read` offers nothing. `context` is the element the selection lies in, and
+ * `events` what else says the selection changed.
  */
-export function useAskRome(
-  read: (() => AskRomePick | null) | null,
+export function useAskRome<P extends AskRomePick = AskRomePick>(
+  read: (() => P | null) | null,
   context: Element | null,
-): AskRome {
-  const [picked, setPicked] = useState<AskRomePick | null>(null);
+  events?: AskRomeEvents,
+): AskRome<P> {
+  const [picked, setPicked] = useState<P | null>(null);
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState("");
   const anchor = useRef<AskRome["anchor"]["current"]>({
@@ -69,7 +89,8 @@ export function useAskRome(
       if (next) {
         const range = next.range;
         anchor.current = {
-          getBoundingClientRect: () => range.getBoundingClientRect(),
+          getBoundingClientRect:
+            next.rect ?? (() => range?.getBoundingClientRect() ?? new DOMRect()),
           ...(context ? { contextElement: context } : {}),
         };
       }
@@ -94,14 +115,16 @@ export function useAskRome(
     // A long press that starts a touch selection ends without a pointerup.
     document.addEventListener("pointercancel", onUp, true);
     document.addEventListener("selectionchange", onChange);
+    const stop = events?.({ down: onDown, up: onUp, change: onChange });
     return () => {
+      stop?.();
       clearTimeout(timer);
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onUp, true);
       document.removeEventListener("selectionchange", onChange);
     };
-  }, [enabled, context]);
+  }, [enabled, context, events]);
 
   return { picked, writing, setWriting, note, setNote, close, anchor };
 }
@@ -113,14 +136,14 @@ export function useAskRome(
  * that answers a promise keeps the card, with Add off, until it settles, and
  * keeps it with the note when it answers false.
  */
-export function AskRomePopover({
+export function AskRomePopover<P extends AskRomePick>({
   ask,
   refusal,
   onAdd,
 }: {
-  ask: AskRome;
+  ask: AskRome<P>;
   refusal?: string | null;
-  onAdd: (picked: AskRomePick, note: string) => void | Promise<boolean>;
+  onAdd: (picked: P, note: string) => void | Promise<boolean>;
 }) {
   const { t } = useTranslation("chat");
   const coarsePointer = useCoarsePointer();

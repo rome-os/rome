@@ -131,6 +131,9 @@ jobs:
           gh run download "$BUILD_RUN_ID" --repo "$GH_REPO" \
             --name rome-desktop-mac-arm64-signed \
             --dir artifacts/rome-desktop-mac-arm64-signed
+          gh run download "$BUILD_RUN_ID" --repo "$GH_REPO" \
+            --name rome-desktop-windows-x64-unsigned \
+            --dir artifacts/rome-desktop-windows-x64-unsigned
 
       # Two holes the build-side gates cannot close, because this workflow is
       # manual and takes an arbitrary run id.
@@ -152,12 +155,14 @@ jobs:
             *) echo "::error::Run ${BUILD_RUN_ID} was built from ${tag}, not a desktop-v* tag"; exit 1 ;;
           esac
 
-          # Clients compare against the manifest, so it has to agree with the tag.
-          yml_version="$(grep -m1 '^version:' artifacts/rome-desktop-mac-arm64-signed/latest-mac.yml | awk '{print $2}')"
-          if [ "$version" != "$yml_version" ]; then
-            echo "::error::Tag version ${version} does not match manifest ${yml_version}"
-            exit 1
-          fi
+          # Clients compare against the manifests, so they have to agree with the tag.
+          for yml in artifacts/rome-desktop-mac-arm64-signed/latest-mac.yml artifacts/rome-desktop-windows-x64-unsigned/latest.yml; do
+            yml_version="$(grep -m1 '^version:' "$yml" | awk '{print $2}')"
+            if [ "$version" != "$yml_version" ]; then
+              echo "::error::Tag version ${version} does not match ${yml} (${yml_version})"
+              exit 1
+            fi
+          done
           echo "Publishing ${version} from ${tag}."
 
       - name: Stage update feed
@@ -166,8 +171,10 @@ jobs:
           shopt -s nullglob
 
           mac_arm64_dir="artifacts/rome-desktop-mac-arm64-signed"
+          win_x64_dir="artifacts/rome-desktop-windows-x64-unsigned"
           stage_root="stage/desktop"
           mac_arm64_stage="${stage_root}/${UPDATE_CHANNEL}/darwin/arm64"
+          win_x64_stage="${stage_root}/${UPDATE_CHANNEL}/win32/x64"
 
           require_artifacts() {
             local label="$1"
@@ -184,9 +191,16 @@ jobs:
           require_artifacts "macOS arm64 blockmap" "${mac_arm64_dir}"/*.blockmap
           require_artifacts "macOS arm64 latest-mac.yml" "${mac_arm64_dir}"/latest-mac.yml
 
+          require_artifacts "Windows x64 installer" "${win_x64_dir}"/*.exe
+          require_artifacts "Windows x64 blockmap" "${win_x64_dir}"/*.exe.blockmap
+          require_artifacts "Windows x64 latest.yml" "${win_x64_dir}"/latest.yml
+
           mkdir -p "$mac_arm64_stage"
           cp "${mac_arm64_dir}"/*.dmg "${mac_arm64_dir}"/*.zip "${mac_arm64_dir}"/*.blockmap "$mac_arm64_stage/"
           cp "${mac_arm64_dir}"/latest-mac.yml "$mac_arm64_stage/"
+
+          mkdir -p "$win_x64_stage"
+          cp "${win_x64_dir}"/*.exe "${win_x64_dir}"/*.exe.blockmap "${win_x64_dir}"/latest.yml "$win_x64_stage/"
 
       - name: Install SSH helpers
         run: |
@@ -215,30 +229,33 @@ jobs:
 
           # The build's newest-tag check is stale by now — any successful run id can
           # be picked later — so the deployed feed has the last word. A version is
-          # published once; repair by releasing the next number.
-          version="$(awk '/^version:/ {print $2; exit}' "stage/desktop/${UPDATE_CHANNEL}/darwin/arm64/latest-mac.yml")"
-          # Privileged where the deploy below is, using its own sudo test, so an
-          # unreadable feed cannot pass for a missing one. Exit 9 can only come from
-          # the inner shell having run, so sudo being refused stops the publish
-          # instead of reading as an empty channel.
-          remote_yml="${remote_channel_dir}/darwin/arm64/latest-mac.yml"
-          rc=0
-          deployed_yml="$(sshpass -e "${ssh_cmd[@]}" "$ssh_target" \
-            "if command -v sudo >/dev/null 2>&1 && [ \$(id -u) -ne 0 ]; then S='sudo -n'; else S=; fi; \$S sh -c \"[ -e '$remote_yml' ] || exit 9; cat '$remote_yml'\"")" || rc=$?
-          case "$rc" in
-            0) deployed="$(printf '%s\n' "$deployed_yml" | awk '/^version:/ {print $2; exit}')"
-               if [ -z "$deployed" ]; then
-                 echo "::error::The deployed manifest carries no version — refusing to publish over it"
-                 exit 1
-               fi ;;
-            9) deployed="" ;;
-            *) echo "::error::Could not read the deployed manifest (ssh exit ${rc})"; exit 1 ;;
-          esac
-          if [ -n "$deployed" ] && { [ "$deployed" = "$version" ] ||
-             [ "$(printf '%s\n%s\n' "$version" "$deployed" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" != "$version" ]; }; then
-            echo "::error::${version} is not above the published ${deployed} — refusing to roll the feed back"
-            exit 1
-          fi
+          # published once; repair by releasing the next number. Each platform's
+          # manifest is checked, and a platform with none yet takes any version.
+          for manifest in darwin/arm64/latest-mac.yml win32/x64/latest.yml; do
+            version="$(awk '/^version:/ {print $2; exit}' "stage/desktop/${UPDATE_CHANNEL}/${manifest}")"
+            # Privileged where the deploy below is, using its own sudo test, so an
+            # unreadable feed cannot pass for a missing one. Exit 9 can only come from
+            # the inner shell having run, so sudo being refused stops the publish
+            # instead of reading as an empty channel.
+            remote_yml="${remote_channel_dir}/${manifest}"
+            rc=0
+            deployed_yml="$(sshpass -e "${ssh_cmd[@]}" "$ssh_target" \
+              "if command -v sudo >/dev/null 2>&1 && [ \$(id -u) -ne 0 ]; then S='sudo -n'; else S=; fi; \$S sh -c \"[ -e '$remote_yml' ] || exit 9; cat '$remote_yml'\"")" || rc=$?
+            case "$rc" in
+              0) deployed="$(printf '%s\n' "$deployed_yml" | awk '/^version:/ {print $2; exit}')"
+                 if [ -z "$deployed" ]; then
+                   echo "::error::The deployed ${manifest} carries no version — refusing to publish over it"
+                   exit 1
+                 fi ;;
+              9) deployed="" ;;
+              *) echo "::error::Could not read the deployed ${manifest} (ssh exit ${rc})"; exit 1 ;;
+            esac
+            if [ -n "$deployed" ] && { [ "$deployed" = "$version" ] ||
+               [ "$(printf '%s\n%s\n' "$version" "$deployed" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" != "$version" ]; }; then
+              echo "::error::${version} is not above the published ${deployed} (${manifest}) — refusing to roll the feed back"
+              exit 1
+            fi
+          done
 
           sshpass -e "${ssh_cmd[@]}" "$ssh_target" "rm -rf '$remote_stage_dir' && mkdir -p '$remote_stage_dir'"
 
@@ -330,8 +347,8 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "version=${tag#desktop-v}" >> "$GITHUB_OUTPUT"
 
-      - name: Download approved DMG
-        id: dmg
+      - name: Download approved installers
+        id: installers
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -339,15 +356,20 @@ jobs:
           gh run download "$BUILD_RUN_ID" \
             --name rome-desktop-mac-arm64-signed \
             --dir artifacts
+          gh run download "$BUILD_RUN_ID" \
+            --name rome-desktop-windows-x64-unsigned \
+            --dir artifacts
 
           dmgs=(artifacts/*.dmg)
-          if [ "${#dmgs[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one DMG in run ${BUILD_RUN_ID}, found ${#dmgs[@]}"
+          exes=(artifacts/*.exe)
+          if [ "${#dmgs[@]}" -ne 1 ] || [ "${#exes[@]}" -ne 1 ]; then
+            echo "::error::Expected one DMG and one installer in run ${BUILD_RUN_ID}, found ${#dmgs[@]} and ${#exes[@]}"
             exit 1
           fi
-          (cd artifacts && sha256sum -- "$(basename "${dmgs[0]}")" > SHA256SUMS)
+          (cd artifacts && sha256sum -- "$(basename "${dmgs[0]}")" "$(basename "${exes[0]}")" > SHA256SUMS)
           cat artifacts/SHA256SUMS
-          echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
+          echo "dmg=${dmgs[0]}" >> "$GITHUB_OUTPUT"
+          echo "exe=${exes[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Write release notes
         env:
@@ -367,10 +389,12 @@ jobs:
           )"
 
           {
-            echo "Signed and notarized Rome for Apple silicon Macs. Installed apps update on their own; download the DMG for a new install and check it with \`shasum -a 256 -c SHA256SUMS\`."
+            echo "Rome for Apple silicon Macs (signed and notarized) and for Windows x64. Installed apps update on their own; for a new install, download the DMG or the installer and check it against \`SHA256SUMS\`."
+            echo
+            echo "The Windows installer is not signed yet, so SmartScreen warns the first time it runs: choose **More info**, then **Run anyway**."
             echo
             if [ -z "$prev" ]; then
-              echo "First Rome for Mac release on GitHub."
+              echo "First Rome desktop release on GitHub."
             else
               echo "## Changes since ${prev}"
               echo
@@ -395,7 +419,8 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag }}
           VERSION: ${{ steps.tag.outputs.version }}
-          DMG: ${{ steps.dmg.outputs.path }}
+          DMG: ${{ steps.installers.outputs.dmg }}
+          EXE: ${{ steps.installers.outputs.exe }}
         run: |
           set -euo pipefail
 
@@ -405,7 +430,8 @@ jobs:
           gh release create "$TAG" \
             --verify-tag \
             --latest=false \
-            --title "Rome for Mac ${VERSION}" \
+            --title "Rome for Mac and Windows ${VERSION}" \
             --notes-file release-notes.md \
             "$DMG" \
+            "$EXE" \
             artifacts/SHA256SUMS

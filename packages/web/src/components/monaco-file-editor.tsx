@@ -99,6 +99,8 @@ interface MonacoFileEditorProps {
   onChange: (value: string) => void;
   onBlur?: () => void;
   readOnly?: boolean;
+  /** Hears the editor once it is up, and null once it is gone. */
+  onEditor?: (editor: Parameters<OnMount>[0] | null) => void;
 }
 
 export function MonacoFileEditor({
@@ -108,6 +110,7 @@ export function MonacoFileEditor({
   onBlur,
   onChange,
   readOnly,
+  onEditor,
 }: MonacoFileEditorProps) {
   const { resolved } = useTheme();
   const language = useMemo(() => detectLanguage(path), [path]);
@@ -133,7 +136,11 @@ export function MonacoFileEditor({
       onMount={
         ((editor) => {
           const disposable = editor.onDidBlurEditorText(() => onBlur?.());
-          editor.onDidDispose(() => disposable.dispose());
+          onEditor?.(editor);
+          editor.onDidDispose(() => {
+            disposable.dispose();
+            onEditor?.(null);
+          });
         }) satisfies OnMount
       }
       options={{

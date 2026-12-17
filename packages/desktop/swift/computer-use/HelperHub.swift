@@ -152,7 +152,9 @@ final class HelperHub: @unchecked Sendable {
             return
         }
         if let desktop, let failure = DispatchQueue.main.sync(execute: { desktop.consoleFailure() }) {
-            try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode))
+            try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode,
+                                                 coverCode: hello.coverCode, capturePromptCode: hello.capturePromptCode,
+                                                 occluder: failure.occluder))
             connection.end()
             return
         }
@@ -170,7 +172,7 @@ final class HelperHub: @unchecked Sendable {
         defer { ended(link) }
 
         var result: [String: Any] = ["instance": instance, "helperPid": getpid(), "locale": hello.locale.rawValue,
-                                     "sessionApi": 5]
+                                     "sessionApi": 8]
         do {
             let permissions = hello.includeAccess ? sharedPermissions() : nil
             if let permissions { result["access"] = try permissions.start() }
@@ -178,7 +180,8 @@ final class HelperHub: @unchecked Sendable {
             permissions?.monitor()
         } catch {
             try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error",
-                                                 promptCode: hello.promptCode))
+                                                 promptCode: hello.promptCode, coverCode: hello.coverCode,
+                                                 capturePromptCode: hello.capturePromptCode))
             return
         }
         let watchdog = repeating(.milliseconds(100)) { try? connection.verify() }
@@ -222,7 +225,7 @@ final class HelperHub: @unchecked Sendable {
                     var status = admission.status()
                     status["instance"] = instance
                     try connection.send(Wire.reply(request.id, result: status))
-                case "windows", "bind", "unbind", "observe", "act":
+                case "windows", "bind", "unbind", "readWindows", "get", "act":
                     let runDeadline = request.windowBudgetMs.map { receivedAt + .milliseconds($0) }
                     let waitDeadline = request.queueWaitMs.map { receivedAt + .milliseconds($0) }
                     let deadline = min(waitDeadline ?? .distantFuture, runDeadline ?? .distantFuture)
@@ -242,7 +245,9 @@ final class HelperHub: @unchecked Sendable {
                 }
             } catch let failure as Failure {
                 if failure.code == "connection_closed" || failure.code == "process_identity_changed" { return }
-                try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode))
+                try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode,
+                                                  coverCode: link.hello.coverCode,
+                                                  capturePromptCode: link.hello.capturePromptCode))
             } catch { return }
         }
     }
@@ -254,6 +259,8 @@ final class HelperHub: @unchecked Sendable {
         }
         object["owner"] = String(link.id)
         object["promptCode"] = link.hello.promptCode
+        object["coverCode"] = link.hello.coverCode
+        object["capturePromptCode"] = link.hello.capturePromptCode
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped

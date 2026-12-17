@@ -130,7 +130,7 @@ export function TurnSummaryGroup({
                   <p
                     className={cn(
                       "truncate text-aux",
-                      live || allComplete ? "text-primary" : "text-muted-foreground",
+                      live || allComplete ? "text-primary-text" : "text-muted-foreground",
                     )}
                   >
                     {status}

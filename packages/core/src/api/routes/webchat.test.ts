@@ -476,6 +476,32 @@ describe("Webchat API", () => {
     ]);
   });
 
+  it("names a promoted fork a fork chat in the list, in search and on its own read", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };
+    await deps.webchatRepo.createSession("parent-chat", "Parent");
+    await deps.webchatRepo.ensureRomeSession({
+      id: "promoted-fork",
+      parentSessionId: "parent-chat",
+      type: "fork",
+      name: "Launch fork",
+      agentName: "main",
+    });
+    await deps.webchatRepo.promoteForkToChat("promoted-fork");
+    await deps.webchatRepo.addBackendMessage("promoted-fork", "turn-fork", [
+      { type: "text", content: "the launch plan" },
+    ]);
+    const read = async <T>(path: string) =>
+      (await (await runWithSessionActor(guardian, () => app.request(path))).json()) as T;
+    const listed = await read<{ id: string; kind: string }[]>("/chat/sessions");
+    expect(listed.find((chat) => chat.id === "promoted-fork")?.kind).toBe("fork");
+    const found = await read<{ session: { id: string; kind: string } }[]>(
+      "/chat/sessions/search?q=launch",
+    );
+    expect(found.find((match) => match.session.id === "promoted-fork")?.session.kind).toBe("fork");
+    expect((await read<{ kind: string }>("/chat/sessions/promoted-fork")).kind).toBe("fork");
+  });
+
   it("finds chats by name when asked, the caller's own only, and says what matched", async () => {
     const app = createWebchatRuntime(deps).routes;
     const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
@@ -1723,7 +1749,7 @@ describe("Webchat API", () => {
         { sessionId: childSessionId, turnId: childTurnId },
         { sessionId: secondChildSessionId, turnId: secondChildTurnId },
       ],
-      { sessionActivityCutoff: expect.any(Date) },
+      { sessionActivityCutoff: expect.any(Date), storedSummaryVersion: 1 },
     );
     expect(getTraceContentByTurn).not.toHaveBeenCalled();
     expect(await deps.webchatRepo.getMessageContent("parent-summary-trace")).not.toContain(
@@ -5530,12 +5556,13 @@ describe("Webchat API", () => {
         const stream = await (await app.request(`/chat/turns/${turnId}/stream`)).text();
         if (id === "ordinary-quota") expect(stream).toContain("quota_exhausted");
         expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(
-          id === "concierge" ? "openai/gpt-6.1-sol" : "anthropic/claude-sonnet-5-5",
+          id === "concierge" ? "openai/gpt-6.3-astra" : "anthropic/claude-sonnet-5-5",
         );
         expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
           expect.anything(),
           expect.objectContaining({
-            selectionId: id === "concierge" ? "openai/gpt-6.1-sol" : "anthropic/claude-sonnet-5-5",
+            selectionId:
+              id === "concierge" ? "openai/gpt-6.3-astra" : "anthropic/claude-sonnet-5-5",
             // A Concierge chat runs at its agent's effort, whatever the send asks.
             reasoningEffort: id === "concierge" ? undefined : "high",
           }),
@@ -9533,6 +9560,7 @@ describe("Webchat API", () => {
     it("carries agent renames on both status transports and removes listeners on close", async () => {
       const listeners = new Set<(event: string, data: unknown) => void>();
       deps.agentNameEvents = {
+        renamed: () => {},
         subscribe(emit) {
           listeners.add(emit);
           return () => {

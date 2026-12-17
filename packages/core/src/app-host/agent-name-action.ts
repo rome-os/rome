@@ -1,9 +1,10 @@
 import type { ActionRegistry } from "../apps/actions/types.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { LiveEventEmit } from "../lib/live-event.js";
-import { applyAgentName } from "../instance/guardian-profile/index.js";
+import { agentNameSchema, applyAgentName } from "../instance/guardian-profile/index.js";
 
 export interface AgentNameEvents {
+  renamed(agentName: string): void;
   subscribe(emit: LiveEventEmit): () => void;
 }
 
@@ -15,6 +16,9 @@ export function registerAgentNameAction(
   },
 ): AgentNameEvents {
   const listeners = new Set<LiveEventEmit>();
+  function renamed(agentName: string) {
+    for (const emit of listeners) emit("agent_name_changed", { agentName });
+  }
   actions.register({
     config: {
       name: "core:set_agent_name",
@@ -35,27 +39,21 @@ export function registerAgentNameAction(
       additionalProperties: false,
     },
     execute: async (args) => {
-      if (typeof args.name !== "string" || /[\r\n\u2028\u2029]/u.test(args.name)) {
-        return { status: "error", error: "Agent name must be a single line of text." };
-      }
-      const agentName = args.name.trim();
-      if (!agentName || Array.from(agentName).length > 60) {
-        return {
-          status: "error",
-          error: "Agent name must contain 1 to 60 characters after trimming.",
-        };
-      }
+      const parsed = agentNameSchema.safeParse(args.name);
+      if (!parsed.success) return { status: "error", error: parsed.error.issues[0].message };
+      const agentName = parsed.data;
       try {
         await applyAgentName(agentName, deps.settingsRepo);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         return { status: "error", error: `Could not save the agent name: ${reason}` };
       }
-      for (const emit of listeners) emit("agent_name_changed", { agentName });
+      renamed(agentName);
       return { status: "ok", data: { agentName } };
     },
   });
   return {
+    renamed,
     subscribe(emit) {
       listeners.add(emit);
       return () => {

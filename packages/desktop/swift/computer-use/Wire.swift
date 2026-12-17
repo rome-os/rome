@@ -33,12 +33,14 @@ struct Request: Decodable {
     let budgetMs: Int?
     /// Set by the serving helper: the connection-scoped owner.
     let owner: String?
-    /// The serving helper copies this flag from the connection's hello.
+    /// The serving helper copies these flags from the connection's hello.
     let promptCode: Bool
+    let coverCode: Bool
+    let capturePromptCode: Bool
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, promptCode, budgetMs, queueWaitMs
+        case v, id, method, params, includeOccluder, owner, promptCode, coverCode, capturePromptCode, budgetMs, queueWaitMs
     }
 
     struct Field: CodingKey {
@@ -56,18 +58,32 @@ struct Request: Decodable {
     }
 
     func validateWindowFields() throws {
-        let fields: Set<String>
+        var fields: Set<String>
         switch method {
         case "windows": fields = ["application"]
-        case "bind": fields = ["window"]
+        case "bind":
+            fields = ["bundleId", "instanceId", "windows"]
+            guard let bundle = params?.bundleId, !bundle.isEmpty, bundle.utf8.count <= 256,
+                  !bundle.utf8.contains(0), bundle.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { throw Failure("invalid_request") }
+            if let instance = params?.instanceId, instance.isEmpty || instance.utf8.count > 64 { throw Failure("invalid_request") }
+        case "readWindows":
+            fields = ["binding", "windows", "requireAll"]
+            guard params?.binding != nil, params?.windows != nil, params?.requireAll != nil else {
+                throw Failure("invalid_request")
+            }
         case "unbind": fields = ["binding"]
-        case "observe":
-            fields = ["binding", "element", "screenshot"]
+        case "get", "act":
+            fields = ["binding", "window", "element", "screenshot"]
+            guard let window = params?.window, window != 0 else { throw Failure("invalid_request") }
             if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
-        case "act":
-            fields = ["binding", "steps", "observe"]
-            guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
+            if method == "act" {
+                fields.insert("steps")
+                guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
+            }
         default: return
+        }
+        if let windows = params?.windows, windows.count > 64 || windows.contains(0) || Set(windows).count != windows.count {
+            throw Failure("invalid_request")
         }
         if budgetMs != nil, windowBudgetMs == nil { throw Failure("invalid_request") }
         guard parameterKeys.isSubset(of: fields) else { throw Failure("invalid_request") }
@@ -80,6 +96,8 @@ struct Request: Decodable {
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
         promptCode = try fields.decodeIfPresent(Bool.self, forKey: .promptCode) ?? false
+        coverCode = try fields.decodeIfPresent(Bool.self, forKey: .coverCode) ?? false
+        capturePromptCode = try fields.decodeIfPresent(Bool.self, forKey: .capturePromptCode) ?? false
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
@@ -95,32 +113,15 @@ struct Request: Decodable {
     struct Parameters: Decodable {
         let afterRevision: Int?
         let application: String?
+        let bundleId: String?
+        let instanceId: String?
+        let windows: [CGWindowID]?
+        let requireAll: Bool?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?
         let element: Int?
         let steps: [ActionStep]?
-        let observe: ObserveOptions?
-    }
-
-    struct ObserveOptions: Decodable {
-        let element: Int?
-        let screenshot: Bool
-
-        init(from decoder: Decoder) throws {
-            if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
-                guard flag else { throw Failure("invalid_request") }
-                element = nil
-                screenshot = false
-                return
-            }
-            let fields = try decoder.container(keyedBy: Field.self)
-            guard fields.allKeys.allSatisfy({ ["element", "screenshot"].contains($0.stringValue) }) else { throw Failure("invalid_request") }
-            guard try !fields.allKeys.contains(where: { try fields.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
-            element = try fields.decodeIfPresent(Int.self, forKey: Field(stringValue: "element")!)
-            screenshot = try fields.decodeIfPresent(Bool.self, forKey: Field(stringValue: "screenshot")!) ?? false
-            if let element, element < 1 { throw Failure("invalid_request") }
-        }
     }
 
     enum Value: Decodable {
@@ -145,6 +146,10 @@ struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
     let promptCode: Bool
+    /// The host understands `screen_covered` and its occluder.
+    let coverCode: Bool
+    /// The host understands `screen_capture_prompt_active`.
+    let capturePromptCode: Bool
 
     private struct Envelope: Decodable {
         let params: Options
@@ -155,16 +160,20 @@ struct Hello {
         let locale: String?
         let includeAccess: Bool?
         let promptCode: Bool?
+        let coverCode: Bool?
+        let capturePromptCode: Bool?
     }
 
     init(_ data: Data, preferred: [String]) throws {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 8 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
         promptCode = options.promptCode ?? false
+        coverCode = options.coverCode ?? false
+        capturePromptCode = options.capturePromptCode ?? false
     }
 }
 
@@ -221,19 +230,25 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String, promptCode: Bool = false, occluder: WindowOccluder? = nil,
-                        completedSteps: Int? = nil) throws -> Data {
+    static func failure(_ id: String?, _ code: String, promptCode: Bool = false, coverCode: Bool = false,
+                        capturePromptCode: Bool = false,
+                        occluder: WindowOccluder? = nil, completedSteps: Int? = nil) throws -> Data {
         let legacyPrompt = code == "security_prompt_active" && !promptCode
-        var error: [String: Any] = ["code": legacyPrompt ? "console_unavailable" : code]
+        let legacyCover = code == "screen_covered" && !coverCode
+        let legacyCapture = code == "screen_capture_prompt_active" && !capturePromptCode
+        var error: [String: Any] = [
+            "code": legacyCapture ? "capture_failed" : legacyPrompt || legacyCover ? "console_unavailable" : code,
+        ]
         error["completedSteps"] = completedSteps
-        error["occluder"] = occluder?.metadata
+        error["occluder"] = legacyCover ? nil : occluder?.metadata
         return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
     }
 
     static func failure(_ request: Request, _ failure: Failure) throws -> Data {
         // Legacy hosts reject error fields they did not request.
-        try Wire.failure(request.id, failure.code, promptCode: request.promptCode,
-                         occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
+        let occluder = request.includeOccluder || failure.code == "screen_covered" ? failure.occluder : nil
+        return try Wire.failure(request.id, failure.code, promptCode: request.promptCode, coverCode: request.coverCode,
+                                capturePromptCode: request.capturePromptCode, occluder: occluder, completedSteps: failure.completedSteps)
     }
 
     struct Image {

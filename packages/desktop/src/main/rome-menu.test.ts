@@ -33,52 +33,72 @@ const noActions = {
   checkForUpdates: rs.fn(),
   installUpdate: rs.fn(),
   setAutoCheck: rs.fn(),
+  viewComputerUseLogs: rs.fn(),
   viewLogs: rs.fn(),
   signOut: rs.fn(),
 };
 
-const labels = (items: Electron.MenuItemConstructorOptions[]) =>
-  items.map((item) => (item.type === "separator" ? "—" : item.label));
+type Item = Electron.MenuItemConstructorOptions;
 
-const click = (item: Electron.MenuItemConstructorOptions | undefined, checked = false) =>
+/** Each item's label, with a submenu's labels after it in brackets. */
+const labels = (items: Item[]): unknown[] =>
+  items.map((item) =>
+    item.type === "separator"
+      ? "—"
+      : Array.isArray(item.submenu)
+        ? [item.label, labels(item.submenu)]
+        : item.label,
+  );
+
+/** The item at a path of labels, such as ["Updates", "Check for Updates…"]. */
+const at = (items: Item[], ...path: string[]): Item | undefined => {
+  let item: Item | undefined;
+  let level: Item[] = items;
+  for (const label of path) {
+    item = level.find((entry) => entry.label === label);
+    level = (item?.submenu as Item[] | undefined) ?? [];
+  }
+  return item;
+};
+
+const submenu = (items: Item[], label: string) => at(items, label)?.submenu as Item[];
+
+const click = (item: Item | undefined, checked = false) =>
   (item?.click as (item: { checked: boolean }) => void)({ checked });
 
 describe("romeMenuItems", () => {
-  it("lists the Romes with the open one ticked, then updates, logs and sign-out", () => {
+  it("groups updates, logs and the Romes, then logs out", () => {
     const items = romeMenuItems(view(), noActions);
     expect(labels(items)).toEqual([
-      "Ray's Rome",
-      "Team Rome — Stopped",
-      "—",
-      "Check for Updates…",
-      "Automatically Check for Updates",
-      "—",
-      "View Logs",
-      "Sign Out…",
+      ["Updates", ["Check for Updates…", "Update Automatically"]],
+      ["Logs", ["Computer Use Logs…", "Rome Logs"]],
+      ["Instances", ["Ray's Rome", "Team Rome — Stopped"]],
+      "Log Out…",
     ]);
-    expect(items.slice(0, 2).map((item) => [item.type, item.checked])).toEqual([
+    expect(submenu(items, "Instances").map((item) => [item.type, item.checked])).toEqual([
       ["radio", true],
       ["radio", false],
     ]);
-    expect(items[4]).toMatchObject({ type: "checkbox", checked: true });
+    expect(at(items, "Updates", "Update Automatically")).toMatchObject({
+      type: "checkbox",
+      checked: true,
+    });
   });
 
-  it("offers sign-in and no sign-out while signed out", () => {
+  it("offers sign-in and no log-out while signed out", () => {
     const items = romeMenuItems(view({ signedIn: false, current: null, romes: null }), noActions);
     expect(labels(items)).toEqual([
-      "Sign In…",
-      "—",
-      "Check for Updates…",
-      "Automatically Check for Updates",
-      "—",
-      "View Logs",
+      ["Updates", ["Check for Updates…", "Update Automatically"]],
+      ["Logs", ["Computer Use Logs…", "Rome Logs"]],
+      ["Instances", ["Sign In…"]],
     ]);
   });
 
   it("names the open Rome before its account list has loaded", () => {
     const items = romeMenuItems(view({ romes: null }), noActions);
-    expect(items[0]).toMatchObject({ label: "Ray's Rome", checked: true });
-    expect(items[1]).toEqual({ type: "separator" });
+    expect(submenu(items, "Instances")).toEqual([
+      expect.objectContaining({ label: "Ray's Rome", checked: true }),
+    ]);
   });
 
   it.each([
@@ -97,7 +117,7 @@ describe("romeMenuItems", () => {
     [{ state: "idle" }, "Check for Updates…", true],
   ] as const)("shows the update item for %o", (update, label, enabled) => {
     const items = romeMenuItems(view({ update: { ...upToDate, ...update } }), noActions);
-    const item = items.find((entry) => entry.label === label);
+    const item = at(items, "Updates", label);
     expect(item).toBeDefined();
     expect(item?.enabled ?? true).toBe(enabled);
   });
@@ -109,13 +129,9 @@ describe("romeMenuItems", () => {
       "zh-Hans",
     );
     expect(labels(items)).toEqual([
-      "Ray's Rome",
-      "Team Rome — 已停止",
-      "—",
-      "重启以安装",
-      "自动检查更新",
-      "—",
-      "查看日志",
+      ["更新", ["重启以安装", "自动更新"]],
+      ["日志", ["Computer Use 日志…", "Rome 日志"]],
+      ["实例", ["Ray's Rome", "Team Rome — 已停止"]],
       "退出登录…",
     ]);
   });
@@ -127,22 +143,28 @@ describe("romeMenuItems", () => {
       checkForUpdates: rs.fn(),
       installUpdate: rs.fn(),
       setAutoCheck: rs.fn(),
+      viewComputerUseLogs: rs.fn(),
       viewLogs: rs.fn(),
       signOut: rs.fn(),
     };
     const items = romeMenuItems(view(), actions);
-    const byLabel = (label: string) => items.find((item) => item.label === label);
-    click(byLabel("Team Rome — Stopped"));
-    click(byLabel("Check for Updates…"));
-    click(byLabel("Automatically Check for Updates"), false);
-    click(byLabel("View Logs"));
-    click(byLabel("Sign Out…"));
+    click(at(items, "Instances", "Team Rome — Stopped"));
+    click(at(items, "Updates", "Check for Updates…"));
+    click(at(items, "Updates", "Update Automatically"), false);
+    click(at(items, "Logs", "Computer Use Logs…"));
+    click(at(items, "Logs", "Rome Logs"));
+    click(at(items, "Log Out…"));
     expect(actions.choose).toHaveBeenCalledWith(team);
     expect(actions.checkForUpdates).toHaveBeenCalled();
     expect(actions.setAutoCheck).toHaveBeenCalledWith(false);
+    expect(actions.viewComputerUseLogs).toHaveBeenCalled();
     expect(actions.viewLogs).toHaveBeenCalled();
     expect(actions.signOut).toHaveBeenCalled();
-    click(romeMenuItems(view({ update: { ...upToDate, state: "downloaded" } }), actions)[3]);
+    const downloaded = romeMenuItems(
+      view({ update: { ...upToDate, state: "downloaded" } }),
+      actions,
+    );
+    click(at(downloaded, "Updates", "Restart to Install"));
     expect(actions.installUpdate).toHaveBeenCalled();
   });
 });
@@ -173,6 +195,7 @@ function setup(patch: Partial<RomeMenuDeps> = {}) {
       signedIn = false;
     }),
     openLogs: rs.fn(async () => {}),
+    openComputerUseLogs: rs.fn(),
     updater: {
       status: () => status,
       check: rs.fn(async () => {}),
@@ -206,10 +229,13 @@ describe("createRomeMenu", () => {
     const { menu } = setup();
     const changed = rs.fn();
     menu.onChange(changed);
-    expect(labels(menu.items())[0]).toBe("Sign In…");
+    expect(labels(submenu(menu.items(), "Instances"))).toEqual(["Sign In…"]);
     await menu.refresh();
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(labels(menu.items()).slice(0, 2)).toEqual(["Ray's Rome", "Team Rome — Stopped"]);
+    expect(labels(submenu(menu.items(), "Instances"))).toEqual([
+      "Ray's Rome",
+      "Team Rome — Stopped",
+    ]);
   });
 
   it("reads once for several menus opening together", async () => {
@@ -224,7 +250,10 @@ describe("createRomeMenu", () => {
     await menu.refresh();
     listRomes.mockRejectedValueOnce(new Error("offline"));
     await menu.refresh();
-    expect(labels(menu.items()).slice(0, 2)).toEqual(["Ray's Rome", "Team Rome — Stopped"]);
+    expect(labels(submenu(menu.items(), "Instances"))).toEqual([
+      "Ray's Rome",
+      "Team Rome — Stopped",
+    ]);
   });
 
   it("shows sign-in again when Rome Cloud rejected the credential while listing", async () => {
@@ -237,7 +266,7 @@ describe("createRomeMenu", () => {
       },
     });
     await menu.refresh();
-    expect(labels(menu.items())[0]).toBe("Sign In…");
+    expect(labels(submenu(menu.items(), "Instances"))).toEqual(["Sign In…"]);
   });
 
   it("asks before switching, and switches only on yes", async () => {
@@ -246,7 +275,7 @@ describe("createRomeMenu", () => {
     const changed = rs.fn();
     menu.onChange(changed);
     answer(false);
-    click(menu.items()[1]);
+    click(submenu(menu.items(), "Instances")[1]);
     await settle();
     expect(asked.at(-1)).toMatchObject({
       message: "Switch to Team Rome?",
@@ -258,7 +287,7 @@ describe("createRomeMenu", () => {
     // The radio ticked itself on the click; the rebuild puts the tick back.
     expect(changed).toHaveBeenCalled();
     answer(true);
-    click(menu.items()[1]);
+    click(submenu(menu.items(), "Instances")[1]);
     await settle();
     expect(deps.choose).toHaveBeenCalledWith(team);
   });
@@ -266,7 +295,7 @@ describe("createRomeMenu", () => {
   it("does not say it restarts when no Rome is open yet", async () => {
     const { menu, asked } = setup({ romeOpen: () => false });
     await menu.refresh();
-    click(menu.items()[1]);
+    click(submenu(menu.items(), "Instances")[1]);
     await settle();
     expect(asked.at(-1)?.detail).toBeUndefined();
   });
@@ -274,29 +303,29 @@ describe("createRomeMenu", () => {
   it("does nothing for the Rome that is already open", async () => {
     const { menu, deps } = setup();
     await menu.refresh();
-    click(menu.items()[0]);
+    click(submenu(menu.items(), "Instances")[0]);
     await settle();
     expect(deps.confirm).not.toHaveBeenCalled();
     expect(deps.choose).not.toHaveBeenCalled();
   });
 
-  it("asks before signing out, then reads the account again", async () => {
+  it("asks before logging out, then reads the account again", async () => {
     const { menu, deps, asked, answer } = setup();
     await menu.refresh();
     answer(false);
-    click(menu.items().find((item) => item.label === "Sign Out…"));
+    click(at(menu.items(), "Log Out…"));
     await settle();
     expect(deps.signOut).not.toHaveBeenCalled();
     answer(true);
-    click(menu.items().find((item) => item.label === "Sign Out…"));
+    click(at(menu.items(), "Log Out…"));
     await settle();
     await settle();
     expect(asked.at(-1)).toMatchObject({
-      message: "Sign out of Rome Cloud?",
-      buttons: ["Sign Out", "Cancel"],
+      message: "Log out of Rome Cloud?",
+      buttons: ["Log Out", "Cancel"],
     });
     expect(deps.signOut).toHaveBeenCalledTimes(1);
-    expect(labels(menu.items())[0]).toBe("Sign In…");
+    expect(labels(submenu(menu.items(), "Instances"))).toEqual(["Sign In…"]);
   });
 
   it("answers whether the dashboard's sign-out went ahead", async () => {
@@ -320,16 +349,15 @@ describe("createRomeMenu", () => {
   it("passes update, log and sign-in clicks through", async () => {
     const { menu, deps } = setup();
     const items = menu.items();
-    click(items[0]);
-    click(items.find((item) => item.label === "Check for Updates…"));
-    click(
-      items.find((item) => item.label === "Automatically Check for Updates"),
-      false,
-    );
-    click(items.find((item) => item.label === "View Logs"));
+    click(at(items, "Instances", "Sign In…"));
+    click(at(items, "Updates", "Check for Updates…"));
+    click(at(items, "Updates", "Update Automatically"), false);
+    click(at(items, "Logs", "Computer Use Logs…"));
+    click(at(items, "Logs", "Rome Logs"));
     expect(deps.showSignIn).toHaveBeenCalled();
     expect(deps.updater.check).toHaveBeenCalled();
     expect(deps.updater.setAutoCheck).toHaveBeenCalledWith(false);
+    expect(deps.openComputerUseLogs).toHaveBeenCalled();
     expect(deps.openLogs).toHaveBeenCalled();
   });
 });

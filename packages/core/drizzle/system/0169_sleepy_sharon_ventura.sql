@@ -1,0 +1,1 @@
+CREATE INDEX `idx_concierge_follow_items_owner_clock` ON `concierge_follow_items` (`owner_key`,`created_at`);

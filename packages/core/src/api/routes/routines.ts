@@ -2,6 +2,11 @@ import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { routines } from "../../db/schema.js";
 import { publicRoutineRow } from "../../db/repositories/routines.js";
+import {
+  currentSessionActor,
+  type SessionActor,
+  sessionOwnerKey,
+} from "../../access/session-actor.js";
 import { ownerOfChat } from "../../webchat/owner.js";
 import { isTaskChat } from "../../webchat/privacy.js";
 import { resolveOneOffDate } from "../../routines/schedule-trigger-provider.js";
@@ -13,6 +18,11 @@ import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
 import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
+import {
+  listedOnRoutinesPage,
+  systemRoutineOf,
+  systemRoutineRefusal,
+} from "../../routines/system-routine.js";
 
 interface CreateRoutineBody {
   name?: string;
@@ -39,22 +49,45 @@ interface UpdateRoutineBody {
   enabled?: boolean;
 }
 
+/**
+ * Whose a brief routine is: the owner its arguments name, which is how briefs
+ * record it, else its creator's, the guardian's when it names none.
+ */
+function routineOwnerKey(row: { args?: unknown; createdBy?: unknown }): string | null {
+  const owner = (row.args as { owner?: unknown } | null)?.owner;
+  if (typeof owner === "string") return owner;
+  return row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : "guardian";
+}
+
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line
-  // without a per-card request.
+  // without a per-card request. Rome's own daily briefs come marked with
+  // `system`, which the page shows read-only; a follow's routines are left
+  // out, since each shows where its record is, such as a chat's Tasks.
   app.get("/routines", async (c) => {
+    const viewer = sessionOwnerKey(await currentSessionActor());
     const listed = await listRoutinesWithLastRun({
       routines: deps.routinesRepo,
       routineRuns: deps.routineRunsRepo,
     });
     return c.json(
-      listed.map(({ row, lastRun }) => ({
-        ...publicRoutineRow(row),
-        lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
-      })),
+      listed.flatMap(({ row, lastRun }) => {
+        const system = systemRoutineOf(row.key);
+        if (system && !listedOnRoutinesPage(system)) return [];
+        // Each person sees only their own briefs. A routine kept with no
+        // creator is the guardian's.
+        if (system && routineOwnerKey(row) !== viewer) return [];
+        return [
+          {
+            ...publicRoutineRow(row),
+            ...(system ? { system } : {}),
+            lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
+          },
+        ];
+      }),
     );
   });
 
@@ -175,11 +208,13 @@ export function routinesRoutes(deps: ApiDeps): Hono {
 
   // This is the guardian/dashboard path, so it never authorizes a managed
   // routine: `deleteIfNoActiveRuns` is called with no actor, refusing (403) any
-  // routine an app owns. The repo also gates on in-flight runs and clears run
+  // routine an app owns, and Rome's own routines are refused before it. The repo also gates on in-flight runs and clears run
   // history in one transaction, so we only tear the trigger down once the row
   // is actually gone.
   app.delete("/routines/:id", async (c) => {
     const id = c.req.param("id");
+    const refusal = systemRoutineRefusal((await deps.routinesRepo.findById(id))?.key);
+    if (refusal) return c.json({ error: refusal }, 403);
 
     const result = await deps.routinesRepo.deleteIfNoActiveRuns(id);
     switch (result.status) {

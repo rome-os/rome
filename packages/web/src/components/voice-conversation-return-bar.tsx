@@ -52,7 +52,7 @@ export function VoiceConversationReturnBar({
           {muted ? (
             <MicOff aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
           ) : (
-            <AudioLines aria-hidden className="size-4 shrink-0 text-primary" />
+            <AudioLines aria-hidden className="size-4 shrink-0 text-primary-text" />
           )}
           <span className="truncate">{t("voiceConversation.inProgress")}</span>
           {chatId ? (

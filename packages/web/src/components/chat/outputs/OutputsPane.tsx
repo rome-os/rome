@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ClosingAskRome } from "@/components/file-ask-rome";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { type OutputsTabOptions, useToolOutputs } from "@/pages/free/tool-outputs";
@@ -20,7 +21,9 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
 
   // The tab belongs to this chat: it goes when the chat does.
   const hide = pane?.hide;
-  useEffect(() => () => hide?.(), [hide]);
+  useEffect(() => {
+    if (chatId && hide) return () => hide(chatId);
+  }, [chatId, hide]);
 
   const open = (outputId?: string) => {
     if (!chatId) return;
@@ -50,14 +53,17 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
         className="min-h-0 flex-1"
         style={{ "--scroll-edge-bg": "var(--color-surface)" } as CSSProperties}
       >
-        <OutputsPanel
-          chatId={chatId}
-          selectedId={sheet?.outputId ?? null}
-          selectionSeq={sheet?.seq}
-          onNavigate={closeNow}
-          leaveGuard={leaveGuard}
-          taskChats={options.taskChats}
-        />
+        {/* The sheet covers the chat: Ask Rome in a file in it closes it, so the composer shows. */}
+        <ClosingAskRome close={close}>
+          <OutputsPanel
+            chatId={chatId}
+            selectedId={sheet?.outputId ?? null}
+            selectionSeq={sheet?.seq}
+            onNavigate={closeNow}
+            leaveGuard={leaveGuard}
+            taskChats={options.taskChats}
+          />
+        </ClosingAskRome>
       </div>
     </Sheet>
   ) : null;

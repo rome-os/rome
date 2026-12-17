@@ -1,5 +1,12 @@
 import { canonicalModelSelection } from "@rome/api-types/models";
 import { AGENT_REPORTS_ENABLED_KEY } from "../../instance/feedback-client.js";
+import { renameGuardianIn } from "../../access/application/members.js";
+import {
+  agentNameSchema,
+  applyAgentName,
+  applyGuardianName,
+} from "../../instance/guardian-profile/index.js";
+import { z } from "zod";
 import { Hono } from "hono";
 import type { ApiDeps } from "../deps.js";
 import {
@@ -20,6 +27,7 @@ import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speec
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
 import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
+import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
 import {
   AGENT_ONLY_PROMPT_SETTING_KEY,
   CHAT_LIST_LAYOUT_SETTING_KEY,
@@ -59,6 +67,10 @@ const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY];
 // gateway signs them with. Only core:gmail_watch reads or writes it.
 const GMAIL_PRIVATE_KEYS = [GMAIL_WATCHES_KEY];
 
+// The Outlook mailbox Rome receives notifications for, with the secret the
+// gateway signs them with. Only core:outlook_watch reads or writes it.
+const OUTLOOK_PRIVATE_KEYS = [OUTLOOK_WATCHES_KEY];
+
 function redactSettingsForResponse(settings: Record<string, unknown>): Record<string, unknown> {
   const redacted = { ...settings };
   for (const key of [
@@ -66,6 +78,7 @@ function redactSettingsForResponse(settings: Record<string, unknown>): Record<st
     ...VOICE_PRIVATE_KEYS,
     ...GITHUB_APP_PRIVATE_KEYS,
     ...GMAIL_PRIVATE_KEYS,
+    ...OUTLOOK_PRIVATE_KEYS,
   ])
     delete redacted[key];
   if (ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING in redacted) {
@@ -80,6 +93,18 @@ function redactSettingsForResponse(settings: Record<string, unknown>): Record<st
   return redacted;
 }
 
+const displayName = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\r\n\u2028\u2029]+$/u);
+const names = z.object({
+  guardianName: displayName(100).optional(),
+  agentName: agentNameSchema.optional(),
+});
+
 export function settingsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -92,6 +117,15 @@ export function settingsRoutes(deps: ApiDeps): Hono {
     const body = await c.req
       .json<Record<string, unknown>>()
       .catch(() => ({}) as Record<string, unknown>);
+
+    const profile = names.safeParse(body);
+    if (!profile.success) return c.json({ error: "Invalid display name" }, 400);
+    if (
+      (profile.data.guardianName || profile.data.agentName) &&
+      !(await resolveGuardianSession(c, deps.db))
+    ) {
+      return c.json({ error: "Guardian session required" }, 403);
+    }
 
     if (AGENT_REPORTS_ENABLED_KEY in body && typeof body[AGENT_REPORTS_ENABLED_KEY] !== "boolean") {
       return c.json({ error: "feedback.agentReportsEnabled must be a boolean" }, 400);
@@ -154,6 +188,14 @@ export function settingsRoutes(deps: ApiDeps): Hono {
         return c.json({ error: `${key} is managed by core:gmail_watch, not /api/settings.` }, 400);
       }
     }
+    for (const key of OUTLOOK_PRIVATE_KEYS) {
+      if (key in body) {
+        return c.json(
+          { error: `${key} is managed by core:outlook_watch, not /api/settings.` },
+          400,
+        );
+      }
+    }
 
     // guardianTimezone is scheduler input: route it through the shared
     // write helper (validate + persist/clear + reschedule floating routines) so
@@ -187,6 +229,19 @@ export function settingsRoutes(deps: ApiDeps): Hono {
       delete body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
     } else if (GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY in body) {
       delete body[GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY];
+    }
+
+    if (profile.data.guardianName) {
+      await applyGuardianName(profile.data.guardianName, {
+        settingsRepo: deps.settingsRepo,
+        renameGuardian: renameGuardianIn(deps.db),
+      });
+      delete body.guardianName;
+    }
+    if (profile.data.agentName) {
+      await applyAgentName(profile.data.agentName, deps.settingsRepo);
+      deps.agentNameEvents?.renamed(profile.data.agentName);
+      delete body.agentName;
     }
 
     for (const [key, value] of Object.entries(body)) {

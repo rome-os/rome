@@ -155,14 +155,20 @@ export function chatListModeForRoute({
   return mode === "chat" ? { mode, ordinaryChatId: id } : { mode, conciergeChatId: id };
 }
 
-/** The address the rail's Chat entry opens: the main chat in Concierge mode, else the last ordinary chat. */
+/**
+ * The address the rail's Chat entry opens: `conciergeChatPath` in Concierge
+ * mode, else the last ordinary chat. The home page passes no Concierge path,
+ * so it opens the main chat.
+ */
 export function railChatHref(
   mode: ChatListMode,
   lastOrdinaryChatId: string | null,
   /** Whether that chat is still in the lists this tab has; true when no list is loaded to say. */
   lastOrdinaryChatExists: boolean,
+  /** The Concierge chat to open in Concierge mode, by `useLastConciergeChatPath`. */
+  conciergeChatPath: string = MAIN_CHAT_PATH,
 ): string {
-  if (mode === "concierge") return MAIN_CHAT_PATH;
+  if (mode === "concierge") return conciergeChatPath;
   return lastOrdinaryChatId && lastOrdinaryChatExists
     ? `/chat/${encodeURIComponent(lastOrdinaryChatId)}`
     : "/chat";

@@ -83,6 +83,27 @@ describe("the quotes of a selection", () => {
     ]);
   });
 
+  it("quotes a selection into a bold line that starts with a number", () => {
+    const { container } = render(
+      <QuoteScope source={agent("a1", "Use the push.\n\n**10. Is push still on?** Yes.")}>
+        <p>Use the push.</p>
+        <p>
+          <strong>10. Is push still on?</strong> Yes.
+        </p>
+      </QuoteScope>,
+    );
+    const bold = textOf("10. Is push still on?");
+    const range = document.createRange();
+    range.setStart(textOf("Use the push."), 0);
+    range.setEnd(bold, "10. Is push".length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+
+    expect(selectionQuotes(container, "s1")?.quotes).toEqual([
+      { messageId: "a1", author: "agent", quote: "Use the push.\n10. Is push" },
+    ]);
+  });
+
   it("leaves out controls, the quote a bubble carries, and what is not the message's text", () => {
     const { container } = render(
       <div>

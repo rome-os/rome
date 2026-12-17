@@ -32,7 +32,8 @@ export interface InstanceAuthorizationRequest {
   response_type: "code";
   client_id: "rome-instance";
   redirect_uri: string;
-  scope: "openid";
+  /** `openid` for the owner; a member's also asks for any account. */
+  scope: "openid" | "openid rome:any_account";
   state: string;
   code_challenge: string;
   code_challenge_method: "S256";

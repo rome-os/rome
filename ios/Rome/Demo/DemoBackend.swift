@@ -274,7 +274,32 @@ final class DemoBackend: RomeBackend {
             chat.pinnedAt = topicPins[chat.id].map(RomeDate.string)
             return chat
         }
-        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: mainUnread, activity: Self.storeShots ? nil : .working)] + topics
+        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: mainUnread, activity: Self.storeShots ? nil : .working)] + Self.listedAsInstance(topics)
+    }
+
+    /// Topic chats as an instance lists them, for a stand-in instance: the
+    /// pinned ones first, the latest pinned on top, then the rest, latest
+    /// activity first, each marked older after seven days with no new
+    /// message, unless it is pinned or unread, and a chat on a connection that
+    /// is not pinned marked channels too (docs/domains/chats.md#topic-chat).
+    nonisolated static func listedAsInstance(_ topics: [ConciergeChat], now: Date = .now) -> [ConciergeChat] {
+        let pin = { (chat: ConciergeChat) in chat.pinnedAt.flatMap(RomeDate.parse) ?? .distantPast }
+        let time = { (chat: ConciergeChat) in chat.activityAt.flatMap(RomeDate.parse) ?? .distantFuture }
+        let cutoff = now.addingTimeInterval(-7 * 86400)
+        let order = topics.indices.sorted { a, b in
+            let (x, y) = (topics[a], topics[b])
+            if pin(x) != pin(y) { return pin(x) > pin(y) }
+            return time(x) != time(y) ? time(x) > time(y) : a > b
+        }
+        return order.map { index in
+            var chat = topics[index]
+            let at = chat.activityAt.flatMap(RomeDate.parse)
+            let channels = chat.connection != nil && chat.pinnedAt == nil
+            let older = at.map { $0 <= cutoff } == true && chat.pinnedAt == nil && (chat.unread ?? 0) == 0
+            chat.channels = channels ? true : nil
+            chat.older = older ? true : nil
+            return chat
+        }
     }
 
     /// The header's states, in turn, so each can be seen on a phone: working,
@@ -355,8 +380,14 @@ final class DemoBackend: RomeBackend {
     /// Each Concierge chat's settings, as Settings changed them.
     private var demoChatSettings: [String: ChatSettings] = [:]
 
+    /// The demo's chat on a connection.
+    static let discordChatID = "channel:discord_app:301"
+
     func chatSettings(chatId: String) async throws -> ChatSettings {
         if let settings = demoChatSettings[chatId] { return settings }
+        if chatId == Self.discordChatID {
+            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canChangeInstructions: true, fixedName: true)
+        }
         if chatId == conciergeChatID {
             return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
         }
@@ -441,11 +472,11 @@ final class DemoBackend: RomeBackend {
         topicChats.removeAll { $0.id == id }
     }
 
-    func archivedTopicChats() async throws -> [ChatSession] {
+    func archivedTopicChats() async throws -> [ConciergeChat] {
         try await pause(0.2)
-        // Latest archived first, an hour apart.
-        return archivedTopics.enumerated().map { index, chat in
-            ChatSession(id: chat.id, name: chat.name, agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now.addingTimeInterval(Double(-index * 3600))), activityAt: topicActivity[chat.id].map(RomeDate.string), pinnedAt: nil)
+        // Latest archived first, as an instance lists them.
+        return archivedTopics.map { chat in
+            ConciergeChat(id: chat.id, name: chat.name, main: false, activityAt: topicActivity[chat.id].map(RomeDate.string), archived: true)
         }
     }
 
@@ -684,6 +715,7 @@ final class DemoBackend: RomeBackend {
             .routine(.init(id: "r-passport", name: demoText("提醒续签护照", "Remind me to renew my passport"), trigger: .init(type: "schedule", localTime: "10:00", rrule: nil, date: oneOffDate), enabled: true, nextRunAt: nowMs + 2 * 24 * hour, lastRun: nil, createdAt: made)),
             .routine(.init(id: "r-summary", name: demoText("每日总结", "Daily summary"), trigger: .init(type: "schedule", localTime: "21:00", rrule: "FREQ=DAILY"), enabled: true, nextRunAt: nowMs + 5 * hour, lastRun: nil, createdAt: made)),
             .follow(.init(source: "github", label: "GitHub", target: "rome-os/rome", state: "active", digestTimes: ["09:00", "18:00"], nextAt: nowMs + 7 * hour, createdAt: made)),
+            .brief(.init(times: ["09:00", "18:00"], enabled: true, nextAt: nowMs + 4 * hour)),
             .routine(.init(id: "r-weekly", name: demoText("周报提醒", "Weekly report reminder"), trigger: .init(type: "schedule", localTime: "17:00", rrule: "FREQ=WEEKLY;BYDAY=FR"), enabled: false, nextRunAt: nil, lastRun: .init(status: "error", firedAt: made), createdAt: made)),
         ]
         listExtras = items
@@ -728,7 +760,7 @@ final class DemoBackend: RomeBackend {
                 let key: TaskListGroup.Key
                 switch item {
                 case .routine(let routine): key = routine.trigger.date != nil && routine.trigger.rrule == nil ? .later : .scheduled
-                case .follow: key = .scheduled
+                case .follow, .brief: key = .scheduled
                 default: key = .later
                 }
                 groups[key, default: []].append(item)
@@ -768,6 +800,16 @@ final class DemoBackend: RomeBackend {
 
     func deleteListedRoutine(chatId: String, routineId: String) async throws {
         try await changeExtra("routine:\(routineId)", chatId: chatId) { items, index in items.remove(at: index) }
+    }
+
+    func setListedBriefEnabled(chatId: String, enabled: Bool) async throws {
+        let nowMs = Date.now.timeIntervalSince1970 * 1000
+        try await changeExtra("brief", chatId: chatId) { items, index in
+            guard case .brief(var brief) = items[index] else { return }
+            brief.enabled = enabled
+            brief.nextAt = enabled ? nowMs + 4 * 3_600_000 : nil
+            items[index] = .brief(brief)
+        }
     }
 
     /// Marks a demo task done: it ends as done, and its list reads again.
@@ -1195,7 +1237,7 @@ final class DemoBackend: RomeBackend {
         return png
     }
 
-    func startOAuth(provider: String, reconnect: Bool) async throws -> String {
+    func startOAuth(provider: String, reconnect: Bool, chatId: String?) async throws -> String {
         try await pause(0.4)
         // The demo's Rome Cloud: the service works a few seconds after its page opens.
         Task {
@@ -1770,10 +1812,12 @@ final class DemoBackend: RomeBackend {
             ConciergeChat(id: "topic-ai", name: demoText("连接 AI", "Connect AI"), main: false, unread: 0),
             ConciergeChat(id: "topic-provider", name: demoText("模型出问题", "Model trouble"), main: false, unread: 0),
             ConciergeChat(id: "topic-picks", name: demoText("屏幕上的东西", "Things on my screen"), main: false, unread: 0),
+            // A Discord channel the Concierge answers, read here only.
+            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", place: "plans", reachable: true)),
         ]
         // Latest first in the drawer: the trip, then the errors, and so on.
         // The cafés come eighth, past the first five, for the drawer over it.
-        let minutesAgo = ["topic-trip": 2, "topic-errors": 5, "topic-home": 30, "topic-books": 60, "topic-meals": 90, "topic-mail": 120, "topic-table": 180, "topic-location": 240, "topic-health": 300, "topic-routine": 400, "topic-mail-setup": 500, "topic-lists": 600, "topic-cards": 700, "topic-itinerary": 800, "topic-task-links": 900, "topic-reply-links": 1000, "topic-ai": 1100, "topic-provider": 1200, "topic-picks": 1300]
+        let minutesAgo = [Self.discordChatID: 4, "topic-trip": 2, "topic-errors": 5, "topic-home": 30, "topic-books": 60, "topic-meals": 90, "topic-mail": 120, "topic-table": 180, "topic-location": 240, "topic-health": 300, "topic-routine": 400, "topic-mail-setup": 500, "topic-lists": 600, "topic-cards": 700, "topic-itinerary": 800, "topic-task-links": 900, "topic-reply-links": 1000, "topic-ai": 1100, "topic-provider": 1200, "topic-picks": 1300]
         topicActivity = minutesAgo.mapValues { Date.now.addingTimeInterval(Double(-$0 * 60)) }
 
         // Archived topic chats, out of the drawer's list: the drawer's
@@ -1857,6 +1901,18 @@ final class DemoBackend: RomeBackend {
                     : demoText("第 \(index + 1) 章讲的是作者怎么把一个大问题拆成几个小问题，每个小问题都能在一天内做完，然后用一个简单的清单跟踪进度。", "Chapter \(index + 1) is about how the author breaks a big problem into a few small ones, each done in a day, with a simple checklist to track the progress."), at: time.addingTimeInterval(30), session: "topic-books"),
             ]
         }
+        // A Discord channel: its people's messages, each by who said it there.
+        let said = { (id: String, name: String, text: String, minutes: Double) -> ChatMessage in
+            var message = ChatMessage(id: id, sessionId: Self.discordChatID, role: "user", content: self.json([.object(["type": .string("text"), "content": .string(text)])]), createdAt: RomeDate.string(Date.now.addingTimeInterval(-minutes * 60)))
+            message.sender = MessageSender(kind: "participant", name: name)
+            return message
+        }
+        messages[Self.discordChatID] = [
+            said("d1", "Ann", demoText("@Rome 看看 1 月 12 号去东京的机票有没有低于 900 美元的？", "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?"), 30),
+            agent(demoText("好，我查一下 1 月 12 号的票价。", "On it, checking Jan 12 fares now."), at: .now.addingTimeInterval(-29 * 60), session: Self.discordChatID),
+            said("d3", "Ben", demoText("19 号回来我也可以", "Returning Jan 19 works for me too"), 20),
+            agent(demoText("1 月 12 号有两班直飞低于 900 美元：ZIPAIR 742 美元，United 886 美元。19 号回程的话 ZIPAIR 多 40 美元。", "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare."), at: .now.addingTimeInterval(-4 * 60), session: Self.discordChatID),
+        ]
         // The weather's question and answer sit between the trip's messages.
         // The last word is the guardian's reply to the hotel message, with its quote.
         messages["topic-trip"] = [
@@ -2182,7 +2238,23 @@ final class DemoBackend: RomeBackend {
             user("ac2", demoText("今天身体怎么样？", "How's my health today?"), at: at(10, 5), session: "topic-cards"),
             parts([Self.agentHealth], at: at(10, 6), session: "topic-cards"),
         ]
-        // A narrow table, and one wider than the bubble that scrolls inside it.
+        // A narrow table, one wider than the bubble that scrolls inside it,
+        // and one with a picture in a cell.
+        func headphones(_ tint: UIColor) -> Data? {
+            UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).image { context in
+                UIColor(white: 0.93, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+                tint.setStroke()
+                let band = UIBezierPath(arcCenter: CGPoint(x: 400, y: 330), radius: 210, startAngle: .pi, endAngle: 0, clockwise: true)
+                band.lineWidth = 34
+                band.stroke()
+                tint.setFill()
+                UIBezierPath(roundedRect: CGRect(x: 135, y: 290, width: 130, height: 200), cornerRadius: 60).fill()
+                UIBezierPath(roundedRect: CGRect(x: 535, y: 290, width: 130, height: 200), cornerRadius: 60).fill()
+            }.jpegData(compressionQuality: 0.8)
+        }
+        assets["projects/demo/table/sony.jpg"] = headphones(UIColor(white: 0.18, alpha: 1))
+        assets["projects/demo/table/bose.jpg"] = headphones(UIColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 1))
         messages["topic-table"] = [
             user("tb1", demoText("帮我比一下这三款降噪耳机。", "Compare these three noise-cancelling headphones for me."), at: at(12, 0), session: "topic-table"),
             agent(demoText("""
@@ -2219,6 +2291,22 @@ final class DemoBackend: RomeBackend {
             | Bose QC Ultra | Close to Sony, and cleaner on voices | Lightest and loosest, fine all day | OK | Commuters who wear them all day |
             | AirPods Max | A little weaker than the other two | Heavy, but the best built | Very good | People already on `iPhone` and Mac |
             """), at: at(12, 2), session: "topic-table"),
+            user("tb2", demoText("前两款长什么样？", "What do the first two look like?"), at: at(12, 3), session: "topic-table"),
+            agent(demoText("""
+            店里的照片：
+
+            | | |
+            |---|---|
+            | Sony WH-1000XM6（黑色） | ![Sony WH-1000XM6](/api/projects/asset/sony.jpg?path=projects%2Fdemo%2Ftable%2Fsony.jpg) |
+            | Bose QC Ultra（砂岩色） | ![Bose QC Ultra](/api/projects/asset/bose.jpg?path=projects%2Fdemo%2Ftable%2Fbose.jpg) |
+            """, """
+            Photos from the store:
+
+            | | |
+            |---|---|
+            | Sony WH-1000XM6 (black) | ![Sony WH-1000XM6](/api/projects/asset/sony.jpg?path=projects%2Fdemo%2Ftable%2Fsony.jpg) |
+            | Bose QC Ultra (sandstone) | ![Bose QC Ultra](/api/projects/asset/bose.jpg?path=projects%2Fdemo%2Ftable%2Fbose.jpg) |
+            """), at: at(12, 4), session: "topic-table"),
         ]
         // Lists nested three deep, bullets and numbers mixed.
         messages["topic-lists"] = [

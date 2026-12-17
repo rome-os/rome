@@ -273,7 +273,7 @@ export function CallerBadge({
     if (guardianHint === null) return null;
     return (
       <span className={cx("inline-flex shrink-0", className)} title={guardianHint}>
-        <span className="grid size-8 place-items-center rounded-full border border-border bg-surface-muted text-primary shadow-1">
+        <span className="grid size-8 place-items-center rounded-full border border-border bg-surface-muted text-primary-text shadow-1">
           <ShieldCheck className="size-4" aria-hidden />
         </span>
         <span className="sr-only">{guardianHint}</span>

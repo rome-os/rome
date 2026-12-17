@@ -1,0 +1,97 @@
+package cc.romeos.mobile.net
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class InstanceApiTest {
+    private val server = MockWebServer()
+
+    @Before fun start() = server.start()
+
+    @After fun stop() = server.close()
+
+    private fun api(renew: suspend () -> String? = { null }) =
+        InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = renew))
+
+    private fun ok(body: String = "{}") = MockResponse.Builder().code(200).body(body).build()
+
+    @Test fun everyRequestCarriesTheCookieAndTheInstancesOrigin() = runTest {
+        server.enqueue(ok("""{"turnId":"t"}"""))
+        api().send("c1", "hi", "in-1", replyTo = "m0")
+        val request = server.takeRequest()
+        assertEquals("rome_session=tok", request.headers["Cookie"])
+        assertEquals("http://127.0.0.1:${server.port}", request.headers["Origin"])
+        assertEquals("/api/chat/sessions/c1/turns", request.url.encodedPath)
+        val body = request.body!!.utf8()
+        assertTrue(body.contains("\"replyToMessageId\":\"m0\""))
+        assertTrue(body.contains("\"priority\":\"now\""))
+    }
+
+    @Test fun filesGoAsAForm() = runTest {
+        server.enqueue(ok())
+        api().send("c1", "look", "in-2", priority = "next", files = listOf(OutgoingFile("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3))))
+        val request = server.takeRequest()
+        assertTrue(request.headers["Content-Type"]!!.startsWith("multipart/form-data"))
+        val body = request.body!!.utf8()
+        assertTrue(body.contains("name=\"text\"\r\nContent-Length: 4\r\n\r\nlook") || body.contains("name=\"text\""))
+        assertTrue(body.contains("name=\"priority\""))
+        assertTrue(body.contains("name=\"files\"; filename=\"photo-1.jpg\""))
+    }
+
+    @Test fun aCardsAnswerGoesToItsMessage() = runTest {
+        server.enqueue(ok("""{"answered":true}"""))
+        val reply = api().widgetEvent("m9", "send", JsonObject(mapOf("answers" to JsonPrimitive("x"))))
+        val request = server.takeRequest()
+        assertEquals("/api/chat/widgets/m9/events", request.url.encodedPath)
+        assertEquals("""{"name":"send","context":{"answers":"x"}}""", request.body!!.utf8())
+        assertEquals(JsonPrimitive(true), reply["answered"])
+    }
+
+    @Test fun aRefusedSessionIsRenewedOnce() = runTest {
+        server.enqueue(MockResponse.Builder().code(401).build())
+        server.enqueue(ok("""[{"id":"c1","name":"Task","running":true}]"""))
+        val sessions = api(renew = { "fresh" }).sessions()
+        assertEquals(true, sessions.single().running)
+        server.takeRequest()
+        assertEquals("rome_session=fresh", server.takeRequest().headers["Cookie"])
+    }
+
+    @Test fun topicChatActionsGoWhereTheWebAndIosSendThem() = runTest {
+        repeat(5) { server.enqueue(ok()) }
+        api().pinChat("c1", pinned = true)
+        api().archiveChat("c1", stoppingWork = true)
+        api().unarchiveChat("c1", movingFollowsBack = true)
+        api().deleteChat("c1", stoppingWork = true)
+        api().deleteChat("c2")
+        server.takeRequest().let {
+            assertEquals("PATCH /api/chat/sessions/c1/pin", "${it.method} ${it.url.encodedPath}")
+            assertEquals("""{"pinned":true}""", it.body!!.utf8())
+        }
+        server.takeRequest().let {
+            assertEquals("PATCH /api/chat/sessions/c1/archive", "${it.method} ${it.url.encodedPath}")
+            assertEquals("""{"archived":true,"followsAndTasks":"stop"}""", it.body!!.utf8())
+        }
+        server.takeRequest().let { assertEquals("""{"archived":false,"follows":"moveBack"}""", it.body!!.utf8()) }
+        server.takeRequest().let {
+            assertEquals("DELETE /api/chat/sessions/c1", "${it.method} ${it.url.encodedPath}")
+            assertEquals("stop", it.url.queryParameter("followsAndTasks"))
+        }
+        server.takeRequest().let { assertEquals(null, it.url.queryParameter("followsAndTasks")) }
+    }
+
+    @Test fun theArchivedListKeepsOnlyArchivedChats() = runTest {
+        // An instance before `status` answers with its active chats.
+        server.enqueue(ok("""{"chats":[{"id":"main","main":true},{"id":"a","archived":true,"appMain":null}]}"""))
+        val archived = api().archivedChats()
+        assertEquals("archived", server.takeRequest().url.queryParameter("status"))
+        assertEquals(listOf("a"), archived.map { it.id })
+    }
+}

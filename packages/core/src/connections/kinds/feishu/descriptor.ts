@@ -41,7 +41,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { credentialsPaste } from "../../schemes.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import type { ChannelActivity } from "@rome-os/app-runtime";
-import type { TalkDirectory, TalkFeatures } from "../../types.js";
+import type { ChatId, TalkDirectory, TalkFeatures } from "../../types.js";
 import type {
   ConnectionDescriptor,
   ProfileDisplay,
@@ -49,7 +49,7 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { addressIsConversationFeature, directoryPage } from "../../integrations/talk-features.js";
+import { directoryPage } from "../../directory-page.js";
 import { createLogger } from "../../../logger.js";
 import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { ChatSettingsPort } from "../../types.js";
@@ -223,8 +223,16 @@ const FEISHU_MODE_FORM: SetupForm = {
         "tenant automatically; manual pastes an existing custom app's credentials.",
       secret: false,
       options: FEISHU_MODE_OPTIONS,
+      // The QR code creates Rome's app for the guardian, so it is the way in.
+      value: "agent-ready",
     },
-    { name: "domain", label: "Domain", secret: false, options: FEISHU_DOMAIN_OPTIONS },
+    {
+      name: "domain",
+      label: "Domain",
+      secret: false,
+      options: FEISHU_DOMAIN_OPTIONS,
+      value: "feishu",
+    },
   ],
 };
 
@@ -556,6 +564,20 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   return {
     connectionKind: "feishu",
     label: "Feishu",
+    // What the guardian can say once connected. Every example rests on
+    // something Rome does today (wiring/connection-kinds.test.ts names it).
+    intro: {
+      examples: [
+        {
+          en: "Message the bot in Feishu: that's talking to Rome",
+          "zh-CN": "在飞书里私聊机器人，就是在和 Rome 说话",
+        },
+        {
+          en: "Add the bot to a group and @ it with a question",
+          "zh-CN": "把机器人拉进群，@它提问",
+        },
+      ],
+    },
     severalAccounts: true,
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.
@@ -650,7 +672,13 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
             },
           };
           const features: TalkFeatures = {
-            directMessaging: addressIsConversationFeature(),
+            directMessaging: {
+              // The account's own address names its direct chat.
+              async chatFor(address: string) {
+                const trimmed = address.trim();
+                return trimmed === "" ? null : (trimmed as ChatId);
+              },
+            },
             activity,
             directory,
           };

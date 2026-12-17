@@ -1,12 +1,14 @@
 // A Concierge chat's task list: everything that runs for the chat, gathered
 // from the reads that already decide it. Task chats bring their derived
 // status, checks and schedules come from the routines the Concierge made,
-// follows from the owner's following, and routines from their `chat_id`:
-// those of the chat and those of its task chats. Nothing here decides a
-// status.
+// follows from the owner's following, routines from their `chat_id`: those
+// of the chat and those of its task chats, and the daily briefs from the
+// owner's brief routine. Nothing here decides a status.
 // docs/domains/chats.md#task-list
 
+import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 import {
+  type TaskListBriefItem,
   type TaskListCheckItem,
   type TaskListFollowItem,
   type TaskListResponse,
@@ -24,6 +26,7 @@ import { RESUME_SESSION_ACTION } from "../routines/defer.js";
 import type { RoutineEngine } from "../routines/engine.js";
 import type { Routine } from "../routines/types.js";
 import { createLogger } from "../logger.js";
+import { BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
 import {
   CONCIERGE_DIGEST_ACTION,
   CONCIERGE_FOLLOW_ACTION,
@@ -31,7 +34,8 @@ import {
 } from "./following.js";
 import type { TaskChecks } from "./task-checks.js";
 import { CONCIERGE_TASK_RUN_ACTION, scheduleOfRoutine } from "./task-schedule.js";
-import { inChatPanel } from "./tasks.js";
+import { mainChatIdOf } from "./main-chat.js";
+import { inOwnersChatPanel } from "./tasks.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
 
 const log = createLogger("concierge-task-list");
@@ -69,7 +73,7 @@ export interface ChatTaskListDeps {
   };
   checks?: Pick<TaskChecks, "inChatForApi">;
   following?: () => Pick<ConciergeFollowing, "followsIn" | "onChange"> | null;
-  routines: Pick<RoutinesRepository, "findWithChat" | "listRoutines" | "findById">;
+  routines: Pick<RoutinesRepository, "findWithChat" | "listRoutines" | "findById" | "findByKey">;
   routineRuns: Pick<RoutineRunsRepository, "findLatestByRoutineIds">;
   routineEngine: Pick<RoutineEngine, "onChange">;
 }
@@ -114,23 +118,34 @@ export interface TaskListChange {
 export class ChatTaskList {
   constructor(private readonly deps: ChatTaskListDeps) {}
 
-  /** Everything that runs for Concierge chat `chatId` of owner `owner`, in its groups. */
+  /**
+   * Everything that runs for Concierge chat `chatId` of owner `owner`, in its
+   * groups, as `viewer` reads it: the owner's daily briefs show only to them.
+   */
   async read(
     chatId: string,
     owner: ConciergeOwner,
-    page: { endedBefore?: string } = {},
+    page: { endedBefore?: string; viewer?: string | null } = {},
   ): Promise<TaskListResponse> {
-    const parts = await this.parts(chatId, owner);
+    const parts = await this.parts(chatId, owner, page.viewer);
     return { chatId, groups: pageTaskList(groupTaskPanel(parts), page.endedBefore) };
   }
 
-  /** The rows of chat `chatId`'s list, before grouping: what its row actions may act on. */
-  async parts(chatId: string, owner: ConciergeOwner): Promise<TaskListParts> {
-    const [mine, checks, follows, routines] = await Promise.all([
+  /**
+   * The rows of chat `chatId`'s list, before grouping, as `viewer` reads it:
+   * what its row actions may act on.
+   */
+  async parts(
+    chatId: string,
+    owner: ConciergeOwner,
+    viewer?: string | null,
+  ): Promise<TaskListParts> {
+    const [mine, checks, follows, routines, briefs] = await Promise.all([
       this.deps.tasks.listForChatPanel(owner, chatId),
       this.deps.checks?.inChatForApi(chatId) ?? Promise.resolve([]),
       this.followsIn(chatId, owner),
       this.routinesIn(chatId, owner),
+      this.briefsIn(chatId, owner, viewer),
     ]);
     const schedules = await this.schedulesOf(mine.map((task) => task.id));
     const taskIds = new Set(mine.map((task) => task.id));
@@ -147,7 +162,40 @@ export class ChatTaskList {
     const checkItems: TaskListCheckItem[] = checks
       .filter((check) => !check.taskId || !taskIds.has(check.taskId))
       .map((check) => ({ kind: "check", check: { ...check, taskTitle: null } }));
-    return { tasks: taskItems, checks: checkItems, follows, routines };
+    return { tasks: taskItems, checks: checkItems, follows, routines, briefs };
+  }
+
+  /**
+   * The owner's daily briefs, as a row of their main chat's list: only there,
+   * since the briefs come to it, and only when the owner reads it, since
+   * pausing them is the owner's choice. None before the brief routine exists,
+   * or for an owner who kept an older digest schedule.
+   */
+  private async briefsIn(
+    chatId: string,
+    owner: ConciergeOwner,
+    viewer: string | null | undefined,
+  ): Promise<TaskListBriefItem[]> {
+    if (viewer !== owner || chatId !== mainChatIdOf(owner)) return [];
+    const routine = await this.deps.routines.findByKey(briefRoutineKey(owner));
+    if (!routine || routine.actionName !== BRIEF_ACTION) return [];
+    const { trigger } = routine;
+    if (trigger.type !== "schedule" || !trigger.rrule || trigger.date) return [];
+    let times: string[] | null;
+    try {
+      times = dailyClockTimes(trigger.rrule, trigger.localTime);
+    } catch {
+      times = null;
+    }
+    if (!times?.length) return [];
+    return [
+      {
+        kind: "brief",
+        times,
+        enabled: routine.enabled,
+        nextAt: routine.enabled ? (routine.nextRunAt?.getTime() ?? null) : null,
+      },
+    ];
   }
 
   private async followsIn(chatId: string, owner: ConciergeOwner): Promise<TaskListFollowItem[]> {
@@ -228,7 +276,8 @@ export class ChatTaskList {
   /**
    * Calls `changed` whenever something chat `chatId`'s list holds may have
    * changed: one of its owner's tasks, a routine of the chat or of one of
-   * its task chats, one that is a check or a schedule, or a follow. A burst
+   * its task chats, one that is a check or a schedule, a follow, or the
+   * owner's daily briefs. A burst
    * calls it once, saying whether a follow was among what changed, which
    * tasks changed, and whether the list may have. Returns the unsubscribe.
    */
@@ -263,9 +312,10 @@ export class ChatTaskList {
     const listChange = () => tell({ list: true });
     const stops = [
       this.deps.tasks.repo.onChange((task) => {
-        if (task.owner !== owner) return;
+        const now = inOwnersChatPanel(task.owner, task.conciergeChat, chatId, owner);
         const before = shown.get(task.row.id);
-        const now = inChatPanel(task.conciergeChat, chatId, owner);
+        // Another member's task counts only where the chat shows it.
+        if (task.owner !== owner && !now && !before) return;
         shown.set(task.row.id, now);
         tell({ taskId: task.row.id, list: now || before !== false });
       }),
@@ -276,7 +326,7 @@ export class ChatTaskList {
             // A deleted routine may have been this chat's: tell it.
             if (!row) return listChange();
             const routine = toRoutine(row);
-            if (this.concerns(routine, row.chatId, chatId)) return listChange();
+            if (this.concerns(routine, row.chatId, chatId, owner)) return listChange();
             if (row.chatId && !NOT_A_CHAT_ROUTINE.has(routine.actionName)) {
               const taskChats = await this.deps.tasks.repo.taskChatsAmong(
                 [row.chatId],
@@ -297,9 +347,15 @@ export class ChatTaskList {
     };
   }
 
-  /** Whether a change of `routine` may change chat `chatId`'s list. */
-  private concerns(routine: Routine, routineChat: string | null, chatId: string): boolean {
+  /** Whether a change of `routine` may change chat `chatId`'s list, which `owner` owns. */
+  private concerns(
+    routine: Routine,
+    routineChat: string | null,
+    chatId: string,
+    owner: ConciergeOwner,
+  ): boolean {
     if (routine.actionName === CONCIERGE_TASK_RUN_ACTION) return true;
+    if (routine.key === briefRoutineKey(owner)) return chatId === mainChatIdOf(owner);
     if (routine.actionName === RESUME_SESSION_ACTION) {
       return (routine.args as Record<string, unknown>).threadId === chatId;
     }

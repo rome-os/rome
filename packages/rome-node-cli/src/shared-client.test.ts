@@ -205,36 +205,99 @@ async function until(predicate: () => boolean) {
 }
 
 describe("CLI and JavaScript clients sharing one caller daemon", () => {
+  it("carries the session from bind into a targeted refresh through the shared daemon", async () => {
+    const bundleId = "dev.rome.Example";
+    const session = "s1";
+    const window = { windowId: 9, title: "A", observed: false };
+    const target = {
+      ...window,
+      axTree: { type: "full", lines: ["1 AXWindow {}"] },
+      truncated: false,
+    };
+    const f = await fixture(false, (action, args) => {
+      if (action === "computer.bind" && args.bundleId === bundleId)
+        return {
+          type: "response",
+          ok: true,
+          result: { apps: [{ session, bundleId, windows: [window] }] },
+        };
+      if (
+        action === "computer.refresh" &&
+        args.session === session &&
+        args.windowId === window.windowId
+      )
+        return {
+          type: "response",
+          ok: true,
+          result: { windowId: window.windowId, apps: [{ session, bundleId, windows: [target] }] },
+        };
+    });
+    const bind = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.bind",
+      "--args",
+      JSON.stringify({ bundleId, windows: [] }),
+    );
+    expect(bind.code).toBe(0);
+    const [app] = JSON.parse(bind.stdout).result.apps;
+    const refresh = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.refresh",
+      "--args",
+      JSON.stringify({ session: app.session, windowId: app.windows[0].windowId }),
+    );
+    expect(refresh.code).toBe(0);
+    expect(JSON.parse(refresh.stdout).result.apps).toEqual([
+      { session, bundleId, windows: [target] },
+    ]);
+  }, 30000);
+
   it("runs window calls through the CLI and preserves structured refusals", async () => {
     const details = { missing: ["screen_recording"], guideOpened: true };
-    const windows = { type: "response", ok: true, result: { windows: [] } };
+    const bundleId = "com.example.Editor";
+    const apps = {
+      type: "response",
+      ok: true,
+      result: [{ bundleId, windows: [{ windowId: 1, title: "Draft" }] }],
+    };
     const refusal = {
       type: "response",
       ok: false,
       error: { code: "needs_system_permission", message: "needs_system_permission", details },
     };
     const f = await fixture(false, (action) => {
-      if (action === "computer.windows") return windows;
+      if (action === "computer.getApps") return apps;
       if (action === "computer.bind") return refusal;
-      if (action === "computer.observe")
+      if (action === "computer.refresh")
         return {
           type: "response",
           ok: false,
           error: { code: "unsupported_version", message: "legacy" },
         };
     });
-    const listed = await f.cli("device", "run", "target", "computer.windows");
+    const listed = await f.cli("device", "run", "target", "computer.getApps");
     expect(listed.code).toBe(0);
-    expect(JSON.parse(listed.stdout)).toEqual(windows);
+    expect(JSON.parse(listed.stdout)).toEqual(apps);
     const bound = await f.cli(
       "device",
       "run",
       "target",
       "computer.bind",
       "--args",
-      JSON.stringify({ window: 1 }),
+      JSON.stringify({ bundleId }),
     );
-    const older = await f.cli("device", "run", "target", "computer.observe");
+    const older = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.refresh",
+      "--args",
+      JSON.stringify({ session: "s1", windowId: 1 }),
+    );
     expect(older.code).toBe(1);
     expect(JSON.parse(older.stdout).error).toMatchObject({
       code: "unsupported_version",
@@ -432,8 +495,11 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     ok: true,
     result: {
       name: "Mac",
-      actions: ["system.info", "exec", "computer.windows", "computer.bind"],
-      usage: { "computer.windows": "{application?}", "computer.bind": "{window}" },
+      actions: ["system.info", "exec", "computer.getApps", "computer.bind"],
+      usage: {
+        "computer.getApps": "{application?}",
+        "computer.bind": "{bundleId, instanceId?, windows?}",
+      },
       capabilities: [{ id: "computer_use", state: "on" }],
       transferVersion: 1,
     },
@@ -441,7 +507,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
   const deviceInfo = (action: string) => (action === "system.info" ? info : undefined);
   const describeAndRun = `
     console.log(JSON.stringify(await client.describe('target')));
-    console.log(JSON.stringify(await client.run('target', 'computer.windows')));
+    console.log(JSON.stringify(await client.run('target', 'computer.getApps')));
   `;
   const lines = (stdout: string) =>
     stdout
@@ -455,8 +521,8 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     expect(api.code, api.stderr).toBe(0);
     const [described, run] = lines(api.stdout);
     expect(described).toEqual(info);
-    expect(run).toMatchObject({ ok: true, result: { action: "computer.windows" } });
-    expect(f.actions()).toEqual(["system.info", "computer.windows"]);
+    expect(run).toMatchObject({ ok: true, result: { action: "computer.getApps" } });
+    expect(f.actions()).toEqual(["system.info", "computer.getApps"]);
   }, 30000);
 
   it("returns unknown_outcome without replay when Gateway drops the response", async () => {

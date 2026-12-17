@@ -1,0 +1,36 @@
+package cc.romeos.mobile.settings
+
+/** A page of the app's Settings, on its own back stack: Settings itself, and the pages it opens. */
+sealed interface SettingsPage {
+    data object Main : SettingsPage
+
+    /** Switch instance: every Rome on the account, the open one ticked. */
+    data object Instances : SettingsPage
+
+    /** Send feedback. */
+    data object Feedback : SettingsPage
+
+    /** AI Tools: the accounts chats run on, their logins and the default. */
+    data object AiTools : SettingsPage
+
+    /** Log in to ChatGPT with a device code, over AI Tools. */
+    data object ChatGptLogin : SettingsPage
+
+    /** Log in to Claude: its sign-in page, then the code it shows, over AI Tools. */
+    data object ClaudeLogin : SettingsPage
+
+    /** Connections: the Rome's accounts and services. */
+    data object Connections : SettingsPage
+
+    /** One service's page, by its key: a kind's id, or `kind#account` for one account of several. */
+    data class Service(val key: String) : SettingsPage
+
+    /** Team: who else uses this Rome. */
+    data object Team : SettingsPage
+
+    /** Shared links: every link the guardian shared from a chat. */
+    data object SharedLinks : SettingsPage
+
+    /** AI and your data: what goes to the AI companies, and to whom. */
+    data object AiData : SettingsPage
+}

@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Darwin
 import Foundation
+import ScreenCaptureKit
 
 /// The Rome Mac app's bundle identifier. The helper runs inside the app, so macOS checks the app's grants.
 let bundleIdentifier = "com.rome.desktop"
@@ -91,6 +92,13 @@ do {
         ])
         try FileHandle.standardOutput.write(contentsOf: output)
         exit(0)
+    }
+    if arguments == ["--prewarm-screen-capture"] {
+        // The guide starts this only after Screen Recording is on. macOS may hold the call on its consent alert.
+        alarm(120)
+        guard CGPreflightScreenCaptureAccess() else { exit(1) }
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { _, _ in exit(0) }
+        dispatchMain()
     }
     if arguments == ["--serve"] {
         try MainActor.assumeIsolated { try serve(link: hostDescriptor, desktop: true) }

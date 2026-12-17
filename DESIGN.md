@@ -297,8 +297,8 @@ The palette is a warm neutral ramp with a coral accent and four status hues held
 Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent but lightens its surfaces. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
 
 ### Primary
-- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary` token in dark mode, where it takes an ink label at 6.0:1. A white label on it reads at 3.3:1, so it never carries one.
-- **Rust Ember** (`#ad5622`): The one interactive accent in light mode, under Ember and Ash. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.1:1, and reads as link text at 4.6:1 on the canvas. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
+- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary-text` token in dark mode, where links and highlighted labels read at 6.0:1 on the canvas. A white label on it reads at 3.3:1, so it never fills a control.
+- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash, and the link color in light mode. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.1:1, and reads as link text at 4.6:1 on the light canvas. On the dark canvas it reads at only 3.9:1, so dark mode's `primary-text` stays coral. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -420,12 +420,12 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Rust Ember fill with a white label at weight 500 in light mode, Coral Ember with an ink label in dark mode. Hover is the solid `primary-hover` step, so the label keeps its contrast; an 80% alpha fill let the canvas through and dropped it under AA. Under Slate it is ink.
+- **Primary:** Rust Ember fill with a white label at weight 500 in both modes. Hover is the solid `primary-hover` step, so the label keeps its contrast; an 80% alpha fill let the canvas through and dropped it under AA. Under Slate it is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
 - **Destructive:** 10% red tint with Signal Red label. Hover deepens to 20%. Never a solid red fill.
-- **Link:** `primary` text, underline on hover with a 4px offset.
+- **Link:** `primary-text` text, underline on hover with a 4px offset.
 - **Press:** Every button drops 1px on active. Focus is the shared 1px `ring` outline at 50% alpha, outside the box. Disabled is 50% opacity with pointer events off.
 
 ### Badges and Chips

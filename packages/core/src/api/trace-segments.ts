@@ -395,6 +395,13 @@ export interface BuildTraceSnapshotArgs {
   resolver: AppResolver;
 }
 
+/**
+ * The version of the summary {@link buildTraceSnapshot} makes. An ended turn's
+ * summary is stored, so raise it whenever the summary gains a field or is made
+ * differently: a summary stored by an older version is then made again.
+ */
+export const TRACE_SUMMARY_VERSION = 1;
+
 /** Project a persisted block list to a snapshot. Used by the read endpoint. */
 export function buildTraceSnapshot(args: BuildTraceSnapshotArgs): TraceSnapshot {
   const builder = createSegmentBuilder({

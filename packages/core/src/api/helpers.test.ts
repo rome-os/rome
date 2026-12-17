@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { decodeAppIdPathSegment, toTraceEvent, toWebchatSessionResponse } from "./helpers.js";
+import { appMainChatIdOf, mainChatIdOf } from "../concierge/main-chat.js";
 
 describe("decodeAppIdPathSegment", () => {
   it("decodes a complete scoped app id from one route segment", () => {
@@ -89,6 +90,8 @@ describe("a pinned chat always reports it is pinned, in the chat API", () => {
     id: "c1",
     name: "Chat",
     projectName: "default",
+    ownerKey: null,
+    parentSessionId: null,
     createdAt: new Date("2026-11-22T00:00:00.000Z"),
     activityAt: new Date("2026-11-22T00:00:00.000Z"),
   };
@@ -162,5 +165,55 @@ describe("a pinned chat always reports it is pinned, in the chat API", () => {
         0,
       ),
     ).toMatchObject({ followsDefault: true, pinnedModel: null });
+  });
+});
+
+describe("every chat in the chat API says what kind it is", () => {
+  const chat = {
+    id: "c1",
+    name: "Chat",
+    projectName: "default",
+    ownerKey: null,
+    parentSessionId: null,
+    createdAt: new Date("2026-12-17T00:00:00.000Z"),
+    activityAt: new Date("2026-12-17T00:00:00.000Z"),
+  };
+
+  it("names another owner's main chat and an archived topic chat by their kinds", () => {
+    const member = "visitor:acct-ann";
+    expect(
+      toWebchatSessionResponse(
+        { ...chat, id: mainChatIdOf(member), ownerKey: member, agentName: "core:concierge" },
+        0,
+      ),
+    ).toMatchObject({ kind: "main" });
+    const archived = toWebchatSessionResponse(
+      {
+        ...chat,
+        ownerKey: member,
+        agentName: "core:concierge",
+        archivedAt: new Date("2026-12-16T00:00:00.000Z"),
+      },
+      0,
+    );
+    expect(archived).toMatchObject({ kind: "topic" });
+    expect(archived).not.toHaveProperty("appMain");
+    expect(toWebchatSessionResponse({ ...chat, agentName: null }, 0)).toMatchObject({
+      kind: "common",
+    });
+  });
+
+  it("marks an app main chat", () => {
+    expect(
+      toWebchatSessionResponse(
+        {
+          ...chat,
+          id: appMainChatIdOf("guardian", "notes"),
+          agentName: "core:concierge",
+          appId: "notes",
+        },
+        0,
+      ),
+    ).toMatchObject({ kind: "topic", appMain: true });
   });
 });

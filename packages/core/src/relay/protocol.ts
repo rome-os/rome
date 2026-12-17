@@ -17,13 +17,36 @@ export type ServerFrame =
       headers: Record<string, string>;
       /** Raw request body, base64-encoded. `null` for empty bodies. */
       body: string | null;
+    }
+  | {
+      // Sent only to a drainer that connected with `PROTOCOL_HEADER: answers`.
+      // The drainer answers it by `id`; the relay sends the oldest request of
+      // each path and nothing more of that path until it is answered.
+      type: "request";
+      id: number;
+      receivedAt: number;
+      method: string;
+      path: string;
+      headers: Record<string, string>;
+      body: string | null;
     };
+
+/** Sent at connect, with value `answers`, to answer each request by its id
+ *  instead of acknowledging up to a sequence number. */
+export const PROTOCOL_HEADER = "x-rome-mailbox-protocol";
+
+/** How the drainer answered one request. `taken` and `rejected` delete it;
+ *  `not_yet` and `failed` have it sent again later, and `failed` counts a
+ *  failure. */
+export type RequestOutcome = "taken" | "rejected" | "not_yet" | "failed";
 
 // Keepalive is protocol-level (`ws.ping()`, answered at the Cloudflare edge
 // without waking the mailbox DO) — deliberately NOT an application frame.
 
 /** Frames the drainer sends to the relay. */
-export type ClientFrame = { type: "ack"; seq: number };
+export type ClientFrame =
+  | { type: "ack"; seq: number }
+  | { type: "answer"; id: number; outcome: RequestOutcome };
 
 /**
  * Header the drainer stamps on every event it replays into a local app handler.

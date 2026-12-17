@@ -39,7 +39,7 @@ export { defaultUrlTransform } from "streamdown";
  * which also keeps the browser's focus outline.
  */
 export const MARKDOWN_LINK_CLASS =
-  "wrap-anywhere text-primary underline decoration-1 decoration-primary/40 underline-offset-2 hover:decoration-primary focus-visible:decoration-primary";
+  "wrap-anywhere text-primary-text underline decoration-1 decoration-primary/40 underline-offset-2 hover:decoration-primary focus-visible:decoration-primary";
 
 // A commit SHA or a similar digest: hex, with both a letter and a digit.
 const HASH_LABEL = /^(?=.*[a-f])(?=.*\d)[0-9a-f]{12,64}$/i;
@@ -184,13 +184,25 @@ export interface MarkdownProps {
    * `linkComponent`, `imageComponent` and `controls`.
    */
   inert?: boolean;
+  /**
+   * Marks each block, such as a paragraph, a list item, a heading or a table
+   * row, with the lines of `children` it was written on, as
+   * `data-source-start` and `data-source-end` (1-based). For a whole file
+   * shown at once rather than a message as it streams: the text is read as it
+   * is, not mended as an unfinished stream. Not with `inert`.
+   */
+  sourceLines?: boolean;
 }
 
 interface MdastNode {
   type: string;
   value?: string;
   children?: MdastNode[];
-  position?: { start: { offset?: number }; end: { offset?: number } };
+  position?: {
+    start: { line?: number; offset?: number };
+    end: { line?: number; offset?: number };
+  };
+  data?: { hProperties?: Record<string, unknown> };
 }
 
 /**
@@ -236,6 +248,40 @@ function remarkDropTrailingEmptyListItems() {
 const REMARK_PLUGINS: NonNullable<StreamdownProps["remarkPlugins"]> = [
   ...Object.values(defaultRemarkPlugins),
   remarkDropTrailingEmptyListItems,
+];
+
+/** The blocks `sourceLines` marks with the lines they were written on. */
+const SOURCE_LINE_BLOCKS = new Set([
+  "heading",
+  "paragraph",
+  "listItem",
+  "blockquote",
+  "code",
+  "table",
+  "tableRow",
+  "thematicBreak",
+]);
+
+function markSourceLines(node: MdastNode): void {
+  const start = node.position?.start.line;
+  const end = node.position?.end.line;
+  if (SOURCE_LINE_BLOCKS.has(node.type) && start !== undefined && end !== undefined) {
+    node.data = {
+      ...node.data,
+      hProperties: { ...node.data?.hProperties, dataSourceStart: start, dataSourceEnd: end },
+    };
+  }
+  for (const child of node.children ?? []) markSourceLines(child);
+}
+
+// Named, since Streamdown keys its shared processor cache by plugin name.
+function remarkSourceLines() {
+  return markSourceLines;
+}
+
+const SOURCE_LINE_REMARK_PLUGINS: NonNullable<StreamdownProps["remarkPlugins"]> = [
+  ...REMARK_PLUGINS,
+  remarkSourceLines,
 ];
 
 interface HastNode {
@@ -291,6 +337,34 @@ function rehypeTrimListItemWhitespace() {
 // Last, so the sanitizer that runs before them cannot strip what they change.
 const REHYPE_PLUGINS: NonNullable<StreamdownProps["rehypePlugins"]> = [
   ...Object.values(defaultRehypePlugins),
+  rehypeDeferImages,
+  rehypeTrimListItemWhitespace,
+];
+
+type RehypePlugins = NonNullable<StreamdownProps["rehypePlugins"]>;
+type SanitizeSchema = { attributes?: Record<string, unknown[]> };
+
+/** The sanitizer as Streamdown sets it up, letting through the attributes `sourceLines` adds. */
+function keepSourceLines(plugin: RehypePlugins[number]): RehypePlugins[number] {
+  if (!Array.isArray(plugin)) return plugin;
+  const [sanitize, schema] = plugin as [unknown, SanitizeSchema | undefined];
+  const attributes = schema?.attributes ?? {};
+  return [
+    sanitize,
+    {
+      ...schema,
+      attributes: {
+        ...attributes,
+        "*": [...(attributes["*"] ?? []), "dataSourceStart", "dataSourceEnd"],
+      },
+    },
+  ] as RehypePlugins[number];
+}
+
+const SOURCE_LINE_REHYPE_PLUGINS: RehypePlugins = [
+  ...Object.entries(defaultRehypePlugins).map(([name, plugin]) =>
+    name === "sanitize" ? keepSourceLines(plugin) : plugin,
+  ),
   rehypeDeferImages,
   rehypeTrimListItemWhitespace,
 ];
@@ -572,7 +646,9 @@ function MarkdownImpl({
   lineNumbers,
   urlTransform,
   inert = false,
+  sourceLines = false,
 }: MarkdownProps) {
+  const markLines = sourceLines && !inert;
   // Keep the check conservative so nested and still-streaming fences are included.
   const hasMermaidFence = !inert && /(?:```|~~~)[ \t]*mermaid\b/.test(children);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -637,8 +713,11 @@ function MarkdownImpl({
         lineNumbers={lineNumbers}
         mermaid={mermaidOptions}
         plugins={plugins}
-        rehypePlugins={inert ? INERT_REHYPE_PLUGINS : REHYPE_PLUGINS}
-        remarkPlugins={REMARK_PLUGINS}
+        mode={markLines ? "static" : undefined}
+        rehypePlugins={
+          inert ? INERT_REHYPE_PLUGINS : markLines ? SOURCE_LINE_REHYPE_PLUGINS : REHYPE_PLUGINS
+        }
+        remarkPlugins={markLines ? SOURCE_LINE_REMARK_PLUGINS : REMARK_PLUGINS}
         // Streamdown caps a table at 300px by default and scrolls the rest
         // inside the table. Rome sets a table as text in the column, so it
         // grows to its full height like a paragraph.

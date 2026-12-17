@@ -109,24 +109,43 @@ async function signIn(
   throw new Error("Sign-in timed out");
 }
 
-export type StartResult = { kind: "waiting" } | { kind: "connected" };
+/**
+ * `romeTells`: the start named the card's chat, so Rome tells the Concierge
+ * there itself once the service connects, and the card does not.
+ */
+export type StartResult = { kind: "waiting"; romeTells?: boolean } | { kind: "connected" };
+
+/** Rome's own start link, naming the chat the card is in. */
+function withChat(url: string, chatId: string | undefined): string {
+  if (!chatId) return url;
+  const link = new URL(url);
+  link.searchParams.set("chatId", chatId);
+  return link.toString();
+}
 
 /**
  * Starts connecting a service from its entry. `tab` was opened on the click.
  * Resolves once the guardian has been sent where they connect it (`waiting`),
- * or when the service turns out to be connected already. Throws a short reason.
+ * or when the service turns out to be connected already. `chatId` is the
+ * chat the card is in, which Rome's own start link carries. Throws a short reason.
  */
 export async function startConnect(
   connect: ConciergeConnectEntry,
   tab: PendingTab | null,
   signal: AbortSignal,
+  chatId?: string,
 ): Promise<StartResult> {
   switch (connect.kind) {
     case "rome_oauth": {
       const url = webUrl(connect.url);
       if (!connect.available || !url) throw new Error(connect.unavailableReason ?? "Unavailable");
-      tab?.go(url);
-      return { kind: "waiting" };
+      // Only the instance's own start takes the chat; a link elsewhere, such
+      // as Shopify's install page, is left as it is.
+      const own = new URL(url).origin === window.location.origin;
+      tab?.go(own ? withChat(url, chatId) : url);
+      return own && chatId !== undefined
+        ? { kind: "waiting", romeTells: true }
+        : { kind: "waiting" };
     }
     case "composio": {
       if (connect.needsLogin) await signIn(connect.login, tab, signal);
@@ -180,7 +199,10 @@ export async function waitForService(service: string, signal: AbortSignal): Prom
   return false;
 }
 
-/** Tells the Concierge in `chatId` that `service` is connected, so it goes on. */
+/**
+ * Tells the Concierge in `chatId` that `service` is connected, so it goes on:
+ * for a connect Rome cannot tie to the chat itself.
+ */
 export async function notifyServiceConnected(chatId: string, service: string): Promise<void> {
   await call("POST", `/api/concierge/chats/${encodeURIComponent(chatId)}/service-connected`, {
     service,

@@ -5,24 +5,27 @@ import { classifyComputerResponse, computerRefusal } from "./refusal.js";
 it.each([
   ["connection_closed", "unavailable", "Reconnect"],
   ["session_expired", "stale", "bind"],
-  ["element_unavailable", "stale", "Observe"],
-  ["window_unavailable", "stale", "bind"],
+  ["element_unavailable", "stale", "computer.refresh"],
+  ["window_unavailable", "stale", "computer.refresh"],
   ["process_identity_changed", "stale", "bind"],
   ["security_prompt_active", "blocked", "password prompt"],
+  ["screen_capture_prompt_active", "blocked", "clicking Allow"],
   ["console_unavailable", "unavailable", "unlock"],
+  ["screen_covered", "blocked", "is not locked"],
   ["app_blocked", "blocked", "allowed window"],
   ["blocked_app", "blocked", "allowed window"],
   ["window_occluded", "blocked", "covering window"],
   ["computer_use_off", "unavailable", "turn on"],
   ["needs_system_permission", "unavailable", "Continue in chat"],
+  ["app_in_use", "unavailable", "Reuse its session ID"],
   ["window_in_use", "unavailable", "another window"],
   ["unsupported_version", "unavailable", "update the Rome app"],
   ["unsupported_action", "unavailable", "update"],
   ["target_unavailable", "unavailable", "reconnect"],
   ["computer_use_helper_missing", "unavailable", "update the Rome app"],
   ["computer_use_unsupported_platform", "unavailable", "Choose a Mac"],
-  ["action_rejected", "unavailable", "Observe the window"],
-  ["action_outcome_unknown", "unavailable", "Observe"],
+  ["action_rejected", "unavailable", "computer.refresh"],
+  ["action_outcome_unknown", "unavailable", "computer.refresh"],
   ["window_focus_unavailable", "unavailable", "click or set_value"],
   ["screenshot_requires_binary", "unavailable", "--output FILE"],
   ["invalid_request", "unavailable", "arguments"],
@@ -37,6 +40,29 @@ it.each([
   });
   expect(classifyComputerResponse("computer.act", parseResponse(response)!)).toEqual(response);
   expect(classifyComputerResponse("exec", error)).toBe(error);
+});
+
+it("explains how to recover when no window was ready at bind time", () => {
+  const failure = classifyComputerResponse("computer.bind", actionError("window_unavailable", ""));
+  expect(failure).toMatchObject({
+    error: { message: expect.stringMatching(/computer\.getApps.*computer\.bind/) },
+  });
+});
+
+it("keeps screen capture prompt guidance conditional and covers bind and refresh", () => {
+  const failure = classifyComputerResponse(
+    "computer.bind",
+    actionError("screen_capture_prompt_active", ""),
+  );
+  expect(failure).toMatchObject({
+    error: {
+      code: "screen_capture_prompt_active",
+      kind: "blocked",
+      message: expect.stringMatching(
+        /may be waiting.*verify the alert names Rome.*clicking Allow.*computer\.bind.*computer\.refresh/,
+      ),
+    },
+  });
 });
 
 it("distinguishes a hard timeout that ended every session from an expired queued request", () => {

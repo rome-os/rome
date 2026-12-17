@@ -10,24 +10,15 @@ function agent(file: string): { tools: string[]; actions: string[] } {
   return parse(readFileSync(join(here, file), "utf8"));
 }
 
-// Chats on Rome's accounts and the guardian's connected services are other
-// people's words and can carry a prompt injection. The tool and action lists
-// are what core enforces (it ignores permissionMode), so the agent that reads
-// them can only work with memory and read the services. Of its readers only
-// connector:connector_proxy can also write to a service, which its prompt
-// alone forbids. The agent that runs code is not given them: no reader for
-// them, and no memory path. With Bash it could still reach them on disk, so that half
-// rests on its inputs and prompt, not on enforcement.
 describe("dream agents", () => {
-  it("keeps the agent that reads Rome's account chats to file tools", () => {
+  it("limits memory analysis to Read and unified source actions", () => {
     const memory = agent("dream.yaml");
     expect(memory.actions).toContain("dream:get_account_chats");
-    // No builtin tool: core confines none of them, and on Codex any file tool
-    // brings a full shell. It works with memory through actions that refuse any
-    // path outside the memory directory.
-    expect(memory.tools).toEqual([]);
+    expect(memory.tools).toEqual(["Read"]);
     expect(memory.actions).toEqual([
       "dream:get_webchat_conversations",
+      "dream:get_source_records",
+      "core:source_record_detail",
       "dream:get_account_chats",
       "dream:get_action_logs",
       "dream:search_chats",
@@ -36,11 +27,7 @@ describe("dream agents", () => {
       "dream:write_memory_file",
       "dream:edit_memory_file",
       "system:read_connections",
-      "connector:connector_watch_sources",
       "core:personal_data_catalog",
-      "core:gmail_read",
-      "system:fetch_channel_history",
-      "connector:connector_proxy",
       "core:personal_data_query",
     ]);
   });
@@ -50,7 +37,7 @@ describe("dream agents", () => {
     expect(agent("dream.yaml").actions).not.toContain("system:read_telemetry");
   });
 
-  it("never gives an agent that runs code Rome's account chats", () => {
+  it("keeps Rome's account chats from the practice and checkout agents", () => {
     expect(agent("dream-practice.yaml").actions).not.toContain("dream:get_account_chats");
     expect(agent("dream-checkout-review.yaml").actions).not.toContain("dream:get_account_chats");
   });

@@ -3,13 +3,16 @@ import { useTranslation } from "react-i18next";
 import { appDisplayName } from "@/lib/app-display-name";
 import {
   APP_ASK_ROME_ADD,
-  APP_ASK_ROME_EVENT,
   APP_ASK_ROME_OFF,
   APP_ASK_ROME_ON,
   APP_ASK_ROME_READY,
-  type AppAskRomeEvent,
+  appComment,
   appPageOf,
 } from "@/components/chat/reply/app-quote";
+import {
+  ASK_ROME_COMMENT_EVENT,
+  type AskRomeComment,
+} from "@/components/chat/reply/comment-sources";
 import { useAppCatalogEvents } from "@/hooks/use-app-catalog-events";
 import { useAppsList } from "@/hooks/use-apps";
 import { hasSession, useAuthStateSnapshot } from "@/lib/auth-state";
@@ -151,11 +154,14 @@ export function AppWidget({
         frame.postMessage({ type: APP_ASK_ROME_ON }, window.location.origin);
       } else if (data.type === APP_ASK_ROME_ADD) {
         if (typeof data.quote !== "string" || !data.quote.trim()) return;
-        eventBus?.emit<AppAskRomeEvent>(APP_ASK_ROME_EVENT, {
-          quote: data.quote,
-          note: typeof data.note === "string" ? data.note : "",
-          app: { appId, name: nameRef.current, page: appPageOf(frame.location) },
-        });
+        eventBus?.emit<AskRomeComment>(
+          ASK_ROME_COMMENT_EVENT,
+          appComment({
+            quote: data.quote,
+            note: typeof data.note === "string" ? data.note : "",
+            app: { appId, name: nameRef.current, page: appPageOf(frame.location) },
+          }),
+        );
       }
     }
     window.addEventListener("message", onMessage);

@@ -96,10 +96,11 @@ export function ConnectCard({
       return;
     }
     setPhase({ kind: "connecting" });
-    const connectedNow = () => {
+    // Rome tells the chat itself of a connect its own start link carried the chat on.
+    const connectedNow = (romeTells = false) => {
       setPhase({ kind: "connected" });
       void refreshConciergeConnectors(queryClient);
-      if (chatId && !told.current) {
+      if (chatId && !romeTells && !told.current) {
         told.current = true;
         void notifyServiceConnected(chatId, service);
       }
@@ -121,6 +122,7 @@ export function ConnectCard({
         fresh.connect ?? { kind: "dashboard" },
         tab,
         controller.signal,
+        chatId,
       );
       const connected =
         started.kind === "connected" || (await waitForService(service, controller.signal));
@@ -129,7 +131,7 @@ export function ConnectCard({
         setPhase({ kind: "failed", reason: null });
         return;
       }
-      connectedNow();
+      connectedNow(started.kind === "waiting" && started.romeTells === true);
     } catch (err) {
       tab.close();
       if (controller.signal.aborted) return;

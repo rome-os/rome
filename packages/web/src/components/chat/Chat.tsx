@@ -102,6 +102,11 @@ import {
   CONCIERGE_PAGE_SIZE,
   useOlderMessages,
 } from "@/components/chat/use-older-messages";
+import {
+  cacheChatMessages,
+  forgetCachedChatMessages,
+  readCachedChatMessages,
+} from "@/components/chat/chat-message-cache";
 import { ChatTimelineRail } from "@/components/chat/ChatTimelineRail";
 import {
   ReplyDraftProvider,
@@ -112,12 +117,12 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import {
-  APP_ASK_ROME_EVENT,
-  type AppAskRomeEvent,
-  appComment,
-  foldAppComments,
-} from "@/components/chat/reply/app-quote";
+  ASK_ROME_COMMENT_EVENT,
+  type AskRomeComment,
+  foldSourcedComments,
+} from "@/components/chat/reply/comment-sources";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
 import { searchJumpOf, withoutSearchJump } from "@/lib/chat-search-jump";
@@ -136,6 +141,7 @@ import {
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { chatSessionTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { renderFlatEntries, renderSingleEntry } from "@/components/chat/entries";
+import { loadWidgetCards } from "@/components/chat/entries/widget-ui/WidgetCard";
 import { MessageList, type BlockActions, type ChatVariant } from "@/components/chat/MessageList";
 import {
   ChatComposer,
@@ -590,10 +596,27 @@ export function Chat({
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   const mainSessionId = sessionId || createdSessionId;
   const mainSessionIdRef = useRef(mainSessionId);
-  const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(new Map());
+  const queryClient = useQueryClient();
+  // What this chat had loaded when it was last closed. It draws at once, and
+  // the newest page read on open takes its place.
+  const [cachedAtOpen] = useState(() =>
+    sessionId ? readCachedChatMessages(queryClient, sessionId) : undefined,
+  );
+  const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(() =>
+    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen]]) : new Map(),
+  );
+  // Whether the newest page has come from the server, rather than only the
+  // cached messages drawn while it was on its way.
+  const [newestPageLoaded, setNewestPageLoaded] = useState(false);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const traceArchivedSessionsRef = useRef(new Set<string>());
+  // Cards draw with the A2UI renderer, a chunk of its own. It loads while the
+  // messages do, so the cards draw in the same frame as the rest of the chat.
+  // A failed load is tried again by the first card.
+  useEffect(() => {
+    loadWidgetCards().catch(() => {});
+  }, []);
   const [subagentIconByName, setSubagentIconByName] = useState<ReadonlyMap<string, string | null>>(
     () => new Map(),
   );
@@ -691,12 +714,13 @@ export function Chat({
     isTaskChat,
     taskOf,
     projectPath,
-    isConciergeSession,
+    kind: sessionKind,
     pinnedModel,
     applySession,
   } = useSessionIdentity(mainSessionId);
-  // The main chat is never archived or deleted, so its menu offers neither.
-  const isMainChat = concierge && mainSessionId === conciergeMainChatId;
+  // A main chat, the signed-in person's or another owner's, is never archived
+  // or deleted, so its menu offers neither.
+  const isMainChat = concierge && (mainSessionId === conciergeMainChatId || sessionKind === "main");
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
@@ -788,6 +812,7 @@ export function Chat({
   const {
     contentRef: stickContentRef,
     scrollRef: stickScrollRef,
+    spacerRef: stickSpacerRef,
     isAtBottom,
     scrollToBottom,
   } = useStickToBottom({ initialStuck: Boolean(sessionId), paused: chainFocusedRef });
@@ -803,11 +828,6 @@ export function Chat({
     observer.observe(floorEl);
     return () => observer.disconnect();
   }, [floorEl]);
-  // The floating composer is outside the list's transition scope. Its spacer
-  // grows with it, and a reader following the tail keeps the last row in view.
-  useLayoutEffect(() => {
-    if (isAtBottom) scrollToBottom("auto");
-  }, [floorHeight, isAtBottom, scrollToBottom]);
 
   // The timeline rail measures against these two nodes, so they are held as
   // state rather than refs: its effect has to re-run once they mount. Both
@@ -852,6 +872,15 @@ export function Chat({
     pinned: isAtBottom,
     setMessages,
   });
+  // On close, the chat keeps what it loaded for its next opening.
+  useEffect(
+    () => () => {
+      const id = mainSessionIdRef.current;
+      if (!id || !loadedSessionsRef.current.has(id)) return;
+      cacheChatMessages(queryClient, id, messagesRef.current.get(id) ?? []);
+    },
+    [queryClient],
+  );
 
   // The view derivation lives in the pure `buildChatView`; here we just memoize
   // it on the message map, so a streaming turn (which never touches
@@ -1134,7 +1163,8 @@ export function Chat({
   // usual.
   const location = useLocation();
   const searchJump = searchJumpOf(location.state, mainSessionId);
-  const firstPageShown = displayMessages.length > 0;
+  // Not before the newest page: a cached copy may not hold the message yet.
+  const firstPageShown = newestPageLoaded && displayMessages.length > 0;
   useEffect(() => {
     const scroller = scrollerEl;
     if (!searchJump || !scroller || !firstPageShown) return;
@@ -1177,12 +1207,17 @@ export function Chat({
     },
     [mainSessionId],
   );
+  // A quote from a file opens the file beside the chat, as a link to it does.
+  // Set once the chat's outputs are read, further down.
+  const showFileRef = useRef<((path: string) => void) | null>(null);
+  const showFileQuoted = useCallback((path: string) => showFileRef.current?.(path), []);
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
     jump: concierge ? chain.open : showQuotedMessage,
     show: showInChat,
     showApp: mainSessionId ? showAppQuoted : undefined,
+    showFile: mainSessionId ? showFileQuoted : undefined,
     onDismiss: chain.close,
     focusComposer: () => composerRef.current?.focus(),
   });
@@ -1334,7 +1369,6 @@ export function Chat({
     }
   }, []);
 
-  const queryClient = useQueryClient();
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
@@ -1367,8 +1401,9 @@ export function Chat({
       }
       try {
         await apiMarkSessionRead(id);
-        // A read changes only this chat's unread mark: clear it in the cached
-        // lists rather than refetch every list that holds it.
+        // A read changes this chat's unread mark: clear it in the cached
+        // lists rather than refetch every list that holds it. The Concierge's
+        // lists are read again only when the read can move a topic chat into Older.
         void markChatSessionReadInCache(queryClient, id);
         void markConciergeChatReadInCache(queryClient, id);
       } catch {
@@ -1450,10 +1485,7 @@ export function Chat({
     [mainSessionId, setArchived],
   );
 
-  // An archived topic chat is in no active list, so it opens as an ordinary
-  // chat: the session itself says it is a topic chat.
-  const isTopicChat =
-    !isMainChat && mainSessionId !== conciergeMainChatId && (concierge || isConciergeSession);
+  const isTopicChat = concierge && !isMainChat;
   // Pins or unpins the open topic chat; the chat list and this header read it again.
   const togglePin = useCallback(async () => {
     if (!mainSessionId) return;
@@ -1492,6 +1524,12 @@ export function Chat({
       const localBeforeFetch = options.dropLocalOptimistic
         ? new Set(localOptimisticMessageIdsRef.current.get(id) ?? [])
         : undefined;
+      // The first page read after drawing the cached messages replaces them,
+      // as the history read on a first opening, so none stays stale.
+      const cachedBeforeFetch =
+        id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
+          ? new Set(cachedAtOpen.map((message) => message.id))
+          : undefined;
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
         let page = await fetchPage();
@@ -1501,26 +1539,35 @@ export function Chat({
           // Server says this session doesn't exist (HTTP 404). Hand it back
           // to the host so they can redirect to the draft surface instead of
           // leaving the user staring at an empty active-chat shell.
+          forgetCachedChatMessages(queryClient, id);
           onSessionNotFoundRef.current?.(id);
           return;
         }
         if (id === mainSessionIdRef.current) chain.onPage(page.messages);
         const newestMessages = page.messages;
-        const restart = startsNewHistory(messagesRef.current.get(id) ?? [], {
-          messages: newestMessages,
-          hasOlder: page.nextCursor !== null,
-        });
+        const restart =
+          cachedBeforeFetch !== undefined ||
+          startsNewHistory(messagesRef.current.get(id) ?? [], {
+            messages: newestMessages,
+            hasOlder: page.nextCursor !== null,
+          });
         const fetchedMessages = page.messages;
         if (fetchedMessages.some((message) => message.traceArchived))
           traceArchivedSessionsRef.current.add(id);
         else traceArchivedSessionsRef.current.delete(id);
         const dropMessageIds = localBeforeFetch;
         // A row sent while the page was on the way stays when the history starts over.
-        const keepMessageIds = new Set(
-          [...(localOptimisticMessageIdsRef.current.get(id) ?? [])].filter(
+        // So does one that came in live over the cached messages.
+        const keepMessageIds = new Set([
+          ...[...(localOptimisticMessageIdsRef.current.get(id) ?? [])].filter(
             (messageId) => !localBeforeFetch?.has(messageId),
           ),
-        );
+          ...(cachedBeforeFetch
+            ? (messagesRef.current.get(id) ?? [])
+                .filter((message) => !cachedBeforeFetch.has(message.id))
+                .map((message) => message.id)
+            : []),
+        ]);
         const commitMessages = () =>
           setMessages((prev) => {
             const next = new Map(prev);
@@ -1542,6 +1589,7 @@ export function Chat({
         const commitPage = () => {
           commitMessages();
           if (setsCursor) setOlderCursor(id, page.nextCursor);
+          if (id === mainSessionIdRef.current) setNewestPageLoaded(true);
         };
         const handLayoutToHost = onSessionLayoutRef.current;
         if (handLayoutToHost && !loadedSessionsRef.current.has(id)) {
@@ -1580,6 +1628,9 @@ export function Chat({
       pageSize,
       setOlderCursor,
       chain.onPage,
+      queryClient,
+      sessionId,
+      cachedAtOpen,
     ],
   );
 
@@ -2378,8 +2429,11 @@ export function Chat({
         }
         adoptSession(sendingSessionId, snapshot.agentMention ?? null);
       }
-      // A comment from an app's page goes as part of the text.
-      const { text: sentText, comments } = foldAppComments(snapshot.text, snapshot.comments ?? []);
+      // A comment from an app's page or a file goes as part of the text.
+      const { text: sentText, comments } = foldSourcedComments(
+        snapshot.text,
+        snapshot.comments ?? [],
+      );
       const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
       // Mirror the server's persisted form for a structured skill turn
       // (`/<name> task`) so the optimistic row matches what the reload shows.
@@ -2640,20 +2694,27 @@ export function Chat({
   // field keeps a size and the voice input cannot tell by itself.
   const composerHidden = sharingRef.current || paneCoversChat || inPane?.active === false;
 
-  // Ask Rome on an app's page in the side pane puts its comment in this
-  // chat's composer (docs/domains/chats.md#comment). A pane that covers the
-  // chat steps aside, so the composer shows with it. A task chat in the pane
-  // takes none: the comment is for the chat the app is beside. Nor does a chat
-  // not made yet, whose draft would not keep it.
+  // Ask Rome on an app's page or a file's preview in the side pane puts its
+  // comment in this chat's composer (docs/domains/chats.md#comment). A pane
+  // that covers the chat steps aside, so the composer shows with it. A task
+  // chat in the pane takes none: the comment is for the chat the app or the
+  // file is beside. Nor does a chat not made yet, whose draft would not keep it.
   const paneCoversChatRef = useRef(paneCoversChat);
   paneCoversChatRef.current = paneCoversChat;
   const addComment = replyDraft.addComment;
+  // A file this chat opens over itself, in its Outputs sheet or a memory
+  // file's sheet, puts its comment in this chat's own composer, a task chat's
+  // in the side pane too. A chat not made yet takes none.
+  const ownFileAskRome = useMemo<FileAskRomeTarget | null>(
+    () => (mainSessionId && addComment ? { add: (comment) => addComment(comment) } : null),
+    [mainSessionId, addComment],
+  );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
     if (!workspaceEventBus || inPane || !addComment || !mainSessionId) return;
-    return workspaceEventBus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => {
+    return workspaceEventBus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (comment) => {
       if (paneCoversChatRef.current) setPaneCollapsed(true);
-      addComment(appComment(event));
+      addComment(comment);
     });
   }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId]);
   useEffect(() => {
@@ -2869,12 +2930,9 @@ export function Chat({
     }),
     [queryClient],
   );
-  // The header's buttons sit on round badges like its name tag, except in the
-  // Mac app's title bar, where they are any window's.
-  const floating = !navbarSlot;
-  const actionBadge = floating
-    ? cn("rounded-full text-foreground", FLOATING_SURFACE)
-    : "text-muted-foreground hover:text-foreground";
+  // The header's buttons sit on round badges like its name tag, floating or in
+  // the Mac app's title bar.
+  const actionBadge = cn("rounded-full text-foreground", FLOATING_SURFACE);
   // The name the header shows for the Concierge, which a share of this chat
   // labels its turns by too.
   const conciergeDisplayName = resolveMainAgentDisplayName(conciergeName);
@@ -2882,6 +2940,15 @@ export function Chat({
   // default project is where a chat goes when none was chosen.
   const chosenProject =
     !concierge && projectPath && projectPath !== DEFAULT_PROJECT_NAME ? projectPath : null;
+  // A file a comment quotes: one of the chat's outputs opens in its Outputs
+  // tab, any other project file in the Projects panel, as a link to it does.
+  showFileRef.current = (path: string) => {
+    void outputLinks.open(path).then((opened) => {
+      if (opened || !path.startsWith("/projects/")) return;
+      workspaceEventBus?.emit("projects:opened", { paths: [path], force: true });
+      workspaceStore?.set("followTargetPath", path);
+    });
+  };
   const openProject = (path: string) => {
     const logical = `/projects/${path}`;
     // Where the pane would cover the chat, the Projects page opens instead.
@@ -3045,7 +3112,6 @@ export function Chat({
     <>
       {mainSessionId && (
         <ChatHeaderActions
-          floating={floating}
           // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
           // before its first message, has none.
           tasks={
@@ -3058,8 +3124,8 @@ export function Chat({
       )}
       {!toolTrace.paneOpen && (
         <IconButton
-          size={floating ? "md" : "sm"}
-          className={floating ? actionBadge : undefined}
+          size="md"
+          className={actionBadge}
           data-coach="add-widget"
           aria-expanded={false}
           onClick={() => toolTrace.setPaneCollapsed(false)}
@@ -3134,7 +3200,7 @@ export function Chat({
     </div>
   );
   // In the Mac app the title bar takes the header apart: the buttons go into
-  // the bar like any chat's, and the badge and pill hang from its lower edge.
+  // the bar on their badges, and the badge and pill hang from its lower edge.
   // Not while the tool pane covers the chat, whose mascot it would be.
   const conciergeHeaderWith = navbarSlot
     ? (trailing: ReactNode) => (
@@ -3155,7 +3221,7 @@ export function Chat({
   // names it, and its ⋯ menu sits in the pane's tab row while the tab shows.
   const chatHeader = inPane ? (
     inPane.actions && mainSessionId ? (
-      createPortal(<ChatHeaderActions floating={false} menu={headerMenu} />, inPane.actions)
+      createPortal(<ChatHeaderActions plain menu={headerMenu} />, inPane.actions)
     ) : null
   ) : (
     <>
@@ -3322,7 +3388,12 @@ export function Chat({
                         )
                       ) : null}
 
+                      {/* The floating composer is outside the list's
+                          transition scope. Its spacer grows with it, and the
+                          stick-to-bottom hook keeps a reader following the
+                          tail on the last row. */}
                       <div
+                        ref={stickSpacerRef}
                         data-chat-floor-space
                         aria-hidden
                         className="shrink-0"
@@ -3635,8 +3706,10 @@ export function Chat({
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
                 <PinnedMessagesProvider value={pinnedMessages}>
-                  {page}
-                  {outputsPane.sheet}
+                  <FileAskRomeContext.Provider value={ownFileAskRome}>
+                    {page}
+                    {outputsPane.sheet}
+                  </FileAskRomeContext.Provider>
                 </PinnedMessagesProvider>
               </OutputLinksContext.Provider>
             </LiveTaskCardsProvider>

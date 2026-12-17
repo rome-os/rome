@@ -31,22 +31,25 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { useChatListModeForShell, useLastOrdinaryChatId } from "@/hooks/use-chat-list-mode";
+import {
+  useChatListModeForShell,
+  useLastConciergeChatPath,
+  useLastOrdinaryChatId,
+} from "@/hooks/use-chat-list-mode";
 import { useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useOpenAppChat } from "@/lib/app-chat";
-import { useRefreshTopicChats } from "@/hooks/use-concierge";
+import { useConciergeChat, useRefreshTopicChats } from "@/hooks/use-concierge";
 import { railChatHref } from "@/lib/chat-list-mode";
 import { addAppToDesktop } from "@/lib/add-to-desktop";
 import { desktopApps, isElectronShell } from "@/lib/electron-shell";
-import { saveSetting } from "@/lib/chat-api";
+import { setSidebarPin } from "@/lib/chat-api";
 import { useAppCatalogChanges } from "@/hooks/use-app-catalog-events";
 import { hasSession, useAuthStateSnapshot } from "@/lib/auth-state";
 import { useAppsList, useInvalidateApps } from "@/hooks/use-apps";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import { useRecentApps } from "@/hooks/use-recent-apps";
 import { chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
-import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { APP_NAV, type BuiltinNavEntry } from "./builtin-nav";
 import { RailAppIcon, RailLabel, RecentAppsRail, railDotClass } from "./RecentAppsRail";
 import {
@@ -108,7 +111,9 @@ function parsePins(raw: unknown): PinnedEntry[] | null {
       (item.type === "builtin" || item.type === "app") &&
       typeof item.id === "string",
   );
-  if (valid.length === 0) return null;
+  // An empty list is stored pins with no app among them, such as after core
+  // unpins the last app. A list with no valid entry is not.
+  if (valid.length === 0 && raw.length > 0) return null;
   return valid;
 }
 
@@ -116,6 +121,25 @@ function parsePins(raw: unknown): PinnedEntry[] | null {
 // the page that replaced it.
 const MERGED_BUILTIN_PINS: Readonly<Record<string, string>> = { sessions: "activity" };
 const builtinMap = new Map(APP_NAV.map((entry) => [entry.id, entry]));
+
+/**
+ * Adds the pin to the sidebar, or removes it. Removing a page also removes
+ * the pins saved under the ids it replaced.
+ */
+export async function saveSidebarPin(
+  type: PinnedEntry["type"],
+  id: string,
+  pinned: boolean,
+): Promise<boolean> {
+  const oldIds =
+    type === "builtin" && !pinned
+      ? Object.keys(MERGED_BUILTIN_PINS).filter((old) => MERGED_BUILTIN_PINS[old] === id)
+      : [];
+  const results = await Promise.all(
+    [id, ...oldIds].map((pinId) => setSidebarPin(type, pinId, pinned)),
+  );
+  return results.every(Boolean);
+}
 
 export function normalizeSidebarPins(pins: PinnedEntry[]): PinnedEntry[] {
   const requiredIds = new Set(REQUIRED_BUILTIN_PINS.map((pin) => pin.id));
@@ -149,7 +173,8 @@ function writeLocalPins(pins: PinnedEntry[]): void {
 
 function readLocalApps(): CachedApp[] {
   const parsed = readStoredJson(APPS_CACHE_KEY);
-  return Array.isArray(parsed) ? parsed.filter((app) => app && !isHiddenInLauncher(app)) : [];
+  // The cache holds only apps on the launcher.
+  return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
 }
 
 function writeLocalApps(apps: InstalledAppCard[]): void {
@@ -203,14 +228,23 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
     useState<(InstalledAppCard | CachedApp)[]>(readLocalApps);
   const labelled = useContext(RailLabelsContext);
   const tileClass = railLinkClass(labelled);
-  // Chat opens the main chat in Concierge mode, else the ordinary chat last
-  // opened here, which is a blank chat once it is gone from the loaded lists.
+  // Chat goes back to the chat last opened in the list's mode: in Concierge
+  // mode the Concierge chat, else the main chat; in Chat mode the ordinary
+  // chat, else a blank chat. A chat gone from the loaded lists counts as none.
   const chatListMode = useChatListModeForShell(true);
   const lastOrdinaryChatId = useLastOrdinaryChatId();
   const lastOrdinaryChatExists = useChatSessionMayExist(lastOrdinaryChatId);
+  // Read only: the shell asks for the main chat, and `/chat/<id>` still
+  // reaches it before the answer is in.
+  const lastConciergeChatPath = useLastConciergeChatPath(useConciergeChat(false).chatId);
   const entryHref = (entry: BuiltinNavEntry): string =>
     entry.id === "chat"
-      ? railChatHref(chatListMode, lastOrdinaryChatId, lastOrdinaryChatExists)
+      ? railChatHref(
+          chatListMode,
+          lastOrdinaryChatId,
+          lastOrdinaryChatExists,
+          lastConciergeChatPath,
+        )
       : entry.href;
   // A labelled row already names itself, so its tooltip would only repeat it.
   const tip = (text: string): React.ReactNode =>
@@ -257,8 +291,8 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
 
   useEffect(() => {
     if (!appsFromQuery) return;
-    // Hidden apps (e.g. the user-skills carrier) are never a pin or a recent app.
-    const sidebarApps = appsFromQuery.filter((app) => !isHiddenInLauncher(app));
+    // An app off the launcher is never a pin or a recent app.
+    const sidebarApps = appsFromQuery.filter((app) => app.isInLauncher);
     setInstalledApps(sidebarApps);
     writeLocalApps(sidebarApps);
   }, [appsFromQuery]);
@@ -282,15 +316,18 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
     return () => window.removeEventListener("rome-pins-changed", onExternalChange);
   }, []);
 
-  const persistPins = useCallback(
-    (next: PinnedEntry[]) => {
-      const safe = normalizeSidebarPins(next);
-      setPins(safe);
-      writeLocalPins(safe);
-      void saveSetting("sidebarPins", safe).then(() => invalidateSettings());
+  // One pin added or removed through core, which keeps pins made elsewhere
+  // meanwhile.
+  const persistPin = useCallback(
+    (type: PinnedEntry["type"], id: string, pinned: boolean) => {
+      const others = pins.filter((pin) => !(pin.type === type && pin.id === id));
+      const next = pinned ? [...others, { type, id }] : others;
+      setPins(next);
+      writeLocalPins(next);
+      void saveSidebarPin(type, id, pinned).then(() => invalidateSettings());
       window.dispatchEvent(new Event("rome-pins-changed"));
     },
-    [invalidateSettings],
+    [pins, invalidateSettings],
   );
 
   const openAppChat = useOpenAppChat();
@@ -333,11 +370,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           {canOpen ? renderOpenMenuItem(entryHref(entry)) : null}
           {canOpen && canUnpin ? <ContextMenuSeparator /> : null}
           {canUnpin ? (
-            <ContextMenuItem
-              onSelect={() =>
-                persistPins(pins.filter((pin) => !(pin.type === "builtin" && pin.id === entry.id)))
-              }
-            >
+            <ContextMenuItem onSelect={() => persistPin("builtin", entry.id, false)}>
               <PinOff aria-hidden />
               {tApps("installed.unpin")}
             </ContextMenuItem>
@@ -390,7 +423,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           {pinned ? (
             <ContextMenuItem
               onSelect={() => {
-                persistPins(pins.filter((pin) => !(pin.type === "app" && pin.id === app.id)));
+                persistPin("app", app.id, false);
                 onSelect?.();
               }}
             >
@@ -400,7 +433,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           ) : (
             <ContextMenuItem
               onSelect={() => {
-                persistPins([...pins, { type: "app", id: app.id }]);
+                persistPin("app", app.id, true);
                 onSelect?.();
               }}
             >

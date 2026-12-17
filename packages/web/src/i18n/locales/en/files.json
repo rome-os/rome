@@ -127,6 +127,8 @@
     "history": "History",
     "showHistory": "Show history",
     "hideHistory": "Hide history",
+    "previousImage": "Previous picture",
+    "nextImage": "Next picture",
     "loadingFile": "Loading file...",
     "loadingDocument": "Loading document...",
     "previewNeedsReload": "Reload the page to show this preview.",
