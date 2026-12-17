@@ -20,6 +20,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 | Mark | `RomeLogo` | 40px, centered above the title. |
 | Title | `h1` | `text-display`, centered, balanced wrap. 20px under the mark, 32px above the content. |
 | Content | children | The action, a form, or the account and what is asking. |
+| Form | `Field`, `Input` | Optional. Labels and fields start at the left edge; each field is the button's height and corner (`--control-h-lg`, `--control-r-lg`), as on [`LoginPage`](../../../packages/web/src/pages/LoginPage.tsx), so the form and its action read as one block. 16px between fields and before the action. |
 | Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
 | Other ways | text button | Optional. `text-ui` in `primary-text`, centered, underline on hover, under the action. |
 | Body | `p` | Optional. `text-ui` in `muted-foreground`, centered, as the lead under the title. |
@@ -59,6 +60,6 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 ## Check
 
 - [`JoinPage.test.tsx`](../../../packages/web/src/pages/JoinPage.test.tsx) checks the reference page's two states: the inviter's title with its sign-in action, and the dead-link title with no action.
-- AUTH-02 in [`auth-shell.yaml`](../../../tests/midscene/cases/auth-shell.yaml) checks the mark, the title, the language picker at the foot and the error under the password field on `/login`.
+- AUTH-02 in [`auth-shell.yaml`](../../../tests/midscene/cases/auth-shell.yaml) checks the mark, the title, the language picker at the foot and the error under the password field on `/dev/login`, a preview that renders the real `LoginPage` with a seeded local sign-in. It does not cover the gated `/login` route or the Rome Cloud flow.
 
 Neither checks spacing or layout. `AuthScreen` has no test of its own and no specimen in `/dev/layouts`.
