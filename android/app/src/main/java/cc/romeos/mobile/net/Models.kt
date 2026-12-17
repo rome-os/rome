@@ -1,5 +1,6 @@
 package cc.romeos.mobile.net
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -476,4 +477,104 @@ data class ChatSettingsUpdate(
                 removeDecisions?.let { put("removeDecisions", JsonArray(it.map(::JsonPrimitive))) }
             },
         )
+}
+
+/**
+ * `GET /ai-tools/status`: the AI accounts chats run on (Claude, ChatGPT), each with its login,
+ * usage and quota, a ChatGPT device-code login in progress, and the default model
+ * (docs/domains/agents.md#default-provider), as iOS's `AIToolsStatus` reads it.
+ */
+@Serializable
+data class AiToolsStatus(
+    val claude: Provider? = null,
+    val codex: Provider? = null,
+    val codexDeviceLogin: DeviceLogin? = null,
+    val defaultProvider: DefaultState? = null,
+) {
+    @Serializable
+    data class Window(val usedPercent: Double? = null, val resetsAt: String? = null)
+
+    @Serializable
+    data class Usage(val fiveHour: Window? = null, val sevenDay: Window? = null)
+
+    @Serializable
+    data class Provider(
+        val loggedIn: Boolean? = null,
+        val usage: Usage? = null,
+        val quotaExhausted: Boolean? = null,
+        /** The login expired or was revoked: logging in again fixes it. */
+        val needsReauth: Boolean? = null,
+        /** When the usage limit ends, while [quotaExhausted]. */
+        val quotaExhaustedUntil: String? = null,
+        /** How Claude is let in: `stored-compatible` and `environment` are API keys, with no usage or logout here. */
+        val authMethod: String? = null,
+    ) {
+        val usesApiKey: Boolean get() = authMethod == "stored-compatible" || authMethod == "environment"
+    }
+
+    /** A ChatGPT device-code login in progress. */
+    @Serializable
+    data class DeviceLogin(
+        val running: Boolean? = null,
+        val userCode: String? = null,
+        val verificationUrl: String? = null,
+        /** Why the last login did not complete: expired or declined. */
+        val lastError: String? = null,
+    )
+
+    /** The provider chats that follow the default run on; absent from a server before the default existed. */
+    @Serializable
+    data class DefaultState(
+        /** `anthropic`, `openai` or `rome_credits`; null while none is set. */
+        val provider: String? = null,
+        val signedIn: SignedIn? = null,
+        /** Whether Rome credits could run chats once no AI account is logged in. */
+        val romeCreditsUsable: Boolean? = null,
+        /** How many chats follow the default, so a change of it would move them. */
+        val followingChats: Int? = null,
+    ) {
+        @Serializable
+        data class SignedIn(
+            val anthropic: Boolean? = null,
+            val openai: Boolean? = null,
+            @SerialName("rome_credits") val romeCredits: Boolean? = null,
+        )
+    }
+
+    fun provider(account: AiAccount): Provider? = if (account == AiAccount.ChatGpt) codex else claude
+}
+
+/** The two AI accounts the guardian logs in to, by the default provider each one is. */
+enum class AiAccount(val wire: String, val route: String, val brand: String) {
+    ChatGpt("openai", "codex", "ChatGPT"),
+    Claude("anthropic", "claude", "Claude"),
+    ;
+
+    val other: AiAccount get() = if (this == ChatGpt) Claude else ChatGpt
+
+    companion object {
+        fun of(wire: String?): AiAccount? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/** The default provider's wire name for Rome credits. */
+const val ROME_CREDITS = "rome_credits"
+
+/** `POST /ai-tools/codex/device-login/start`: the code to enter, and where. */
+@Serializable
+data class DeviceLoginCode(val userCode: String? = null, val verificationUrl: String? = null)
+
+/** `GET /ai-tools/rome-credits`: the account's Rome credits, in microdollars as decimal strings; null with none. */
+@Serializable
+data class RomeCreditsResponse(val credits: Credits? = null) {
+    @Serializable
+    data class Credits(
+        val availableMicros: String? = null,
+        val balanceMicros: String? = null,
+        val grantedMicros: String? = null,
+        val enabled: Boolean? = null,
+    ) {
+        /** What is left, in dollars; null when the server does not say. */
+        val availableDollars: Double? get() = (availableMicros ?: balanceMicros)?.toDoubleOrNull()?.div(1_000_000)
+    }
 }

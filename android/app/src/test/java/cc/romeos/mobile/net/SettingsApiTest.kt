@@ -45,4 +45,35 @@ class SettingsApiTest {
         assertEquals("/api/settings", request.url.encodedPath)
         assertEquals("""{"guardianLanguage":"zh-CN"}""", request.body!!.utf8())
     }
+
+    @Test fun aiToolsReadTheDefaultAndCreditsSignIn() = runTest {
+        server.enqueue(ok("""{"claude":{"loggedIn":true,"usage":{"fiveHour":{"usedPercent":12}}},"codex":{"loggedIn":false},"defaultProvider":{"provider":"anthropic","signedIn":{"anthropic":true,"openai":false,"rome_credits":false},"followingChats":29,"romeCreditsUsable":false},"extra":1}"""))
+        val status = api().aiTools()
+        assertEquals("/api/ai-tools/status", server.takeRequest().url.encodedPath)
+        assertEquals("anthropic", status.defaultProvider?.provider)
+        assertEquals(false, status.defaultProvider?.signedIn?.romeCredits)
+        assertEquals(29, status.defaultProvider?.followingChats)
+        assertEquals(12.0, status.claude?.usage?.fiveHour?.usedPercent)
+    }
+
+    @Test fun theDefaultAndALogoutSayWhetherChatsMove() = runTest {
+        server.enqueue(ok("{}"))
+        server.enqueue(ok("{}"))
+        api().setDefaultProvider("openai", moveExisting = false)
+        api().logOutAi(AiAccount.ChatGpt, moveExisting = true)
+        val set = server.takeRequest()
+        assertEquals("PUT", set.method)
+        assertEquals("/api/ai-tools/default", set.url.encodedPath)
+        assertEquals("""{"provider":"openai","moveExisting":false}""", set.body!!.utf8())
+        val logout = server.takeRequest()
+        assertEquals("/api/ai-tools/codex/logout", logout.url.encodedPath)
+        assertEquals("""{"moveExisting":true}""", logout.body!!.utf8())
+    }
+
+    @Test fun creditsAreDollarsFromMicros() = runTest {
+        server.enqueue(ok("""{"credits":{"availableMicros":"2500000"}}"""))
+        assertEquals(2.5, api().romeCredits()?.availableDollars)
+        server.enqueue(ok("""{"credits":null}"""))
+        assertNull(api().romeCredits())
+    }
 }
