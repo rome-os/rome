@@ -56,6 +56,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 ## Not there yet
 
 - Rome Cloud's `/login`, `/oauth2/authorize` and `/device`: shadowed cards under the site navigation. [amantru/rome-cloud#450](https://github.com/amantru/rome-cloud/pull/450) moves them onto this pattern.
+- Rome Cloud's `/device`: while a request is out, Continue, Deny and Approve computer are disabled with no spinner, and Rome Cloud's `Button` fades a disabled button to half opacity. #450 leaves this as it is.
 
 ## Check
 
