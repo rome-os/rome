@@ -5,9 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 
-import { AuthScreen } from "@/components/auth-screen";
-import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
+import { AuthActionButton, AuthError, AuthScreen } from "@/components/auth-screen";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
 
@@ -39,7 +38,7 @@ export default function OnboardPage() {
   if (stranded) return null;
 
   return (
-    <AuthScreen title={t("page.heading")} description={t("account.tagline")}>
+    <AuthScreen title={t("page.title")}>
       <AccountStep />
     </AuthScreen>
   );
@@ -87,10 +86,11 @@ function AccountStep() {
 
   return (
     <form
+      className="w-full text-left"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void form.handleSubmit();
+        if (!form.state.isSubmitting) void form.handleSubmit();
       }}
     >
       <FieldGroup>
@@ -102,6 +102,7 @@ function AccountStep() {
                 <FieldLabel htmlFor={field.name}>{t("account.username")}</FieldLabel>
                 <Input
                   id={field.name}
+                  className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)]"
                   name={field.name}
                   type="text"
                   autoComplete="username"
@@ -139,7 +140,7 @@ function AccountStep() {
                     onBlur={field.handleBlur}
                     aria-invalid={invalid || undefined}
                     aria-describedby={invalid ? errorId : hintId}
-                    className="pr-10"
+                    className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)] pr-12"
                   />
                   <button
                     type="button"
@@ -148,7 +149,7 @@ function AccountStep() {
                       showPassword ? t("account.hidePassword") : t("account.showPassword")
                     }
                     aria-pressed={showPassword}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-subtle-foreground transition-colors hover:text-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:ring-offset-0 rounded-8"
+                    className="absolute inset-y-0 right-0 flex w-[var(--control-h-lg)] items-center justify-center text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:ring-offset-0 rounded-8"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" aria-hidden />
@@ -160,7 +161,7 @@ function AccountStep() {
                 {invalid ? (
                   <FieldError id={errorId} errors={field.state.meta.errors} />
                 ) : (
-                  <p id={hintId} className="text-aux text-subtle-foreground">
+                  <p id={hintId} className="text-ui text-muted-foreground">
                     {t("account.passwordHint")}
                   </p>
                 )}
@@ -169,15 +170,14 @@ function AccountStep() {
           }}
         </form.Field>
 
-        {serverError && <FormError>{serverError}</FormError>}
-
         <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
           {(isSubmitting) => (
-            <Button type="submit" size="md" disabled={isSubmitting} className="w-full touch-target">
-              {isSubmitting ? t("account.submitting") : t("account.submit")}
-            </Button>
+            <AuthActionButton busy={isSubmitting} busyLabel={t("account.submitting")}>
+              {t("account.submit")}
+            </AuthActionButton>
           )}
         </form.Subscribe>
+        {serverError && <AuthError>{serverError}</AuthError>}
       </FieldGroup>
     </form>
   );

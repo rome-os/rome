@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AuthActionButton } from "@/components/auth-screen";
+import { AuthActionButton, AuthError } from "@/components/auth-screen";
 import { beginCloudLogin } from "@/lib/cloud-login";
 
 // "Continue with Rome Cloud", the primary action shared by /login and /connect;
 // rendered only when the backend reports `cloudAuthEnabled`. On success the
 // browser navigates to Rome Cloud, so this only re-enables itself on a start
 // failure. Callback failures come back as ?cloud=error&reason=… and are surfaced
-// by the host page, not here. `autoStart` runs the same start once on mount, in
+// through the error prop. `autoStart` runs the same start once on mount, in
 // place of the click. `chooseAccount` adds a quiet "Use another account" link
 // that starts the same sign-in but asks Rome Cloud to let the person pick an
 // account first. Both share one busy state, so only one attempt (and one state
@@ -18,6 +18,7 @@ export function CloudLoginButton({
   onClickStart,
   busy = false,
   chooseAccount = false,
+  error,
 }: {
   onStartError: (message: string) => void;
   autoStart?: boolean;
@@ -26,6 +27,7 @@ export function CloudLoginButton({
   /** Another sign-in the page started is under way, so this one must not start too. */
   busy?: boolean;
   chooseAccount?: boolean;
+  error?: string;
 }) {
   const { t } = useTranslation("auth");
   const [starting, setStarting] = useState(false);
@@ -80,6 +82,7 @@ export function CloudLoginButton({
       >
         {t("cloud.signIn")}
       </AuthActionButton>
+      {error && <AuthError>{error}</AuthError>}
       {chooseAccount && (
         <button
           type="button"
@@ -88,7 +91,7 @@ export function CloudLoginButton({
             onClickStart?.();
             void start({ chooseAccount: true });
           }}
-          className="mt-4 block text-ui text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline disabled:opacity-50"
+          className="mx-auto mt-2 block min-h-[var(--control-h-lg)] text-ui font-medium text-primary underline-offset-4 hover:underline focus:outline-none focus-visible:underline disabled:opacity-50"
         >
           {t("login.useAnotherAccount")}
         </button>

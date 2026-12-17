@@ -490,12 +490,12 @@ describe("CallbackPage identity routing", () => {
     stubFetch({ setupReturn: failedGithubSetup, identity: identity("anonymous") });
     renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-ext");
 
-    // The generic error view offers "Return to login" — the wrong instruction
+    // The generic error view offers "Return to sign-in" — the wrong instruction
     // for someone who was connecting an account, in a browser that has no
     // session to return to.
     expect(await screen.findByText("Connection failed")).toBeTruthy();
     expect(screen.getByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.queryByText("Return to login")).toBeNull();
+    expect(screen.queryByText("Return to sign-in")).toBeNull();
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
 
@@ -504,7 +504,7 @@ describe("CallbackPage identity routing", () => {
     renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-web");
 
     expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.getByText("Return to login")).toBeTruthy();
+    expect(screen.getByText("Return to sign-in")).toBeTruthy();
     expect(screen.queryByText("Connection failed")).toBeNull();
   });
 

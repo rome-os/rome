@@ -61,15 +61,21 @@ export default function JoinPage() {
   if (invite.isPending) return null;
 
   if (linkGone) {
-    return <AuthScreen title={t("join.goneTitle")} description={t("join.goneBody")} />;
+    return (
+      <AuthScreen title={t("join.goneTitle")}>
+        <p className="self-stretch text-left text-ui [text-wrap:pretty] text-muted-foreground">
+          {t("join.goneBody")}
+        </p>
+      </AuthScreen>
+    );
   }
 
   const inviter = invite.data?.inviter;
   return (
-    <AuthScreen
-      title={inviter ? t("join.titleNamed", { inviter }) : t("join.title")}
-      description={t("join.body")}
-    >
+    <AuthScreen title={inviter ? t("join.titleNamed", { inviter }) : t("join.title")}>
+      <p className="mb-6 self-stretch text-left text-ui [text-wrap:pretty] text-muted-foreground">
+        {t("join.body")}
+      </p>
       <AuthActionButton
         busy={starting}
         busyLabel={t("cloud.connecting")}

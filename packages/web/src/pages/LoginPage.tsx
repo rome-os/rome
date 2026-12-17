@@ -5,9 +5,10 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { AuthActionButton, AuthError, AuthScreen } from "@/components/auth-screen";
+import { GoogleIcon } from "@/components/brand-icons/google-icon";
 import { Button } from "@/components/ui/button";
 import { CloudLoginButton, cloudErrorReasonKey } from "@/components/cloud-login-button";
-import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
 import { type DesktopAccountBridge, desktopAccount } from "@/lib/electron-shell";
@@ -66,7 +67,7 @@ function MacAppLogin({ account }: { account: DesktopAccountBridge }) {
     else setFailed(true);
   });
 
-  if (!failed) return <AuthScreen title={t("login.signingIn")} />;
+  if (!failed) return <AuthScreen title={t("login.signingIn")}>{null}</AuthScreen>;
   return (
     <AuthScreen title={t("login.title")}>
       <AuthActionButton
@@ -244,7 +245,7 @@ function WebLogin() {
       className="w-full text-left"
       onSubmit={(event) => {
         event.preventDefault();
-        void form.handleSubmit();
+        if (!form.state.isSubmitting) void form.handleSubmit();
       }}
     >
       <FieldGroup>
@@ -256,6 +257,7 @@ function WebLogin() {
                 <FieldLabel htmlFor={field.name}>{t("login.username")}</FieldLabel>
                 <Input
                   id={field.name}
+                  className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)]"
                   name={field.name}
                   type="text"
                   autoComplete="username"
@@ -282,6 +284,7 @@ function WebLogin() {
                 <FieldLabel htmlFor={field.name}>{t("login.password")}</FieldLabel>
                 <Input
                   id={field.name}
+                  className="h-[var(--control-h-lg)] rounded-[var(--control-r-lg)]"
                   name={field.name}
                   type="password"
                   autoComplete="current-password"
@@ -300,15 +303,14 @@ function WebLogin() {
           }}
         </form.Field>
 
-        {serverError && <FormError>{serverError}</FormError>}
-
         <form.Subscribe<boolean> selector={(state) => state.isSubmitting}>
           {(isSubmitting) => (
-            <Button type="submit" size="md" disabled={isSubmitting} className="w-full touch-target">
-              {isSubmitting ? t("login.submitting") : t("login.submit")}
-            </Button>
+            <AuthActionButton busy={isSubmitting} busyLabel={t("login.submitting")}>
+              {t("login.submit")}
+            </AuthActionButton>
           )}
         </form.Subscribe>
+        {serverError && <AuthError>{serverError}</AuthError>}
       </FieldGroup>
     </form>
   );
@@ -318,7 +320,7 @@ function WebLogin() {
     <button
       type="button"
       onClick={onClick}
-      className="mt-4 text-ui text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline"
+      className="mt-2 min-h-[var(--control-h-lg)] text-ui font-medium text-primary underline-offset-4 hover:underline focus:outline-none focus-visible:underline"
     >
       {label}
     </button>
@@ -344,9 +346,9 @@ function WebLogin() {
             autoStart={autoStartCloud}
             onClickStart={clearSignedOut}
             busy={visitorStarting}
+            error={cloudErrorMessage}
             chooseAccount
           />
-          {cloudErrorMessage && <AuthError>{cloudErrorMessage}</AuthError>}
           {localPasswordAvailable &&
             switchMethod(t("login.useLocalPassword"), () => setShowLocalForm(true))}
         </div>
@@ -385,11 +387,14 @@ function WebLogin() {
   return (
     <AuthScreen title={quiet ? t("login.signingIn") : t("login.title")}>
       {/* Hidden, not unmounted: the cloud button inside owns the start. */}
-      <div hidden={quiet} className="flex w-full flex-col items-start">
+      <div hidden={quiet} className="flex w-full flex-col items-center">
         {body}
         {showGoogleOAuth && (
-          <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
-            <a href="/api/oauth/google/start?intent=sign-in">{t("login.google")}</a>
+          <Button asChild variant="outline" size="lg" className="mt-3 w-full touch-target">
+            <a href="/api/oauth/google/start?intent=sign-in">
+              <GoogleIcon />
+              {t("login.google")}
+            </a>
           </Button>
         )}
       </div>

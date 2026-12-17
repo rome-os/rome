@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
-import { AuthError, AuthScreen } from "@/components/auth-screen";
+import { Spinner } from "@rome-os/ui/spinner";
+import { AuthScreen } from "@/components/auth-screen";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
 import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
 import { followSetupForEnded } from "@/components/setup/use-setup";
@@ -57,7 +58,7 @@ type ReturnOutcome =
   | { cancelled: true }
   /** A setup this browser owns came back failed, and the browser has no
    *  dashboard session — the desktop shell's system browser. The generic error
-   *  view offers "Return to login", which is the wrong instruction for someone
+   *  view offers "Return to sign-in", which is the wrong instruction for someone
    *  who was connecting an account, not signing in. Scoped to a MATCHED setup:
    *  an ambiguous return still cannot tell a connect from a sign-in, so it keeps
    *  the existing handling rather than guessing. */
@@ -231,13 +232,13 @@ async function redeemOAuthHandoff(
 }
 
 export default function CallbackPage() {
-  const { t } = useTranslation("auth");
+  const { t, i18n } = useTranslation("auth");
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const handoff = searchParams.get("handoff");
   const state = searchParams.get("state");
   const providerError = searchParams.get("error");
-  const [error, setError] = useState<string | null>(providerError);
+  const [error, setError] = useState<string | null>(null);
   const [setupCancelled, setSetupCancelled] = useState(false);
   // A failed connection reported to a browser with no dashboard session: the
   // reason to show, with no login link under it.
@@ -252,20 +253,20 @@ export default function CallbackPage() {
     // resume and sign-in redeem); a broker error with no state has nothing to
     // correlate.
     if (!state) {
-      setError(providerError ?? t("callback.errorMissingState"));
+      setError(providerError || "missing_state");
       return;
     }
     // A clean (non-error) leg still needs the handoff for the sign-in redeem;
     // a setup resume can proceed on state alone.
     if (!handoff && !providerError) {
-      setError(t("callback.errorMissingHandoff"));
+      setError("missing_handoff");
       return;
     }
 
     const handoffCode = handoff ?? "";
     const oauthState = state;
     const brokerError = providerError;
-    const fallbackError = t("callback.errorRedeemFailed");
+    const fallbackError = "redeem_failed";
     let cancelled = false;
 
     async function finish() {
@@ -321,7 +322,7 @@ export default function CallbackPage() {
         }
         // The detail page cannot re-attach to a finished setup, so the
         // callback tells the guardian a fix ended the connection it fixed.
-        const endedNotice = t("connections.accounts.endedAnother", { ns: "settings" });
+        const endedNotice = i18n.t("connections.accounts.endedAnother", { ns: "settings" });
         if (outcome.ended) toast(endedNotice);
         navigate(outcome.redirect, { replace: true });
         if (outcome.follow) void followSetupForEnded(outcome.follow, endedNotice);
@@ -336,46 +337,58 @@ export default function CallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [handoff, state, providerError, navigate, t]);
+  }, [handoff, state, providerError, navigate, i18n]);
 
-  // An up-to-date broker attaches a readable error_description that core
-  // relays as-is; a bare RFC 6749 code (deploy skew, older broker) would
-  // otherwise surface verbatim — translate the one users actually hit. A setup
-  // failure can relay the same code, so both readings go through it.
-  const readable = (reason: string | null) =>
-    reason === "invalid_grant" ? t("callback.errorInvalidGrant") : reason;
-  const displayError = readable(error);
-  const displayConnectionFailure = readable(connectionFailed);
+  function readable(reason: string) {
+    if (reason === "missing_state") return t("callback.errorMissingState");
+    if (reason === "missing_handoff") return t("callback.errorMissingHandoff");
+    if (reason === "redeem_failed") return t("callback.errorRedeemFailed");
+    if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
+    if (reason === "access_denied") return t("callback.errorAccessDenied");
+    return reason;
+  }
 
-  const title = displayConnectionFailure
-    ? t("callback.connectionFailedTitle")
-    : setupCancelled
-      ? t("callback.cancelledTitle")
-      : delivered
-        ? t("callback.deliveredTitle")
-        : t("callback.title");
-  const description = displayConnectionFailure
-    ? t("callback.connectionFailedBody")
-    : setupCancelled
-      ? t("callback.cancelledBody")
-      : delivered
-        ? t("callback.deliveredBody")
-        : undefined;
+  if (connectionFailed) {
+    return (
+      <AuthScreen title={t("callback.connectionFailedTitle")}>
+        <p role="alert" className="self-stretch text-left text-ui text-destructive-fg">
+          {readable(connectionFailed)}
+        </p>
+        <p className="mt-3 self-stretch text-left text-ui text-muted-foreground">
+          {t("callback.connectionFailedBody")}
+        </p>
+      </AuthScreen>
+    );
+  }
+
+  if (setupCancelled || delivered) {
+    return (
+      <AuthScreen
+        title={setupCancelled ? t("callback.cancelledTitle") : t("callback.deliveredTitle")}
+      >
+        <p role="status" className="self-stretch text-left text-ui text-muted-foreground">
+          {setupCancelled ? t("callback.cancelledBody") : t("callback.deliveredBody")}
+        </p>
+      </AuthScreen>
+    );
+  }
+
+  if (error !== null) {
+    return (
+      <AuthScreen title={t("callback.failedTitle")}>
+        <p role="alert" className="mb-6 self-stretch text-left text-ui text-destructive-fg">
+          {readable(error || "redeem_failed")}
+        </p>
+        <Button asChild size="lg" className="w-full">
+          <a href="/login">{t("callback.returnToLogin")}</a>
+        </Button>
+      </AuthScreen>
+    );
+  }
 
   return (
-    <AuthScreen title={title} description={description}>
-      {displayConnectionFailure ? (
-        // No login link: this browser was connecting an account, not signing
-        // in, and it has no session to return to anyway.
-        <AuthError>{displayConnectionFailure}</AuthError>
-      ) : displayError ? (
-        <>
-          <Button asChild size="md" className="w-full touch-target">
-            <a href="/login">{t("callback.returnToLogin")}</a>
-          </Button>
-          <AuthError>{displayError}</AuthError>
-        </>
-      ) : null}
+    <AuthScreen title={t("callback.title")}>
+      <Spinner label={t("callback.title")} />
     </AuthScreen>
   );
 }
