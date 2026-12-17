@@ -130,6 +130,8 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // The list is on screen: pinned, or the drawer open. Showing reads it again.
     val listOpen = if (wide) pinnedShown else drawer.isOpen
     LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
+    // The stacking game over the whole app: the "updated" line waits for it to close.
+    val game by app.stackGame.collectAsStateWithLifecycle()
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
@@ -229,7 +231,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen,
+                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -243,7 +245,8 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                     entry<Screen.Agent>(metadata = ScreenMotion.agent) {
                                         val tab by workspace.agentTab.collectAsStateWithLifecycle()
                                         // The page grows out of the avatar of the chat under it.
-                                        store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab) } } ?: AgentPage(workspace, tab)
+                                        val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
+                                        store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
                                     }
                                     entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
                                         ChatScreen(

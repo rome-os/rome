@@ -77,6 +77,7 @@ object RomeIcons {
     val Shield @Composable get() = icon(R.drawable.ic_verified_user)
     val Sparkles @Composable get() = icon(R.drawable.ic_auto_awesome)
     val StopCircle @Composable get() = icon(R.drawable.ic_stop_circle)
+    val Game @Composable get() = icon(R.drawable.ic_sports_esports)
     val Swap @Composable get() = icon(R.drawable.ic_swap_horiz)
     val Table @Composable get() = icon(R.drawable.ic_table)
     val Tag @Composable get() = icon(R.drawable.ic_tag)

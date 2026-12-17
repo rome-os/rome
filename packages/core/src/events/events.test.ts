@@ -387,7 +387,7 @@ describe("Events", () => {
     now += 8 * 24 * 60 * 60_000 + 10 * 60_000;
     expect(events.publish(MAIL, mail("1", "a@x", "again"))).toBe("kept");
     const subjects: unknown[] = [];
-    subscription.attach((e) => {
+    subscription.attach(async (e) => {
       subjects.push(e.data.subject);
       return "taken";
     });

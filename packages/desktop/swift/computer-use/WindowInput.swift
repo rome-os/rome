@@ -412,12 +412,15 @@ struct WindowInput {
         return character.unicodeScalars.map { Array(String($0).utf16) }
     }
 
+    static let textBatchPause: TimeInterval = 0.004
+
     // send validates before dispatching a batch. release can run after send rejects the drag.
     func execute(window: WindowRow, locate: (CGPoint) throws -> CGPoint,
                  lookupKey: (String, CGEventFlags) -> (CGKeyCode, CGEventFlags)?,
                  send: (CGPoint?, [CGEvent]) throws -> Void, release: (CGEvent) throws -> Void,
                  approach: (CGPoint) throws -> Void = { _ in },
-                 onPointer: (PointerFeedback) -> Void = { _ in }) throws {
+                 onPointer: (PointerFeedback) -> Void = { _ in },
+                 pace: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws {
         guard let source = CGEventSource(stateID: .privateState) else { throw Failure("action_rejected") }
         var eventNumber = Int.random(in: 1...1_000_000_000)
         func mouse(_ type: CGEventType, at point: CGPoint, button: Button = .left, count: Int = 0) throws -> CGEvent {
@@ -516,17 +519,22 @@ struct WindowInput {
             }
         case .text(let text):
             var events: [CGEvent] = []
+            var sent = false
+            func flush() throws {
+                // Back-to-back batches can overrun a web view's key queue and drop or reorder characters.
+                if sent { pace(Self.textBatchPause) }
+                try send(nil, events)
+                events.removeAll(keepingCapacity: true)
+                sent = true
+            }
             // Some apps consume only the first character of each key event.
             for character in text {
                 for payload in Self.unicodePayloads(character) {
                     events += try key(0, flags: [], chars: payload)
-                    if events.count == 32 {
-                        try send(nil, events)
-                        events.removeAll(keepingCapacity: true)
-                    }
+                    if events.count == 32 { try flush() }
                 }
             }
-            if !events.isEmpty { try send(nil, events) }
+            if !events.isEmpty { try flush() }
         }
     }
 }

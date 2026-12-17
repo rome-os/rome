@@ -50,6 +50,18 @@ import UIKit
         #expect(Workspace.chatLinkTarget(topic) == .topic("c1"))
         #expect(Workspace.chatLinkTarget(other) == nil)
     }
+
+    /// The server's kind wins over the chat's agent and trigger: another
+    /// person's main chat opens as a Concierge chat, and an archived topic
+    /// chat reads as one whatever agent the row names.
+    @Test func kindFromTheServer() {
+        let othersMain = ChatSession(id: "concierge-v-1", name: "Main chat", agentName: ChatSession.conciergeAgent, kind: "main")
+        let archived = ChatSession(id: "c2", name: "Old trip", agentName: "concierge", kind: "topic", archivedAt: "2026-12-01T00:00:00.000Z")
+        let visitor = ChatSession(id: "v1", name: "Visitor", agentName: "core:app-visitor", kind: "visitor")
+        #expect(Workspace.chatLinkTarget(othersMain) == .topic("concierge-v-1"))
+        #expect(archived.isArchivedTopicChat)
+        #expect(Workspace.chatLinkTarget(visitor) == nil)
+    }
 }
 
 @Suite struct MarkdownTests {

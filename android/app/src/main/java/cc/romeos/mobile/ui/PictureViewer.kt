@@ -36,6 +36,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -65,6 +66,7 @@ import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -151,6 +153,7 @@ private data class PageState(val drawn: Boolean, val largeSize: Long?)
 /**
  * The pictures of one message, full screen on black: pinch or double-tap to zoom,
  * swipe sideways between them, swipe down or Back to close, share at the top.
+ * A diagram keeps the code block's fill it was drawn on instead of black, as on iOS.
  * A large still picture of the instance's shows at `Pictures.VIEWER_WIDTH` first,
  * with a button that loads its original; sharing always takes the original.
  * As ios/Rome/Features/Chat/Images.swift `PhotoViewer`.
@@ -161,7 +164,9 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        HideStatusBar()
+        val onFill = pictures.getOrNull(start)?.onFill == true
+        val backdrop = if (onFill) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Black
+        HideStatusBar(lightNavigation = onFill && backdrop.luminance() > 0.5f)
         val context = LocalContext.current
         val density = LocalDensity.current
         val scope = rememberCoroutineScope()
@@ -207,7 +212,7 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 1f - min(0.7f, abs(dragY) / fadeOver)))
+                .background(backdrop.copy(alpha = 1f - min(0.7f, abs(dragY) / fadeOver)))
                 .draggable(
                     orientation = Orientation.Vertical,
                     enabled = !zoomed,
@@ -277,14 +282,14 @@ private fun PictureViewer(pictures: List<Picture>, start: Int, onClose: () -> Un
 
 /** No status bar over a picture, as on iOS; a swipe from the top shows it for a moment. */
 @Composable
-private fun HideStatusBar() {
+private fun HideStatusBar(lightNavigation: Boolean) {
     val view = LocalView.current
     DisposableEffect(view) {
         val window = (view.parent as? DialogWindowProvider)?.window
         if (window != null) {
             WindowCompat.getInsetsController(window, view).apply {
                 systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                isAppearanceLightNavigationBars = false
+                isAppearanceLightNavigationBars = lightNavigation
                 hide(WindowInsetsCompat.Type.statusBars())
             }
         }
@@ -385,6 +390,8 @@ private fun ViewerPage(
     Box(
         Modifier
             .fillMaxSize()
+            // A diagram keeps 16 dp of its fill around it, as on iOS.
+            .then(if (picture.onFill) Modifier.padding(16.dp) else Modifier)
             .onSizeChanged { zoom.size = it }
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { point -> scope.launch { zoom.toggle(point) } }) }
             .pointerInput(Unit) {
@@ -549,7 +556,10 @@ private object PictureFiles {
         val download = File(dir, "download")
         val address = Pictures.address(picture.link, origin, null)
         val declared: String?
-        if (address.startsWith("content:")) {
+        // A file on the phone only when it is a diagram the app drew; any other link a reply holds is refused.
+        val ownFile = address.startsWith("file:") && android.net.Uri.parse(address).path?.let { DiagramRenderer.owns(context, File(it)) } == true
+        if (address.startsWith("file:") && !ownFile) throw java.io.IOException("not a diagram")
+        if (address.startsWith("content:") || ownFile) {
             val uri = android.net.Uri.parse(address)
             declared = context.contentResolver.getType(uri)
             val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("unreadable")

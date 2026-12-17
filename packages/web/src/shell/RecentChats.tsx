@@ -48,7 +48,7 @@ import type { ChatSession } from "@/lib/chat-types";
 import { deviceFolderName, pathSegments } from "@/lib/device-folder";
 import {
   activeSessionFromPath,
-  chatKind,
+  isConciergeChatKind,
   isProjectChat,
   MAIN_CHAT_PATH,
   sessionActivityTime,
@@ -449,7 +449,7 @@ export function RecentChats({
       (cachedSessions ?? [])
         // Concierge chats have their own rows above; every other chat,
         // task chats included, sits under its project.
-        .filter((s) => chatKind(s) !== "topic")
+        .filter((s) => !isConciergeChatKind(s.kind))
         .map((s) => withLiveRunning(s, liveRunning.current)),
     [cachedSessions],
   );
@@ -528,13 +528,9 @@ export function RecentChats({
       (chat) => chat.unread > 0 && !chat.connection && chat.id !== activeSessionId,
     ) ||
     sessions.some(
-      (s) =>
-        chatKind(s, conciergeChatId) === "task" &&
-        chatRowStatus(s, s.id === activeSessionId) === "waiting",
+      (s) => s.kind === "task" && chatRowStatus(s, s.id === activeSessionId) === "waiting",
     );
-  const chatReplying = sessions.some(
-    (s) => s.running && isProjectChat(chatKind(s, conciergeChatId)),
-  );
+  const chatReplying = sessions.some((s) => s.running && isProjectChat(s.kind));
   const markOpening = useCallback(
     (event: ReactMouseEvent<HTMLElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -604,7 +600,7 @@ export function RecentChats({
     if (!held && !listedIds.current.has(sessionId) && absentAfterRefetch.current.has(sessionId))
       return;
     const kind = held
-      ? chatKind(held, conciergeChatId)
+      ? held.kind
       : conciergeChats.some((chat) => chat.id === sessionId && chat.main)
         ? "main"
         : "topic";
@@ -667,16 +663,11 @@ export function RecentChats({
   // the links in a Concierge chat. With no Concierge they stay under their
   // project, as before.
   const projectSessions = useMemo(
-    () =>
-      hasConcierge
-        ? sortedSessions.filter((s) => chatKind(s, conciergeChatId) !== "task")
-        : sortedSessions,
-    [hasConcierge, sortedSessions, conciergeChatId],
+    () => (hasConcierge ? sortedSessions.filter((s) => s.kind !== "task") : sortedSessions),
+    [hasConcierge, sortedSessions],
   );
   // An open task chat marks the Concierge chat it reports to, which holds it.
-  const openTaskChatId = sessions.some(
-    (s) => s.id === activeSessionId && chatKind(s, conciergeChatId) === "task",
-  )
+  const openTaskChatId = sessions.some((s) => s.id === activeSessionId && s.kind === "task")
     ? activeSessionId
     : null;
   const { data: openTaskChat } = useQuery({
@@ -805,7 +796,7 @@ export function RecentChats({
       // An ordinary chat's row stays in Chat mode: the main chat's page would
       // switch the list to Concierge.
       const deleted = sessions.find((s) => s.id === id);
-      const ordinary = deleted ? isProjectChat(chatKind(deleted, conciergeChatId)) : false;
+      const ordinary = deleted ? isProjectChat(deleted.kind) : false;
       try {
         await deleteSession(id);
       } catch {
@@ -817,7 +808,7 @@ export function RecentChats({
         navigate(ordinary ? "/chat" : MAIN_CHAT_PATH);
       }
     },
-    [activeSessionId, conciergeChatId, navigate, sessions, updateSessions],
+    [activeSessionId, navigate, sessions, updateSessions],
   );
 
   const rename = useRenameInPlace({
