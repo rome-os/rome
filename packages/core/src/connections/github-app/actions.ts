@@ -233,18 +233,16 @@ export function registerGithubAppActions(
       const { repo, dryRun, stop } = parsed.data;
       if (stop) {
         return inTurn(async () => {
+          // Keep the newest watch's key first: when this is the newest watch,
+          // its key would otherwise leave with it.
+          await currentSecret();
           const result = await call({ kind: "stop", repo });
           // Not connected by repository, nothing at the gateway is left to stop,
           // and a later reconnect must not bring the repository back.
           const gone =
             result.status === "ok" ||
             (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
-          if (gone) {
-            // Keep the newest watch's key first: when this is the newest watch,
-            // its key would otherwise leave with it.
-            await currentSecret();
-            await edit(without(repo));
-          }
+          if (gone) await edit(without(repo));
           return result;
         });
       }
