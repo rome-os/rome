@@ -13,6 +13,11 @@
     <string name="no_rome_hint">Create one in Rome Cloud, then open it here.</string>
     <string name="stopped_title">Your Rome is stopped</string>
     <string name="stopped_hint">Start it in Rome Cloud, then open it here.</string>
+    <string name="setting_up_title">Setting up your Rome</string>
+    <string name="setting_up_hint">It opens here once it is ready.</string>
+    <string name="setup_failed_title">Could not set up your Rome</string>
+    <string name="setup_failed_hint">Try again in Rome Cloud.</string>
+    <string name="open_rome_cloud">Open Rome Cloud</string>
 
     <string name="error_cancelled">Sign-in canceled</string>
     <string name="error_cloud_unauthorized">Rome Cloud sign-in expired</string>

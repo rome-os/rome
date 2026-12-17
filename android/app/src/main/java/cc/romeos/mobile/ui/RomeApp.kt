@@ -66,20 +66,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                     is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
                     Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
                     is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
-                    is Phase.NoRome -> Notice(
-                        title = when {
-                            current.updating -> R.string.rome_update_rome_updating
-                            current.stopped -> R.string.stopped_title
-                            else -> R.string.no_rome_title
-                        },
-                        detail = when {
-                            current.updating -> R.string.rome_update_rome_updating_hint
-                            current.stopped -> R.string.stopped_hint
-                            else -> R.string.no_rome_hint
-                        },
-                        onRetry = model::retry,
-                        onSignOut = model::signOut,
-                    )
+                    is Phase.NoRome -> NoRomePage(current, model)
                     is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
                     is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
                 }

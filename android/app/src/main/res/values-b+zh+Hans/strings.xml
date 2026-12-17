@@ -12,6 +12,11 @@
     <string name="no_rome_hint">在 Rome Cloud 创建一个后再打开。</string>
     <string name="stopped_title">你的 Rome 已停止</string>
     <string name="stopped_hint">在 Rome Cloud 启动后再打开。</string>
+    <string name="setting_up_title">正在创建你的 Rome</string>
+    <string name="setting_up_hint">好了会在这里自动打开。</string>
+    <string name="setup_failed_title">没能创建你的 Rome</string>
+    <string name="setup_failed_hint">请在 Rome Cloud 重试。</string>
+    <string name="open_rome_cloud">打开 Rome Cloud</string>
 
     <string name="error_cancelled">登录已取消</string>
     <string name="error_cloud_unauthorized">Rome Cloud 登录已过期</string>
