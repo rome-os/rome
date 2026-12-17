@@ -9,7 +9,6 @@ import { createLogger } from "../logger.js";
 import { inferPayloadSchema, searchCatalogEntries, type EventCatalog } from "../event-catalog.js";
 import { matchToFilter, type EventSources, type RunEnsureAction } from "./event-sources.js";
 import type { Events } from "./events.js";
-import type { BusEvent } from "./deliveries.js";
 
 const log = createLogger("event-service");
 
@@ -28,9 +27,6 @@ export class EventService implements EventPublisher, EventCatalogReader {
     /** Types apps declare in app.yaml, merged into search results, and the
      * action runner a `match` search probes them with. */
     private readonly declared?: { sources: EventSources; run: RunEnsureAction },
-    /** Core mail, which still keeps its own rows until it subscribes to
-     * Events: the event is stored for it before Events keeps it. */
-    private readonly deliveries?: { accept(event: BusEvent): void },
   ) {}
 
   async publish(event: {
@@ -41,14 +37,6 @@ export class EventService implements EventPublisher, EventCatalogReader {
     orderingKey?: string;
   }): Promise<{ accepted: true }> {
     const payload = event.payload ?? {};
-    // Stored for core mail first. When that fails the publish fails, Events
-    // keeps nothing, and the producer publishes the event again.
-    this.deliveries?.accept({
-      name: event.name,
-      source: event.source,
-      payload,
-      emittedAt: new Date().toISOString(),
-    });
     this.events.publish(event.name, {
       ...(event.id !== undefined ? { id: event.id } : {}),
       ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),

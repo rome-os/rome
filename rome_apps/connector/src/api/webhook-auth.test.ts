@@ -106,6 +106,7 @@ describe("inbound webhook credential failures", () => {
     expect(runAction).toHaveBeenCalledExactlyOnceWith("system:publish_event", {
       name: "provider:event:gmail.gmail_new_gmail_message",
       source: "connector",
+      id: expect.any(String),
       payload: { subject: "Fixture message", _deliveryId: "evt_webhook_auth_test" },
     });
 

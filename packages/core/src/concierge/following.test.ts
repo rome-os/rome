@@ -18,7 +18,17 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
-import type { BusEvent, DeliveryConsumer } from "../events/deliveries.js";
+import type { Answer, Event, EventData, Handler } from "../events/events.js";
+
+/** A mail event as the test writes it. */
+type BusEvent = {
+  name: string;
+  source: string;
+  payload: Record<string, unknown>;
+  emittedAt: string;
+};
+/** A subscription Following made, by its topic. */
+type MailSubscription = { name: string; topic: string; handler: Handler };
 
 const repoTrigger = (type: string) => ({
   eventName: `provider:event:github.${type}`,
@@ -237,7 +247,7 @@ function setup(
   /** The actions run that may wait for a worker. */
   const queued: string[] = [];
   /** The consumers registered for acknowledged deliveries, and the ones asked again. */
-  const consumers: DeliveryConsumer[] = [];
+  const consumers: MailSubscription[] = [];
   const kicks: string[] = [];
   const omitted: [string, string[]][] = [];
   const turns: string[] = [];
@@ -316,9 +326,12 @@ function setup(
     collectMail: options.collectMail,
     ...(options.collectMail
       ? {
-          deliveries: {
-            register: (consumer: DeliveryConsumer) => void consumers.push(consumer),
-            kick: (name: string) => void kicks.push(name),
+          events: {
+            subscribe: (topic: string, name: string) => ({
+              attach: (handler: Handler) => void consumers.push({ name, topic, handler }),
+              retryNow: () => void kicks.push(name),
+              detach: () => {},
+            }),
           },
         }
       : {}),
@@ -2672,8 +2685,22 @@ describe("always-on mail collector", () => {
     payload: { emailAddress: "me@example.com", messageId: String(payload.id), ...payload },
     emittedAt: new Date().toISOString(),
   });
-  const mailConsumer = (s: ReturnType<typeof setup>) =>
-    s.consumers.find((c) => c.name === "core:mail")!;
+  /** Mail collection as a test drives it: which events it subscribed to, and its handler. */
+  const mailConsumer = (s: ReturnType<typeof setup>) => ({
+    takes: (event: BusEvent) => s.consumers.some((c) => c.topic === event.name),
+    handle: (event: BusEvent): Promise<Answer> => {
+      const subscription = s.consumers.find((c) => c.topic === event.name);
+      if (!subscription) throw new Error(`no subscription on ${event.name}`);
+      const delivered: Event = {
+        id: String(event.payload.messageId),
+        topic: event.name,
+        publisher: "connector",
+        publishedAt: new Date(event.emittedAt),
+        data: event.payload as EventData,
+      };
+      return subscription.handler(delivered);
+    },
+  });
 
   it("takes mail without follows, stores it, and arms the watch, with no routine", async () => {
     const collected: string[] = [];
@@ -2739,7 +2766,7 @@ describe("always-on mail collector", () => {
     } as Routine);
     await s.following().reconcile();
     expect(s.routines.has("legacy-mail")).toBe(false);
-    expect(s.kicks).toContain("core:mail");
+    expect(s.kicks).toContain(`core:mail:${MAIL_EVENT}`);
     const before = s.calls.filter(([n]) => n === "connector_watch_normalize").length;
     expect(
       await mailConsumer(s).handle(mailEvent({ keep: true, id: "email", kind: "new_mail" })),
@@ -2804,7 +2831,11 @@ describe("always-on mail collector", () => {
   });
 
   it("answers by what the connection says of the mail", async () => {
-    const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
+    const s = setup({
+      catalog: mailCatalog(),
+      mailTopics: [MAIL_EVENT],
+      collectMail: () => "record",
+    });
     const handle = (payload: Record<string, unknown>) =>
       mailConsumer(s).handle(mailEvent({ id: "m", ...payload }));
     // Dropped by the connection: spam, a draft, another mailbox's mail.
@@ -2832,7 +2863,7 @@ describe("always-on mail collector", () => {
   it("holds mail while the mailbox is not connected, reading nothing", async () => {
     const catalog = mailCatalog();
     catalog.watch[0]!.status = "not_connected";
-    const s = setup({ catalog, collectMail: () => "record" });
+    const s = setup({ catalog, mailTopics: [MAIL_EVENT], collectMail: () => "record" });
     expect(await mailConsumer(s).handle(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
       "not_yet",
     );
@@ -2841,7 +2872,7 @@ describe("always-on mail collector", () => {
   });
 
   it("drops mail an earlier connection was owed", async () => {
-    const s = setup({ catalog: mailCatalog(), collectMail: () => null });
+    const s = setup({ catalog: mailCatalog(), mailTopics: [MAIL_EVENT], collectMail: () => null });
     expect(await mailConsumer(s).handle(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
       "rejected",
     );

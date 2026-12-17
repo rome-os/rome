@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -57,6 +58,23 @@ function busPayload(event: { provider: string; eventId: string; payloadJson: str
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
 }
 
+/** A mail's id is its mailbox and message id, so the same mail delivered twice is one event. */
+function eventIdOf(payload: unknown, deliveryId: string): string {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return deliveryId;
+  const { emailAddress, messageId } = payload as Record<string, unknown>;
+  if (typeof emailAddress !== "string" || typeof messageId !== "string") return deliveryId;
+  const id = JSON.stringify([emailAddress.toLowerCase(), messageId]);
+  // Outlook message ids can be long; an id must fit 200 characters.
+  return id.length <= 200 ? id : `sha256:${createHash("sha256").update(id).digest("hex")}`;
+}
+
+/** One mailbox's mail is handled in the order it arrived. */
+function orderingKeyOf(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const mailbox = (payload as Record<string, unknown>).emailAddress;
+  return typeof mailbox === "string" && mailbox ? mailbox.toLowerCase().slice(0, 200) : null;
+}
+
 export type RunAction = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
 /** An owed event older than this is abandoned rather than published, since a
@@ -95,10 +113,16 @@ export async function publishPendingEvents(
       continue;
     }
     try {
+      const payload = busPayload(event);
+      const key = orderingKeyOf(payload);
       await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
-        payload: busPayload(event),
+        payload,
+        // Events keeps one event per id, so a publish tried again after a
+        // lost answer is not a second event.
+        id: eventIdOf(payload, event.eventId),
+        ...(key ? { orderingKey: key } : {}),
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;

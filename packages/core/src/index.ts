@@ -345,6 +345,7 @@ import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import {
   MAIL_TOPICS_SETTING_KEY,
+  mailSubscriptionName,
   startConciergeFollowing,
   watchProvidersOf,
 } from "./concierge/following.js";
@@ -367,8 +368,6 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
-import { EventDeliveries } from "./events/deliveries.js";
-import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
@@ -1406,9 +1405,25 @@ async function main() {
   // registers, read by routine creation.
   const eventCatalog = new EventCatalog();
 
-  // Events: every published event is kept, and handed to listeners
-  // (event-bus routines) once.
+  // Events: every published event is kept, owed to each subscription of its
+  // topic until answered, and handed to listeners (event-bus routines) once.
   const events = new Events(db);
+  // Mail subscriptions are made before anything publishes, so no mail is
+  // missed; the mail reader attaches to them once connections are loaded.
+  const keptMailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
+  const mailTopics = Array.isArray(keptMailTopics)
+    ? keptMailTopics.filter((topic): topic is string => typeof topic === "string")
+    : [];
+  for (const topic of mailTopics) {
+    try {
+      events.subscribe(topic, mailSubscriptionName(topic));
+    } catch (error) {
+      log.error("could not subscribe to mail", {
+        topic,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
   routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(events, routinesRepo));
 
   // Manual triggers never fire on their own — they only run via runNow(). The
@@ -1432,18 +1447,15 @@ async function main() {
         ),
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
   });
-  // Events core consumers must answer, stored as they are published and
-  // delivered until answered. Delivery starts once connections are loaded.
-  const eventDeliveries = new EventDeliveries(new EventDeliveriesRepository(db));
-  const eventService = new EventService(
-    events,
-    eventCatalog,
-    {
-      sources: eventSources,
-      run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
-    },
-    eventDeliveries,
-  );
+  const eventService = new EventService(events, eventCatalog, {
+    sources: eventSources,
+    run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
+  });
+  // Mail is collected once connections are loaded.
+  let mailReady: () => void = () => {};
+  const mailReadyPromise = new Promise<void>((resolve) => {
+    mailReady = resolve;
+  });
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
     connections: connectionRegistry,
@@ -2277,14 +2289,12 @@ async function main() {
     stoppedChats: () => providerFailures.cards(),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
-  const mailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
   startConciergeFollowing(concierge, {
     collectMail: (source, account, event, publishedAt) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
-    deliveries: eventDeliveries,
-    mailTopics: Array.isArray(mailTopics)
-      ? mailTopics.filter((topic): topic is string => typeof topic === "string")
-      : [],
+    events,
+    mailReady: mailReadyPromise,
+    mailTopics,
     onCollectorReady: (reconcile) => {
       mailCollectionChanged = reconcile;
     },
@@ -3463,7 +3473,7 @@ async function main() {
   });
 
   await routineEngine.start();
-  eventDeliveries.start();
+  mailReady();
 
   favorDispatchRunner.start();
 
@@ -3756,7 +3766,6 @@ async function main() {
     shutdownLog.info("shutting down", { signal });
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
-    eventDeliveries.stop();
     // Waits up to 30 seconds for running event handlers; awaited last so it
     // does not hold back the usage and telemetry flushes below.
     const eventsStopped = events.stop();
