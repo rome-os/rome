@@ -247,6 +247,41 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toHaveLength(1);
   });
 
+  it("never fires on an event published before it was activated", async () => {
+    const early: Record<string, unknown>[] = [];
+    const late: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({ id: "early", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void early.push(p),
+    );
+    // Published, not yet handed on, when the second routine is activated.
+    publish(bus, { name: "evt", payload: { n: 1 } });
+    await provider.activate(
+      buildRoutine({ id: "late", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void late.push(p),
+    );
+    await flush();
+    expect(early).toEqual([{ n: 1 }]);
+    expect(late).toEqual([]);
+  });
+
+  it("fires on an event published while it was active", async () => {
+    const fired: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({ id: "r-1", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void fired.push(p),
+    );
+    publish(bus, { name: "evt", payload: { n: 1 } });
+    // Another routine on the topic coming and going does not take its event.
+    await provider.activate(
+      buildRoutine({ id: "r-2", trigger: { type: "event-bus", eventName: "evt" } }),
+      async () => {},
+    );
+    provider.deactivate("r-2");
+    await flush();
+    expect(fired).toEqual([{ n: 1 }]);
+  });
+
   it("stops firing after deactivate and reflects isActive", async () => {
     const fired: Record<string, unknown>[] = [];
     await provider.activate(

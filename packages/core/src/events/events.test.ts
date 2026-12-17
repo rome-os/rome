@@ -343,26 +343,6 @@ describe("Events", () => {
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
-  it("owes a repeat to a subscription made after the first publish, and only to it", async () => {
-    const early: string[] = [];
-    events.subscribe(MAIL, "mail:early").attach(async (e) => {
-      early.push(e.id);
-      return "taken";
-    });
-    events.publish(MAIL, mail("1"));
-    await settle();
-    const late: string[] = [];
-    events.subscribe(MAIL, "mail:late").attach(async (e) => {
-      late.push(e.id);
-      return "taken";
-    });
-    expect(events.publish(MAIL, mail("1"))).toBe("repeat");
-    expect(events.publish(MAIL, mail("1"))).toBe("repeat");
-    await settle();
-    expect(early).toEqual(["1"]);
-    expect(late).toEqual(["1"]);
-  });
-
   it("hands nothing to listeners once stopped", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {

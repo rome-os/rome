@@ -226,14 +226,14 @@ export class Events {
         // Owed still from a publish whose record was pruned after eight days.
         .onConflictDoNothing()
         .run();
-    const { result, late } = this.db.transaction((tx) => {
+    const result = this.db.transaction((tx) => {
       const where = and(
         eq(eventDeliveries.topic, topic),
         eq(eventDeliveries.eventId, id),
         eq(eventDeliveries.consumer, RECORD),
       );
       let record = tx
-        .select({ payload: eventDeliveries.payload, createdAt: eventDeliveries.createdAt })
+        .select({ createdAt: eventDeliveries.createdAt })
         .from(eventDeliveries)
         .where(where)
         .get();
@@ -243,31 +243,17 @@ export class Events {
         tx.delete(eventDeliveries).where(where).run();
         record = undefined;
       }
-      if (record) {
-        // A repeat. A subscription made since the first publish has not had
-        // the event, so it is owed now: a mailbox's first mail, published
-        // before its topic had a subscription, comes again with Gmail's retry.
-        const had = new Set((record.payload.subscriptions as string[] | undefined) ?? []);
-        const late = subscriptions.filter((name) => !had.has(name));
-        if (!tooBig) for (const name of late) owe(tx, name);
-        if (late.length > 0) {
-          tx.update(eventDeliveries)
-            .set({ payload: { subscriptions: [...had, ...late] } })
-            .where(where)
-            .run();
-        }
-        return { result: "repeat" as const, late };
-      }
+      // A repeat keeps nothing new and reaches nobody.
+      if (record) return "repeat" as const;
       // The record is kept also for an event without an id: it is how a
-      // hand-on after a rolled-back transaction is told apart, and it names
-      // the subscriptions that were owed the event.
+      // hand-on after a rolled-back transaction is told apart.
       tx.insert(eventDeliveries)
         .values({
           consumer: RECORD,
           eventId: id,
           topic,
           source: publisher,
-          payload: { subscriptions },
+          payload: {},
           emittedAt: at.toISOString(),
           deliveryKey: "",
           nextAttemptAt: at,
@@ -275,39 +261,32 @@ export class Events {
         })
         .run();
       if (!tooBig) for (const name of subscriptions) owe(tx, name);
-      return { result: "kept" as const, late: [] };
+      return "kept" as const;
     });
-    if (tooBig) {
-      const skipped = result === "kept" ? subscriptions : late;
-      if (skipped.length > 0) {
-        log.warn("event data over 256 KB, owed to no subscription", {
-          topic,
-          eventId: id,
-          skipped,
-        });
-      }
-    } else if (late.length > 0) {
-      const key = orderingKey ?? ownKey(id);
-      this.outside(() => setImmediate(() => late.forEach((name) => this.pump(name, key))));
-    }
-    if (result === "kept") {
-      this.pending.push({
-        // Only listeners attached at publish time get the event.
-        listeners: [...(this.listeners.get(topic) ?? [])],
-        // Listeners run in the publisher's context, so a trace started by the
-        // publish carries on into what they start.
-        inContext: AsyncLocalStorage.snapshot(),
-        event: {
-          id,
-          topic,
-          publisher,
-          publishedAt: at,
-          ...(orderingKey ? { orderingKey } : {}),
-          data,
-        },
+    if (result === "repeat") return result;
+    if (tooBig && subscriptions.length > 0) {
+      log.warn("event data over 256 KB, owed to no subscription", {
+        topic,
+        eventId: id,
+        skipped: subscriptions,
       });
-      this.flushSoon();
     }
+    this.pending.push({
+      // Only listeners attached at publish time get the event.
+      listeners: [...(this.listeners.get(topic) ?? [])],
+      // Listeners run in the publisher's context, so a trace started by the
+      // publish carries on into what they start.
+      inContext: AsyncLocalStorage.snapshot(),
+      event: {
+        id,
+        topic,
+        publisher,
+        publishedAt: at,
+        ...(orderingKey ? { orderingKey } : {}),
+        data,
+      },
+    });
+    this.flushSoon();
     return result;
   }
 

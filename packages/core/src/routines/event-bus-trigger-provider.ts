@@ -11,6 +11,8 @@ const log = createLogger("event-bus-trigger");
 interface Registration {
   routine: Routine;
   fire: (payload: Record<string, unknown>) => Promise<void>;
+  /** Removes the routine's own listener. */
+  stopListening: () => void;
   /** Ends a `once` wait with a deadline when no event came by then. */
   deadline?: Cron;
 }
@@ -28,9 +30,10 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
 }
 
 /**
- * Fires routines whose `event-bus` trigger matches a published event. Listens
- * to each topic some active routine names, best effort: a routine never fires
- * twice for one event, and misses events published while Rome restarts.
+ * Fires routines whose `event-bus` trigger matches a published event. Each
+ * active routine has its own listener, so it fires only on events published
+ * while it was active: never twice for one event, and never on one published
+ * before it was activated or while Rome restarts.
  *
  * A matching routine's action is fired without awaiting completion: a slow
  * downstream action must not stall the publisher's `events.publish` RPC. The
@@ -45,8 +48,6 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
 export class EventBusTriggerProvider implements TriggerProvider {
   readonly type = "event-bus";
   private registrations = new Map<string, Registration>();
-  /** One listener per topic some registered routine names. */
-  private listening = new Map<string, () => void>();
 
   constructor(
     private events: Pick<Events, "listen">,
@@ -59,8 +60,13 @@ export class EventBusTriggerProvider implements TriggerProvider {
   ): Promise<void> {
     this.deactivate(routine.id);
     const trigger = routine.trigger as EventBusTrigger;
-    this.ensureListening(trigger.eventName);
-    const registration: Registration = { routine, fire };
+    const registration: Registration = {
+      routine,
+      fire,
+      stopListening: this.events.listen(trigger.eventName, (event) =>
+        this.onEvent(routine.id, event),
+      ),
+    };
     this.registrations.set(routine.id, registration);
     const deadline = trigger.once ? deadlineOf(routine) : null;
     if (deadline) {
@@ -92,9 +98,8 @@ export class EventBusTriggerProvider implements TriggerProvider {
   deactivate(routineId: string): void {
     const registration = this.registrations.get(routineId);
     registration?.deadline?.stop();
+    registration?.stopListening();
     this.registrations.delete(routineId);
-    if (registration)
-      this.dropListenerIfUnused((registration.routine.trigger as EventBusTrigger).eventName);
   }
 
   isActive(routineId: string): boolean {
@@ -102,52 +107,33 @@ export class EventBusTriggerProvider implements TriggerProvider {
   }
 
   stop(): void {
-    for (const registration of this.registrations.values()) registration.deadline?.stop();
+    for (const registration of this.registrations.values()) {
+      registration.deadline?.stop();
+      registration.stopListening();
+    }
     this.registrations.clear();
-    for (const stop of this.listening.values()) stop();
-    this.listening.clear();
   }
 
-  private ensureListening(topic: string): void {
-    if (this.listening.has(topic)) return;
-    this.listening.set(
-      topic,
-      this.events.listen(topic, (event) => this.onEvent(event)),
-    );
-  }
-
-  private dropListenerIfUnused(topic: string): void {
-    for (const { routine } of this.registrations.values()) {
-      if ((routine.trigger as EventBusTrigger).eventName === topic) return;
+  private onEvent(routineId: string, event: Event): void {
+    const registration = this.registrations.get(routineId);
+    if (!registration) return;
+    const { routine, fire } = registration;
+    const trigger = routine.trigger as EventBusTrigger;
+    if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) return;
+    if (trigger.filter && !matchesFilter(trigger.filter, event.data)) return;
+    if (trigger.once) {
+      this.fireOnce(routine.id, event.data);
+      return;
     }
-    this.listening.get(topic)?.();
-    this.listening.delete(topic);
-  }
-
-  private onEvent(event: Event): void {
-    for (const { routine, fire } of this.registrations.values()) {
-      const trigger = routine.trigger as EventBusTrigger;
-      if (trigger.eventName !== event.topic) continue;
-      if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) {
-        continue;
-      }
-      if (trigger.filter && !matchesFilter(trigger.filter, event.data)) {
-        continue;
-      }
-      if (trigger.once) {
-        this.fireOnce(routine.id, event.data);
-        continue;
-      }
-      // Fire-and-forget: the engine records the run and retries on failure.
-      void fire(event.data).catch((err) => {
-        log.error("event-bus routine fire failed", {
-          routineId: routine.id,
-          name: routine.name,
-          eventName: event.topic,
-          error: err instanceof Error ? err.message : String(err),
-        });
+    // Fire-and-forget: the engine records the run and retries on failure.
+    void fire(event.data).catch((err) => {
+      log.error("event-bus routine fire failed", {
+        routineId: routine.id,
+        name: routine.name,
+        eventName: event.topic,
+        error: err instanceof Error ? err.message : String(err),
       });
-    }
+    });
   }
 
   /** Settle a `once` routine: drop it synchronously (so a second matching
