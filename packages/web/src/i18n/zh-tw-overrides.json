@@ -513,7 +513,7 @@
   },
   "settings:channels.discordApp.disconnect": {
     "zhCN": "断开 Discord",
-    "zhTW": "中斷連線： Discord"
+    "zhTW": "中斷 Discord 連線"
   },
   "settings:channels.restartNeededFallback": {
     "zhCN": "后端不可达 — 需要重启以应用更改",
