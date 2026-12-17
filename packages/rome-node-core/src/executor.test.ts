@@ -28,14 +28,22 @@ rs.mock("node:os", () => ({
   ...osModule,
   platform: () => (windows.on ? "win32" : osModule.platform()),
 }));
-rs.mock("node:child_process", () => ({
-  ...childProcessModule,
-  execFile: (...args: Parameters<typeof childProcessModule.execFile>) => {
+rs.mock("node:child_process", () => {
+  const execFile = (...args: Parameters<typeof childProcessModule.execFile>) => {
     if (!windows.on || args[0] !== "chcp.com") return childProcessModule.execFile(...args);
     const done = args.at(-1) as (error: Error | null, stdout: string, stderr: string) => void;
     queueMicrotask(() => done(null, "活动代码页: 936\r\n", ""));
-  },
-}));
+  };
+  // `promisify(execFile)` resolves `{ stdout, stderr }` only through the original's custom form.
+  // Without it, the audit folder setup on Windows reads `whoami` output as undefined. The factory
+  // runs before `node:util` is imported, so it names `util.promisify.custom` by its registry key.
+  const custom = Symbol.for("nodejs.util.promisify.custom");
+  const original = childProcessModule.execFile as unknown as Record<symbol, unknown>;
+  return {
+    ...childProcessModule,
+    execFile: Object.assign(execFile, { [custom]: original[custom] }),
+  };
+});
 
 /** Records nothing. Tests of the audit log itself use a real AuditStore. */
 const noAudit = {
