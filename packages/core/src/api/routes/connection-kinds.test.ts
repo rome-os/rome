@@ -146,6 +146,29 @@ describe("kindEntries", () => {
     });
   });
 
+  it("says on a kind's connect and an account's reconnect that only the web finishes them", () => {
+    const onTheWeb = {
+      ...noExcludes,
+      finishesOn: (kind: string) => (kind === "telegram" ? ("web" as const) : undefined),
+    };
+    const [telegram, gmail] = kindEntries(
+      [
+        account("telegram", "t1", broken, { severalAccounts: true }),
+        account("google", "g1", broken),
+      ],
+      onTheWeb,
+    );
+    expect(telegram!.connect).toEqual({
+      start: "/api/connections/telegram/start",
+      finishesOn: "web",
+    });
+    expect(telegram!.accounts[0]!.reconnect).toEqual({
+      start: "/api/connections/t1/start",
+      finishesOn: "web",
+    });
+    expect(gmail!.accounts[0]!.reconnect).toEqual({ start: "/api/connections/g1/start" });
+  });
+
   it("marks an account Rome is still asking the platform about, and only that one", () => {
     const [app] = kindEntries(
       [account("github_app", "a1", working, { checking: true })],

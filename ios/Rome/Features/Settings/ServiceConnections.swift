@@ -3,8 +3,10 @@ import SwiftUI
 /// The open Rome's connections, as `GET /api/connections` lists them: one
 /// entry per kind, its accounts inside (`packages/api-types/src/connection-kinds.ts`). This
 /// phone connects, reconnects and disconnects through the setups the
-/// instance answers. A setup that asks for a form, such as a bot token,
-/// is finished on the web.
+/// instance answers. A kind the instance says only the web finishes, such
+/// as a bot that asks for its token, opens the dashboard's page instead; a
+/// setup that asks for a form all the same, from an older instance, is
+/// finished on the web too.
 @Observable
 @MainActor
 final class ServiceConnectionsStore {
@@ -166,6 +168,13 @@ final class ServiceConnectionsStore {
 
     private var notConnected: [ConnectionKind] {
         (kinds ?? []).filter(\.accounts.isEmpty)
+    }
+
+    /// The dashboard's page for a kind or an account, by its id, where a
+    /// connection only the web finishes is made; nil with no real instance,
+    /// as in the demo.
+    func webPage(_ target: String) -> URL? {
+        backend.origin.map { InstancePages.connection(origin: $0, target: target) }
     }
 
     /// Starts the setup `action` names and follows it until the account
@@ -373,7 +382,7 @@ struct ServiceAccountsSection: View {
                             .padding(.top, 14)
                             .padding(.bottom, 6)
                     }
-                    KindRow(kind: kind, last: more.isEmpty && index == rows.count - 1, onOpen: onService)
+                    KindRow(kind: kind, web: store.webPage(kind.kind), last: more.isEmpty && index == rows.count - 1, onOpen: onService)
                 }
                 if !more.isEmpty {
                     Button { withAnimation(.snappy) { showsMore.toggle() } } label: {
@@ -482,28 +491,45 @@ struct ConnectionListRow<Mark: View>: View {
 
 /// One kind's row, drawn as a device's: its mark and name, its state's dot
 /// (none when no account is connected) and a chevron. The whole row opens
-/// the kind's page, where Connect and any fix are. A kind this Rome cannot
-/// add is faded, with no chevron (its page says why).
+/// the kind's page, where Connect and any fix are. A kind with no account
+/// that only the web connects says On the web and opens the dashboard's
+/// page instead. A kind this Rome cannot add is faded, with no chevron (its
+/// page says why).
 struct KindRow: View {
     let kind: ConnectionKind
+    /// The kind's page on the dashboard; nil with no real instance.
+    var web: URL? = nil
     var last = false
     let onOpen: (String) -> Void
+    @Environment(\.openInstancePage) private var openInstancePage
 
     /// Whether the row leads anywhere: the kind needs the guardian, has an
-    /// account, or has a setup to start.
+    /// account, or can be connected here or on the web.
     private var addable: Bool {
         if let status = kind.status, status != .working { return true }
         if !kind.accounts.isEmpty { return true }
-        if case .start = kind.connect { return true }
-        return false
+        switch kind.connect {
+        case .start, .onTheWeb: return true
+        case .unavailable, nil: return false
+        }
     }
 
+    /// Nothing to show here yet, and only the dashboard connects it.
+    private var onTheWeb: Bool { kind.accounts.isEmpty && kind.connect == .onTheWeb }
+
     var body: some View {
-        Button { onOpen(kind.kind) } label: {
+        Button {
+            if onTheWeb {
+                if let web { openInstancePage(web) }
+            } else {
+                onOpen(kind.kind)
+            }
+        } label: {
             ConnectionListRow(
                 title: Text(verbatim: kind.name),
                 dot: kind.status?.dot,
                 state: kind.status?.words ?? String(localized: "Not connected"),
+                note: onTheWeb ? String(localized: "On the web") : nil,
                 faded: !addable,
                 last: last
             ) {
@@ -524,6 +550,7 @@ struct ServiceConnectionScreen: View {
     let onOpen: (String) -> Void
     @State private var confirming: ConnectionAccount?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openInstancePage) private var openInstancePage
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
 
@@ -553,7 +580,7 @@ struct ServiceConnectionScreen: View {
                     if !kind.otherWays.isEmpty {
                         SettingsGroup(header: "Other ways to connect") {
                             ForEach(Array(kind.otherWays.enumerated()), id: \.element.id) { index, way in
-                                KindRow(kind: way, last: index == kind.otherWays.count - 1, onOpen: onOpen)
+                                KindRow(kind: way, web: store.webPage(way.kind), last: index == kind.otherWays.count - 1, onOpen: onOpen)
                             }
                         }
                     }
@@ -659,9 +686,9 @@ struct ServiceConnectionScreen: View {
         VStack(alignment: .leading, spacing: 12) {
             switch account.status {
             case .needsSetup(let settings) where !settings.isEmpty:
-                NeededSettingsGroup(settings: settings)
+                NeededSettingsGroup(settings: settings, web: store.webPage(account.id))
             case .broken:
-                action(account.reconnect, title: "Reconnect", phaseKey: phaseKey)
+                action(account.reconnect, title: "Reconnect", webTitle: "Reconnect on the web", target: account.id, phaseKey: phaseKey)
             case .unknown:
                 Text("See what it needs in Settings → Connections on the web.")
                     .romeFont(15)
@@ -721,19 +748,30 @@ struct ServiceConnectionScreen: View {
     @ViewBuilder
     private func connectNew(_ kind: ConnectionKind) -> some View {
         if !key.contains("#"), kind.connect != nil {
-            action(kind.connect, title: kind.accounts.isEmpty ? "Connect" : "Add another account", phaseKey: kind.kind)
+            action(
+                kind.connect,
+                title: kind.accounts.isEmpty ? "Connect" : "Add another account",
+                webTitle: kind.accounts.isEmpty ? "Connect on the web" : "Add another account on the web",
+                target: kind.kind,
+                phaseKey: kind.kind
+            )
         }
     }
 
-    /// A setup to start, as a button with what it came to; or why this Rome
-    /// cannot start it.
+    /// A setup to start, as a button with what it came to; one only the web
+    /// finishes, as a button to the dashboard's page for `target`, a kind or
+    /// an account; or why this Rome cannot start it.
     @ViewBuilder
-    private func action(_ action: ConnectAction?, title: LocalizedStringKey, phaseKey: String) -> some View {
+    private func action(_ action: ConnectAction?, title: LocalizedStringKey, webTitle: LocalizedStringKey, target: String, phaseKey: String) -> some View {
         let phase = store.phases[phaseKey]
         VStack(alignment: .leading, spacing: 12) {
             switch action {
             case .start:
                 PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
+            case .onTheWeb:
+                PrimaryButton(title: webTitle) {
+                    if let web = store.webPage(target) { openInstancePage(web) }
+                }
             case .unavailable(let reason):
                 Text(verbatim: reason)
                     .romeFont(15)
@@ -762,15 +800,23 @@ struct ServiceConnectionScreen: View {
 }
 
 /// What an account that needs setup asks the guardian to change on the
-/// platform, each opening the platform's page for it.
+/// platform, each opening the platform's page for it. A setting its
+/// platform names no page for, as adding Rome's Discord bot to a server,
+/// opens the account's page on the dashboard, which makes the change.
 private struct NeededSettingsGroup: View {
     let settings: [ConnectionStatus.NeededSetting]
+    /// The account's page on the dashboard; nil with no real instance.
+    var web: URL? = nil
+    @Environment(\.openInstancePage) private var openInstancePage
 
     var body: some View {
         SettingsGroup(header: "Change on the platform") {
             ForEach(Array(settings.enumerated()), id: \.offset) { index, setting in
                 if let url = setting.url {
                     Link(destination: url) { row(setting, opens: true, last: index == settings.count - 1) }
+                        .buttonStyle(RowPressStyle())
+                } else if let web {
+                    Button { openInstancePage(web) } label: { row(setting, opens: true, last: index == settings.count - 1) }
                         .buttonStyle(RowPressStyle())
                 } else {
                     row(setting, opens: false, last: index == settings.count - 1)
@@ -808,6 +854,7 @@ private struct NeededSettingsGroup: View {
         case "github-app.install": return String(localized: "Install Rome's GitHub App on a repository")
         case "github-app.permissions.personal" where !login.isEmpty: return String(localized: "Approve the new permissions for \(login)")
         case "github-app.permissions.organization" where !login.isEmpty: return String(localized: "An owner of \(login) approves the new permissions")
+        case "discord-app.add-to-server": return String(localized: "Add Rome to a server you manage")
         default: return setting.text
         }
     }

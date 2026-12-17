@@ -243,6 +243,8 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
   return {
     connectionKind: "discord",
     label: "Discord (legacy)",
+    // Finished on the dashboard: Its setup asks for the bot's token in a form.
+    finishesOn: "web",
     // Rome's Discord app took its place.
     deprecated: true,
     severalAccounts: true,

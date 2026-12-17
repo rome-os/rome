@@ -153,21 +153,25 @@ export const startPath = (idOrKind: string) =>
   `/api/connections/${encodeURIComponent(idOrKind)}/start`;
 
 /** Where a kind or account starts connecting, or why it cannot here. */
-function startOf(view: KindSource, target: string): ConnectStart {
+function startOf(view: KindSource, target: string, rules: KindRules): ConnectStart {
   if (view.connect && !view.connect.available) {
     return { unavailable: view.connect.unavailableReason ?? "This Rome cannot connect it." };
   }
-  return { start: startPath(target) };
+  const finishesOn = rules.finishesOn?.(view.connectionKind);
+  return { start: startPath(target), ...(finishesOn ? { finishesOn } : {}) };
 }
 
-function accountOf(view: KindSource & { id: string; status: ConnectionStatus }): AccountEntry {
+function accountOf(
+  view: KindSource & { id: string; status: ConnectionStatus },
+  rules: KindRules,
+): AccountEntry {
   const display = Object.values(view.display).find((entry) => entry !== null) ?? null;
   return {
     id: view.id,
     name: display?.displayName ?? null,
     handle: display?.handle ?? display?.email ?? null,
     status: view.status,
-    ...(view.status.state === "broken" ? { reconnect: startOf(view, view.id) } : {}),
+    ...(view.status.state === "broken" ? { reconnect: startOf(view, view.id, rules) } : {}),
     ...(view.checking ? { checking: true as const } : {}),
     ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
     ...(view.chatLink ? { chatLink: view.chatLink } : {}),
@@ -194,6 +198,9 @@ export interface KindRules {
   /** Whether this Rome offers the kind at all: false for a deprecated kind
    *  or a provider turned off here. */
   offers: (kind: string) => boolean;
+  /** `"web"` for a kind only the dashboard finishes connecting; absent or
+   *  undefined, any client does. */
+  finishesOn?: (kind: string) => "web" | undefined;
 }
 
 /**
@@ -206,7 +213,8 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
   for (const view of views) {
     byKind.set(view.connectionKind, [...(byKind.get(view.connectionKind) ?? []), view]);
   }
-  const accountsOf = (kind: string) => (byKind.get(kind) ?? []).filter(hasAccess).map(accountOf);
+  const accountsOf = (kind: string) =>
+    (byKind.get(kind) ?? []).filter(hasAccess).map((view) => accountOf(view, rules));
   const entries = new Map<string, KindEntry>();
   for (const [kind, kindViews] of byKind) {
     const accounts = accountsOf(kind);
@@ -222,7 +230,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
       icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
       origin: "rome",
       status: mostUrgent(accounts),
-      connect: offered && addable ? startOf(first, kind) : null,
+      connect: offered && addable ? startOf(first, kind, rules) : null,
       accounts,
     });
   }

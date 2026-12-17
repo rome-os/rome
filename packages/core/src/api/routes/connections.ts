@@ -537,6 +537,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       ...kindEntries(connections, {
         excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
         offers: (kind) => offersKind(registry, kind),
+        finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(composio ? composioKindEntries(composio) : []),
     ];

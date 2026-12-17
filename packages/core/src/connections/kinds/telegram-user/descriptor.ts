@@ -360,6 +360,8 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
   return {
     connectionKind: "telegram_user",
     label: "Telegram account",
+    // Finished on the dashboard: Its setup asks for the app's id, a phone number and a login code in forms.
+    finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
     link: "delegate",

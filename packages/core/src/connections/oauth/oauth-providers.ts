@@ -23,6 +23,9 @@ export interface OAuthProviderDescriptor {
   suggestion?: ConnectionSuggestion;
   /** What the guardian can say once it is connected. */
   intro?: ConnectionIntro;
+  /** `"web"` when only the dashboard finishes connecting it
+   *  (`ConnectionDescriptor.finishesOn`). */
+  finishesOn?: "web";
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
@@ -52,6 +55,9 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "shopify",
     label: "Shopify",
     description: "Products, inventory, and orders in your Shopify store.",
+    // Shopify's install comes back to the dashboard's own signed-in page,
+    // which an app's sign-in sheet does not have.
+    finishesOn: "web",
   },
   microsoft: {
     id: "microsoft",

@@ -10262,6 +10262,46 @@
           }
         }
       }
+    },
+    "Add Rome to a server you manage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把 Rome 添加到你管理的服务器"
+          }
+        }
+      }
+    },
+    "Connect on the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页上连接"
+          }
+        }
+      }
+    },
+    "Add another account on the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页上添加另一个账户"
+          }
+        }
+      }
+    },
+    "Reconnect on the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页上重新连接"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

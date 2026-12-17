@@ -7,6 +7,7 @@ import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
+import type { NeededSetting } from "../../status.js";
 import type {
   Actor,
   AuthScheme,
@@ -27,6 +28,21 @@ import { type DiscordAppCloud, DiscordAppRefused, isDiscordAppCredentialError } 
 const log = createLogger("discord-app");
 
 export const DISCORD_APP_KIND = "discord_app";
+
+/** How often a connected bot asks the Worker which servers it is in. */
+export const SERVERS_REREAD_MS = 10 * 60_000;
+/** While it is in none, the soonest a status read asks again, so a server
+ *  added on Discord shows within about the dashboard's refresh. */
+export const SERVERS_RECHECK_MS = 30_000;
+
+/** The setting a bot in no server needs: it hears nothing until it is in one. */
+export const ADD_TO_SERVER: NeededSetting = {
+  id: "discord-app.add-to-server",
+  params: {},
+  text: "Add Rome to a server you manage",
+  // The link is made for the person who asks, on the dashboard's page.
+  url: null,
+};
 
 /** The grant's profile: the bot, as the Worker names it. */
 const discordAppGrantProfileSchema = z
@@ -145,6 +161,8 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
     label: "Discord",
+    // Finished on the dashboard: The bot is of use only once it is in a server, and only the dashboard's page adds it to one.
+    finishesOn: "web",
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {
@@ -189,6 +207,12 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           let adapter = makeAdapter();
           let unregister: (() => void) | null = null;
           let fault: ((err: CredentialRejected) => void) | null = null;
+          // How many servers the bot is in for this Rome, as the Worker last
+          // said; null until it has, so an unread count needs nothing.
+          let servers: number | null = null;
+          let lastRead = Number.NEGATIVE_INFINITY;
+          let reading = false;
+          let rereading: ReturnType<typeof setInterval> | null = null;
 
           function makeAdapter() {
             return new DiscordAppAdapter({
@@ -231,6 +255,27 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             }
           };
 
+          // A failed read keeps the last count: a Worker that is down says
+          // nothing of the servers.
+          const readServers = async () => {
+            if (reading) return;
+            reading = true;
+            lastRead = Date.now();
+            try {
+              servers = (await deps.cloud.bindings()).servers.length;
+            } catch (error) {
+              if (isDiscordAppCredentialError(error)) {
+                fault?.(new CredentialRejected({ grant: "bot", cause: error }));
+                return;
+              }
+              log.warn("discord servers read failed; keeping the last count", {
+                error: describe(error),
+              });
+            } finally {
+              reading = false;
+            }
+          };
+
           return {
             // Every message comes through the mailbox, read here and
             // delivered by Connections (connections/mailbox.ts).
@@ -242,11 +287,22 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 ),
               );
-              void refresh();
+              void refresh().then(readServers);
+              rereading = setInterval(() => void readServers(), SERVERS_REREAD_MS);
+              rereading.unref?.();
             },
             stop() {
+              if (rereading) clearInterval(rereading);
+              rereading = null;
               unregister?.();
               unregister = null;
+            },
+            // A bot in no server hears nothing, so it needs adding to one
+            // before it is of use (docs/design/connections.md).
+            neededSettings(): NeededSetting[] {
+              if (servers !== 0) return [];
+              if (Date.now() - lastRead > SERVERS_RECHECK_MS) void readServers();
+              return [ADD_TO_SERVER];
             },
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).

@@ -352,6 +352,64 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.phases["slack"] == .failed("Slack is not set up on this Rome"))
     }
 
+    /// A kind the instance says only the web finishes is sent there: its
+    /// connect and an account's reconnect start no setup here, and its
+    /// dashboard page is the kind's or the account's own.
+    @Test func aKindFinishedOnTheWebStartsNothingHere() async {
+        let backend = FakeBackend()
+        backend.origin = URL(string: "https://rome.example.com")
+        let onTheWeb: JSONValue = .object(["start": .string("/api/connections/telegram/start"), "finishesOn": .string("web")])
+        var bot = account("t-1", "@rome_bot", broken)
+        if case .object(var fields) = bot {
+            fields["reconnect"] = onTheWeb
+            bot = .object(fields)
+        }
+        backend.replies["/api/connections"] = [list(
+            kind("telegram", "Telegram bot", connect: onTheWeb, accounts: [bot]),
+            kind("whatsapp", "WhatsApp", connect: onTheWeb),
+            // A value this app does not know starts the setup as before.
+            kind("slack_app", "Slack", connect: .object(["start": .string("/api/connections/slack_app/start"), "finishesOn": .string("desk")])),
+        )]
+        let store = store(backend)
+        await store.load()
+        #expect(store.kind("whatsapp")?.connect == .onTheWeb)
+        #expect(store.kind("telegram")?.accounts.first?.reconnect == .onTheWeb)
+        #expect(store.kind("slack_app")?.connect == .start("/api/connections/slack_app/start"))
+        store.start(store.kind("whatsapp")?.connect, for: "whatsapp")
+        store.start(store.kind("telegram")?.accounts.first?.reconnect, for: "telegram#t-1")
+        #expect(store.phases.isEmpty)
+        #expect(backend.connectCalls.filter { $0.method == "POST" }.isEmpty)
+        #expect(store.webPage("whatsapp")?.absoluteString == "https://rome.example.com/settings/connections/whatsapp")
+        #expect(store.webPage("t-1")?.absoluteString == "https://rome.example.com/settings/connections/t-1")
+    }
+
+    /// Rome's Discord bot in no server needs adding to one, which its
+    /// dashboard page does: the setting names no page of Discord's.
+    @Test func aDiscordBotInNoServerNeedsSetup() async {
+        let backend = FakeBackend()
+        let setup: JSONValue = .object([
+            "state": .string("needs-setup"),
+            "settings": .array([.object([
+                "id": .string("discord-app.add-to-server"),
+                "params": .object([:]),
+                "text": .string("Add Rome to a server you manage"),
+                "url": .null,
+            ])]),
+        ])
+        backend.replies["/api/connections"] = [list(
+            kind("discord_app", "Discord", status: setup, accounts: [account("d-1", "Rome", setup)]),
+        )]
+        let store = store(backend)
+        await store.load()
+        #expect(store.needAttention.map(\.kind) == ["discord_app"])
+        guard case .needsSetup(let settings) = store.kind("discord_app")?.accounts.first?.status else {
+            Issue.record("Discord should need setup")
+            return
+        }
+        #expect(settings.map(\.id) == ["discord-app.add-to-server"])
+        #expect(settings.first?.url == nil)
+    }
+
     /// A kind that can't be added starts nothing.
     @Test func anUnavailableConnectStartsNothing() async {
         let backend = FakeBackend()

@@ -299,6 +299,8 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
   return {
     connectionKind: "whatsapp",
     label: "WhatsApp",
+    // Finished on the dashboard: Its setup shows a QR code for the guardian's phone to scan.
+    finishesOn: "web",
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {

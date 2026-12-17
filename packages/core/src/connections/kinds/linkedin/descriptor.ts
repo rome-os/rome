@@ -276,6 +276,8 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   return {
     connectionKind: "linkedin",
     label: "LinkedIn",
+    // Finished on the dashboard: Its setup signs in to LinkedIn in Rome's browser.
+    finishesOn: "web",
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {

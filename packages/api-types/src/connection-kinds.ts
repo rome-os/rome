@@ -45,8 +45,11 @@ export type ConnectionStatus =
   | { state: "needs-setup"; settings: NeededSetting[] }
   | { state: "broken"; reason: BrokenReason };
 
-/** How a client starts connecting: POST `start`, or why this Rome cannot. */
-export type ConnectStart = { start: string } | { unavailable: string };
+/** How a client starts connecting: POST `start`, or why this Rome cannot.
+ *  `finishesOn: "web"` says only the dashboard finishes it, as for a setup
+ *  that asks for a form or shows a QR code: a client that draws neither, as
+ *  the iOS app, sends the guardian there and starts nothing. */
+export type ConnectStart = { start: string; finishesOn?: "web" } | { unavailable: string };
 
 export interface AccountEntry {
   id: string;

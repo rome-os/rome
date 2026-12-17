@@ -1190,7 +1190,8 @@ final class DemoBackend: RomeBackend {
         ("telegram", "Telegram", "brand:telegram", "connection", "dashboard"),
         ("line", "LINE", nil, "connection", "dashboard"),
         ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
-        ("discord_app", "Discord", nil, "connection", "oauth"),
+        ("discord_app", "Discord", nil, "connection", "dashboard"),
+        ("linkedin", "LinkedIn", nil, "connection", "dashboard"),
         ("whatsapp", "WhatsApp", nil, "connection", "unavailable"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
@@ -1314,6 +1315,12 @@ final class DemoBackend: RomeBackend {
         let composio = entry.origin == "composio"
         let kind = composio ? "composio:\(entry.service)" : entry.service
         let retired = entry.service == "discord"
+        // A bot that asks for a form, as the instance says: only the web finishes it.
+        func start(_ path: String) -> JSONValue {
+            var fields: [String: JSONValue] = ["start": .string(path)]
+            if entry.kind == "dashboard" { fields["finishesOn"] = .string("web") }
+            return .object(fields)
+        }
         func status(_ service: String) -> JSONValue {
             if brokenServices.contains(service) { return .object(["state": .string("broken"), "reason": .string("access-refused")]) }
             if let settings = Self.setupServices[service] { return .object(["state": .string("needs-setup"), "settings": settings]) }
@@ -1323,7 +1330,7 @@ final class DemoBackend: RomeBackend {
         if let handle = connected[entry.service] {
             let id = composio ? kind : "c-\(entry.service)"
             var account: [String: JSONValue] = ["id": .string(id), "name": .null, "handle": .string(handle), "status": status(entry.service)]
-            if brokenServices.contains(entry.service) { account["reconnect"] = .object(["start": .string("/api/connections/\(id)/start")]) }
+            if brokenServices.contains(entry.service) { account["reconnect"] = start("/api/connections/\(id)/start") }
             accounts.append(.object(account))
         }
         for handle in moreAccounts[entry.service] ?? [] where connected[entry.service] != nil {
@@ -1336,7 +1343,7 @@ final class DemoBackend: RomeBackend {
         } else if retired || (!accounts.isEmpty && !severalAccounts) {
             .null
         } else {
-            .object(["start": .string("/api/connections/\(kind)/start")])
+            start("/api/connections/\(kind)/start")
         }
         let urls = DemoServiceMarks.urls(entry.icon)
         let worst = accounts.compactMap { $0["status"] }.max { rank($0) < rank($1) } ?? .null

@@ -131,15 +131,20 @@ enum ConnectionStatus: Equatable, Sendable {
     }
 }
 
-/// How to connect or reconnect: a setup to start, or why this Rome cannot.
+/// How to connect or reconnect: a setup to start, one only the web
+/// finishes, or why this Rome cannot.
 enum ConnectAction: Equatable, Sendable {
     /// The path to POST to start the setup.
     case start(String)
+    /// Only the dashboard finishes it, as a setup that asks for a form or
+    /// shows a QR code (`finishesOn: "web"`): the app opens the dashboard's
+    /// page and starts nothing. An instance that predates it answers `start`.
+    case onTheWeb
     case unavailable(String)
 
     init?(json value: JSONValue) {
         if let path = value["start"]?.string {
-            self = .start(path)
+            self = value["finishesOn"]?.string == "web" ? .onTheWeb : .start(path)
         } else if let reason = value["unavailable"]?.string {
             self = .unavailable(reason)
         } else {

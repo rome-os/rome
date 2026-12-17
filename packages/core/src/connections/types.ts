@@ -560,6 +560,14 @@ export interface ConnectionDescriptor {
    *  keeps working. Clients draw the list as core answers it and filter
    *  nothing. Vocabulary: docs/design/connections.md. */
   unlisted?: boolean;
+  /** `"web"` when only the dashboard finishes connecting this kind: its setup
+   *  asks for a form, shows a QR code or Rome's browser, or the account is of
+   *  use only after a step on the dashboard's page. The Connections list says
+   *  so on the kind's `connect` and an account's `reconnect`, so a client that
+   *  draws none of them, as the iOS app, sends the guardian to the dashboard
+   *  without starting a setup. Absent, any client finishes it.
+   *  Vocabulary: docs/design/connections.md. */
+  finishesOn?: "web";
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
    *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */
