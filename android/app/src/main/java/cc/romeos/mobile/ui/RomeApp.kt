@@ -38,6 +38,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -89,6 +90,15 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 val activity = LocalActivity.current
                 BackHandler(enabled = romeUpdate.blocking) { if (romeUpdate.canClose) model.romeUpdate.closePage() else activity?.moveTaskToBack(true) }
                 RomeUpdatePage(model)
+            }
+            // Over the app and the update page: an upgrade that ends while it is open leaves it open.
+            val game by model.stackGame.collectAsStateWithLifecycle()
+            AnimatedVisibility(visible = game != null, enter = fadeIn(), exit = fadeOut()) {
+                // Kept while it fades out.
+                val shown = remember { arrayOfNulls<StackGameLaunch>(1) }
+                game?.let { shown[0] = it }
+                val agentName = (phase as? Phase.Ready)?.workspace?.agentName?.collectAsStateWithLifecycle()?.value
+                shown[0]?.let { StackGameScreen(it, model.romeUpdate, agentName, onClose = model::closeGame) }
             }
         }
         model.update?.let { UpdateSheet(it) }

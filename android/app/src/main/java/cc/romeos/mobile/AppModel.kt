@@ -21,6 +21,7 @@ import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.LanguageSync
+import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
 import java.io.File
@@ -112,6 +113,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         override fun set(key: String, value: String?) = romeUpdatePrefs.edit { if (value == null) remove(key) else putString(key, value) }
     })
 
+    private val _stackGame = MutableStateFlow<StackGameLaunch?>(null)
+    /** "Build Rome", over the whole app while open: from the update page, or the Agent page's mascot. */
+    val stackGame: StateFlow<StackGameLaunch?> = _stackGame.asStateFlow()
+
+    fun openGame(launch: StackGameLaunch) {
+        _stackGame.value = launch
+    }
+
+    fun closeGame() {
+        _stackGame.value = null
+    }
+
     /** Opens the Rome on screen again, as it opened: after an upgrade from the update page. */
     private var reopen: (() -> Unit)? = null
 
@@ -178,6 +191,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
+        closeGame()
         opening?.cancel()
         closeWorkspace()
         romeUpdate.reset()
