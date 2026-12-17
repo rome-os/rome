@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, asc, count, eq, gt, lt, min, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import type { DrizzleDb } from "../db/index.js";
-import { eventDeliveries } from "../db/schema.js";
+import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("events");
@@ -89,12 +89,9 @@ export function retryDelayMs(attempts: number, random: () => number = Math.rando
   return Math.min(Math.round(base * (0.8 + 0.4 * random())), MAX_RETRY_MS);
 }
 
-/** The consumer of a publish's own record: kept eight days, owed to nobody. */
-const RECORD = "";
-
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** A key for an event with no ordering key: its own, so it waits for nothing. */
-const ownKey = (id: string) => `\0${id}`;
+const ownKey = (seq: number) => `\0${seq}`;
 
 function checkName(name: string, what: string): void {
   if (!NAME.test(name)) throw new EventsError("invalid_name", `invalid ${what} name: ${name}`);
@@ -131,6 +128,7 @@ export class Events {
   private readonly toldStuck = new Set<string>();
   /** Committed events not yet handed to listeners and subscriptions, in publish order. */
   private pending: {
+    seq: number;
     event: Event;
     inContext: <R>(fn: () => R) => R;
     listeners: Listener[];
@@ -139,8 +137,6 @@ export class Events {
   private readonly outside = AsyncLocalStorage.snapshot();
   private stopped = false;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
-  /** The last publish time given, so each is later than the one before. */
-  private lastAt = 0;
 
   constructor(
     private readonly db: DrizzleDb,
@@ -153,12 +149,6 @@ export class Events {
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
-  }
-
-  /** Now, but later than any publish before, so a publish time names one publish. */
-  private publishTime(): Date {
-    this.lastAt = Math.max(this.now(), this.lastAt + 1);
-    return new Date(this.lastAt);
   }
 
   private remember(name: string, topic: string): void {
@@ -209,64 +199,53 @@ export class Events {
     // the mail store skipped large mail the same way before Events.
     const tooBig = Buffer.byteLength(written) > MAX_DATA_BYTES;
     const id = event.id ?? randomUUID();
-    const at = this.publishTime();
+    const at = new Date(this.now());
     const subscriptions = [...(this.subscriptionsByTopic.get(topic) ?? [])];
-    const owe = (tx: Pick<DrizzleDb, "insert">, name: string) =>
-      tx
-        .insert(eventDeliveries)
-        .values({
-          consumer: name,
-          eventId: id,
-          topic,
-          source: publisher,
-          payload: data,
-          emittedAt: at.toISOString(),
-          deliveryKey: orderingKey ?? ownKey(id),
-          // `at` can run a little ahead of the clock; the event is due now.
-          nextAttemptAt: new Date(this.now()),
-          createdAt: at,
-        })
-        // Owed still from a publish whose record was pruned after eight days.
-        .onConflictDoNothing()
-        .run();
+    const owed = tooBig ? [] : subscriptions;
     const result = this.db.transaction((tx) => {
-      const where = and(
-        eq(eventDeliveries.topic, topic),
-        eq(eventDeliveries.eventId, id),
-        eq(eventDeliveries.consumer, RECORD),
-      );
-      let record = tx
-        .select({ createdAt: eventDeliveries.createdAt })
-        .from(eventDeliveries)
-        .where(where)
+      // A repeat: the topic had this id first published less than eight days ago.
+      const first = tx
+        .select({ seq: eventsTable.seq })
+        .from(eventsTable)
+        .where(
+          and(
+            eq(eventsTable.topic, topic),
+            eq(eventsTable.eventId, id),
+            gte(eventsTable.publishedAt, new Date(at.getTime() - REPEAT_WINDOW_MS)),
+          ),
+        )
+        .limit(1)
         .get();
-      if (record && record.createdAt.getTime() < this.now() - REPEAT_WINDOW_MS) {
-        // The hourly prune has not reached it yet, but the topic no longer
-        // remembers the id.
-        tx.delete(eventDeliveries).where(where).run();
-        record = undefined;
-      }
-      // A repeat keeps nothing new and reaches nobody.
-      if (record) return "repeat" as const;
-      // The record is kept also for an event without an id: it is how a
-      // hand-on after a rolled-back transaction is told apart.
-      tx.insert(eventDeliveries)
+      if (first) return "repeat" as const;
+      // The event row is kept even when nobody is owed it: it is how a repeat
+      // is caught, and how a hand-on after a rolled-back transaction is told apart.
+      const { seq } = tx
+        .insert(eventsTable)
         .values({
-          consumer: RECORD,
-          eventId: id,
           topic,
-          source: publisher,
-          payload: {},
-          emittedAt: at.toISOString(),
-          deliveryKey: "",
-          nextAttemptAt: at,
-          createdAt: at,
+          eventId: id,
+          publisher,
+          orderingKey: orderingKey ?? null,
+          // Only a subscription reads the data back.
+          data: owed.length > 0 ? data : null,
+          publishedAt: at,
         })
-        .run();
-      if (!tooBig) for (const name of subscriptions) owe(tx, name);
-      return "kept" as const;
+        .returning({ seq: eventsTable.seq })
+        .get();
+      for (const name of owed) {
+        tx.insert(eventDeliveries)
+          .values({
+            subscription: name,
+            seq,
+            deliveryKey: orderingKey ?? ownKey(seq),
+            nextAttemptAt: at,
+          })
+          .run();
+      }
+      return seq;
     });
     if (result === "repeat") return result;
+    const seq = result;
     if (tooBig && subscriptions.length > 0) {
       log.warn("event data over 256 KB, owed to no subscription", {
         topic,
@@ -275,6 +254,7 @@ export class Events {
       });
     }
     this.pending.push({
+      seq,
       // Only listeners attached at publish time get the event.
       listeners: [...(this.listeners.get(topic) ?? [])],
       // Listeners run in the publisher's context, so a trace started by the
@@ -290,7 +270,7 @@ export class Events {
       },
     });
     this.flushSoon();
-    return result;
+    return "kept";
   }
 
   /**
@@ -308,26 +288,28 @@ export class Events {
         const batch = this.pending;
         this.pending = [];
         if (this.stopped) return;
-        for (const { event, inContext, listeners } of batch) {
-          this.handOn(event, inContext, listeners);
-        }
+        // A seq given again means the earlier publish was rolled back: only
+        // the last publish with a seq can be the one kept.
+        const last = new Map(batch.map((entry, i) => [entry.seq, i]));
+        batch.forEach(({ seq, event, inContext, listeners }, i) => {
+          if (last.get(seq) === i) this.handOn(seq, event, inContext, listeners);
+        });
       }),
     );
   }
 
-  private handOn(event: Event, inContext: <R>(fn: () => R) => R, listeners: Listener[]): void {
+  private handOn(
+    seq: number,
+    event: Event,
+    inContext: <R>(fn: () => R) => R,
+    listeners: Listener[],
+  ): void {
     const kept = this.db
-      .select({ at: eventDeliveries.emittedAt })
-      .from(eventDeliveries)
-      .where(
-        and(
-          eq(eventDeliveries.topic, event.topic),
-          eq(eventDeliveries.eventId, event.id),
-          eq(eventDeliveries.consumer, RECORD),
-        ),
-      )
+      .select({ seq: eventsTable.seq })
+      .from(eventsTable)
+      .where(eq(eventsTable.seq, seq))
       .get();
-    if (!kept || kept.at !== event.publishedAt.toISOString()) return;
+    if (!kept) return;
     const current = this.listeners.get(event.topic);
     for (const listener of listeners) {
       if (!current?.has(listener)) continue;
@@ -342,7 +324,7 @@ export class Events {
         log.error("event listener failed", { topic: event.topic, error: messageOf(error) });
       }
     }
-    const key = event.orderingKey ?? ownKey(event.id);
+    const key = event.orderingKey ?? ownKey(seq);
     for (const name of this.subscriptionsByTopic.get(event.topic) ?? []) this.pump(name, key);
   }
 
@@ -357,9 +339,10 @@ export class Events {
     const kept =
       this.topicOf.get(name) ??
       this.db
-        .select({ topic: eventDeliveries.topic })
+        .select({ topic: eventsTable.topic })
         .from(eventDeliveries)
-        .where(and(eq(eventDeliveries.consumer, name), ne(eventDeliveries.topic, topic)))
+        .innerJoin(eventsTable, eq(eventsTable.seq, eventDeliveries.seq))
+        .where(and(eq(eventDeliveries.subscription, name), ne(eventsTable.topic, topic)))
         .get()?.topic;
     if (kept !== undefined && kept !== topic) {
       throw new EventsError("name_on_other_topic", `subscription ${name} is on topic ${kept}`);
@@ -401,7 +384,7 @@ export class Events {
     this.db
       .update(eventDeliveries)
       .set({ nextAttemptAt: now })
-      .where(and(eq(eventDeliveries.consumer, name), gt(eventDeliveries.nextAttemptAt, now)))
+      .where(and(eq(eventDeliveries.subscription, name), gt(eventDeliveries.nextAttemptAt, now)))
       .run();
     for (const [id, state] of this.keys) {
       if (id.startsWith(`${name}\0`) && state.running) state.retry = true;
@@ -452,13 +435,19 @@ export class Events {
     this.keys.clear();
   }
 
+  /** Deletes events over eight days old that no subscription still owes. */
   private prune(): void {
     this.db
-      .delete(eventDeliveries)
+      .delete(eventsTable)
       .where(
         and(
-          eq(eventDeliveries.consumer, RECORD),
-          lt(eventDeliveries.createdAt, new Date(this.now() - REPEAT_WINDOW_MS)),
+          lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)),
+          notExists(
+            this.db
+              .select({ seq: eventDeliveries.seq })
+              .from(eventDeliveries)
+              .where(eq(eventDeliveries.seq, eventsTable.seq)),
+          ),
         ),
       )
       .run();
@@ -470,7 +459,7 @@ export class Events {
     const keys = this.db
       .selectDistinct({ key: eventDeliveries.deliveryKey })
       .from(eventDeliveries)
-      .where(eq(eventDeliveries.consumer, name))
+      .where(eq(eventDeliveries.subscription, name))
       .all();
     for (const { key } of keys) this.pump(name, key);
   }
@@ -491,8 +480,8 @@ export class Events {
     const row = this.db
       .select()
       .from(eventDeliveries)
-      .where(and(eq(eventDeliveries.consumer, name), eq(eventDeliveries.deliveryKey, key)))
-      .orderBy(asc(sql`rowid`))
+      .where(and(eq(eventDeliveries.subscription, name), eq(eventDeliveries.deliveryKey, key)))
+      .orderBy(asc(eventDeliveries.seq))
       .limit(1)
       .get();
     if (!row) {
@@ -516,7 +505,7 @@ export class Events {
         // again after the first delay.
         log.error("could not keep an event handler's answer", {
           subscription: name,
-          eventId: row.eventId,
+          seq: row.seq,
           error: messageOf(error),
         });
         return FIRST_RETRY_MS;
@@ -560,18 +549,21 @@ export class Events {
     row: typeof eventDeliveries.$inferSelect,
     state: KeyState,
   ): Promise<number | null> {
+    const stored = this.db.select().from(eventsTable).where(eq(eventsTable.seq, row.seq)).get();
+    // Never without its event: an event is deleted only once nobody owes it.
+    if (!stored) throw new Error(`owed event ${row.seq} is missing`);
     const event: Event = {
-      id: row.eventId,
-      topic: row.topic,
-      publisher: row.source,
-      publishedAt: row.createdAt,
-      ...(row.deliveryKey.startsWith("\0") ? {} : { orderingKey: row.deliveryKey }),
-      data: row.payload as EventData,
+      id: stored.eventId,
+      topic: stored.topic,
+      publisher: stored.publisher,
+      publishedAt: stored.publishedAt,
+      ...(stored.orderingKey ? { orderingKey: stored.orderingKey } : {}),
+      data: (stored.data ?? {}) as EventData,
     };
     let answer: Answer | null = null;
     let error: string | null = null;
     const slow = setTimeout(
-      () => log.warn("event handler still running", { subscription: name, eventId: row.eventId }),
+      () => log.warn("event handler still running", { subscription: name, eventId: event.id }),
       SLOW_AFTER_MS,
     );
     slow.unref?.();
@@ -584,17 +576,12 @@ export class Events {
     }
     // A detached or deleted subscription's answer, or one after stop, changes nothing.
     if (this.attached.get(name) !== attached) return null;
-    // Topic first, so the primary key finds the row without scanning what the subscription owes.
-    const where = and(
-      eq(eventDeliveries.topic, row.topic),
-      eq(eventDeliveries.eventId, row.eventId),
-      eq(eventDeliveries.consumer, name),
-    );
+    const where = and(eq(eventDeliveries.subscription, name), eq(eventDeliveries.seq, row.seq));
     if (answer === "taken" || answer === "rejected") {
       this.db.delete(eventDeliveries).where(where).run();
       if (answer === "rejected")
-        log.warn("event rejected", { subscription: name, eventId: row.eventId });
-      this.toldStuck.delete(`${name}\0${row.eventId}`);
+        log.warn("event rejected", { subscription: name, eventId: event.id });
+      this.toldStuck.delete(`${name}\0${row.seq}`);
       return null;
     }
     const attempts = row.attempts + 1;
@@ -607,17 +594,17 @@ export class Events {
     if (error !== null) {
       log.warn("event handler failed, will retry", {
         subscription: name,
-        eventId: row.eventId,
+        eventId: event.id,
         attempts,
         error,
       });
     }
-    const stuck = `${name}\0${row.eventId}`;
-    if (this.now() - row.createdAt.getTime() >= STUCK_AFTER_MS && !this.toldStuck.has(stuck)) {
+    const stuck = `${name}\0${row.seq}`;
+    if (this.now() - stored.publishedAt.getTime() >= STUCK_AFTER_MS && !this.toldStuck.has(stuck)) {
       this.toldStuck.add(stuck);
       log.warn("event owed for over a day, still trying", {
         subscription: name,
-        eventId: row.eventId,
+        eventId: event.id,
         attempts,
         lastError: error ?? row.lastError,
       });

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ca4cdfe7-fddd-4f35-89cd-15c24484c71b",
+  "id": "18b48ecd-c462-4873-990b-650625960bca",
   "prevId": "99b0fd6d-32d2-4353-af39-682cda4c7598",
   "tables": {
     "account_codes": {
@@ -2298,15 +2298,90 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "event_deliveries_topic_event_id_consumer_pk": {
+        "event_deliveries_consumer_event_id_pk": {
+          "columns": [
+            "consumer",
+            "event_id"
+          ],
+          "name": "event_deliveries_consumer_event_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "events": {
+      "name": "events",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "topic": {
+          "name": "topic",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "publisher": {
+          "name": "publisher",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ordering_key": {
+          "name": "ordering_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "data": {
+          "name": "data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "published_at": {
+          "name": "published_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "events_repeat_idx": {
+          "name": "events_repeat_idx",
           "columns": [
             "topic",
             "event_id",
-            "consumer"
+            "seq"
           ],
-          "name": "event_deliveries_topic_event_id_consumer_pk"
+          "isUnique": false
+        },
+        "events_published_idx": {
+          "name": "events_published_idx",
+          "columns": [
+            "published_at"
+          ],
+          "isUnique": false
         }
       },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

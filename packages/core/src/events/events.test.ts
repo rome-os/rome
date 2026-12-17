@@ -1,6 +1,6 @@
-import { ne, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { eventDeliveries } from "../db/schema.js";
+import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { Events, EventsError, retryDelayMs, type Answer, type Event } from "./events.js";
 
@@ -22,8 +22,7 @@ describe("Events", () => {
   });
 
   const settle = () => rs.advanceTimersByTimeAsync(0);
-  const owedRows = () =>
-    testDb.db.select().from(eventDeliveries).where(ne(eventDeliveries.consumer, "")).all();
+  const owedRows = () => testDb.db.select().from(eventDeliveries).all();
   const codeOf = (fn: () => unknown) => {
     try {
       fn();
@@ -142,7 +141,7 @@ describe("Events", () => {
     events.subscribe(MAIL, "mail:broken");
     testDb.db.run(
       sql.raw(
-        "CREATE TRIGGER fail_one BEFORE INSERT ON event_deliveries WHEN NEW.consumer = 'mail:broken' BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        "CREATE TRIGGER fail_one BEFORE INSERT ON event_deliveries WHEN NEW.subscription = 'mail:broken' BEGIN SELECT RAISE(ABORT, 'disk full'); END",
       ),
     );
     testDb.db.transaction(() => {
@@ -151,6 +150,7 @@ describe("Events", () => {
     await settle();
     expect(heard).toEqual([]);
     expect(testDb.db.select().from(eventDeliveries).all()).toEqual([]);
+    expect(testDb.db.select().from(eventsTable).all()).toEqual([]);
     testDb.db.run(sql.raw("DROP TRIGGER fail_one"));
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
@@ -346,13 +346,13 @@ describe("Events", () => {
     expect(seen).toEqual(["2"]);
   });
 
-  it("owes an event once when its id comes again after it was forgotten", async () => {
+  it("owes an id that comes again after eight days as a second event, while the first is still owed", async () => {
     events.subscribe(MAIL, "mail:store").attach(async () => "not_yet");
     events.publish(MAIL, mail("1"));
     await settle();
     await rs.advanceTimersByTimeAsync(9 * 24 * 60 * 60_000);
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
-    expect(owedRows()).toHaveLength(1);
+    expect(owedRows()).toHaveLength(2);
   });
 
   it("keeps an id published again after eight days as new, before the hourly prune runs", async () => {
@@ -377,7 +377,7 @@ describe("Events", () => {
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
-  it("keeps the first of a reused id, with its data, for a subscription that still owes it", async () => {
+  it("owes a reused id as a new event after the first, each with its own data", async () => {
     let now = Date.now();
     await events.stop();
     events = new Events(testDb.db, { now: () => now, random: () => 0.5 });
@@ -392,7 +392,7 @@ describe("Events", () => {
       return "taken";
     });
     await settle();
-    expect(subjects).toEqual(["first", "second"]);
+    expect(subjects).toEqual(["first", "second", "again"]);
   });
 
   it("hands nothing to listeners once stopped", async () => {

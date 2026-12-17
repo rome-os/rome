@@ -1,8 +1,8 @@
 {
-  "id": "db5450d7-a843-4c18-bbb8-11f8b93ae319",
-  "prevId": "ca4cdfe7-fddd-4f35-89cd-15c24484c71b",
   "version": "6",
   "dialect": "sqlite",
+  "id": "7c9d3f27-41f2-4b64-a28b-0517003bd061",
+  "prevId": "18b48ecd-c462-4873-990b-650625960bca",
   "tables": {
     "account_codes": {
       "name": "account_codes",
@@ -56,15 +56,15 @@
         "account_codes_person_id_identities_id_fk": {
           "name": "account_codes_person_id_identities_id_fk",
           "tableFrom": "account_codes",
+          "tableTo": "identities",
           "columnsFrom": [
             "person_id"
           ],
-          "tableTo": "identities",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -322,15 +322,15 @@
         "agent_turn_messages_message_id_chat_messages_id_fk": {
           "name": "agent_turn_messages_message_id_chat_messages_id_fk",
           "tableFrom": "agent_turn_messages",
+          "tableTo": "chat_messages",
           "columnsFrom": [
             "message_id"
           ],
-          "tableTo": "chat_messages",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -670,8 +670,8 @@
             "app_id",
             "request_id_hash"
           ],
-          "where": "\"app_connection_invocations\".\"request_id_hash\" IS NOT NULL",
-          "isUnique": true
+          "isUnique": true,
+          "where": "\"app_connection_invocations\".\"request_id_hash\" IS NOT NULL"
         },
         "idx_app_connection_invocation_retention": {
           "name": "idx_app_connection_invocation_retention",
@@ -901,8 +901,8 @@
             "platform",
             "platform_account_id"
           ],
-          "where": "\"channels\".\"platform_account_id\" IS NOT NULL",
-          "isUnique": true
+          "isUnique": true,
+          "where": "\"channels\".\"platform_account_id\" IS NOT NULL"
         }
       },
       "foreignKeys": {},
@@ -1110,15 +1110,15 @@
         "chat_messages_chat_id_chats_id_fk": {
           "name": "chat_messages_chat_id_chats_id_fk",
           "tableFrom": "chat_messages",
+          "tableTo": "chats",
           "columnsFrom": [
             "chat_id"
           ],
-          "tableTo": "chats",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1642,15 +1642,15 @@
         "concierge_message_tasks_task_chat_id_task_chats_session_id_fk": {
           "name": "concierge_message_tasks_task_chat_id_task_chats_session_id_fk",
           "tableFrom": "concierge_message_tasks",
+          "tableTo": "task_chats",
           "columnsFrom": [
             "task_chat_id"
           ],
-          "tableTo": "task_chats",
           "columnsTo": [
             "session_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1994,8 +1994,8 @@
             "platform",
             "account_id"
           ],
-          "where": "\"connection_grants\".\"account_id\" IS NOT NULL AND \"connection_grants\".\"state\" != 'unauthorized'",
-          "isUnique": true
+          "isUnique": true,
+          "where": "\"connection_grants\".\"account_id\" IS NOT NULL AND \"connection_grants\".\"state\" != 'unauthorized'"
         }
       },
       "foreignKeys": {},
@@ -2203,11 +2203,18 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "event_deliveries": {
-      "name": "event_deliveries",
+    "events": {
+      "name": "events",
       "columns": {
-        "consumer": {
-          "name": "consumer",
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "topic": {
+          "name": "topic",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -2220,65 +2227,29 @@
           "notNull": true,
           "autoincrement": false
         },
-        "topic": {
-          "name": "topic",
+        "publisher": {
+          "name": "publisher",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "emitted_at": {
-          "name": "emitted_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "delivery_key": {
-          "name": "delivery_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "next_attempt_at": {
-          "name": "next_attempt_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "last_error": {
-          "name": "last_error",
+        "ordering_key": {
+          "name": "ordering_key",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "created_at": {
-          "name": "created_at",
+        "data": {
+          "name": "data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "published_at": {
+          "name": "published_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -2286,27 +2257,25 @@
         }
       },
       "indexes": {
-        "event_deliveries_due_idx": {
-          "name": "event_deliveries_due_idx",
+        "events_repeat_idx": {
+          "name": "events_repeat_idx",
           "columns": [
-            "consumer",
-            "delivery_key",
-            "next_attempt_at"
+            "topic",
+            "event_id",
+            "seq"
+          ],
+          "isUnique": false
+        },
+        "events_published_idx": {
+          "name": "events_published_idx",
+          "columns": [
+            "published_at"
           ],
           "isUnique": false
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "event_deliveries_topic_event_id_consumer_pk": {
-          "columns": [
-            "topic",
-            "event_id",
-            "consumer"
-          ],
-          "name": "event_deliveries_topic_event_id_consumer_pk"
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -2584,15 +2553,15 @@
         "identity_accounts_identity_id_identities_id_fk": {
           "name": "identity_accounts_identity_id_identities_id_fk",
           "tableFrom": "identity_accounts",
+          "tableTo": "identities",
           "columnsFrom": [
             "identity_id"
           ],
-          "tableTo": "identities",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3018,15 +2987,15 @@
         "links_person_id_persons_id_fk": {
           "name": "links_person_id_persons_id_fk",
           "tableFrom": "links",
+          "tableTo": "persons",
           "columnsFrom": [
             "person_id"
           ],
-          "tableTo": "persons",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3064,23 +3033,23 @@
           "columns": [
             "role"
           ],
-          "where": "\"members\".\"role\" = 'guardian'",
-          "isUnique": true
+          "isUnique": true,
+          "where": "\"members\".\"role\" = 'guardian'"
         }
       },
       "foreignKeys": {
         "members_identity_id_identities_id_fk": {
           "name": "members_identity_id_identities_id_fk",
           "tableFrom": "members",
+          "tableTo": "identities",
           "columnsFrom": [
             "identity_id"
           ],
-          "tableTo": "identities",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4127,8 +4096,8 @@
           "columns": [
             "trace_archive_id"
           ],
-          "where": "\"rome_agent_messages\".\"trace_archive_id\" IS NOT NULL",
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"rome_agent_messages\".\"trace_archive_id\" IS NOT NULL"
         },
         "idx_rome_agent_messages_role_created_at": {
           "name": "idx_rome_agent_messages_role_created_at",
@@ -4144,8 +4113,8 @@
             "session_id",
             "created_at"
           ],
-          "where": "\"rome_agent_messages\".\"role\" = 'trace'",
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"rome_agent_messages\".\"role\" = 'trace'"
         },
         "idx_rome_agent_messages_platform_message": {
           "name": "idx_rome_agent_messages_platform_message",
@@ -4153,8 +4122,8 @@
             "session_id",
             "platform_message_id"
           ],
-          "where": "\"rome_agent_messages\".\"platform_message_id\" IS NOT NULL",
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"rome_agent_messages\".\"platform_message_id\" IS NOT NULL"
         }
       },
       "foreignKeys": {},
@@ -4214,24 +4183,24 @@
           "columns": [
             "system_prompt_ref"
           ],
-          "where": "\"rome_agent_trace_blocks\".\"system_prompt_ref\" IS NOT NULL",
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"rome_agent_trace_blocks\".\"system_prompt_ref\" IS NOT NULL"
         },
         "idx_rome_agent_trace_blocks_terminal_message": {
           "name": "idx_rome_agent_trace_blocks_terminal_message",
           "columns": [
             "message_id"
           ],
-          "where": "json_extract(\"rome_agent_trace_blocks\".\"content\", '$.type') IN ('result', 'error')",
-          "isUnique": false
+          "isUnique": false,
+          "where": "json_extract(\"rome_agent_trace_blocks\".\"content\", '$.type') IN ('result', 'error')"
         },
         "idx_rome_agent_trace_blocks_turn_end_message": {
           "name": "idx_rome_agent_trace_blocks_turn_end_message",
           "columns": [
             "message_id"
           ],
-          "where": "json_extract(\"rome_agent_trace_blocks\".\"content\", '$.type') = 'turn_end'",
-          "isUnique": false
+          "isUnique": false,
+          "where": "json_extract(\"rome_agent_trace_blocks\".\"content\", '$.type') = 'turn_end'"
         }
       },
       "foreignKeys": {},
@@ -4556,8 +4525,8 @@
             "created_at",
             "id"
           ],
-          "where": "(\"rome_sessions\".\"type\" = 'channel' and \"rome_sessions\".\"chat_platform\" = 'webchat')",
-          "isUnique": false
+          "isUnique": false,
+          "where": "(\"rome_sessions\".\"type\" = 'channel' and \"rome_sessions\".\"chat_platform\" = 'webchat')"
         },
         "idx_rome_sessions_chat_project_activity": {
           "name": "idx_rome_sessions_chat_project_activity",
@@ -4567,8 +4536,8 @@
             "created_at",
             "id"
           ],
-          "where": "(\"rome_sessions\".\"type\" = 'channel' and \"rome_sessions\".\"chat_platform\" = 'webchat')",
-          "isUnique": false
+          "isUnique": false,
+          "where": "(\"rome_sessions\".\"type\" = 'channel' and \"rome_sessions\".\"chat_platform\" = 'webchat')"
         },
         "idx_rome_sessions_source_channel": {
           "name": "idx_rome_sessions_source_channel",
@@ -4591,8 +4560,8 @@
             "source_channel",
             "source_thread_id"
           ],
-          "where": "\"rome_sessions\".\"type\" = 'channel' AND \"rome_sessions\".\"source_channel\" IS NOT NULL AND \"rome_sessions\".\"source_thread_id\" IS NOT NULL",
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"rome_sessions\".\"type\" = 'channel' AND \"rome_sessions\".\"source_channel\" IS NOT NULL AND \"rome_sessions\".\"source_thread_id\" IS NOT NULL"
         },
         "idx_rome_sessions_parent_session": {
           "name": "idx_rome_sessions_parent_session",
@@ -4841,15 +4810,15 @@
         "routine_runs_routine_id_routines_id_fk": {
           "name": "routine_runs_routine_id_routines_id_fk",
           "tableFrom": "routine_runs",
+          "tableTo": "routines",
           "columnsFrom": [
             "routine_id"
           ],
-          "tableTo": "routines",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5127,15 +5096,15 @@
         "session_turn_checkpoints_session_id_sessions_id_fk": {
           "name": "session_turn_checkpoints_session_id_sessions_id_fk",
           "tableFrom": "session_turn_checkpoints",
+          "tableTo": "sessions",
           "columnsFrom": [
             "session_id"
           ],
-          "tableTo": "sessions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5677,41 +5646,41 @@
         "task_chats_session_id_rome_sessions_id_fk": {
           "name": "task_chats_session_id_rome_sessions_id_fk",
           "tableFrom": "task_chats",
+          "tableTo": "rome_sessions",
           "columnsFrom": [
             "session_id"
           ],
-          "tableTo": "rome_sessions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "task_chats_concierge_chat_id_rome_sessions_id_fk": {
           "name": "task_chats_concierge_chat_id_rome_sessions_id_fk",
           "tableFrom": "task_chats",
+          "tableTo": "rome_sessions",
           "columnsFrom": [
             "concierge_chat_id"
           ],
-          "tableTo": "rome_sessions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "task_chats_source_message_id_chat_messages_id_fk": {
           "name": "task_chats_source_message_id_chat_messages_id_fk",
           "tableFrom": "task_chats",
+          "tableTo": "chat_messages",
           "columnsFrom": [
             "source_message_id"
           ],
-          "tableTo": "chat_messages",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -6193,15 +6162,15 @@
         "webchat_turn_feedback_session_id_rome_sessions_id_fk": {
           "name": "webchat_turn_feedback_session_id_rome_sessions_id_fk",
           "tableFrom": "webchat_turn_feedback",
+          "tableTo": "rome_sessions",
           "columnsFrom": [
             "session_id"
           ],
-          "tableTo": "rome_sessions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6246,15 +6215,15 @@
         "webchat_workspace_layouts_session_id_rome_sessions_id_fk": {
           "name": "webchat_workspace_layouts_session_id_rome_sessions_id_fk",
           "tableFrom": "webchat_workspace_layouts",
+          "tableTo": "rome_sessions",
           "columnsFrom": [
             "session_id"
           ],
-          "tableTo": "rome_sessions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -6395,9 +6364,9 @@
   "views": {},
   "enums": {},
   "_meta": {
-    "columns": {},
     "schemas": {},
-    "tables": {}
+    "tables": {},
+    "columns": {}
   },
   "internal": {
     "indexes": {

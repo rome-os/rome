@@ -1925,26 +1925,43 @@ export const sourceRecords = sqliteTable(
 // event, kept only until that consumer answers taken or rejected. The bus
 // itself keeps nothing; a row here outlives a restart and is delivered again
 // until the consumer answers (events/deliveries.ts).
+/** Each published event, kept once (docs/design/events.md). It is also the
+ * record that catches a repeat: kept eight days, and longer while a
+ * subscription still owes it. `seq` names one publish and is never reused. */
+export const events = sqliteTable(
+  "events",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    topic: text("topic").notNull(),
+    eventId: text("event_id").notNull(),
+    publisher: text("publisher").notNull(),
+    orderingKey: text("ordering_key"),
+    // Null when no subscription was owed it: only the id is needed then.
+    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    publishedAt: integer("published_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("events_repeat_idx").on(t.topic, t.eventId, t.seq),
+    index("events_published_idx").on(t.publishedAt),
+  ],
+);
+
+/** What each subscription still owes: one row per subscription and event, no copy of its data. */
 export const eventDeliveries = sqliteTable(
   "event_deliveries",
   {
-    consumer: text("consumer").notNull(),
-    eventId: text("event_id").notNull(),
-    topic: text("topic").notNull(),
-    source: text("source").notNull(),
-    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
-    emittedAt: text("emitted_at").notNull(),
-    // Rows that share a key are delivered one at a time, such as one mailbox's mail.
+    subscription: text("subscription").notNull(),
+    seq: integer("seq").notNull(),
+    // The event's ordering key, or its own key when it has none; copied from
+    // `events` so the next event of a key is found by index.
     deliveryKey: text("delivery_key").notNull(),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }).notNull(),
     lastError: text("last_error"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
-    // Each subscription is on one topic; a row whose consumer is "" is the
-    // publish's own record, kept eight days to catch repeats (events.md).
-    primaryKey({ columns: [t.topic, t.eventId, t.consumer] }),
-    index("event_deliveries_due_idx").on(t.consumer, t.deliveryKey, t.nextAttemptAt),
+    primaryKey({ columns: [t.subscription, t.seq] }),
+    index("event_deliveries_key_idx").on(t.subscription, t.deliveryKey, t.seq),
+    index("event_deliveries_seq_idx").on(t.seq),
   ],
 );

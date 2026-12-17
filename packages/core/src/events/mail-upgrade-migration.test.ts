@@ -6,14 +6,23 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
 
-const MIGRATION = readFileSync(
-  resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../drizzle/system/0177_curved_dragon_lord.sql",
-  ),
-  "utf8",
-);
+const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle/system");
+const MIGRATIONS = [
+  "0176_events_once.sql",
+  "0177_drop_old_event_deliveries.sql",
+  "0178_event_deliveries_by_seq.sql",
+].map((file) => readFileSync(resolve(dir, file), "utf8"));
 const GMAIL = "provider:event:google.gmail_new_message";
+
+/** The database as it was before the upgrade: the old delivery table, no events. */
+function beforeUpgrade(sqlite: Database.Database): void {
+  sqlite.exec("DROP TABLE event_deliveries; DROP TABLE events;");
+  sqlite.exec(`CREATE TABLE event_deliveries (
+    consumer text NOT NULL, event_id text NOT NULL, topic text NOT NULL, source text NOT NULL,
+    payload text NOT NULL, emitted_at text NOT NULL, delivery_key text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL, next_attempt_at integer NOT NULL, last_error text,
+    created_at integer NOT NULL, PRIMARY KEY(consumer, event_id))`);
+}
 
 describe("mail upgrade migration", () => {
   let testDb: TestDb;
@@ -29,8 +38,9 @@ describe("mail upgrade migration", () => {
     rs.useRealTimers();
   });
 
-  it("puts mail owed before the upgrade in line ahead of new mail of the same mailbox", async () => {
+  it("owes mail owed before the upgrade once, ahead of new mail of the same mailbox", async () => {
     const sqlite = (testDb.db as unknown as { $client: Database.Database }).$client;
+    beforeUpgrade(sqlite);
     const at = Date.now() - 60_000;
     sqlite
       .prepare(
@@ -47,7 +57,9 @@ describe("mail upgrade migration", () => {
         Date.now() + 60 * 60_000,
         at,
       );
-    for (const statement of MIGRATION.split("--> statement-breakpoint")) sqlite.exec(statement);
+    for (const migration of MIGRATIONS) {
+      for (const statement of migration.split("--> statement-breakpoint")) sqlite.exec(statement);
+    }
 
     events = new Events(testDb.db, { random: () => 0.5 });
     const subscription = events.subscribe(GMAIL, `core:mail:${GMAIL}`);
@@ -62,7 +74,7 @@ describe("mail upgrade migration", () => {
       seen.push(String(event.data.messageId));
       return "taken";
     });
-    // The old row is still backing off, so the new mail waits behind it.
+    // The old mail is still backing off, so the new mail waits behind it.
     await rs.advanceTimersByTimeAsync(0);
     expect(seen).toEqual([]);
     subscription.retryNow();
