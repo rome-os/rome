@@ -19,14 +19,19 @@ function setup() {
   const bus: Parameters<PublishEvent>[0][] = [];
   const clock = { at: Date.parse("2026-12-17T08:00:00Z") };
   const refusing: { on: boolean; id?: string } = { on: false };
+  /** How long each publish takes, on the test clock. */
+  const publishing = { takesMs: 0 };
   const publish: PublishEvent = (event) => {
+    clock.at += publishing.takesMs;
     if (refusing.on || (refusing.id && event.payload.id === refusing.id))
       throw new Error("bus refused");
     bus.push(event);
   };
   const events = new WatchedEvents(testDb.db, publish, () => new Date(clock.at));
-  return { db: testDb.db, bus, clock, refusing, events };
+  return { db: testDb.db, bus, clock, refusing, publishing, events };
 }
+
+const DAY_MS = 24 * 60 * 60_000;
 
 const push = (id: string) => ({
   eventId: id,
@@ -70,7 +75,7 @@ describe("WatchedEvents", () => {
     expect(events.publishOwed()).toBe(0);
   });
 
-  it(`keeps the newest ${WATCHED_EVENTS_KEPT} published events, and every one still owed`, () => {
+  it(`keeps every event for eight days, then the newest ${WATCHED_EVENTS_KEPT} published ones`, () => {
     const { refusing, clock, events } = setup();
     refusing.on = true;
     expect(() => events.deliver(push("owed"))).toThrow();
@@ -79,11 +84,14 @@ describe("WatchedEvents", () => {
       clock.at += 1000;
       events.deliver(push(`e${i}`));
     }
+    expect(events.recent({ limit: 1000 })).toHaveLength(WATCHED_EVENTS_KEPT + 4);
+    clock.at += 9 * DAY_MS;
+    events.deliver(push("later"));
     const kept = events.recent({ limit: 1000 }).map((e) => e.eventId);
-    expect(kept).toHaveLength(WATCHED_EVENTS_KEPT + 1);
-    expect(kept[0]).toBe(`e${WATCHED_EVENTS_KEPT + 2}`);
-    expect(kept).toContain("owed");
-    expect(kept).not.toContain("e0");
+    expect(kept).toHaveLength(WATCHED_EVENTS_KEPT);
+    expect(kept[0]).toBe("later");
+    expect(kept).not.toContain("owed");
+    expect(kept).not.toContain("e3");
   });
 
   it("never publishes an event first recorded more than a day ago", () => {
@@ -140,20 +148,39 @@ describe("WatchedEvents", () => {
     expect(bus.map((e) => e.payload)).toEqual([{ ref: "refs/heads/main", id: "d1" }]);
   });
 
-  it(`keeps no more than ${WATCHED_EVENTS_KEPT} published events after publishing what was owed`, () => {
-    const { refusing, clock, events } = setup();
+  it(`sees a repeat of an owed event published after ${WATCHED_EVENTS_KEPT} newer ones`, () => {
+    const { bus, refusing, clock, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("a"))).toThrow();
+    expect(() => events.deliver(push("b"))).toThrow();
+    refusing.on = false;
     for (let i = 0; i < WATCHED_EVENTS_KEPT; i++) {
       clock.at += 1000;
       events.deliver(push(`e${i}`));
     }
-    refusing.on = true;
-    clock.at += 1000;
-    expect(() => events.deliver(push("owed"))).toThrow();
-    refusing.on = false;
+    expect(events.deliver(push("a"))).toBe("published");
+    expect(events.deliver(push("a"))).toBe("repeat");
     expect(events.publishOwed()).toBe(1);
-    const kept = events.recent({ limit: 1000 }).map((e) => e.eventId);
-    expect(kept).toHaveLength(WATCHED_EVENTS_KEPT);
-    expect(kept[0]).toBe("owed");
+    expect(events.deliver(push("b"))).toBe("repeat");
+    expect(bus.filter((e) => e.payload.id === "a" || e.payload.id === "b")).toHaveLength(2);
+  });
+
+  it("does not publish at start an event that turns a day old while others publish", () => {
+    const { bus, refusing, clock, publishing, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("first"))).toThrow();
+    expect(() => events.deliver(push("second"))).toThrow();
+    refusing.on = false;
+    clock.at += DAY_MS - 1000;
+    publishing.takesMs = 2000;
+    expect(events.publishOwed()).toBe(1);
+    expect(bus.map((e) => e.payload.id)).toEqual(["first"]);
+  });
+
+  it("takes only a publisher that publishes before it returns", () => {
+    // @ts-expect-error A publisher that answers a promise may still fail after the event is marked published.
+    const later: PublishEvent = async () => undefined;
+    expect(later).toBeTypeOf("function");
   });
 
   it("lists the newest events of one topic", () => {
@@ -167,9 +194,9 @@ describe("WatchedEvents", () => {
     });
     clock.at += 1000;
     events.deliver(push("p2"));
-    expect(
-      events.recent({ topic: "provider:event:github.push", limit: 10 }).map((e) => e.eventId),
-    ).toEqual(["p2", "p1"]);
+    const recent = events.recent({ topic: "provider:event:github.push", limit: 10 });
+    expect(recent.map((e) => e.eventId)).toEqual(["p2", "p1"]);
+    expect(recent[0]?.receivedAt.getTime()).toBe(clock.at);
   });
 });
 

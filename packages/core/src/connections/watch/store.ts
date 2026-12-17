@@ -6,18 +6,22 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../../db/index.js";
 import { watchedEvents, watchState } from "../../db/schema/system.js";
 
-/** Published events kept, newest first, for agents to look back on. An event not yet on the bus is never dropped. */
+/**
+ * Published events kept at least, newest first, for agents to look back on.
+ * Any event recorded within {@link KEPT_MS} is kept too, so a repeat is
+ * always seen. An event not yet on the bus is never dropped.
+ */
 export const WATCHED_EVENTS_KEPT = 500;
 
 /** A recorded event older than this is never published: a routine fired for a day-old event does more harm than good. */
 export const MAX_EVENT_AGE_MS = 24 * 60 * 60_000;
 
 /**
- * How long an event never published is kept: past the week a platform may
- * repeat a delivery (Pub/Sub retries for seven days), so a late repeat is
- * still seen as expired rather than as a new event.
+ * How long every recorded event is kept: past the week a platform may repeat
+ * a delivery (Pub/Sub retries for seven days), so a late repeat is still seen
+ * as a repeat, or as expired, rather than as a new event.
  */
-const OWED_KEPT_MS = 8 * 24 * 60 * 60_000;
+const KEPT_MS = 8 * 24 * 60 * 60_000;
 
 /**
  * The bus source name of every watched event. It stays `connector`, the
@@ -35,15 +39,21 @@ export interface WatchedEvent {
   payload: Record<string, unknown>;
 }
 
+/** A watched event as recorded, with when it first came. */
+export interface RecordedEvent extends WatchedEvent {
+  receivedAt: Date;
+}
+
 /**
  * Puts one event on Rome's event bus, synchronously: the event is on the bus
- * when it returns. Throws when it cannot.
+ * when it returns. Throws when it cannot. It answers `undefined`, so a
+ * publisher that answers a promise does not fit.
  */
 export type PublishEvent = (event: {
   name: string;
   source: string;
   payload: Record<string, unknown>;
-}) => void;
+}) => undefined;
 
 /**
  * The events Rome's connections watched. An event is put on the bus at most
@@ -91,7 +101,7 @@ export class WatchedEvents {
 
   /**
    * Puts each event recorded within a day but not on the bus there, oldest
-   * first. Answers how many it published. An event the bus refuses stays
+   * first, checking its age again just before. Answers how many it published. An event the bus refuses stays
    * owed, the rest are still tried, and then it throws with every refusal.
    * Call it once routines listen on the bus: the bus drops an event nobody
    * listens for.
@@ -105,9 +115,12 @@ export class WatchedEvents {
       .orderBy(watchedEvents.receivedAt, sql`rowid`)
       .all();
     const refused: unknown[] = [];
+    let published = 0;
     for (const row of owed) {
+      if (this.expired(row.receivedAt)) continue;
       try {
         this.publishRow(row);
+        published += 1;
       } catch (error) {
         refused.push(error);
       }
@@ -116,11 +129,11 @@ export class WatchedEvents {
     if (refused.length > 0) {
       throw new AggregateError(refused, `${refused.length} owed watched events not published`);
     }
-    return owed.length;
+    return published;
   }
 
   /** The newest events, newest first, of one topic or of all. */
-  recent(options: { topic?: string; limit: number }): WatchedEvent[] {
+  recent(options: { topic?: string; limit: number }): RecordedEvent[] {
     const query = this.db.select().from(watchedEvents);
     const rows = (options.topic ? query.where(eq(watchedEvents.topic, options.topic)) : query)
       .orderBy(desc(watchedEvents.receivedAt), sql`rowid DESC`)
@@ -130,6 +143,7 @@ export class WatchedEvents {
       eventId: row.eventId,
       topic: row.topic,
       payload: JSON.parse(row.payloadJson) as Record<string, unknown>,
+      receivedAt: row.receivedAt,
     }));
   }
 
@@ -150,17 +164,23 @@ export class WatchedEvents {
       .run();
   }
 
-  /** Drops published events past the newest {@link WATCHED_EVENTS_KEPT}, and unpublished ones past {@link OWED_KEPT_MS}. */
+  /**
+   * Drops events recorded more than {@link KEPT_MS} ago: each unpublished
+   * one, and each published one past the newest {@link WATCHED_EVENTS_KEPT}.
+   */
   private prune(): void {
-    const tooOld = new Date(this.now().getTime() - OWED_KEPT_MS);
+    const tooOld = Math.floor((this.now().getTime() - KEPT_MS) / 1000);
     this.db.run(sql`
       DELETE FROM ${watchedEvents}
-      WHERE (${watchedEvents.publishedAt} IS NULL AND ${watchedEvents.receivedAt} <= ${Math.floor(tooOld.getTime() / 1000)})
-        OR ${watchedEvents.eventId} IN (
-          SELECT ${watchedEvents.eventId} FROM ${watchedEvents}
-          WHERE ${watchedEvents.publishedAt} IS NOT NULL
-          ORDER BY ${watchedEvents.receivedAt} DESC, rowid DESC
-          LIMIT -1 OFFSET ${WATCHED_EVENTS_KEPT}
+      WHERE ${watchedEvents.receivedAt} <= ${tooOld}
+        AND (
+          ${watchedEvents.publishedAt} IS NULL
+          OR ${watchedEvents.eventId} IN (
+            SELECT ${watchedEvents.eventId} FROM ${watchedEvents}
+            WHERE ${watchedEvents.publishedAt} IS NOT NULL
+            ORDER BY ${watchedEvents.receivedAt} DESC, rowid DESC
+            LIMIT -1 OFFSET ${WATCHED_EVENTS_KEPT}
+          )
         )
     `);
   }
