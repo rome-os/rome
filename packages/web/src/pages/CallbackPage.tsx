@@ -70,7 +70,7 @@ type ReturnOutcome =
   | { connectionFailed: string };
 
 /**
- * Whether this browser holds a dashboard session.
+ * Whether this browser holds a dashboard session, or null when it can't tell.
  *
  * Deliberately a bare fetch and NOT the `useAuthState` query. That key is owned
  * by the auth gate — it is the sole fetcher — and is cached with `staleTime:
@@ -84,30 +84,27 @@ type ReturnOutcome =
  * a dashboard session as a `guardian`, so this reads as a negative rather than
  * an enumeration of the kinds that count.
  */
-/** Unlike `hasDashboardSession`, an unknown answer counts as signed out, so a
- *  sign-in that failed is never shown as a connection. */
-async function hasSignedInSession(): Promise<boolean> {
+async function sessionProbe(): Promise<boolean | null> {
   try {
     const response = await fetch("/api/auth/me", { credentials: "same-origin" });
-    if (!response.ok) return false;
+    if (!response.ok) return null;
     const identity = (await response.json()) as { kind?: string };
-    return identity.kind !== undefined && identity.kind !== "anonymous";
+    return identity.kind === undefined ? null : identity.kind !== "anonymous";
   } catch {
-    return false;
+    return null;
   }
 }
 
+/** Can't tell counts as signed in: keep the navigation this flow has always
+ *  done rather than strand a dashboard user on a page that says go back. */
 async function hasDashboardSession(): Promise<boolean> {
-  try {
-    const response = await fetch("/api/auth/me", { credentials: "same-origin" });
-    if (!response.ok) return true;
-    const identity = (await response.json()) as { kind?: string };
-    return identity.kind !== "anonymous";
-  } catch {
-    // Can't tell: keep the navigation this flow has always done rather than
-    // stranding a dashboard user on a page that tells them to go back to Rome.
-    return true;
-  }
+  return (await sessionProbe()) ?? true;
+}
+
+/** Can't tell counts as signed out, so a failed sign-in is never shown as a
+ *  connection. */
+async function hasSignedInSession(): Promise<boolean> {
+  return (await sessionProbe()) ?? false;
 }
 
 // Dedup by `(state, handoff, providerError)` so React's double-invoked effects
