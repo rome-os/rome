@@ -13,10 +13,7 @@ import {
   resolveGithubHookSetup,
   subscribeGithubWebhook,
 } from "../../../actions/connector-github-subscribe/index.js";
-import {
-  hasLegacyWebhook,
-  LegacyHookKeptError,
-} from "../../../actions/connector-github-subscribe/legacy-webhook-migration.js";
+import { hasLegacyWebhook } from "../../../actions/connector-github-subscribe/legacy-webhook-migration.js";
 import {
   createGithubHookClient,
   type GithubHook,
@@ -107,7 +104,8 @@ export async function ensureGithubEvent(
   const hooks = await input.client.listHooks();
   // A hook on a legacy URL still delivers, so it counts; making sure of the event moves it to
   // `hookUrl`, which also drops a second hook that would deliver every event twice.
-  const delivering = hooksDeliver(hooks, [input.hookUrl, ...input.legacyUrls], input.event);
+  const romeUrls = [input.hookUrl, ...input.legacyUrls];
+  const delivering = hooksDeliver(hooks, romeUrls, input.event);
   if (input.dryRun) return delivering ? "active" : "inactive";
   if (delivering && !hasLegacyWebhook({ hooks, legacyUrls: input.legacyUrls })) return "existing";
   try {
@@ -119,16 +117,31 @@ export async function ensureGithubEvent(
       secret: await input.secret(),
     });
   } catch (err) {
-    // A move that changed nothing leaves the legacy hook delivering the event, so the event
-    // stays subscribed and the next check tries the move again. Any other failure may have
-    // left two hooks delivering, so it surfaces.
-    if (!delivering || !(err instanceof LegacyHookKeptError)) throw err;
+    // A failed move may have changed hooks before it threw, or after GitHub lost its answer,
+    // so only GitHub's hooks now tell whether the event still arrives once. When it does,
+    // the event stays subscribed and the next check tries the move again.
+    if (!delivering || !(await deliversOnce(input.client, romeUrls, input.event))) throw err;
     migrateLog.warn("legacy hook move failed", {
       event: input.event,
       error: err instanceof Error ? err.message : String(err),
     });
   }
   return delivering ? "existing" : "created";
+}
+
+/** Whether Rome has exactly one active hook on `urls` and it delivers `event`. A second
+ * active hook would deliver some event twice, even one other than `event`. */
+async function deliversOnce(
+  client: GithubHookClient,
+  urls: string[],
+  event: string,
+): Promise<boolean> {
+  const hooks = await client.listHooks().catch(() => null);
+  if (!hooks) return false;
+  const active = hooks.filter(
+    (hook) => urls.includes(hook.config?.url ?? "") && hook.active !== false,
+  );
+  return active.length === 1 && hooksDeliver(active, urls, event);
 }
 
 async function readGithubCanonicalName(

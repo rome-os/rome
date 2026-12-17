@@ -45,22 +45,6 @@ export interface LegacyWebhookMigrationResult {
   deletedDuplicates: number;
 }
 
-/**
- * The move to `hookUrl` failed before it changed any hook, and the hook it
- * kept is Rome's only one, so it still delivers each event once. Any other
- * error from {@link migrateLegacyWebhook} may leave two hooks delivering.
- */
-export class LegacyHookKeptError extends Error {
-  readonly status: unknown;
-
-  constructor(hookId: number, cause: unknown) {
-    const message = cause instanceof Error ? cause.message : String(cause);
-    super(`GitHub webhook migration kept hook ${hookId}: ${message}`, { cause });
-    this.status =
-      typeof cause === "object" && cause !== null ? (cause as { status?: unknown }).status : null;
-  }
-}
-
 export function hasLegacyWebhook(input: {
   hooks: LegacyGithubHook[];
   legacyUrls: string[];
@@ -84,10 +68,6 @@ export async function migrateLegacyWebhook(
     .filter((hook) => hook.active !== false)
     .reduce<string[]>((events, hook) => unionGithubEvents(events, hook.events ?? []), []);
   const nextEvents = unionGithubEvents(ownEvents, input.requestedEvents);
-  // A failure before any change is safe to pass over only when no second hook
-  // delivers beside the canonical one.
-  const soleHook = relayHooks.length + legacyHooks.length === 1;
-  const unchanged = (err: unknown) => (soleHook ? new LegacyHookKeptError(canonical.id, err) : err);
   const mutation = legacyMutation(input, nextEvents);
   let hookId = canonical.id;
   let created = false;
@@ -98,26 +78,18 @@ export async function migrateLegacyWebhook(
       const updated = await input.client.updateHook(canonical.id, mutation);
       hookId = updated.id;
     } catch (err) {
-      if (!isNonRetryableUpdateFailure(err)) throw unchanged(err);
+      if (!isNonRetryableUpdateFailure(err)) throw err;
       // The replacement posts to a different URL, so it can exist beside the legacy hook.
       // Creating it first means a refusal leaves the legacy hook delivering as before.
-      try {
-        const replacement = await input.client.createHook(mutation);
-        hookId = replacement.id;
-        created = true;
-      } catch (createErr) {
-        throw unchanged(createErr);
-      }
+      const replacement = await input.client.createHook(mutation);
+      hookId = replacement.id;
+      created = true;
       // From here both hooks deliver, so a failure must surface: every event would arrive twice.
       await deleteWithRetry(input.client, canonical.id);
     }
   } else {
-    try {
-      const updated = await input.client.updateHook(canonical.id, mutation);
-      hookId = updated.id;
-    } catch (err) {
-      throw unchanged(err);
-    }
+    const updated = await input.client.updateHook(canonical.id, mutation);
+    hookId = updated.id;
   }
 
   let deletedDuplicates = 0;
