@@ -568,4 +568,18 @@ describe("a refused password sign-in", () => {
     fireEvent.change(password, { target: { value: "another-try" } });
     expect(screen.queryByText("用户名或密码不对。")).toBeNull();
   });
+
+  it("puts a lockout under the button and leaves the password alone", async () => {
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "Too many login attempts" }), { status: 429 }),
+    );
+    renderLogin("/login", "local");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "ray" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Too many attempts. Try again later.");
+    expect(screen.getByLabelText("Password").getAttribute("aria-invalid")).toBeNull();
+  });
 });

@@ -78,8 +78,8 @@ export function AuthActionButton({
   );
 }
 
-/** A failure of a button-only step: one short line right under that button,
- *  centered like it. A form puts its errors under the field instead. */
+/** A failure that is not about one field: one short line right under the
+ *  button, centered like it. An error about a field goes under that field. */
 export function AuthError({ children }: { children: ReactNode }) {
   return (
     <p

@@ -38,6 +38,7 @@ const loginSchema = z.object({
 
 /** A server's own sentence shows as sent; a known refusal is a key. */
 type ServerError = { text: string } | { key: string } | null;
+const INVALID_CREDENTIALS = "login.errorInvalidCredentials";
 
 export default function LoginPage() {
   const [account] = useState(desktopAccount);
@@ -201,6 +202,10 @@ function WebLogin() {
       ? serverError.text
       : t(serverError.key)
     : null;
+  // Only a refused password is about a field; a lockout, an outage or a lost
+  // connection is not, so it sits under the button and leaves the field alone.
+  const passwordRefused =
+    serverError !== null && "key" in serverError && serverError.key === INVALID_CREDENTIALS;
 
   const form = useForm({
     defaultValues: { userId: "", password: "" },
@@ -219,7 +224,7 @@ function WebLogin() {
           const data = await res.json().catch(() => ({}));
           setServerError(
             res.status === 401
-              ? { key: "login.errorInvalidCredentials" }
+              ? { key: INVALID_CREDENTIALS }
               : res.status === 429
                 ? { key: "login.errorTooManyAttempts" }
                 : data.error
@@ -304,7 +309,7 @@ function WebLogin() {
         <form.Field name="password">
           {(field) => {
             const fieldInvalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
-            const invalid = fieldInvalid || serverMessage !== null;
+            const invalid = fieldInvalid || passwordRefused;
             return (
               <Field data-invalid={invalid || undefined}>
                 <FieldLabel htmlFor={field.name}>{t("login.password")}</FieldLabel>
@@ -323,14 +328,12 @@ function WebLogin() {
                   aria-invalid={invalid || undefined}
                   aria-describedby={invalid ? `${field.name}-error` : undefined}
                 />
-                {/* A refused sign-in belongs to the password the reader just
-                    typed, so it shows here, not under the button. */}
                 <FieldError
                   id={`${field.name}-error`}
                   errors={
                     fieldInvalid
                       ? translated(field.state.meta.errors)
-                      : serverMessage
+                      : passwordRefused && serverMessage
                         ? [{ message: serverMessage }]
                         : undefined
                   }
@@ -347,6 +350,7 @@ function WebLogin() {
             </AuthActionButton>
           )}
         </form.Subscribe>
+        {serverMessage && !passwordRefused && <AuthError>{serverMessage}</AuthError>}
       </FieldGroup>
     </form>
   );

@@ -38,6 +38,7 @@ describe("OnboardPage errors after a language change", () => {
     await user.type(screen.getByLabelText("Password"), "correct horse");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect(await screen.findByText("Network error. Please try again.")).toBeTruthy();
+    expect(screen.getByLabelText("Password").getAttribute("aria-invalid")).toBeNull();
     const calls = fetchMock.mock.calls.length;
 
     await act(() => i18n.changeLanguage("zh-CN"));

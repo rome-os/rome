@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
 import { z } from "zod";
 
-import { AuthActionButton, AuthScreen } from "@/components/auth-screen";
+import { AuthActionButton, AuthError, AuthScreen } from "@/components/auth-screen";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
@@ -139,10 +139,7 @@ function AccountStep() {
 
         <form.Field name="password">
           {(field) => {
-            const fieldInvalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
-            // A refused account belongs to what the reader just typed, so it
-            // shows under the last field, not under the button.
-            const invalid = fieldInvalid || serverMessage !== null;
+            const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
             const hintId = `${field.name}-hint`;
             const errorId = `${field.name}-error`;
             return (
@@ -181,14 +178,7 @@ function AccountStep() {
                   </button>
                 </div>
                 {invalid ? (
-                  <FieldError
-                    id={errorId}
-                    errors={
-                      fieldInvalid
-                        ? translated(field.state.meta.errors)
-                        : [{ message: serverMessage ?? "" }]
-                    }
-                  />
+                  <FieldError id={errorId} errors={translated(field.state.meta.errors)} />
                 ) : (
                   <p id={hintId} className="text-ui text-muted-foreground">
                     {t("account.passwordHint")}
@@ -206,6 +196,8 @@ function AccountStep() {
             </AuthActionButton>
           )}
         </form.Subscribe>
+        {/* No server refusal here is about one field, so it sits under the button. */}
+        {serverMessage && <AuthError>{serverMessage}</AuthError>}
       </FieldGroup>
     </form>
   );
