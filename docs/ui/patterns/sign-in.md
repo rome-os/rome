@@ -21,7 +21,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 | Title | `h1` | `text-display`, centered, balanced wrap. 20px under the mark, 32px above the content. |
 | Content | children | The action, a form, or the account and what is asking. |
 | Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
-| Other ways | text button | Optional. `text-ui` in `primary`, centered, underline on hover, under the action. |
+| Other ways | text button | Optional. `text-ui` in `primary-text`, centered, underline on hover, under the action. |
 | Body | `p` | Optional. `text-ui` in `muted-foreground`, from the column's left edge. |
 | Error | `AuthError` | `text-ui` in `destructive-fg`, 12px under the action it belongs to, from the left edge. |
 | Foot | `LanguageSwitcher` | At the bottom of the screen, centered. |
@@ -38,7 +38,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 **The title says what this step is, or what went wrong.** On `/join` with a dead link, the title says the link is dead, and the description says to ask the inviter for a new one. The mark already says this is Rome, so the title never repeats a bare "Rome".
 
-**One primary action, the full width of the column.** On `/connect` the only thing to press is "Connect to Rome Cloud". Another way to do the same step, such as "Use local password" on `/login`, is a text button under it in `primary`, so it reads as something to press, never a second filled button.
+**One primary action, the full width of the column.** On `/connect` the only thing to press is "Connect to Rome Cloud". Another way to do the same step, such as "Use local password" on `/login`, is a text button under it in `primary-text`, so it reads as something to press, never a second filled button.
 
 **Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a border and the same fill as the page. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
