@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { marked, type Tokens } from "marked";
 
 /** A sanity bound on one published message; the prompt asks for a short one. */
 export const BRIEF_TEXT_LIMIT = 6000;
@@ -114,39 +113,29 @@ export interface BriefDraft {
   items: BriefDraftItem[];
 }
 
-const MARKDOWN = { gfm: true, breaks: true } as const;
 const REFUSED_LINK = "Write no URLs, images or HTML; link words only as [words](item:N)";
 
-// What GFM renderers autolink, in any case: marked autolinks only a lowercase
-// `www.`, while the web's remark-gfm takes any case.
-const URL_TEXT = /https?:\/\/|www\./i;
+/** The one link form the Concierge writes: a ref on words with no brackets. */
+const ITEM_LINK = /\[([^[\]\n]*)\]\((item:\d+)\)/g;
 
 /**
- * The links of `text` as a Markdown renderer reads them, so a definition in a
- * container, an autolink or a reference link counts too. Throws on any link
- * whose href `allowed` refuses, a definition, an image or HTML.
+ * Whatever any client could draw as a link once the item refs are taken out,
+ * in any Markdown flavour or case: a bracket, an angle-bracket autolink or
+ * HTML, a URL, `www.` or an email address. The check reads characters, not one
+ * parser's tokens, because the web, iOS and Android each parse in their own way.
  */
-function linksOf(
-  text: string,
-  allowed: (href: string) => boolean,
-  { urlText = false } = {},
-): Tokens.Link[] {
-  if (!urlText && URL_TEXT.test(text)) throw new Error(REFUSED_LINK);
-  const tokens = marked.lexer(text, MARKDOWN);
-  if (Object.keys(tokens.links ?? {}).length) throw new Error(REFUSED_LINK);
-  const links: Tokens.Link[] = [];
-  marked.walkTokens(tokens, (token) => {
-    if (token.type === "def" || token.type === "image" || token.type === "html")
-      throw new Error(REFUSED_LINK);
-    if (token.type !== "link") return;
-    const link = token as Tokens.Link;
-    if (!allowed(link.href)) throw new Error(REFUSED_LINK);
-    links.push(link);
-  });
-  return links;
-}
+const LINK_SYNTAX = /[[\]]|<[^\s>]|https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[a-z]/i;
 
-const itemLinks = (text: string) => linksOf(text, (href) => /^item:\d+$/.test(href));
+/** The item refs of `text`, after checking that its words can form no other link. */
+function itemLinks(text: string): { raw: string; label: string; href: string }[] {
+  if (/!\[/.test(text) || LINK_SYNTAX.test(text.replace(ITEM_LINK, "$1")))
+    throw new Error(REFUSED_LINK);
+  return [...text.matchAll(ITEM_LINK)].map(([raw, label, href]) => ({
+    raw,
+    label: label ?? "",
+    href: href ?? "",
+  }));
+}
 
 /** Validates the Concierge's draft before any of it reaches the guardian. */
 export function validateBriefDraft(
@@ -182,7 +171,6 @@ export function validateBriefDraft(
     throw new Error("Write the message as text: the items only say what it tells");
   if (text.length > BRIEF_TEXT_LIMIT) throw new Error("This message is too long; keep it short");
   // Links come from the source adapters: the model only points words at a ref.
-  // A URL in code is no link, but it is still the model's URL.
   const published = new Map(
     candidates.filter((item) => item.ref && seen.has(item.id)).map((item) => [item.ref, item]),
   );
@@ -289,24 +277,14 @@ export function renderBrief(
   if (!draft.items.length) return null;
   const byRef = new Map(refs.filter((item) => item.ref).map((item) => [item.ref, item.id]));
   const byId = new Map(current.map((item) => [item.id, item]));
-  let text = draft.text;
-  // The message as its words read, with every ref unwrapped: what a renderer
-  // could autolink once a ref to no source is gone.
-  let words = draft.text;
-  const sources = new Set<string>();
-  for (const link of new Map(itemLinks(text).map((link) => [link.raw, link])).values()) {
-    const id = byRef.get(link.href);
+  // itemLinks checked the words with every ref unwrapped, so a ref to no
+  // source leaves words that form no link: only the sources' links are added.
+  itemLinks(draft.text);
+  return draft.text.replace(ITEM_LINK, (_raw, label: string, ref: string) => {
+    const id = byRef.get(ref);
     const url = sourceUrl(id === undefined ? undefined : byId.get(id)?.url);
-    const label = link.raw.slice(1, link.raw.lastIndexOf("]("));
-    if (url) sources.add(url).add(encodeURI(url));
-    text = text.split(link.raw).join(url ? `[${label}](${url})` : label);
-    words = words.split(link.raw).join(label);
-  }
-  if (URL_TEXT.test(words)) throw new Error(REFUSED_LINK);
-  // Words freed from a link to no source could form a link of their own,
-  // such as an email address: the message as sent links only to sources.
-  linksOf(text, (href) => sources.has(href), { urlText: true });
-  return text;
+    return url ? `[${label}](${url})` : label;
+  });
 }
 
 /** Where a candidate's link goes, in words, so the Concierge puts it on the right words. */

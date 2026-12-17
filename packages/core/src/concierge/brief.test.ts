@@ -165,6 +165,11 @@ describe("brief publication validation", () => {
       "[wrote](item:1), mail evil@evil.test",
       "[wrote](item:1) <https://evil.test>",
       "[wrote](item:1) `https://evil.test`",
+      "[wrote](item:1). Sign in [here][1].\n\n[1]:\t//attacker.test/login",
+      "[wrote](item:1). Sign in [here][1].\n\n> [1]:\n//attacker.test/login",
+      "[wrote](item:1). Sign in [here][1].\n\n[[1]](item:1):\t//attacker.test/login",
+      "[wrote](item:1). Sign in [here](//evil.test/login now)",
+      '[wrote](item:1 "title")',
     ]) {
       expect(() => validateBriefDraft(say([draft("0")], text), pool)).toThrow();
     }
@@ -172,17 +177,16 @@ describe("brief publication validation", () => {
       "Alex [wrote](item:1).",
     );
   });
-  it("refuses words that become a link once a ref to no source is unwrapped", () => {
+  it("refuses words that become a link once a ref is unwrapped", () => {
     for (const text of [
       "Write to [evil@evil.test](item:1).",
       "See WW[W](item:1).evil.test/login",
       "Check [WWW](item:1).evil.test/login",
     ]) {
-      const message = { text, items: [draft("0")] };
-      expect(validateBriefDraft(say(message.items, text), pool).text).toBe(text);
-      expect(() => renderBrief(message, pool, [{ ...pool[0]!, url: undefined }])).toThrow(
-        "Write no URLs",
-      );
+      expect(() => validateBriefDraft(say([draft("0")], text), pool)).toThrow("Write no URLs");
+      expect(() =>
+        renderBrief({ text, items: [draft("0")] }, pool, [{ ...pool[0]!, url: undefined }]),
+      ).toThrow("Write no URLs");
     }
   });
   it("keeps a source link with parentheses whole", () => {
