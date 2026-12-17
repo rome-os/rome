@@ -375,6 +375,65 @@ describe("a running LINE connection", () => {
     }
   });
 
+  it("leaves the bot on a newer connection's path when an older one stops mid-read", async () => {
+    // One LINE bot, added first as c1 and then, after c1 is removed, as c2.
+    const bot = { endpoint: "https://relay.test/h/a.b/line" };
+    let releaseFirstRead: (() => void) | null = null;
+    class SharedBotApi extends FakeApi {
+      override async setWebhookEndpoint(endpoint: string) {
+        bot.endpoint = endpoint;
+      }
+      override async webhookEndpoint() {
+        const endpoint = bot.endpoint;
+        if (releaseFirstRead === null) {
+          // c1's first read answers late, whatever stop does.
+          await new Promise<void>((resolve) => {
+            releaseFirstRead = resolve;
+          });
+        }
+        return { endpoint, active: true };
+      }
+    }
+    const talkerFor = (connectionId: string) =>
+      createLineDescriptor({
+        webhookUrl: async () => "https://relay.test/h/a.b/line",
+        apiOf: (credentials) => new SharedBotApi(credentials),
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        {
+          connectionId,
+          persist: async () => {},
+          registerMailboxReader: () => () => {},
+          registerIngress: () => () => {},
+        } as never,
+      );
+
+    const first = talkerFor("c1");
+    first?.start(
+      () => {},
+      () => {},
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(releaseFirstRead).not.toBeNull();
+    await first?.stop();
+
+    const second = talkerFor("c2");
+    second?.start(
+      () => {},
+      () => {},
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bot.endpoint).toBe("https://relay.test/h/a.b/line/c2");
+
+    (releaseFirstRead as (() => void) | null)?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(bot.endpoint).toBe("https://relay.test/h/a.b/line/c2");
+    await second?.stop();
+  });
+
   it("keeps going when the mailbox's address cannot be read", async () => {
     rs.useFakeTimers();
     try {

@@ -321,6 +321,9 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           let rereading: ReturnType<typeof setInterval> | null = null;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
+          // Aborted on stop, so a read still in flight never points LINE at
+          // this connection after another connection has taken the bot.
+          let running = new AbortController();
 
           // The mailbox's address can change, and a setup points LINE at the
           // kind's endpoint before the connection has an id, so each start
@@ -331,18 +334,21 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
             if (reading) return;
             reading = true;
             lastRead = Date.now();
+            const { signal } = running;
             try {
               const endpoint = await deps.webhookUrl();
-              if (!endpoint) return;
+              if (!endpoint || signal.aborted) return;
               const webhookUrl = connectionUrlOf(endpoint, kit.connectionId);
-              let current = await api.webhookEndpoint();
+              let current = await api.webhookEndpoint(signal);
+              if (signal.aborted) return;
               if (point && current?.endpoint !== webhookUrl) {
-                await api.setWebhookEndpoint(webhookUrl);
-                current = await api.webhookEndpoint();
+                await api.setWebhookEndpoint(webhookUrl, signal);
+                current = await api.webhookEndpoint(signal);
               }
               webhookOff = current?.active === false;
-              if (webhookOff && basicId === null) basicId = (await api.botInfo()).basicId;
+              if (webhookOff && basicId === null) basicId = (await api.botInfo(signal)).basicId;
             } catch (error) {
+              if (signal.aborted) return;
               if (isLineCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
                 return;
@@ -359,6 +365,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
             // Chats has it on record (connections/mailbox.ts).
             start(_deliver, onFault): void {
               fault = onFault;
+              running = new AbortController();
               releaseMailbox = deps.claimMailbox?.() ?? null;
               unregister = kit.registerMailboxReader((request) =>
                 adapter.read(
@@ -371,6 +378,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               rereading.unref?.();
             },
             stop() {
+              running.abort();
               if (rereading) clearInterval(rereading);
               rereading = null;
               unregister?.();
