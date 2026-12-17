@@ -29,6 +29,10 @@ data class CloudInstance(
     val role: String? = null,
 ) {
     val isRunning: Boolean get() = status == "running"
+    /** Rome Cloud is setting it up: a new Rome, or one starting again. */
+    val isSettingUp: Boolean get() = status == "provisioning" || status == "starting"
+    /** Its setup failed; Rome Cloud's dashboard tries it again. */
+    val setupFailed: Boolean get() = status == "failed"
     val isVisitor: Boolean get() = role == "visitor"
 }
 
