@@ -163,6 +163,7 @@ export function Shell({
   return (
     <main
       ref={shellRef}
+      data-file-browser
       // `@container/fb` makes this the query container for the file browser, so
       // descendants can switch on the panel's own width via `@min-[…]/fb:`
       // variants — the CSS counterpart to the JS `isBelowMd` above, both keyed

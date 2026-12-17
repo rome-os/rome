@@ -318,10 +318,6 @@ export function FileViewBody() {
   return <ImageSteps path={selectedFile.path}>{preview}</ImageSteps>;
 }
 
-/** Where a key would move something else, so it must not step the pictures. */
-const OWN_ARROW_KEYS =
-  'input, textarea, select, [contenteditable], [role="menu"], [role="menubar"], [role="listbox"], [role="radiogroup"], [role="tablist"], [role="slider"], [role="dialog"], [role="alertdialog"], dialog';
-
 /**
  * Steps an open picture to the one before or after it in its folder, by the
  * arrow keys and by buttons a phone can tap, in the order the file list shows.
@@ -347,14 +343,15 @@ function ImageSteps({ path, children }: { path: string; children: ReactNode }) {
   );
   const index = images.indexOf(path);
 
-  // A picture opened straight from its address may come before its folder's list.
+  // A picture opened straight from a link may sit deeper than the tree has
+  // loaded, so load every folder down to it; a loaded one answers from cache.
   useEffect(() => {
     if (siblings || !folder) return;
     void store
       .getState()
-      .tree.loadPath(folder)
+      .tree.refreshAncestors(path)
       .catch(() => {});
-  }, [folder, siblings, store]);
+  }, [folder, path, siblings, store]);
 
   const go = (delta: number) => {
     const next = images[index + delta];
@@ -366,9 +363,14 @@ function ImageSteps({ path, children }: { path: string; children: ReactNode }) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
       return;
-    const owner = event.target instanceof Element ? event.target.closest(OWN_ARROW_KEYS) : null;
-    // A dialog around the picture is its own host, so the keys still step inside it.
-    if (owner && !(frame.current && owner.contains(frame.current))) return;
+    // The browser may be one pane among others, so a key aimed at something
+    // else is left alone; with nothing focused, the key steps the picture.
+    const target = event.target;
+    if (target !== document.body) {
+      const browser = frame.current?.closest("[data-file-browser]");
+      if (!(target instanceof Element && browser?.contains(target))) return;
+      if (target.closest("input, textarea, select, [contenteditable]")) return;
+    }
     event.preventDefault();
     go(event.key === "ArrowLeft" ? -1 : 1);
   };
