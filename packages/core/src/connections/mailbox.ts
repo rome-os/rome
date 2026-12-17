@@ -5,9 +5,11 @@
 // make one waits for approval (design issue #3322, D15).
 
 import { createLogger } from "../logger.js";
-import { reachedAccount } from "./connection.js";
+import { reachedAccount, sameAccount } from "./connection.js";
+import { platformOf } from "./platform.js";
 import { IngressUnavailable, type ConnectionRegistry } from "./registry.js";
-import type { Connection, MailboxDelivery } from "./types.js";
+import type { DrizzleConnectionsRepository } from "./repository-db.js";
+import type { Connection, ConnectionId, MailboxDelivery } from "./types.js";
 
 export type { MailboxDelivery } from "./types.js";
 
@@ -80,29 +82,44 @@ function isStarting(conn: Pick<Connection, "status">): boolean {
 export interface KindReceiving {
   /** The kind's setups waiting for approval, which hold its requests. */
   setups?: Pick<SetupHolds, "any">;
-  /** The account each connection reaches, for a kind that gives each account
-   *  its own path, the account's id: a request with a path goes to that
-   *  account's connection alone. A request with no path still goes to each
-   *  connection of the kind, as for an account set up before it had a path. */
-  accountOf?: (conn: Connection) => Promise<string | null>;
+  /** For a kind that gives each account its own path, the connection that
+   *  reaches the account with id `accountId`, or null when none does: a
+   *  request with a path goes to that connection alone. A request with no
+   *  path still goes to each connection of the kind, as for an account set up
+   *  before it had a path. */
+  holderOf?: (accountId: string) => Promise<ConnectionId | null>;
 }
 
 /** The URL an account gives its platform when its kind gives each account
- *  its own path: the kind's endpoint followed by the account's id. */
+ *  its own path: the kind's endpoint followed by the account's id. Joins the
+ *  same way as `endpointOf` in relay/router.ts, which connections/ may not
+ *  import. */
 export function accountUrlOf(endpoint: string, accountId: string): string {
   return `${endpoint.replace(/\/+$/, "")}/${accountId}`;
 }
 
-/** The account id each connection's grant reaches, or null when it names
- *  none. */
-export function grantAccountOf(
-  registry: Pick<ConnectionRegistry, "grantOf" | "getDescriptor">,
-): (conn: Connection) => Promise<string | null> {
-  return async (conn) => {
-    const grant = await registry.grantOf(conn.id);
-    const descriptor = registry.getDescriptor(conn.connectionKind);
-    if (!grant || !descriptor) return null;
-    return reachedAccount(descriptor, grant)?.accountId ?? null;
+/** The connection of `kind` that reaches an account, by the account the
+ *  store records for each grant. A grant the boot pass left without one
+ *  (grant-accounts.ts) names its account only in its profile, so those grants
+ *  alone are read when the store records no connection for the account. */
+export function accountHolder(
+  store: Pick<DrizzleConnectionsRepository, "holderOf" | "heldWithoutAccount">,
+  registry: Pick<ConnectionRegistry, "find" | "getDescriptor">,
+  kind: string,
+): (accountId: string) => Promise<ConnectionId | null> {
+  return async (accountId) => {
+    const account = { platform: platformOf(kind), accountId };
+    const holder = store.holderOf(account);
+    if (holder !== null) return holder;
+    const descriptor = registry.getDescriptor(kind);
+    if (!descriptor) return null;
+    const ofKind = new Set(registry.find(kind).map((conn) => conn.id));
+    for (const record of await store.heldWithoutAccount()) {
+      if (!ofKind.has(record.custody)) continue;
+      const reached = reachedAccount(descriptor, record);
+      if (reached && sameAccount(reached, account)) return record.custody;
+    }
+    return null;
   };
 }
 
@@ -111,17 +128,15 @@ async function candidatesOf(
   registry: Pick<ConnectionRegistry, "find">,
   kind: string,
   request: MailboxDelivery,
-  accountOf: KindReceiving["accountOf"],
+  holderOf: KindReceiving["holderOf"],
 ): Promise<Connection[]> {
   const connections = registry.find(kind);
   const path = request.path ?? [];
-  if (!accountOf || path.length === 0) return connections;
+  if (!holderOf || path.length === 0) return connections;
   if (path.length !== 1) return [];
-  const named: Connection[] = [];
-  for (const conn of connections) {
-    if ((await accountOf(conn)) === path[0]) named.push(conn);
-  }
-  return named;
+  // A holder of another kind on the same platform takes nothing here.
+  const holder = await holderOf(path[0]);
+  return connections.filter((conn) => conn.id === holder);
 }
 
 /**
@@ -134,11 +149,11 @@ export async function receiveForKind(
   registry: Pick<ConnectionRegistry, "find" | "ingest" | "receive">,
   kind: string,
   request: MailboxDelivery,
-  { setups, accountOf }: KindReceiving = {},
+  { setups, holderOf }: KindReceiving = {},
 ): Promise<MailboxAnswer | null> {
   let starting = false;
   const notRunning: string[] = [];
-  for (const conn of await candidatesOf(registry, kind, request, accountOf)) {
+  for (const conn of await candidatesOf(registry, kind, request, holderOf)) {
     let answer: IngressAnswer;
     try {
       // A kind that reads its requests is answered by Connections; any other

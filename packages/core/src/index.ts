@@ -539,7 +539,7 @@ import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { grantAccountOf, kindReceiver, SetupHolds } from "./connections/mailbox.js";
+import { accountHolder, kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -2552,7 +2552,7 @@ async function main() {
     [
       LINE_KIND,
       kindReceiver(connectionRegistry, LINE_KIND, {
-        accountOf: grantAccountOf(connectionRegistry),
+        holderOf: accountHolder(connectionsRepository, connectionRegistry, LINE_KIND),
       }),
     ],
   ]);

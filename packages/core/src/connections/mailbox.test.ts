@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { isDiscordFrame } from "./kinds/discord-app/adapter.js";
 import {
+  accountHolder,
   accountUrlOf,
   ingressAnswerOfStatus,
   kindReceiver,
@@ -103,8 +104,8 @@ describe("a kind's receiver", () => {
 });
 
 describe("a kind that gives each account its own path", () => {
-  // Connection c1 reaches account U1, and so on.
-  const byAccount = { accountOf: async (conn: { id: string }) => conn.id.replace("c", "U") };
+  // Account U1 is reached by connection c1, and so on.
+  const byAccount = { holderOf: async (accountId: string) => accountId.replace("U", "c") };
   const on = (...path: string[]) => ({ ...request, path });
 
   it("hands a request on an account's path to that account's connection alone", async () => {
@@ -116,6 +117,8 @@ describe("a kind that gives each account its own path", () => {
   it("rejects a path that names no account of the kind, or more than one segment", async () => {
     const r = registry({ c1: "taken" });
     expect(await kindReceiver(r, "k", byAccount).receive(on("U9"))).toBe("rejected");
+    const none = { holderOf: async () => null };
+    expect(await kindReceiver(r, "k", none).receive(on("U1"))).toBe("rejected");
     expect(await kindReceiver(r, "k", byAccount).receive(on("U1", "more"))).toBe("rejected");
     expect(r.asked).toEqual([]);
   });
@@ -153,5 +156,50 @@ describe("requests still routed by their headers", () => {
   it("picks out what the Discord gateway Worker deposited, whatever the header's case", () => {
     expect(isDiscordFrame({ "X-Rome-Discord": "1" })).toBe(true);
     expect(isDiscordFrame({ "x-rome-slack": "1" })).toBe(false);
+  });
+});
+
+describe("the connection that reaches an account a path names", () => {
+  const PROFILE = { botUserId: "U2" };
+  const descriptor = {
+    connectionKind: "k",
+    accountIdOf: (p: { botUserId?: string }) => p.botUserId,
+  };
+  const kindRegistry = (ids: string[]) => ({
+    find: (kind: string) => (kind === "k" ? (ids.map((id) => ({ id })) as never) : []),
+    getDescriptor: () => descriptor as never,
+  });
+
+  it("routes a recorded account's request without reading any grant", async () => {
+    let grantsRead = 0;
+    const store = {
+      holderOf: ({ accountId }: { accountId: string }) => (accountId === "U1" ? "c1" : null),
+      heldWithoutAccount: async () => {
+        grantsRead++;
+        return [];
+      },
+    };
+    const r = {
+      ...registry({ c1: "taken", c2: "taken" }),
+      getDescriptor: () => descriptor as never,
+    };
+    const holderOf = accountHolder(store, r, "k");
+    expect(await receiveForKind(r, "k", { ...request, path: ["U1"] }, { holderOf })).toBe("taken");
+    expect(r.asked).toEqual(["c1"]);
+    expect(grantsRead).toBe(0);
+  });
+
+  it("reads the grants with no recorded account only when none holds it", async () => {
+    const store = {
+      holderOf: () => null,
+      heldWithoutAccount: async () =>
+        [
+          { custody: "other-kind", state: "authorized", profile: PROFILE },
+          { custody: "c2", state: "authorized", profile: PROFILE },
+        ] as never,
+    };
+    const holderOf = accountHolder(store, kindRegistry(["c1", "c2"]), "k");
+    expect(await holderOf("U2")).toBe("c2");
+    expect(await holderOf("U3")).toBeNull();
   });
 });
