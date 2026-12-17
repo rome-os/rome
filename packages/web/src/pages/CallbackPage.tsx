@@ -70,6 +70,8 @@ type ReturnOutcome =
   | { connectionFailed: string };
 
 const SESSION_PROBE_TIMEOUT_MS = 3000;
+/** How long a return the provider already failed waits on its setup lookup. */
+const SETUP_RETURN_WAIT_MS = 3000;
 
 /**
  * Whether this browser holds a dashboard session, or null when it can't tell.
@@ -316,6 +318,13 @@ export default function CallbackPage() {
     const brokerError = providerError;
     const fallbackError = "redeem_failed";
     let cancelled = false;
+    // The provider already said it failed. If the setup lookup hangs, say so
+    // rather than wait on it; a later answer about a setup still replaces it.
+    const showProviderError = brokerError
+      ? setTimeout(() => {
+          if (!cancelled) setError(brokerError);
+        }, SETUP_RETURN_WAIT_MS)
+      : undefined;
 
     async function finish() {
       try {
@@ -384,6 +393,8 @@ export default function CallbackPage() {
       } catch (returnError) {
         if (cancelled) return;
         setError(returnError instanceof Error ? returnError.message : fallbackError);
+      } finally {
+        clearTimeout(showProviderError);
       }
     }
 
@@ -391,6 +402,7 @@ export default function CallbackPage() {
 
     return () => {
       cancelled = true;
+      clearTimeout(showProviderError);
     };
   }, [handoff, state, providerError, navigate]);
 

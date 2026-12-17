@@ -160,6 +160,18 @@ describe("CallbackPage error display", () => {
     expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
   }, 10000);
 
+  it("shows a provider failure when the setup lookup hangs", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) return new Promise<Response>(() => {});
+      return new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 });
+    });
+    renderCallback("?error=access_denied&state=s-hung-lookup");
+
+    expect(await screen.findByText(/Access was denied/i, {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
+  }, 10000);
+
   it("calls a signed-in callback with no handoff an unfinished connection", async () => {
     stubFetch({
       identity: () => new Response(JSON.stringify({ kind: "guardian" }), { status: 200 }),
