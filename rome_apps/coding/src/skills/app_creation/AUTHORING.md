@@ -73,25 +73,25 @@ Use a durable backend pattern instead:
 
 ## Frontend Design Guideline
 
-This section is intentionally principle-first. It does **not** dictate component templates, exact class strings, or layout shapes — those should emerge from the product. It dictates the **design system discipline** that every Rome app UI must share.
+Before laying out each screen, name what the user needs to notice first at this step. Do the same inside each section. The page title tells people where they are. The content should tell them what to choose, what changed, or what needs attention.
 
-### 1. Token discipline (the only hard rule)
+### 1. Token discipline
 
-Use the host's semantic tokens for color, surface, and radius — the vocabulary the kit's canon registers (`@rome-os/ui/styles.css`, imported by the SDK stylesheet). Do not paint the UI with raw Tailwind color scales.
+Use the host's semantic tokens for color, surface, and radius — the vocabulary the kit's canon registers (`@rome-os/ui/styles.css`, imported by the SDK stylesheet). Use raw Tailwind colors only for the category markers below.
 
-- ✅ `bg-[var(--app-canvas)]`, `text-foreground`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-primary`, `text-primary-foreground`, `text-primary-text` (a link or highlighted label), `bg-accent`, `border-input`, `border-border`, `bg-destructive`, `text-destructive`, `ring-ring`.
+- ✅ `bg-[var(--app-canvas)]`, `text-foreground`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-primary`, `text-primary-foreground`, `bg-accent`, `border-input`, `border-border`, `bg-destructive`, `text-destructive`, `ring-ring`.
 - ❌ `bg-emerald-700`, `text-slate-900`, `border-slate-200`, `bg-rose-50`, `text-emerald-800`, `bg-white/70`.
 
-Why this matters: tokens carry dark-mode pairs and propagate brand changes from a single source. The moment a component hardcodes `emerald-700`, dark mode breaks and the design system fractures.
+The installed kit, not the dashboard, determines which utilities compile. For emphasis on a plain surface use `text-[color:var(--primary-text,var(--foreground))]`. This reads the theme directly even when the kit lacks the named utility. On older hosts it falls back to ordinary text, so keep a size or weight cue. On `bg-primary` use `text-primary-foreground` instead.
 
-**Narrow exception — categorical status colors.** When a value belongs to a small fixed enum (e.g. `completed / running / failed / pending`), a Tailwind color paired with its `dark:` variant is acceptable inside a dedicated badge component. Keep the palette small, defined in one place, and never let it leak into chrome.
+**Category colors.** Only when the theme lacks distinct colors for recurring categories, define a small palette in one badge or section marker component. Pair each Tailwind color with its `dark:` variant. Keep controls and page backgrounds on host tokens.
 
 ### 2. Respect the component library
 
 Rome's primitives ship as one published package — `@rome-os/ui`, the same kit the dashboard is built from. The scaffold already depends on it. **Import them; do not copy them.** A copied component is frozen at the moment it was copied: the app can never receive a fix.
 
 - One subpath per component, so a bundler never reaches the whole kit to find one: `import { Button } from "@rome-os/ui/button";`.
-- Compose the primitives; do not paint over them. Use `<Button>` through its `variant` and `size` props, not a className that overrides its colors. Use `<Card>` / `CardHeader` / `CardTitle` / `CardContent` for sections instead of hand-rolled `<div>` shells with custom shadows and radii.
+- Compose the primitives; do not paint over them. Use `<Button>` through its `variant` and `size` props, not a className that overrides its colors. When a section needs a card, use `<Card>` / `CardHeader` / `CardTitle` / `CardContent` instead of hand-rolled `<div>` shells with custom shadows and radii.
 - The published set — the controls, the floating family, `Alert`, `Card`, `Spinner`, `Markdown` — is listed in the kit's README ([`@rome-os/ui`](https://www.npmjs.com/package/@rome-os/ui)). Read it before writing a primitive by hand: a few components carry optional peers and their own stylesheet (`Markdown` is the worked example), and the README says which. Kit floating components (dialog, popover, dropdown menu, context menu, select, sheet, tooltip) resolve their own portal container, so they land inside the app's shadow root with nothing to wire.
 - Restyle from the call site, never by forking: a kit component's `className` wins over its own variant classes.
 - **Only when the kit genuinely lacks the primitive**, copy the canonical shadcn implementation into `components/ui/` — do not invent a divergent one — then re-wire its geometry to the kit control scale (`--control-*` / `--field-*`) so it lines up with kit controls, and point any `Portal` at `getPortalContainer()` ([`REFERENCE.md` → Shadow DOM](./REFERENCE.md#shadow-dom--input-behaviour)).
@@ -99,18 +99,13 @@ Rome's primitives ship as one published package — `@rome-os/ui`, the same kit 
 
 The goal: a reader landing in any Rome app should recognize the same primitives behaving the same way — because they are literally the same components.
 
-### 3. Restraint over decoration
+### 3. Visual hierarchy
 
-The default Rome aesthetic is calm, neutral, and information-dense. Decoration must earn its place by serving comprehension, not by signaling effort.
-
-Principles:
-
-- **Surface flatly.** A full app page is `bg-[var(--app-canvas)]`; this semantic arbitrary form works across the scaffold's published UI dependency range. An inline chat component leaves its root canvas transparent because the host supplies the chat context. Put readable text, lists, and tables directly on the page canvas, using spacing and dividers for structure. Use `<Card>` only when a region has an independent boundary or interaction state. Never add a card only to make its text readable. Avoid gradients on page chrome, glassmorphism (`backdrop-blur` + translucent fills), and colored shadows. Reserve heavy visual treatment for genuinely modal contexts.
-- **Borders, not auras.** Separation should come from `border` and spacing first, shadow second.
-- **Radii stay quiet.** Inputs and buttons are small radii; cards a touch larger; modals slightly more again. Avoid pillow-soft `rounded-2xl`/`rounded-3xl` on every surface — when everything is rounded heavily, hierarchy disappears.
-- **Density over drama.** Prefer compact spacing, small icons inside text, and short copy. Heroes, oversize titles, and marketing pills do not belong in an internal tool.
-
-If a visual flourish does not help the user understand or act faster, remove it.
+- **Separate primary and secondary content.** Make the main result visibly larger and bolder. Give it full foreground contrast or a distinct accent (§1). Use readable `text-muted-foreground` for supporting values, not just labels. If two numbers compete, changing only their weight or adding a pale tint is rarely enough.
+- **Let emphasis follow the task.** When comparing deliveries by price, make the cost prominent in the same position in every row. When the user switches to fastest delivery, emphasize arrival time instead. After booking, lead with the confirmed arrival time, not the filters.
+- **Give color a job.** Use consistent status colors with explicit labels for states such as blocked or complete. When users scan similar sections, give each a recognizable heading or edge marker in a distinct color (§1). Keep category colors separate from status colors. Check that position, labels or icons still distinguish them without color.
+- **Keep comparisons in view.** On a phone, aim to show the first two choices and their key differences together. Trim repeated headings, tall summaries and padding before shrinking text or tap targets.
+- **Keep the surrounding UI quiet.** Put lists and tables directly on `bg-[var(--app-canvas)]` for a full page. Leave the root of an inline chat component transparent. Use a card only for an independent boundary or interaction. Prefer spacing and dividers to shadows. Keep the kit's radii. Avoid gradients on page chrome, glass effects, colored shadows and oversized promotional headings.
 
 ### 4. Stylesheet hygiene
 
@@ -119,8 +114,6 @@ If a visual flourish does not help the user understand or act faster, remove it.
 - Do not invent custom `@layer components` utilities (`.field`, `.metric`, `.report-markdown`, …). When something repeats, lift it into a React component, not into CSS.
 - Do not override the semantic tokens to brand colors. Adjust the tokens themselves only when changing the theme globally and deliberately.
 - Prose / markdown styling, when needed, belongs in a typography component (e.g. Tailwind's `prose`) rather than bespoke CSS.
-
-A clean stylesheet is the strongest signal that the design system is intact.
 
 ### 5. Typography and copy
 
@@ -146,8 +139,8 @@ Every screen must handle four states explicitly: empty, loading, error, and cont
 
 - **Empty** should explain what the user can do next, in one sentence.
 - **Loading** should be quiet — a spinner or skeleton, never a layout shift.
-- **Error** uses the destructive token, stays inline near the failing region, and is dismissible when appropriate.
-- **Content** is the only state allowed to be visually rich; the others stay subdued so the user's attention lands on real data.
+- **Error** uses the destructive token, stays inline near the failing region, and is dismissible when appropriate. If it blocks progress, give the recovery action priority.
+- **Content** leads with the result, not the controls that produced it.
 
 Reuse the same patterns across an app so the user learns them once.
 
@@ -177,23 +170,22 @@ lets the agent hand over `[Ticket T-1423](/apps/tickets/T-1423)` instead of
 - Drive views from the route: read it with `getCurrentAppPath()` /
   `subscribeToAppPath(cb)`, change it with `navigateToApp(path)`.
 - Keep path ids stable and human-meaningful — they end up in shareable links.
+- On entry, keep the heading and Back control clear of fixed bars. If moving keyboard focus would scroll them out of view, use `focus({ preventScroll: true })` after positioning the view. On return, restore the user's place in the list.
 
 See REFERENCE.md → "Rome App access" for the path shape and helper APIs.
 
 ### 10. When in doubt
 
-1. Prefer the smaller, quieter, more semantic choice.
+1. If two elements compete, emphasize the one the user needs now.
 2. If a rule here conflicts with the product's needs, the product wins — but document the deviation and keep it isolated to one component, not spread through the stylesheet.
 
 ### Design token reference
 
-When styling an app's web UI, paint only with the host design tokens exposed by
-`@rome-os/app-web-sdk`. The full vocabulary — every utility class, the token it
+The full vocabulary — every utility class, the token it
 maps to, and when to use it — lives in the SDK README at
 `packages/app-web-sdk/README.md`; the canon it documents is the `@theme inline`
 block in `@rome-os/ui/styles.css`, which the SDK stylesheet imports, so the kit
-components and your own markup paint from one token set. Hardcoding colors
-instead of those tokens is a regression (§1).
+components and your own markup paint from one token set. See §1 for category colors.
 
 ## Versioned iteration loop
 
@@ -220,7 +212,7 @@ When the user wants to create a game, read [`GAMES.md`](./GAMES.md) before choos
 
 ## Background music
 
-Most Rome apps are tools, and tools are silent. Add background music only when the app is an *experience* the guardian inhabits — like §3's decoration rule, it must earn its place:
+Most Rome apps are tools, and tools are silent. Add background music only when the app is an *experience* the guardian inhabits — it must earn its place:
 
 - **Entertainment** — games, trivia, party apps, story/roleplay experiences where immersion is the product.
 - **Ambience-driven** — meditation, sleep, spa-like, or focus/pomodoro flows where the soundscape *is* part of the feature.
@@ -316,6 +308,7 @@ claim the app works solely from the creator's own smoke test.
 - Invoke `system:app_management { op: "install", source: { mode: "source", path: "<app-root>" } }` after every change — one call rebuilds, repacks, and installs; `source` is required on every install, the daemon does not infer it from the lockfile
 - Refresh `/apps` to confirm the dashboard lists the app, and refresh `/apps/<appId>` to confirm the mounted UI loads
 - Verify the action, API route, or UI path you added actually runs
+- Compare populated screens at phone and desktop widths in both themes. Check what stands out at each step and in each section (§3). If an accent disappears, inspect computed colors and the compiled CSS before shipping.
 - Review rendered copy with its controls: remove redundant subtitles, decorative subheaders, footnotes, and filler. Confirm essential warnings, instructions, citations, and accessible descriptions remain, and success feedback follows §7.
 - Use `system:summon` with `assistant:assistant` to run `coding:app_verification` against the installed app and include its verdict, runtime evidence, gaps, and suggested extra checks in the final handoff
 - Add or update tests close to the code you changed

@@ -385,10 +385,14 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// The topic chat is archived. Absent for every other chat and on
     /// instances older than `?status=archived`, which list active chats.
     var archived: Bool? = nil
+    /// Where a chat on a connection is: a Discord or Slack chat the Concierge
+    /// answers, read here and spoken in on its platform. Listed only when the
+    /// list asks with `includeChannelChats=1`; nil for every other chat.
+    var connection: ChatConnection? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain, older, archived }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appId, appMain, older, archived, connection }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil, older: Bool? = nil, archived: Bool? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appId: String? = nil, appMain: Bool? = nil, older: Bool? = nil, archived: Bool? = nil, connection: ChatConnection? = nil) {
         self.id = id
         self.name = name
         self.main = main
@@ -400,6 +404,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         self.appMain = appMain
         self.older = older
         self.archived = archived
+        self.connection = connection
     }
 
     init(from decoder: Decoder) throws {
@@ -415,6 +420,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         appMain = try? container.decodeIfPresent(Bool.self, forKey: .appMain)
         older = try? container.decodeIfPresent(Bool.self, forKey: .older)
         archived = try? container.decodeIfPresent(Bool.self, forKey: .archived)
+        connection = try? container.decodeIfPresent(ChatConnection.self, forKey: .connection)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -430,6 +436,42 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(appMain, forKey: .appMain)
         try container.encodeIfPresent(older, forKey: .older)
         try container.encodeIfPresent(archived, forKey: .archived)
+        try container.encodeIfPresent(connection, forKey: .connection)
+    }
+}
+
+/// Where a chat on a connection is, as `GET /concierge/chats` and
+/// `GET /chat/sessions/:id` give it.
+struct ChatConnection: Codable, Hashable, Sendable {
+    /// The platform, such as `discord`, while the instance records its account.
+    var platform: String? = nil
+    /// The platform's mark, light and dark.
+    var iconUrl: String? = nil
+    var iconDarkUrl: String? = nil
+    /// The platform's name for the chat, such as a channel's name.
+    var place: String? = nil
+    /// A DM, rather than a channel or a thread.
+    var direct: Bool? = nil
+    /// Whether the Concierge answers there now: false once its account is
+    /// no longer connected, when it can still be read.
+    var reachable: Bool
+
+    /// The platform's mark.
+    var iconURLs: ConnectorIconURLs { ConnectorIconURLs(light: iconUrl, dark: iconDarkUrl) }
+
+    /// The platform as its people name it, such as "Discord".
+    var platformName: String {
+        guard let platform, !platform.isEmpty else { return "" }
+        switch platform {
+        case "whatsapp": return "WhatsApp"
+        case "wechat": return "WeChat"
+        default: return platform.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    /// Where it is in one line: "Discord · plans", or the platform for a DM.
+    var placeLine: String {
+        [platformName, direct == true ? "" : (place ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -1288,6 +1330,9 @@ struct ChatSettings: Codable, Equatable, Sendable {
     /// The caller is the chat's own person, the only one who changes its
     /// instructions.
     var canChangeInstructions: Bool? = nil
+    /// The chat keeps its name, as a chat on a connection keeps its
+    /// platform's. Absent from older instances.
+    var fixedName: Bool? = nil
 }
 
 /// A decision the Concierge recorded in a chat: an authorization or a

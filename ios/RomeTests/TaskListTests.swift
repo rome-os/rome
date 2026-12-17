@@ -44,6 +44,14 @@ private let listJSON = #"""
 
     /// The panel's groups: Scheduled reads, and a group this build does not
     /// know (the older views' Routines, `on_its_own`) is left out.
+    /// A group holding only rows this build cannot read is left out, not
+    /// drawn as a bare heading; an empty Ended page stays.
+    @Test func aGroupOfUnreadableRowsIsLeftOut() throws {
+        let json = #"{"chatId":"c","groups":[{"key":"scheduled","items":[{"kind":"portal","id":"x"}]},{"key":"ended","items":[],"total":3,"nextCursor":null}]}"#
+        let list = try JSONDecoder().decode(TaskListResponse.self, from: Data(json.utf8))
+        #expect(list.groups.map(\.key) == [.ended])
+    }
+
     @Test func thePanelGroupsDecodeAndUnknownOnesAreLeftOut() throws {
         let json = #"{"chatId":"c","groups":[{"key":"later","items":[]},{"key":"scheduled","items":[{"kind":"routine","id":"r","name":"R","trigger":{"type":"manual"},"enabled":true,"nextRunAt":null,"lastRun":null,"fromTask":{"id":"t","title":"Price watch"}}]},{"key":"on_its_own","items":[]},{"key":"someday","items":[]}]}"#
         let list = try JSONDecoder().decode(TaskListResponse.self, from: Data(json.utf8))

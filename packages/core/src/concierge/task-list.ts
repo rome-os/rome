@@ -35,7 +35,7 @@ import {
 import type { TaskChecks } from "./task-checks.js";
 import { CONCIERGE_TASK_RUN_ACTION, scheduleOfRoutine } from "./task-schedule.js";
 import { mainChatIdOf } from "./main-chat.js";
-import { inChatPanel } from "./tasks.js";
+import { inOwnersChatPanel } from "./tasks.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
 
 const log = createLogger("concierge-task-list");
@@ -312,9 +312,10 @@ export class ChatTaskList {
     const listChange = () => tell({ list: true });
     const stops = [
       this.deps.tasks.repo.onChange((task) => {
-        if (task.owner !== owner) return;
+        const now = inOwnersChatPanel(task.owner, task.conciergeChat, chatId, owner);
         const before = shown.get(task.row.id);
-        const now = inChatPanel(task.conciergeChat, chatId, owner);
+        // Another member's task counts only where the chat shows it.
+        if (task.owner !== owner && !now && !before) return;
         shown.set(task.row.id, now);
         tell({ taskId: task.row.id, list: now || before !== false });
       }),

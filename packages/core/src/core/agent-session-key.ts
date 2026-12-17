@@ -83,3 +83,32 @@ export function webchatConversationOfKey(key: string): string | undefined {
   const parsed = parseSessionKey(root);
   return parsed.kind === "webchat" ? parsed.chatId : undefined;
 }
+
+/** A messaging channel conversation's key: its address. */
+export function channelSessionKey(channel: string, threadId: string): string {
+  return `${channel}:${threadId}`;
+}
+
+/** The fields of a chat's row its session key is read from. */
+export interface ChatKeyFields {
+  id: string;
+  /** As the chat repositories read it: `channel` only for a chat on a connection. */
+  type?: string;
+  sourceChannel?: string | null;
+  sourceThreadId?: string | null;
+}
+
+/**
+ * The key a chat's own session runs under: a chat on a connection's is its
+ * address, every other chat's is the webchat key of its id. A chat on a
+ * connection keeps the session its platform's messages run in, so what the
+ * dashboard changes of it, such as its model, reaches that one.
+ */
+export function chatSessionKey(chat: ChatKeyFields): string {
+  return chat.type === "channel" &&
+    chat.sourceChannel &&
+    chat.sourceChannel !== "webchat" &&
+    chat.sourceThreadId
+    ? channelSessionKey(chat.sourceChannel, chat.sourceThreadId)
+    : webchatSessionKey(chat.id);
+}

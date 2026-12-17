@@ -85,6 +85,30 @@ export interface ConciergeChatRef {
   appMain?: true;
 }
 
+/**
+ * Where a chat on a connection is (docs/domains/chats.md#chat-on-a-connection):
+ * a Discord or Slack DM, channel or thread the Concierge answers. The
+ * dashboard reads it and changes its settings, and never speaks in it: its
+ * people speak on the platform.
+ */
+export interface ConciergeChatConnection {
+  /** The platform, such as `discord` or `slack`, while Rome still records the account it is on. */
+  platform?: string;
+  /** The platform's mark in light mode, a public file of this instance, when it has one. */
+  iconUrl?: string;
+  /** The mark in dark mode, only where it differs from the light one. */
+  iconDarkUrl?: string;
+  /** The platform's name for the chat, such as a channel's name, when it gave one. */
+  place?: string;
+  /** A DM, rather than a channel or a thread. */
+  direct?: true;
+  /**
+   * Whether the Concierge answers there now. False once its account is no
+   * longer connected: its messages can still be read.
+   */
+  reachable: boolean;
+}
+
 /** A Concierge chat: the main chat, or a topic chat its owner started. */
 export interface ConciergeChatDto extends ConciergeChatRef {
   /** The other owner's name or email on an All chats row. */
@@ -110,6 +134,11 @@ export interface ConciergeChatDto extends ConciergeChatRef {
   older?: true;
   /** The topic chat is archived. Only `status=archived` and `all` list one. */
   archived?: true;
+  /**
+   * The chat is a chat on a connection, listed only when the request asks
+   * with `includeChannelChats=1`. Absent for every other chat.
+   */
+  connection?: ConciergeChatConnection;
 }
 
 /**
@@ -118,7 +147,10 @@ export interface ConciergeChatDto extends ConciergeChatRef {
  * latest activity first. Servers before that listed topic chats oldest first.
  * `?status=archived` lists only archived topic chats, the latest archived
  * first, with no main chat; `all` lists them after the rest; the default is
- * `active`. No archived topic chat is in Older.
+ * `active`. No archived topic chat is in Older. `includeChannelChats=1` lists
+ * the chats on connections among the topic chats, in the same order, each
+ * with `connection`; a client that cannot open one leaves it out of the
+ * request, and a server before it lists none.
  */
 export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];
@@ -206,6 +238,11 @@ export interface ConciergeChatSettings {
    * its notes and removes its decisions. Absent from older servers.
    */
   canChangeInstructions?: boolean;
+  /**
+   * The chat keeps its name: a chat on a connection keeps its platform's.
+   * Absent for a chat its Settings may rename, and from older servers.
+   */
+  fixedName?: true;
 }
 
 /** The settings of a topic chat, as {@link ConciergeChatSettings} were called before the main chat had them. */

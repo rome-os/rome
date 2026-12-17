@@ -1029,6 +1029,15 @@
     "noDecisions": "你在这个对话里交给 Rome 决定的事会显示在这里。",
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
-    "removeDecision": "删除“{{decision}}”"
+    "removeDecision": "删除“{{decision}}”",
+    "model": "模型",
+    "modelOwnerOnly": "只有这个对话的所有者能选模型。",
+    "connectionShared": "这些设置对这个 {{platform}} 对话里的所有人生效。名称跟随 {{platform}}，不能在这里修改。"
+  },
+  "connectionChat": {
+    "loadFailed": "无法加载这个对话。",
+    "platform": "原平台",
+    "readOnly": "大家在 {{platform}} 上和 Rome 对话。请在那里回复：这个页面不会发送任何消息。",
+    "readOnlyUnreachable": "这个对话的账号已不再连接，仍可阅读记录。"
   }
 }

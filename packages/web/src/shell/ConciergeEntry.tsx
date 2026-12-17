@@ -9,6 +9,7 @@ import {
   House,
   Ellipsis,
   Hash,
+  MessagesSquare,
   Pin,
   PinOff,
   Settings2,
@@ -22,6 +23,7 @@ import { z } from "zod";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { ChatSettingsDialog } from "@/components/concierge/ChatSettingsDialog";
+import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -246,6 +248,10 @@ function ConciergeTopicEntry({
     (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : chat.name) ||
     t("recentChats.newChat");
   const name = chat.owner ? `${title} · ${chat.owner}` : title;
+  // A chat on a connection is read here and spoken in on its platform: it
+  // keeps its platform's mark, and has no archive or delete
+  // (docs/domains/chats.md#chat-on-a-connection).
+  const connection = chat.connection;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
@@ -300,7 +306,14 @@ function ConciergeTopicEntry({
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
           {/* A pinned app chat keeps its app's icon, with a small pin on
               its top right corner. */}
-          {chat.appId ? (
+          {connection ? (
+            <ServiceMark
+              iconUrl={connection.iconUrl}
+              iconDarkUrl={connection.iconDarkUrl}
+              className="size-4 rounded-4"
+              fallback={<MessagesSquare aria-hidden className="size-4 shrink-0" />}
+            />
+          ) : chat.appId ? (
             app?.iconUrl ? (
               <img
                 src={app.iconUrl}
@@ -317,7 +330,7 @@ function ConciergeTopicEntry({
           ) : (
             <Hash aria-hidden className="size-4 shrink-0" />
           )}
-          {pinned && chat.appId ? (
+          {pinned && (chat.appId || connection) ? (
             // On a disc in the row's fill, as the unread count's corner.
             <span
               aria-hidden
@@ -332,7 +345,7 @@ function ConciergeTopicEntry({
         {/* The menu button floats over the row's end, so the name keeps clear
             of it. */}
         <span
-          className={`flex-1 truncate pr-[var(--control-h-sm)] ${chat.archived ? "text-subtle-foreground" : ""}`}
+          className={`flex-1 truncate pr-[var(--control-h-sm)] ${chat.archived || connection?.reachable === false ? "text-subtle-foreground" : ""}`}
         >
           {name}
         </span>
@@ -364,8 +377,9 @@ function ConciergeTopicEntry({
               {pinned ? t("recentChats.unpin") : t("recentChats.pin")}
             </DropdownMenuItem>
           )}
-          {/* An app main chat stays, as the main chat does. */}
-          {chat.appMain ? null : chat.archived ? (
+          {/* An app main chat stays, as the main chat does, and a chat on a
+              connection stays while its platform has it. */}
+          {chat.appMain || connection ? null : chat.archived ? (
             <DropdownMenuItem onSelect={() => void archiving.unarchive()}>
               <ArchiveRestore className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {t("recentChats.unarchive")}
@@ -376,7 +390,7 @@ function ConciergeTopicEntry({
               {t("recentChats.archive")}
             </DropdownMenuItem>
           )}
-          {chat.appMain ? null : (
+          {chat.appMain || connection ? null : (
             <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
               <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {t("recentChats.delete")}
@@ -388,6 +402,7 @@ function ConciergeTopicEntry({
         open={settingsOpen}
         chatId={chat.id}
         {...(chat.appMain ? { appName: name } : {})}
+        {...(connection ? { connectionPlatform: connection.platform ?? "" } : {})}
         onClose={() => {
           setSettingsOpen(false);
           onChanged();

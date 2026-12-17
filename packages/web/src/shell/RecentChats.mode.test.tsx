@@ -119,7 +119,8 @@ function serve(rows: Row[], settings: Record<string, unknown> = {}) {
       );
     }
     if (url === "/api/concierge/session") return Response.json({ id: "concierge", unread: 0 });
-    if (url === "/api/concierge/chats") return Response.json({ chats: concierge.chats });
+    if (url === "/api/concierge/chats?includeChannelChats=1")
+      return Response.json({ chats: concierge.chats });
     return new Response("not found", { status: 404 });
   }) as typeof fetch);
 }

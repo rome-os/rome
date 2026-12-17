@@ -377,8 +377,14 @@ final class DemoBackend: RomeBackend {
     /// Each Concierge chat's settings, as Settings changed them.
     private var demoChatSettings: [String: ChatSettings] = [:]
 
+    /// The demo's chat on a connection.
+    static let discordChatID = "channel:discord_app:301"
+
     func chatSettings(chatId: String) async throws -> ChatSettings {
         if let settings = demoChatSettings[chatId] { return settings }
+        if chatId == Self.discordChatID {
+            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canChangeInstructions: true, fixedName: true)
+        }
         if chatId == conciergeChatID {
             return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
         }
@@ -1803,10 +1809,12 @@ final class DemoBackend: RomeBackend {
             ConciergeChat(id: "topic-ai", name: demoText("连接 AI", "Connect AI"), main: false, unread: 0),
             ConciergeChat(id: "topic-provider", name: demoText("模型出问题", "Model trouble"), main: false, unread: 0),
             ConciergeChat(id: "topic-picks", name: demoText("屏幕上的东西", "Things on my screen"), main: false, unread: 0),
+            // A Discord channel the Concierge answers, read here only.
+            ConciergeChat(id: Self.discordChatID, name: "plans", main: false, unread: 0, connection: ChatConnection(platform: "discord", iconUrl: "/service-icons/brand-discord.png", place: "plans", reachable: true)),
         ]
         // Latest first in the drawer: the trip, then the errors, and so on.
         // The cafés come eighth, past the first five, for the drawer over it.
-        let minutesAgo = ["topic-trip": 2, "topic-errors": 5, "topic-home": 30, "topic-books": 60, "topic-meals": 90, "topic-mail": 120, "topic-table": 180, "topic-location": 240, "topic-health": 300, "topic-routine": 400, "topic-mail-setup": 500, "topic-lists": 600, "topic-cards": 700, "topic-itinerary": 800, "topic-task-links": 900, "topic-reply-links": 1000, "topic-ai": 1100, "topic-provider": 1200, "topic-picks": 1300]
+        let minutesAgo = [Self.discordChatID: 4, "topic-trip": 2, "topic-errors": 5, "topic-home": 30, "topic-books": 60, "topic-meals": 90, "topic-mail": 120, "topic-table": 180, "topic-location": 240, "topic-health": 300, "topic-routine": 400, "topic-mail-setup": 500, "topic-lists": 600, "topic-cards": 700, "topic-itinerary": 800, "topic-task-links": 900, "topic-reply-links": 1000, "topic-ai": 1100, "topic-provider": 1200, "topic-picks": 1300]
         topicActivity = minutesAgo.mapValues { Date.now.addingTimeInterval(Double(-$0 * 60)) }
 
         // Archived topic chats, out of the drawer's list: the drawer's
@@ -1890,6 +1898,18 @@ final class DemoBackend: RomeBackend {
                     : demoText("第 \(index + 1) 章讲的是作者怎么把一个大问题拆成几个小问题，每个小问题都能在一天内做完，然后用一个简单的清单跟踪进度。", "Chapter \(index + 1) is about how the author breaks a big problem into a few small ones, each done in a day, with a simple checklist to track the progress."), at: time.addingTimeInterval(30), session: "topic-books"),
             ]
         }
+        // A Discord channel: its people's messages, each by who said it there.
+        let said = { (id: String, name: String, text: String, minutes: Double) -> ChatMessage in
+            var message = ChatMessage(id: id, sessionId: Self.discordChatID, role: "user", content: self.json([.object(["type": .string("text"), "content": .string(text)])]), createdAt: RomeDate.string(Date.now.addingTimeInterval(-minutes * 60)))
+            message.sender = MessageSender(kind: "participant", name: name)
+            return message
+        }
+        messages[Self.discordChatID] = [
+            said("d1", "Ann", demoText("@Rome 看看 1 月 12 号去东京的机票有没有低于 900 美元的？", "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?"), 30),
+            agent(demoText("好，我查一下 1 月 12 号的票价。", "On it, checking Jan 12 fares now."), at: .now.addingTimeInterval(-29 * 60), session: Self.discordChatID),
+            said("d3", "Ben", demoText("19 号回来我也可以", "Returning Jan 19 works for me too"), 20),
+            agent(demoText("1 月 12 号有两班直飞低于 900 美元：ZIPAIR 742 美元，United 886 美元。19 号回程的话 ZIPAIR 多 40 美元。", "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare."), at: .now.addingTimeInterval(-4 * 60), session: Self.discordChatID),
+        ]
         // The weather's question and answer sit between the trip's messages.
         // The last word is the guardian's reply to the hotel message, with its quote.
         messages["topic-trip"] = [

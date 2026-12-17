@@ -160,7 +160,11 @@ export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
     queryKey: conciergeChatsQueryKey("active", scope),
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>(
-        scope === "mine" ? "/api/concierge/chats" : "/api/concierge/chats?scope=all",
+        // The chats on connections are listed among the topic chats, which
+        // this dashboard opens read-only (docs/domains/chats.md#chat-on-a-connection).
+        scope === "mine"
+          ? "/api/concierge/chats?includeChannelChats=1"
+          : "/api/concierge/chats?scope=all&includeChannelChats=1",
         { signal, fallback: "" },
       ),
     ...LIVE_QUERY_OPTIONS,
@@ -184,10 +188,13 @@ export function useTopicChats(
   const other = useQuery({
     queryKey: [...CONCIERGE_CHATS_QUERY_KEY, status, scope],
     queryFn: ({ signal }) =>
-      fetchJson<ConciergeChatsResponse>(`/api/concierge/chats?status=${status}&scope=${scope}`, {
-        signal,
-        fallback: "",
-      }),
+      fetchJson<ConciergeChatsResponse>(
+        `/api/concierge/chats?status=${status}&scope=${scope}&includeChannelChats=1`,
+        {
+          signal,
+          fallback: "",
+        },
+      ),
     enabled: status !== "active",
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,
@@ -223,7 +230,8 @@ export async function markConciergeChatReadInCache(
     return {
       ...data,
       chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
-      ...(data.unreadTotal === undefined
+      // A chat on a connection's count is its row's alone, never in the total.
+      ...(data.unreadTotal === undefined || read.connection
         ? {}
         : { unreadTotal: Math.max(0, data.unreadTotal - read.unread) }),
     };

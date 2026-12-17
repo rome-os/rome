@@ -22,7 +22,10 @@ struct TaskListResponse: Decodable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         chatId = (try? c.decode(String.self, forKey: .chatId)) ?? ""
+        // A group whose rows this build cannot read is left out too, rather
+        // than drawn as a bare heading; Ended stays, since its rows come in pages.
         groups = ((try? c.decode([Lenient<TaskListGroup>].self, forKey: .groups)) ?? []).compactMap(\.value)
+            .filter { !$0.items.isEmpty || $0.key == .ended }
     }
 }
 

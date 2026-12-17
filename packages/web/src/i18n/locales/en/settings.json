@@ -786,6 +786,16 @@
       "manage": "More",
       "disconnect": "Disconnect Discord"
     },
+    "community": {
+      "trust": {
+        "workspace": "Everyone in this workspace can use Rome",
+        "server": "Everyone in this server can use Rome"
+      },
+      "trustFailed": {
+        "workspace": "Could not change who can use Rome in this workspace",
+        "server": "Could not change who can use Rome in this server"
+      }
+    },
     "telegramUser": {
       "fallbackName": "Telegram user",
       "disconnectFailedFallback": "Failed to disconnect Telegram user account."

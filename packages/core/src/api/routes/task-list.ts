@@ -56,7 +56,7 @@ export async function chatTaskEvents(
   deps: TaskListApiDeps,
   chatId: string,
 ): Promise<((emit: LiveEventEmit) => () => void) | null> {
-  const owner = (await deps.concierge?.ownerOfLiveChat(chatId)) ?? null;
+  const owner = (await deps.concierge?.ownerOfTaskList(chatId)) ?? null;
   return owner === null ? null : (emit) => subscribeChatTasks(deps, chatId, owner, emit);
 }
 
@@ -100,7 +100,8 @@ export function chatTaskListRoutes(deps: TaskListApiDeps): Hono {
     const list = chatTaskListOf(deps);
     if (!concierge || !list) return c.json({ error: "Concierge is not available" }, 404);
     const chatId = c.req.param("chatId") ?? "";
-    const owner = await concierge.ownerOfLiveChat(chatId);
+    // A chat on a connection has its task list too, read on the dashboard.
+    const owner = await concierge.ownerOfTaskList(chatId);
     if (owner === null) {
       return c.json({ error: "No such Concierge chat" }, 404);
     }

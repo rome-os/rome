@@ -21,7 +21,6 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
-import { staticLiveText } from "@/hooks/live-text";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -49,14 +48,7 @@ import { Page } from "@rome-os/ui/page";
 import { ActivityHeader } from "./ActivityHeader";
 import { ToolbarButton } from "@rome-os/ui/toolbar";
 import { Timestamp } from "@rome-os/ui/timestamp";
-import {
-  TraceDrawer,
-  traceDrawerContentInsetClass,
-  type TraceDrawerTarget,
-} from "@/components/agent-trace/TraceDrawer";
-import { renderFlatEntries, renderSingleEntry } from "@/components/chat/entries";
-import { buildChatView, buildRows, type AgentIdentity } from "@/components/chat/chat-view";
-import { MessageList, type BlockActions } from "@/components/chat/MessageList";
+import type { AgentIdentity } from "@/components/chat/chat-view";
 import {
   READ_ONLY_WIDGET_HOST,
   WidgetHostContext,
@@ -64,13 +56,11 @@ import {
 import {
   getSessionMetrics,
   getRomeSession,
-  listSessionTurns,
   listRomeSessionMessages,
   listRomeSessions,
-  openTurnStream,
   type ListRomeSessionsOptions,
 } from "@/lib/chat-api";
-import { parseSSEEvents } from "@/lib/chat-sse";
+import { ReadOnlySessionChat, useLiveSessionTurn } from "@/components/chat/ReadOnlySessionChat";
 import { artifactLocalName } from "@/lib/artifact-name";
 import { modelDisplayName } from "@/lib/model-display";
 import type {
@@ -78,7 +68,6 @@ import type {
   RomeSessionExplorerRecord,
   RomeSessionsPageResult,
 } from "@/lib/chat-types";
-import type { TraceSegment, TraceSnapshot } from "@rome/api-types/trace-segments";
 import type {
   RomeSessionDetail,
   RomeSessionType,
@@ -105,7 +94,14 @@ import {
 const PAGE_SIZE = 50;
 const ALL = "__all__";
 const NO_CHAT = "__no_chat__";
-const NO_OP = () => {};
+
+/** How a session's own messages are drawn: its agent by name, else its platform. */
+function sessionIdentity(session: RomeSessionExplorerRecord): AgentIdentity {
+  return {
+    name: session.agentName ? artifactLocalName(session.agentName) : session.platform || "Rome",
+    iconUrl: null,
+  };
+}
 
 function sessionAgentLabel(agentName: string | null | undefined): string {
   return artifactLocalName(agentName ?? "main");
@@ -1073,149 +1069,6 @@ function SessionsIndexPage({
   );
 }
 
-function ReadOnlySessionChat({
-  session,
-  messages,
-  liveTurn,
-}: {
-  session: RomeSessionExplorerRecord;
-  messages: ChatMessage[];
-  liveTurn: { turnId: string; snapshot: TraceSnapshot; text: string } | null;
-}) {
-  const [traceDrawerTarget, setTraceDrawerTarget] = useState<TraceDrawerTarget | null>(null);
-  const messagesBySession = useMemo(() => {
-    const map = new Map<string, ChatMessage[]>();
-    for (const message of messages) {
-      const list = map.get(message.sessionId);
-      if (list) list.push(message);
-      else map.set(message.sessionId, [message]);
-    }
-    return map;
-  }, [messages]);
-  const identity = useMemo<AgentIdentity>(
-    () => ({
-      name: session.agentName ? artifactLocalName(session.agentName) : session.platform || "Rome",
-      iconUrl: null,
-    }),
-    [session.agentName, session.platform],
-  );
-  const view = useMemo(
-    () => buildChatView(messagesBySession, session.id, identity),
-    [identity, messagesBySession, session.id],
-  );
-  const rows = useMemo(
-    () =>
-      buildRows(view.displayMessages, view.identityBySession, identity, {
-        runningTurnId: liveTurn?.turnId ?? null,
-        isStreaming: liveTurn !== null,
-      }),
-    [identity, liveTurn, view],
-  );
-  const liveText = liveTurn?.text ?? "";
-  const liveTextStore = useMemo(() => staticLiveText(liveText), [liveText]);
-  const actions = useMemo<BlockActions>(
-    () => ({
-      onApprovalResolved: NO_OP,
-      onSubmitAppComponent: NO_OP,
-      onDismissAppComponent: NO_OP,
-      interactionResults: view.interactionResults,
-    }),
-    [view.interactionResults],
-  );
-  const loadStoredTrace = useCallback(
-    async (
-      messageId: string,
-      includeSubagentUsage: boolean,
-    ): Promise<TraceSnapshot | "archived" | null> => {
-      const params = new URLSearchParams({
-        includeSubagentUsage: String(includeSubagentUsage),
-      });
-      const res = await fetch(
-        `/api/sessions/messages/${encodeURIComponent(messageId)}/content?${params}`,
-        { credentials: "include" },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { trace: TraceSnapshot | null; traceArchived?: boolean };
-      return data.traceArchived ? "archived" : data.trace;
-    },
-    [],
-  );
-
-  const drawerTarget =
-    traceDrawerTarget?.kind === "live" && liveTurn
-      ? {
-          kind: "live" as const,
-          sessionId: session.id,
-          turnId: liveTurn.turnId,
-          summary: liveTurn.snapshot.summary,
-          segments: liveTurn.snapshot.segments,
-          streaming: true,
-        }
-      : traceDrawerTarget;
-
-  return (
-    <WidgetHostContext.Provider value={READ_ONLY_WIDGET_HOST}>
-      <TooltipProvider delayDuration={150}>
-        <div className="@container/chat relative flex min-h-0 flex-1 overflow-hidden">
-          <div
-            className={`relative flex min-h-0 min-w-0 flex-1 flex-col @5xl/chat:transition-[width] @5xl/chat:duration-200 @5xl/chat:ease-out ${traceDrawerContentInsetClass(
-              traceDrawerTarget !== null,
-              false,
-            )}`}
-          >
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain pb-safe">
-              <MessageList
-                rows={rows}
-                live={{
-                  isStreaming: liveTurn !== null,
-                  runningTurnId: liveTurn?.turnId ?? null,
-                  snapshot: liveTurn?.snapshot ?? null,
-                  textStore: liveTextStore,
-                  identity,
-                }}
-                contentRef={NO_OP}
-                onOpenLiveTrace={() => {
-                  if (!liveTurn) return;
-                  setTraceDrawerTarget({
-                    kind: "live",
-                    sessionId: session.id,
-                    turnId: liveTurn.turnId,
-                    summary: liveTurn.snapshot.summary,
-                    segments: liveTurn.snapshot.segments,
-                    streaming: true,
-                  });
-                }}
-                onOpenStoredTrace={setTraceDrawerTarget}
-                actions={actions}
-              />
-            </div>
-          </div>
-          <TraceDrawer
-            target={drawerTarget}
-            onClose={() => setTraceDrawerTarget(null)}
-            loadStoredTrace={loadStoredTrace}
-            allowSubagentUsage
-            readOnly
-            renderInlineBlock={(block, key) =>
-              renderSingleEntry(block, key, {
-                onApprovalResolved: NO_OP,
-                compact: true,
-              })
-            }
-            renderRunBlocks={(blocks, live) =>
-              renderFlatEntries(blocks, {
-                onApprovalResolved: NO_OP,
-                compact: true,
-                live,
-              })
-            }
-          />
-        </div>
-      </TooltipProvider>
-    </WidgetHostContext.Provider>
-  );
-}
-
 function SessionDetailsSheet({
   session,
   open,
@@ -1373,11 +1226,6 @@ function SessionDetailPage({ sessionId }: { sessionId: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [liveTurn, setLiveTurn] = useState<{
-    turnId: string;
-    snapshot: TraceSnapshot;
-    text: string;
-  } | null>(null);
 
   const handleBack = useCallback(() => {
     // BrowserRouter starts its own history index at zero, so an index above
@@ -1427,116 +1275,8 @@ function SessionDetailPage({ sessionId }: { sessionId: string }) {
     };
   }, [sessionId, navigate, hideSidebar]);
 
-  useEffect(() => {
-    if (!session) {
-      setLiveTurn(null);
-      return;
-    }
-    const controller = new AbortController();
-    let cancelled = false;
-    void (async () => {
-      const turns = await listSessionTurns(sessionId);
-      // A turn is reported `queued` until it becomes the session's current
-      // turn. It is already accepted and its stream is already addressable, so
-      // skipping it would leave an answer running with nothing rendering it.
-      const active =
-        turns?.find((turn) => turn.status === "running") ??
-        turns?.find((turn) => turn.status === "queued");
-      if (!active || cancelled) {
-        // The turn may have completed between the initial message snapshot and
-        // this active-turn lookup. Refresh once to close that race instead of
-        // leaving the detail view stale until a full page reload.
-        if (!cancelled) {
-          await reloadMessages();
-        }
-        return;
-      }
-      const segments: TraceSegment[] = [];
-      const indexById = new Map<string, number>();
-      let summary: TraceSnapshot["summary"] = {
-        distinctApps: [],
-        totalSteps: 0,
-        invocationCounts: {},
-      };
-      let text = "";
-      // The stream is opened under `active.turnId`; the transcript knows a
-      // backend turn by its `agentTurnId`, which the listing may already carry
-      // or the stream may report after attaching.
-      let runningTurnId = active.agentTurnId ?? active.turnId;
-      const publish = () => {
-        if (!cancelled) {
-          setLiveTurn({
-            turnId: runningTurnId,
-            snapshot: { segments: segments.slice(), summary },
-            text,
-          });
-        }
-      };
-      publish();
-      const response = await openTurnStream(active.turnId, controller.signal);
-      if (!response.ok || !response.body) {
-        // The turn is accepted and running; only the attach failed. Refresh so
-        // the reply still lands once the turn finishes.
-        if (!cancelled) {
-          setLiveTurn(null);
-          await reloadMessages();
-        }
-        return;
-      }
-      if (cancelled) return;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let finished = false;
-      while (!finished && !cancelled) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        buffer += decoder.decode(chunk.value, { stream: true });
-        const boundary = buffer.lastIndexOf("\n\n");
-        if (boundary < 0) continue;
-        const complete = buffer.slice(0, boundary + 2);
-        buffer = buffer.slice(boundary + 2);
-        for (const event of parseSSEEvents(complete)) {
-          if (event.event === "segment_upsert") {
-            const segment = JSON.parse(event.data) as TraceSegment;
-            const existing = indexById.get(segment.id);
-            if (existing === undefined) {
-              indexById.set(segment.id, segments.length);
-              segments.push(segment);
-            } else {
-              segments[existing] = segment;
-            }
-            publish();
-          } else if (event.event === "summary_update") {
-            summary = JSON.parse(event.data) as TraceSnapshot["summary"];
-            publish();
-          } else if (event.event === "assistant_text") {
-            const payload = JSON.parse(event.data) as { text?: string };
-            text = payload.text ?? "";
-            publish();
-          } else if (event.event === "turn_id") {
-            const payload = JSON.parse(event.data) as { turnId?: string };
-            if (payload.turnId) runningTurnId = payload.turnId;
-            publish();
-          } else if (event.event === "done" || event.event === "stream_error") {
-            finished = true;
-          }
-        }
-      }
-      if (!cancelled) {
-        await reloadMessages();
-        setLiveTurn(null);
-      }
-    })().catch((err) => {
-      if (!cancelled && (err as { name?: string }).name !== "AbortError") {
-        setError(err instanceof Error ? err.message : "Failed to attach to live turn");
-      }
-    });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [reloadMessages, session?.id, session?.type, sessionId]);
+  // A running turn shows live; its end reads the messages again.
+  const liveTurn = useLiveSessionTurn(sessionId, session !== null, reloadMessages, setError);
 
   return (
     <main
@@ -1621,7 +1361,12 @@ function SessionDetailPage({ sessionId }: { sessionId: string }) {
         </div>
       ) : (
         <>
-          <ReadOnlySessionChat session={session} messages={messages} liveTurn={liveTurn} />
+          <ReadOnlySessionChat
+            sessionId={session.id}
+            identity={sessionIdentity(session)}
+            messages={messages}
+            liveTurn={liveTurn}
+          />
         </>
       )}
       {session ? (

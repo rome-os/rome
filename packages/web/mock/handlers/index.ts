@@ -1,5 +1,6 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
 import { appConnectionAccessHandlers } from "./app-connection-access";
 import type { AccountCodeIssued, BootstrapState, DashboardIdentity } from "@rome/api-types";
 import { questionCardRender } from "../fixtures/question-card";
@@ -1308,6 +1309,62 @@ transcripts[CARD_WIDTHS_CHAT_ID] = [
   ]),
 ];
 
+/**
+ * A Discord channel the Concierge answers (docs/domains/chats.md#chat-on-a-connection):
+ * its people's messages, each with who said it there, and the Concierge's
+ * replies. The dashboard lists it with `includeChannelChats=1` and reads it.
+ */
+const MOCK_CONNECTION_CHAT_ID = "channel:discord_app:301";
+const connectionLine = (
+  id: string,
+  at: string,
+  said: { by: string; name: string } | null,
+  content: string,
+): ChatMessage => ({
+  id,
+  sessionId: MOCK_CONNECTION_CHAT_ID,
+  turnId: `${id}-turn`,
+  role: said ? "user" : "assistant",
+  content: JSON.stringify([text(content)]),
+  createdAt: at,
+  ...(said
+    ? {
+        sender: {
+          kind: "participant" as const,
+          accountId: said.by,
+          name: said.name,
+          avatarUrl: null,
+        },
+      }
+    : {}),
+});
+transcripts[MOCK_CONNECTION_CHAT_ID] = [
+  connectionLine(
+    "discord-1",
+    "2026-08-04T18:00:00.000Z",
+    { by: "discord:ann", name: "Ann" },
+    "@Rome can you check whether Tokyo flights on Jan 12 dropped below $900?",
+  ),
+  connectionLine(
+    "discord-2",
+    "2026-08-04T18:00:20.000Z",
+    null,
+    "On it, checking Jan 12 fares now.",
+  ),
+  connectionLine(
+    "discord-3",
+    "2026-08-04T18:05:00.000Z",
+    { by: "discord:ben", name: "Ben" },
+    "Returning Jan 19 works for me too",
+  ),
+  connectionLine(
+    "discord-4",
+    "2026-08-04T18:09:00.000Z",
+    null,
+    "Two nonstops are under $900 on Jan 12: ZIPAIR at $742 and United at $886. Coming back on Jan 19 adds $40 to the ZIPAIR fare.",
+  ),
+];
+
 /** Session metadata is derived from the transcript so `messageCount` and the
  *  activity timestamps can't drift away from the messages they describe. */
 const session = (
@@ -1423,6 +1480,18 @@ const chatInstructions: Record<string, ChatInstructions> = {
 };
 
 /** A Concierge chat's settings as the server answers them; the main chat is always "Main chat". */
+/** The chat on a connection, as `GET /api/chat/sessions/:id` reads it. */
+const mockConnectionChat: ChatSession = {
+  ...session(MOCK_CONNECTION_CHAT_ID, "plans", "default", CONCIERGE_AGENT_ID),
+  connection: {
+    platform: "discord",
+    iconUrl: serviceIconUrls("brand:discord_app").iconUrl ?? undefined,
+    place: "plans",
+    reachable: true,
+  },
+  canChangeSettings: true,
+};
+
 function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
   const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
   return {
@@ -1431,6 +1500,10 @@ function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSett
     notes: instructions.notes,
     decisions: instructions.decisions,
     canChangeInstructions: true,
+    // The main chat and a chat on a connection keep their names.
+    ...(chat.id === CONCIERGE_CHAT_ID || chat.id === MOCK_CONNECTION_CHAT_ID
+      ? { fixedName: true as const }
+      : {}),
   };
 }
 
@@ -1825,6 +1898,9 @@ const mockTeamSlack: {
   you: { userId: string; name: string; avatarUrl: string } | null;
 } = { you: null };
 
+/** The installations someone trusts in the mock. */
+const mockTrusted = new Set<string>();
+
 /** A server icon for the mock, drawn inline so the mock needs no network. */
 const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#7cc4a4"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><path d="M18 70 L40 40 L54 58 L64 46 L80 70 Z" fill="#f4efe4"/><circle cx="68" cy="28" r="8" fill="#f4efe4"/></svg>',
@@ -1904,23 +1980,40 @@ export const handlers = [
       .map((s) => ({ ...s, pinnedAt: null, older: false }))
       .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
     return HttpResponse.json({
-      chats: [...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
-        const unread = topicChatUnread[s.id] ?? 0;
-        const main = s.id === CONCIERGE_CHAT_ID;
-        return {
-          id: s.id,
-          name: s.name,
-          ...(s.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
-          main,
-          unread,
-          // Mock mode runs no turns, so every chat is idle.
-          activity: { kind: "idle" as const },
-          activityAt: s.activityAt,
-          pinnedAt: s.pinnedAt ?? null,
-          ...(s.archivedAt ? { archived: true as const } : {}),
-          ...(s.older ? { older: true as const } : {}),
-        };
-      }),
+      chats: [
+        ...[...main.map((s) => ({ ...s, older: false })), ...topics, ...archived].map((s) => {
+          const unread = topicChatUnread[s.id] ?? 0;
+          const main = s.id === CONCIERGE_CHAT_ID;
+          return {
+            id: s.id,
+            name: s.name,
+            ...(s.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
+            main,
+            unread,
+            // Mock mode runs no turns, so every chat is idle.
+            activity: { kind: "idle" as const },
+            activityAt: s.activityAt,
+            pinnedAt: s.pinnedAt ?? null,
+            ...(s.archivedAt ? { archived: true as const } : {}),
+            ...(s.older ? { older: true as const } : {}),
+          };
+        }),
+        // Asked for, the chat on a connection comes among the topic chats.
+        ...(params.get("includeChannelChats") === "1" && status !== "archived"
+          ? [
+              {
+                id: mockConnectionChat.id,
+                name: mockConnectionChat.name,
+                main: false,
+                unread: 0,
+                activity: { kind: "idle" as const },
+                activityAt: mockConnectionChat.activityAt,
+                pinnedAt: null,
+                connection: mockConnectionChat.connection!,
+              },
+            ]
+          : []),
+      ],
     } satisfies ConciergeChatsResponse);
   }),
   http.post("/api/concierge/chats", async ({ request }) => {
@@ -1946,12 +2039,12 @@ export const handlers = [
   // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
   // working folders and instructions, kept in memory.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
-    const chat = chatSessions.find((s) => s.id === params.chatId);
+    const chat = [...chatSessions, mockConnectionChat].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
     return HttpResponse.json(mockChatSettings(chat));
   }),
   http.patch("/api/concierge/chats/:chatId/settings", async ({ params, request }) => {
-    const chat = chatSessions.find((s) => s.id === params.chatId);
+    const chat = [...chatSessions, mockConnectionChat].find((s) => s.id === params.chatId);
     if (!chat) return new HttpResponse(null, { status: 404 });
     const body = (await request.json()) as ConciergeChatSettingsUpdate;
     if (body.name !== undefined && chat.id === CONCIERGE_CHAT_ID) {
@@ -2008,6 +2101,7 @@ export const handlers = [
   // /sessions/search route above — MSW serves the first handler whose path
   // matches, and ":sessionId" would otherwise swallow "search".
   http.get("/api/chat/sessions/:sessionId", ({ params }) => {
+    if (params.sessionId === MOCK_CONNECTION_CHAT_ID) return HttpResponse.json(mockConnectionChat);
     const found = chatSessions.find((s) => s.id === params.sessionId);
     return found
       ? HttpResponse.json(found)
@@ -2346,12 +2440,16 @@ export const handlers = [
           serverName: "Ray's Lab",
           serverIcon: MOCK_SERVER_ICON,
           createdAt: Date.now(),
+          installationId: "mock-discord-lab",
+          trusted: mockTrusted.has("mock-discord-lab"),
         },
         {
           serverId: "200000000000000002",
           serverName: "Weekend Hikes",
           serverIcon: null,
           createdAt: Date.now(),
+          installationId: "mock-discord-hikes",
+          trusted: mockTrusted.has("mock-discord-hikes"),
         },
       ],
     }),
@@ -2400,6 +2498,9 @@ export const handlers = [
         {
           teamId: "T0MOCK",
           teamName: "Ray's Lab",
+          accountId: "T0MOCK/U0ROME",
+          installationId: "mock-slack-lab",
+          trusted: mockTrusted.has("mock-slack-lab"),
           you: mockTeamSlack.you,
           guardian: mockTeamSlack.you,
           members: {
@@ -2420,6 +2521,15 @@ export const handlers = [
   http.delete("/api/connections/slack-app/account/:teamId", () => {
     mockTeamSlack.you = null;
     return HttpResponse.json({ removed: true });
+  }),
+  // Trusting and stopping trusting a Slack workspace or Discord server above.
+  http.put("/api/access/trusted-installations/:installationId", ({ params }) => {
+    mockTrusted.add(String(params.installationId));
+    return HttpResponse.json({ installationId: params.installationId, trusted: true });
+  }),
+  http.delete("/api/access/trusted-installations/:installationId", ({ params }) => {
+    mockTrusted.delete(String(params.installationId));
+    return HttpResponse.json({ installationId: params.installationId, trusted: false });
   }),
   // An authorized grant is what puts Disconnect on a card, so seeding the three
   // above without this would make every one of those buttons fail locally.

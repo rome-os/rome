@@ -786,6 +786,16 @@
       "manage": "更多",
       "disconnect": "中斷連線： Discord"
     },
+    "community": {
+      "trust": {
+        "workspace": "這個工作區裡的人都可以使用 Rome",
+        "server": "這個伺服器裡的人都可以使用 Rome"
+      },
+      "trustFailed": {
+        "workspace": "無法更改這個工作區裡誰可以使用 Rome",
+        "server": "無法更改這個伺服器裡誰可以使用 Rome"
+      }
+    },
     "telegramUser": {
       "fallbackName": "Telegram 使用者",
       "disconnectFailedFallback": "無法中斷 Telegram 使用者帳號的連線。"
