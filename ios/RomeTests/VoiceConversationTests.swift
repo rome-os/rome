@@ -201,8 +201,8 @@ import Testing
         #expect(Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(0.2), after: sent))
         #expect(Composer.dropsSlotTap(.voice, at: start.addingTimeInterval(0.2), after: sent))
         #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .voice, at: start)))
-        // Send cleared a task chat's field, its place folded, and voice input moved under the finger.
-        #expect(Composer.dropsSlotTap(.listen, at: start.addingTimeInterval(0.2), after: sent))
+        // Stop ended a task chat's turn, its place folded, and voice input moved under the finger.
+        #expect(Composer.dropsSlotTap(.listen, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .stop, at: start)))
         // A later tap, or another tap on the same control, is the guardian's.
         #expect(!Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(Composer.slotDoubleTap), after: sent))
         #expect(!Composer.dropsSlotTap(.send, at: start.addingTimeInterval(0.2), after: sent))

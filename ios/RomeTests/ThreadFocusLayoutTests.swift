@@ -27,16 +27,16 @@ private func until(_ what: String, timeout: Duration = .seconds(60), _ condition
     }
 }
 
-/// Waits until `value` reads the same on three polls in a row.
+/// Waits until `value` reads the same on `polls` polls in a row, 10 ms apart.
 @MainActor
-private func settled<T: Equatable>(_ what: String, _ value: () -> T) async throws {
+private func settled<T: Equatable>(_ what: String, polls: Int = 3, _ value: () -> T) async throws {
     var last = value()
     var same = 0
     try await until("\(what) to settle") {
         let now = value()
         same = now == last ? same + 1 : 0
         last = now
-        return same >= 3
+        return same >= polls
     }
 }
 
@@ -247,7 +247,10 @@ private final class HeldAnimators {
         input.delegate?.textViewDidChange?(input)
         // Send takes its place beside the field once there is a draft, so the field narrows.
         try await until("Send to take its place") { input.convert(input.bounds, to: nil).width < empty.width }
-        try await settled("the composer") { input.convert(input.bounds, to: nil) }
+        // It narrows on a spring, which a busy runner can stall halfway: pin
+        // the frame only once it has held still for about twice the spring's
+        // length. Polls, not the clock: a stall then costs one poll, not the wait.
+        try await settled("the composer", polls: 60) { input.convert(input.bounds, to: nil) }
         let inputFrame = input.convert(input.bounds, to: nil)
         let row = try #require(store.rows.first { $0.ownMessageId == target })
         if pinned {

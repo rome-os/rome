@@ -371,8 +371,8 @@ struct Composer: View {
                         if !voice.active { slotRoomListening = slotRoom }
                         voice.toggle(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
                     }
-                    // An empty Send's place folds away as a send clears the field, which
-                    // can bring voice input under the second tap of a double tap.
+                    // An empty Send's place folds away as Stop ends a task chat's turn,
+                    // which can bring voice input under the second tap of a double tap.
                     if slotRoom { toggle() } else { tapSlot(.listen, toggle) }
                 }
             }
