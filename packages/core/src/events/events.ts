@@ -8,7 +8,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("events");
 
-// ---- Vocabulary (docs: watch-into-core/events.md, Terms) ----
+// ---- Vocabulary (docs/design/events.md, Concepts) ----
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 export type EventData = { [k: string]: Json };
@@ -116,7 +116,7 @@ interface KeyState {
 }
 
 /**
- * Events (watch-into-core/events.md): keeps each published event, owes it to
+ * Events (docs/design/events.md): keeps each published event, owes it to
  * every subscription of its topic until a handler answers, and hands it to
  * listeners at most once. Publishing is synchronous, so it joins a
  * transaction the caller has open.
@@ -184,7 +184,10 @@ export class Events {
     const { orderingKey, publisher } = event;
     if (
       orderingKey !== undefined &&
-      (orderingKey.length < 1 || orderingKey.length > MAX_ID || !NAME.test(orderingKey))
+      (typeof orderingKey !== "string" ||
+        orderingKey.length < 1 ||
+        orderingKey.length > MAX_ID ||
+        !NAME.test(orderingKey))
     ) {
       throw new EventsError(
         "invalid_event",
@@ -581,7 +584,12 @@ export class Events {
     }
     // A detached or deleted subscription's answer, or one after stop, changes nothing.
     if (this.attached.get(name) !== attached) return null;
-    const where = and(eq(eventDeliveries.consumer, name), eq(eventDeliveries.eventId, row.eventId));
+    // Topic first, so the primary key finds the row without scanning what the subscription owes.
+    const where = and(
+      eq(eventDeliveries.topic, row.topic),
+      eq(eventDeliveries.eventId, row.eventId),
+      eq(eventDeliveries.consumer, name),
+    );
     if (answer === "taken" || answer === "rejected") {
       this.db.delete(eventDeliveries).where(where).run();
       if (answer === "rejected")
