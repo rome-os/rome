@@ -2274,6 +2274,7 @@ async function main() {
         ...context,
         timeZone: context.timeZone ?? (await ownerTimezone(context.owner)),
       }),
+    stoppedChats: () => providerFailures.cards(),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
   const mailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);

@@ -1852,7 +1852,8 @@ export const conciergeBriefRuns = sqliteTable(
       | {
           id: string;
           fingerprint: string;
-          text: string;
+          /** Per-item text of a draft staged before a brief became one message. */
+          text?: string;
           deadlineRisk?: {
             evidenceId: string;
             evidenceFingerprint: string;

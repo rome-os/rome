@@ -17,7 +17,7 @@ Mail is the first consumer, `core:mail`. It stores the mail's metadata before it
 
 ## Alternatives
 
-- **Acknowledge per consumer in the connector's outbox.** Rejected because an app has no process of its own to redeliver from, so core would have to prompt it, and the outbox serves one producer while a core table serves any event published through `EventService`.
+- **Acknowledge per consumer in the producer's outbox.** Rejected because an outbox serves one producer and gives an event up after five failed publishes or a day, while mail must wait as long as its consumer needs. This holds when the Connector app's outbox moves into core ([Act and Watch live in core](act-and-watch-live-in-core.md), rome-os/rome#3552): the outbox still only hands events over, and `event_deliveries` keeps them until each consumer answers.
 - **Have the outbox wait until every subscriber has consumed the event.** Rejected because the bus broadcasts: publishing again to repair one consumer fires every routine and `defer` wait on that event again.
 - **Make routine fires durable and retry them until they succeed.** Rejected because a user's routine that sends a message would send it twice. Retrying the fire also keeps a routine run and several action executions per mail.
 - **Keep a mail-only queue in core.** Rejected because the same storage and answers serve any consumer that must not lose an event, for about the same code.

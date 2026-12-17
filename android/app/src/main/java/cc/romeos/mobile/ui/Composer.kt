@@ -262,15 +262,11 @@ fun Composer(
                         RomeMenu(
                             expanded = menu,
                             onDismiss = { menu = false },
-                            sections = listOf(
-                                MenuSection(
-                                    actions = listOf(
-                                        MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo) {
-                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                        },
-                                        MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
-                                    ),
-                                ),
+                            actions = listOf(
+                                MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo) {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
                             ),
                         )
                     }
