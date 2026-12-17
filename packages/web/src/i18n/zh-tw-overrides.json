@@ -659,6 +659,10 @@
     "zhCN": "你在 GitHub 上授权访问，随时可以在这里断开。",
     "zhTW": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
   },
+  "settings:connections.cards.google.user.bullets.send": {
+    "zhCN": "发送新邮件和回复，可以带抄送、密送和附件；每封都要你批准原文后才发出",
+    "zhTW": "傳送新郵件和回覆，可以帶副本、密件副本和附件；每封都要你核准原文後才發出"
+  },
   "settings:connections.cards.google.user.privacyNote": {
     "zhCN": "你在 Google 上授权访问。Rome 不会修改、加标签或删除你的邮件，你随时可以在这里断开。",
     "zhTW": "你在 Google 上授權存取。Rome 不會修改、加標籤或刪除你的郵件，你隨時可以在這裡中斷連線。"
