@@ -14,7 +14,7 @@ import { wallClock } from "../personal-data/domain/zoned-time.js";
 import { ConciergeBriefRuntime } from "./brief-runtime.js";
 import { HELD_BRIEF_KEY_PREFIX } from "../routines/synced-routine-key.js";
 import { ConciergeBriefSchedules, BRIEF_ACTION, briefRoutineKey } from "./brief-schedules.js";
-import { collectBriefSources } from "./brief-sources.js";
+import { collectBriefSources, type BriefSourceDeps } from "./brief-sources.js";
 import { localBriefContext } from "./brief-time.js";
 import type { BriefCandidate, BriefContext, BriefSlot } from "./brief.js";
 import { createLogger } from "../logger.js";
@@ -33,6 +33,7 @@ export interface BriefInstallDeps {
     { id: string | null; state: string | null; kindLabel: string; connectionKind: string }[]
   >;
   calendar(context: BriefContext): Promise<BriefCandidate[]>;
+  stoppedChats?: BriefSourceDeps["stoppedChats"];
 }
 
 /** Installs only proactive briefs. Dream and a shared external-data layer are outside this feature. */
@@ -93,6 +94,7 @@ export async function prepareConciergeBriefs(
           routineRuns: deps.routineRuns,
           connections: deps.connections,
           calendar: deps.calendar,
+          stoppedChats: deps.stoppedChats,
           legacyCutoff: migration.cutoff,
           settings: deps.settings,
           mailPolicy: async (source, target, owner, kind, exit) => {
@@ -306,8 +308,8 @@ export async function prepareConciergeBriefs(
           row?.enabled && trigger ? (dailyClockTimes(trigger.rrule, trigger.localTime) ?? []) : [];
         const language = await service.language().catch(() => null);
         const text = language?.startsWith("zh")
-          ? `邮件汇总已换成跨来源简报。${times.length ? `仍按你的设置在 ${times.join("、")} 运行，每份最多 6 件，无事不发。` : "简报保持暂停。"}邮件的即时提醒和汇总偏好不变。你可以随时说暂停简报。`
-          : `Mail digests are now cross-source briefs. ${times.length ? `Your schedule stays ${times.join(" and ")}, with up to six items each and silence when nothing is worth saying.` : "Your briefs remain paused."} Your immediate-mail and summary preferences are unchanged. Say pause briefs to stop them.`;
+          ? `邮件汇总已换成跨来源简报。${times.length ? `仍按你的设置在 ${times.join("、")} 运行，只说要紧的，无事不发。` : "简报保持暂停。"}邮件的即时提醒和汇总偏好不变。你可以随时说暂停简报。`
+          : `Mail digests are now cross-source briefs. ${times.length ? `Your schedule stays ${times.join(" and ")}, with only what matters and silence when nothing is worth saying.` : "Your briefs remain paused."} Your immediate-mail and summary preferences are unchanged. Say pause briefs to stop them.`;
         await service.sayAsRome(
           await service.ensureChatId(owner),
           { type: "text", content: text },

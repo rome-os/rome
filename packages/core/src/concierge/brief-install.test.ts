@@ -88,7 +88,7 @@ async function setup(existing = false, chats: { id: string; owner: string }[] = 
       await (service as unknown as ConciergeService).briefPublisher!.publish(
         String(options.sharedContext?.conciergeBriefRun),
         "main",
-        { items: pool.choice },
+        { text: pool.choice.map((item) => item.text).join(" "), items: pool.choice },
         async (text, id) => {
           messages.set(id, { role: "assistant", content: text });
           return id;
