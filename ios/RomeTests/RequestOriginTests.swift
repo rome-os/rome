@@ -39,6 +39,21 @@ final class OriginRecorder: URLProtocol, @unchecked Sendable {
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "rome_session=t" })
     }
 
+    /// The Connections list reads through `exchange`, and the instance writes
+    /// what each connection does in the language the request names: the
+    /// app's (tests run in English), whatever the phone's.
+    @Test func everyInstanceRequestNamesTheAppsLanguage() async throws {
+        OriginRecorder.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OriginRecorder.self]
+        let client = APIClient(origin: URL(string: "http://127.0.0.1:4141")!, token: { "t" }, configuration: configuration)
+        _ = try await client.exchange(method: "GET", apiPath: "/api/connections", json: nil)
+        _ = try await client.getData("/apps")
+        let requests = OriginRecorder.requests
+        #expect(requests.count == 2)
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Accept-Language") == "en" })
+    }
+
     @Test func aStoreAppsCardCallKeepsItsScopedIdAsOneSegment() async throws {
         OriginRecorder.reset()
         let configuration = URLSessionConfiguration.ephemeral

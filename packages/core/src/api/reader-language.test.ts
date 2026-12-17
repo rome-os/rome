@@ -22,6 +22,7 @@ describe("aboutLanguageFromHeader", () => {
     expect(aboutLanguageFromHeader("zh-Hant-TW")).toBe("zh-TW");
     expect(aboutLanguageFromHeader("zh-HK")).toBe("zh-TW");
     expect(aboutLanguageFromHeader("zh-Hans-US")).toBe("zh-CN");
+    expect(aboutLanguageFromHeader("zh-Hans-HK")).toBe("zh-CN");
     expect(aboutLanguageFromHeader("zh")).toBe("zh-CN");
   });
 

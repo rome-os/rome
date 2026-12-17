@@ -66,6 +66,8 @@ class InstanceSession(
 class InstanceApi(
     val session: InstanceSession,
     val http: OkHttpClient = Http.client,
+    /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
+    private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
 
@@ -74,8 +76,8 @@ class InstanceApi(
             .header("Cookie", "${session.cookieName}=$token")
             .header("Origin", originOf(originUrl))
             // OkHttp names no language; the instance writes words for the reader, such as what a
-            // connection lets the agent do, in the one this names, as the app tells it its language.
-            .header("Accept-Language", LanguageSync.code(Locale.getDefault().language))
+            // connection lets the agent do, in the one this names: the app's, so they match the screen.
+            .header("Accept-Language", language())
 
     fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
         val builder = originUrl.newBuilder().encodedPath("/api$path")

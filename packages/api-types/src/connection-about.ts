@@ -12,8 +12,8 @@ export type AboutLanguage = (typeof ABOUT_LANGUAGES)[number];
 
 /**
  * The language Rome writes in for one language tag, such as `zh-Hant-TW` or
- * `en-US`, or null for a language it does not write. Chinese reads as
- * Traditional for a Traditional script or a Taiwan, Hong Kong or Macau
+ * `en-US`, or null for a language it does not write. Chinese reads as its
+ * script says, and with none as Traditional for a Taiwan, Hong Kong or Macau
  * region, else as Simplified.
  */
 export function aboutLanguageOf(tag: unknown): AboutLanguage | null {
@@ -21,6 +21,7 @@ export function aboutLanguageOf(tag: unknown): AboutLanguage | null {
   const parts = tag.trim().toLowerCase().replaceAll("_", "-").split("-");
   if (parts[0] === "en") return "en";
   if (parts[0] !== "zh") return null;
+  if (parts.includes("hans")) return "zh-CN";
   if (parts.includes("hant") || parts.some((part) => ["tw", "hk", "mo"].includes(part))) {
     return "zh-TW";
   }
@@ -97,6 +98,12 @@ function namedBot(where: Place = { en: "", "zh-CN": "", "zh-TW": "" }): Written 
   return { en: words("en"), "zh-CN": words("zh-CN"), "zh-TW": words("zh-TW") };
 }
 
+/**
+ * Each kind's words, by its connection kind. The Traditional Chinese is
+ * written by hand beside the Simplified, as the dashboard's `pnpm i18n:zh-TW`
+ * once made it, and nothing converts one into the other: a change to a line
+ * changes it in all three languages.
+ */
 const ABOUT: Readonly<Record<string, Written>> = {
   telegram: namedBot(),
   telegram_user: {
@@ -353,7 +360,7 @@ const COMPOSIO: Written = {
 
 /** Words in `language`: its own, then Simplified Chinese for Traditional,
  *  then English. */
-function wordsIn(written: Written, language: AboutLanguage): Words {
+function inLanguage(written: Written, language: AboutLanguage): Words {
   return (
     (language === "en" ? undefined : written[language]) ??
     (language === "zh-TW" ? written["zh-CN"] : undefined) ??
@@ -369,7 +376,7 @@ function aboutOf(words: Words, lines = words.lines): KindAbout {
  *  says nothing of, such as a service through Composio. */
 export function kindAbout(kind: string, language: AboutLanguage): KindAbout | undefined {
   const written = Object.hasOwn(ABOUT, kind) ? ABOUT[kind] : undefined;
-  return written ? aboutOf(wordsIn(written, language)) : undefined;
+  return written ? aboutOf(inLanguage(written, language)) : undefined;
 }
 
 /** What one account lets the agent do, for a kind whose lines name the
@@ -383,13 +390,13 @@ export function accountAbout(
   const written = Object.hasOwn(ABOUT, kind) ? ABOUT[kind] : undefined;
   const name = account.name || account.handle;
   if (!written || !name) return undefined;
-  const words = wordsIn(written, language);
+  const words = inLanguage(written, language);
   return words.named ? aboutOf(words, words.named(name)) : undefined;
 }
 
 /** What the Composio account lets the agent do, in `language`. */
 export function composioAbout(language: AboutLanguage): KindAbout {
-  return aboutOf(wordsIn(COMPOSIO, language));
+  return aboutOf(inLanguage(COMPOSIO, language));
 }
 
 /** The kinds with each one's `about`, and each account's where its kind's

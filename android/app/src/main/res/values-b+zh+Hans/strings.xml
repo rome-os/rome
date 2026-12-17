@@ -437,6 +437,7 @@
     <string name="github_install_app">在一个仓库上安装 Rome 的 GitHub App</string>
     <string name="github_approve_personal">批准 %1$s 的新权限</string>
     <string name="github_approve_org">由 %1$s 的所有者批准新权限</string>
+    <string name="instance_language">zh-CN</string>
     <string name="connection_about_connected">这个连接让你的 agent 能</string>
     <string name="connection_about_unconnected">连接后，你的 agent 将能</string>
     <string name="connection_data_flow">数据去向</string>

@@ -280,11 +280,6 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(ConnectionAbout(json: .object(["lines": .array([])])) == nil)
     }
 
-    /// The instance writes in the app's language, whatever the phone's: tests run in English.
-    @Test func asksForTheAppsLanguage() {
-        #expect(APIClient.acceptLanguage == "en")
-    }
-
     /// A sign-in opens in the sheet, the setup is read until done, and the
     /// list reloads with the new account.
     @Test func connectFollowsASignInUntilDone() async {

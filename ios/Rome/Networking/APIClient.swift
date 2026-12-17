@@ -433,15 +433,19 @@ final class APIClient: Sendable {
         return request
     }
 
-    /// Every request to the instance: the session cookie, and the instance's
-    /// own origin. The server takes a cookie on the socket, and a change on
-    /// guarded routes (approvals, connections), only from its own origin, and
-    /// a native request sends none of its own.
+    /// Every request to the instance: the session cookie, the instance's own
+    /// origin, and the app's language. The server takes a cookie on the
+    /// socket, and a change on guarded routes (approvals, connections), only
+    /// from its own origin, and a native request sends none of its own. The
+    /// language is the app's own, not the one URLSession would name from the
+    /// phone's, so words the instance writes for the reader, such as what a
+    /// connection lets the agent do, match the screen.
     private func signIn(_ request: inout URLRequest) {
         if let token = token() {
             request.setValue("\(cookieName())=\(token)", forHTTPHeaderField: "Cookie")
         }
         request.setValue(Self.originString(origin), forHTTPHeaderField: "Origin")
+        request.setValue(Self.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         DevAccess.stamp(&request)
     }
 
@@ -463,10 +467,6 @@ final class APIClient: Sendable {
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        // The app's own language, not the one URLSession would name from the
-        // phone's languages, so words the instance writes for the reader,
-        // such as what a connection lets the agent do, match the screen.
-        request.setValue(Self.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         signIn(&request)
         return request
     }
