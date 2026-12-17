@@ -39,6 +39,7 @@ const listWatchSources = (d: WatchSourceDeps) => {
   const env: WatchEnv = {
     app: {} as AppActionRuntimeDeps,
     relayDepositUrl: d.relayDepositUrl,
+    relayEndpointUrl: async () => null,
     composio: {
       signedIn: d.composioSignedIn,
       accounts: d.composioAccounts,

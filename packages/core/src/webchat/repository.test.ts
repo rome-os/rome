@@ -2343,6 +2343,53 @@ describe("WebChatRepository", () => {
       await expect(repo.getTraceContentsByTurns([])).resolves.toEqual([]);
     });
 
+    it("serves a stored summary instead of the blocks until a block is written", async () => {
+      await repo.createSession("sess-summary", "Summary");
+      const append = (startSeq: number, blocks: unknown[]) =>
+        repo.appendTraceBlocks({
+          messageId: "msg-summary",
+          sessionId: "sess-summary",
+          turnId: "turn-summary",
+          startSeq,
+          blocks,
+        });
+      const read = { messageIds: ["msg-summary"], storedSummaryVersion: 1 };
+      const turn = { sessionId: "sess-summary", turnId: "turn-summary" };
+      await append(0, [{ type: "thinking", content: "hmm" }, resultBlock]);
+      const merged = JSON.stringify([{ type: "thinking", content: "hmm" }, resultBlock]);
+
+      // Before anything is stored, a read returns the blocks and how many there were.
+      await expect(repo.getTraceContents("sess-summary", read)).resolves.toEqual([
+        { id: "msg-summary", content: merged, blockCount: 2 },
+      ]);
+
+      await repo.storeTraceSummary("msg-summary", '{"totalSteps":7}', 2, 1);
+      await expect(repo.getTraceContents("sess-summary", read)).resolves.toEqual([
+        { id: "msg-summary", content: "[]", summary: '{"totalSteps":7}' },
+      ]);
+      await expect(
+        repo.getTraceContentsByTurns([turn], { storedSummaryVersion: 1 }),
+      ).resolves.toEqual([
+        { ...turn, id: "msg-summary", content: "[]", summary: '{"totalSteps":7}' },
+      ]);
+      // Reads that did not ask for summaries see the blocks as before.
+      await expect(repo.getTraceContents("sess-summary")).resolves.toEqual([
+        { id: "msg-summary", content: merged },
+      ]);
+      // A summary stored by another version counts as none: the blocks come back.
+      await expect(
+        repo.getTraceContents("sess-summary", { ...read, storedSummaryVersion: 2 }),
+      ).resolves.toEqual([{ id: "msg-summary", content: merged, blockCount: 2 }]);
+
+      // A block written afterwards clears the summary, and one made from the
+      // blocks read before that block is not kept.
+      await append(2, [{ type: "text", content: "more" }]);
+      await repo.storeTraceSummary("msg-summary", '{"totalSteps":7}', 2, 1);
+      await expect(repo.getTraceContents("sess-summary", read)).resolves.toEqual([
+        expect.objectContaining({ id: "msg-summary", blockCount: 3 }),
+      ]);
+    });
+
     it("rejects a replayed seq atomically without double-counting accounting", async () => {
       await repo.createSession("sess-replay", "Replay");
       await repo.appendTraceBlocks({

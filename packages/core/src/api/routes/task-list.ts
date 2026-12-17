@@ -13,6 +13,7 @@ import type { LiveEventEmit } from "../../lib/live-event.js";
 import type { ApiDeps } from "../deps.js";
 import { streamEvents } from "./concierge.js";
 import { updateRoutine } from "../../routines/update.js";
+import { currentChatOwner } from "../../access/session-actor.js";
 
 type TaskListApiDeps = Pick<
   ApiDeps,
@@ -80,9 +81,10 @@ function subscribeChatTasks(
 /**
  * A Concierge chat's task list: its task chats and what runs for it on its
  * own, and the actions of its rows: Stop a task chat at work, cancel a
- * reminder, unfollow, and pause, resume or delete a routine. Every route is
- * any member's: an archived chat is not found, and an action reaches only a
- * row the chat's list shows.
+ * reminder, unfollow, pause, resume or delete a routine, and pause or resume
+ * the daily briefs. Every route is any member's: an archived chat is not
+ * found, and an action reaches only a row the chat's list shows to the
+ * person asking, so only the owner reaches their daily briefs.
  * docs/domains/chats.md#task-list
  */
 export function chatTaskListRoutes(deps: TaskListApiDeps): Hono {
@@ -111,8 +113,9 @@ export function chatTaskListRoutes(deps: TaskListApiDeps): Hono {
     if (at instanceof Response) return at;
     // The clients' `?grouping=panel` names the only grouping there is.
     const endedBefore = c.req.query("endedBefore") || undefined;
+    const viewer = await currentChatOwner();
     return c.json(
-      (await at.list.read(at.chatId, at.owner, { endedBefore })) satisfies TaskListResponse,
+      (await at.list.read(at.chatId, at.owner, { endedBefore, viewer })) satisfies TaskListResponse,
     );
   });
 
@@ -249,6 +252,31 @@ export function chatTaskListRoutes(deps: TaskListApiDeps): Hono {
         return c.json({ error: "No such routine in this chat" }, 404);
       }
       if (result.status === "refused") return c.json({ error: result.error }, 400);
+      return c.json({ ok: true });
+    });
+  }
+
+  // Pauses or resumes the owner's daily briefs, as their row's Pause and
+  // Resume do: by the brief's own rule, which keeps a morning time and the
+  // owner's saved choice in step, never as a plain routine.
+  for (const [path, enabled] of [
+    ["pause", false],
+    ["resume", true],
+  ] as const) {
+    app.post(`/chats/:chatId/tasks/brief/${path}`, async (c) => {
+      const at = await gate(c);
+      if (at instanceof Response) return at;
+      const viewer = await currentChatOwner();
+      const { briefs } = await at.list.parts(at.chatId, at.owner, viewer);
+      const schedules = at.concierge.briefSchedules;
+      if (!briefs?.length || !schedules) {
+        return c.json({ error: "No daily briefs in this chat" }, 404);
+      }
+      try {
+        await schedules.configure(at.owner, enabled);
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+      }
       return c.json({ ok: true });
     });
   }

@@ -893,6 +893,66 @@ describe("Routines API", () => {
     const [row] = await testDb.db.select().from(routines).where(eq(routines.id, id));
     expect(row).toBeDefined();
   });
+
+  it("leaves Rome's own routines off the list, and refuses to pause, rename or delete one, but not a legacy digest", async () => {
+    const own = [
+      { id: "collector", key: "source-collector:google", name: "Collect Gmail" },
+      {
+        id: "follow",
+        key: "concierge-follow:github:rome-os/rome:push",
+        name: "Follow rome-os/rome (GitHub)",
+      },
+      { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
+      { id: "visitor-brief", key: "concierge-brief:concierge-v-1:daily", name: "Daily briefs" },
+      { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
+    ];
+    // An owner whose custom schedule stayed on the digest path keeps it as a routine.
+    const legacy = { id: "digest", key: "concierge-digest:21:30", name: "Digest at 21:30" };
+    for (const row of [...own, legacy, { id: "mine", key: null, name: "Water the plants" }]) {
+      await testDb.db.insert(routines).values({
+        ...row,
+        enabled: true,
+        trigger: {
+          type: "schedule",
+          tzid: "UTC",
+          tzMode: "floating",
+          localTime: "08:00",
+          rrule: "FREQ=DAILY",
+        },
+        actionName: "some_action",
+        args: {},
+        createdAt: new Date(),
+      });
+    }
+
+    const listed = (await (await app.request("/routines")).json()) as { name: string }[];
+    expect(listed.map((r) => r.name).sort()).toEqual(["Digest at 21:30", "Water the plants"]);
+    for (const enabled of [false, true]) {
+      const patch = await app.request("/routines/digest", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      expect(patch.status).toBe(200);
+      expect(((await patch.json()) as { enabled: boolean }).enabled).toBe(enabled);
+    }
+
+    for (const { id } of own) {
+      for (const body of [{ enabled: false }, { name: "Mine now" }]) {
+        const patch = await app.request(`/routines/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(patch.status).toBe(400);
+        expect(((await patch.json()) as { error: string }).error).toMatch(/Rome's own routines/);
+      }
+      const del = await app.request(`/routines/${id}`, { method: "DELETE" });
+      expect(del.status).toBe(403);
+      const [row] = await testDb.db.select().from(routines).where(eq(routines.id, id));
+      expect(row).toMatchObject({ enabled: true });
+    }
+  });
 });
 
 // Routines fire path — exercises POST /routines → engine.activate → provider

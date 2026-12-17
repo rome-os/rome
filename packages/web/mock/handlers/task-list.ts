@@ -239,6 +239,7 @@ function fixture(): TaskListParts {
         lastRun: { status: "success", firedAt: now - 6 * 24 * HOUR },
       },
     ],
+    briefs: [{ kind: "brief", times: ["09:00", "18:00"], enabled: true, nextAt: now + 3 * HOUR }],
   };
 }
 
@@ -369,6 +370,13 @@ export const taskListHandlers = [
     if (!item || (params.what !== "pause" && params.what !== "resume")) return notFound("routine");
     item.enabled = params.what === "resume";
     item.nextRunAt = item.enabled ? Date.now() + 20 * HOUR : null;
+    return HttpResponse.json({ ok: true });
+  }),
+  http.post("/api/chats/:chatId/tasks/brief/:what", ({ params }) => {
+    const item = partsOf(String(params.chatId)).briefs?.[0];
+    if (!item || (params.what !== "pause" && params.what !== "resume")) return notFound("brief");
+    item.enabled = params.what === "resume";
+    item.nextAt = item.enabled ? Date.now() + 3 * HOUR : null;
     return HttpResponse.json({ ok: true });
   }),
   http.delete("/api/chats/:chatId/tasks/routines/:routineId", ({ params }) => {
