@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { platformName } from "@/lib/connection-chat";
 import { useTranslation } from "react-i18next";
-import { Folder, Laptop, Plus, X } from "lucide-react";
+import { Folder, Laptop, Plus, UserRound, X } from "lucide-react";
 import {
   CHAT_DECISIONS_MAX,
   type ChatDecision,
@@ -106,9 +106,10 @@ interface ChatSettingsDialogProps {
  * until Save, which sends only what the owner changed: a changed list or
  * notes go whole, with what the dialog read, so a change made meanwhile is
  * never overwritten; a removed decision goes by its id. The server checks a
- * newly added device folder and answers why it cannot use it. Everyone who
- * opens the chat changes its instructions; an older server that answers
- * `canChangeInstructions: false` gets them read-only.
+ * newly added device folder and answers why it cannot use it. One rule
+ * covers every setting (docs/domains/chats.md#chat-settings): the server's
+ * `canEdit` says whether the caller edits them, and someone who may not sees
+ * them all read-only, with no Save. Another owner's chat names its owner.
  */
 export function ChatSettingsDialog({
   open,
@@ -134,14 +135,14 @@ export function ChatSettingsDialog({
   const [decisions, setDecisions] = useState<ChatDecision[]>([]);
   // Decisions taken out here, which go on Save.
   const [removed, setRemoved] = useState<string[]>([]);
-  const [canChange, setCanChange] = useState(true);
+  const [canEdit, setCanEdit] = useState(true);
+  // Another owner's name, when the chat is not the caller's.
+  const [owner, setOwner] = useState<string | null>(null);
   // The chat's model, as its composer's picker sets it; Auto lets Rome choose.
   const [model, setModel] = useState<string | null>(null);
   const modelReadRef = useRef<string | null>(null);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const signedIn = useSignedInProviders();
-  // A chat on a connection's model is the whole chat's: only its owner picks it.
-  const canPickModel = !connectionPlatform || canChange;
   const readRef = useRef<Read>({ name: "", folders: [], notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -184,7 +185,8 @@ export function ChatSettingsDialog({
         setFolders(settings.workingFolders);
         setNotes(settings.notes ?? "");
         setDecisions(settings.decisions ?? []);
-        setCanChange(settings.canChangeInstructions !== false);
+        setCanEdit(settings.canEdit !== false);
+        setOwner(settings.owner ?? null);
         setFixedName(settings.fixedName === true);
         setLoaded(true);
       })
@@ -265,13 +267,12 @@ export function ChatSettingsDialog({
       ...(JSON.stringify(nextFolders) !== JSON.stringify(read.folders)
         ? { workingFolders: nextFolders, expectedWorkingFolders: read.folders }
         : {}),
-      ...(canChange && nextNotes !== read.notes
+      ...(canEdit && nextNotes !== read.notes
         ? { notes: nextNotes, expectedNotes: read.notes }
         : {}),
-      ...(canChange && removed.length > 0 ? { removeDecisions: removed } : {}),
+      ...(canEdit && removed.length > 0 ? { removeDecisions: removed } : {}),
     };
-    const nextModel =
-      canPickModel && model !== null && model !== modelReadRef.current ? model : null;
+    const nextModel = canEdit && model !== null && model !== modelReadRef.current ? model : null;
     if (Object.keys(update).length === 0 && nextModel === null) {
       onClose();
       return;
@@ -337,6 +338,24 @@ export function ChatSettingsDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-5">
+          {/* Whose chat it is, when it is not the caller's, and why someone
+              who may not edit it sees it read-only. */}
+          {owner || !canEdit ? (
+            <div
+              className="flex flex-col gap-1 rounded-8 bg-muted px-3 py-2"
+              data-chat-settings-owner
+            >
+              {owner ? (
+                <p className="flex min-w-0 items-center gap-2 text-ui text-foreground">
+                  <UserRound className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
+                  <span className="truncate">{t("chatSettings.ownerName", { owner })}</span>
+                </p>
+              ) : null}
+              {canEdit ? null : (
+                <p className="text-aux text-muted-foreground">{t("chatSettings.readOnly")}</p>
+              )}
+            </div>
+          ) : null}
           <Field>
             <FieldLabel htmlFor={`${errorId}-name`}>{t("chatSettings.name")}</FieldLabel>
             {/* The main chat, an app main chat and a chat on a connection keep
@@ -345,7 +364,7 @@ export function ChatSettingsDialog({
               ref={nameRef}
               id={`${errorId}-name`}
               value={main ? t("recentChats.mainChat", { ns: "common" }) : (keptName ?? name)}
-              disabled={!loaded || keepsName}
+              disabled={!loaded || keepsName || !canEdit}
               onChange={(event) => setName(event.target.value)}
             />
             {connectionPlatform ? (
@@ -369,13 +388,10 @@ export function ChatSettingsDialog({
                   onOpenChange={setModelMenuOpen}
                   value={model}
                   onChange={setModel}
-                  disabled={!loaded || !canPickModel}
+                  disabled={!loaded || !canEdit}
                   signedIn={signedIn}
                 />
               </div>
-            )}
-            {canPickModel ? null : (
-              <FieldDescription>{t("chatSettings.modelOwnerOnly")}</FieldDescription>
             )}
           </Field>
           <section aria-labelledby={`${errorId}-folders`} className="flex flex-col gap-2">
@@ -407,30 +423,34 @@ export function ChatSettingsDialog({
                       <span className="min-w-0 flex-1 truncate text-ui" title={pathOf(row)}>
                         {label}
                       </span>
-                      <IconButton
-                        size="sm"
-                        label={t("chatSettings.remove", { folder: label })}
-                        icon={<X aria-hidden />}
-                        onClick={() =>
-                          setFolders((current) => current.filter((_, at) => at !== index))
-                        }
-                      />
+                      {canEdit ? (
+                        <IconButton
+                          size="sm"
+                          label={t("chatSettings.remove", { folder: label })}
+                          icon={<X aria-hidden />}
+                          onClick={() =>
+                            setFolders((current) => current.filter((_, at) => at !== index))
+                          }
+                        />
+                      ) : null}
                     </li>
                   );
                 })}
               </ul>
             )}
             <div className="relative">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!loaded}
-                onClick={() => setPickerOpen((value) => !value)}
-              >
-                <Plus aria-hidden />
-                {t("chatSettings.addFolder")}
-              </Button>
+              {canEdit ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!loaded}
+                  onClick={() => setPickerOpen((value) => !value)}
+                >
+                  <Plus aria-hidden />
+                  {t("chatSettings.addFolder")}
+                </Button>
+              ) : null}
               <ProjectSelector
                 hideTrigger
                 modal
@@ -482,10 +502,6 @@ export function ChatSettingsDialog({
               <h3 id={`${errorId}-instructions`} className="text-ui font-medium text-foreground">
                 {t("chatSettings.instructions")}
               </h3>
-              {/* Only someone who cannot change them is told why. */}
-              {canChange ? null : (
-                <p className="text-aux text-muted-foreground">{t("chatSettings.ownerOnly")}</p>
-              )}
             </div>
             <Field>
               <FieldLabel htmlFor={`${errorId}-notes`}>{t("chatSettings.notes")}</FieldLabel>
@@ -498,7 +514,7 @@ export function ChatSettingsDialog({
                 value={notes}
                 placeholder={t("chatSettings.notesPlaceholder")}
                 disabled={!loaded}
-                readOnly={!canChange}
+                readOnly={!canEdit}
                 aria-invalid={notesTooLong || undefined}
                 aria-describedby={notesTooLong ? `${errorId}-notes-length` : undefined}
                 onChange={(event) => setNotes(event.target.value)}
@@ -544,7 +560,7 @@ export function ChatSettingsDialog({
                           })}
                         </span>
                       </div>
-                      {canChange ? (
+                      {canEdit ? (
                         <IconButton
                           size="sm"
                           label={t("chatSettings.removeDecision", { decision: decision.text })}
@@ -573,9 +589,11 @@ export function ChatSettingsDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             {t("chatSettings.cancel")}
           </Button>
-          <Button type="submit" disabled={!loaded || saving || notesTooLong}>
-            {t("chatSettings.save")}
-          </Button>
+          {canEdit ? (
+            <Button type="submit" disabled={!loaded || saving || notesTooLong}>
+              {t("chatSettings.save")}
+            </Button>
+          ) : null}
         </DialogFooter>
       </form>
     </Dialog>

@@ -161,6 +161,26 @@
         }
       }
     },
+    "Only the chat's owner changes these settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有这个对话的所有者能改这些设置。"
+          }
+        }
+      }
+    },
+    "Owner: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有者：%@"
+          }
+        }
+      }
+    },
     "Remove “%@”" : {
       "localizations" : {
         "zh-Hans" : {

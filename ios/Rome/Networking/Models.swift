@@ -1348,12 +1348,25 @@ struct ChatSettings: Codable, Equatable, Sendable {
     var notes: String? = nil
     /// What the Concierge recorded in the chat, oldest first.
     var decisions: [ChatDecision]? = nil
-    /// The caller changes its instructions: always, except on an older
-    /// instance, which lets only the chat's own person.
+    /// Whether the caller edits these settings, every one of them alike
+    /// (docs/domains/chats.md#chat-settings). Absent from older instances.
+    var canEdit: Bool? = nil
+    /// The same as `canEdit`, which an older instance sends alone: false to
+    /// anyone but the chat's own person, and it then refuses only the
+    /// instructions.
     var canChangeInstructions: Bool? = nil
+    /// The owner's name, as All chats labels their chats, when the chat is
+    /// not the caller's own. Absent from older instances.
+    var owner: String? = nil
     /// The chat keeps its name, as a chat on a connection keeps its
     /// platform's. Absent from older instances.
     var fixedName: Bool? = nil
+
+    /// The caller edits every setting: on an older instance, all but the
+    /// instructions, which `editsInstructions` says.
+    var editsAll: Bool { canEdit ?? true }
+    /// The caller changes the notes and removes decisions.
+    var editsInstructions: Bool { canEdit ?? (canChangeInstructions != false) }
 }
 
 /// A decision the Concierge recorded in a chat: an authorization or a

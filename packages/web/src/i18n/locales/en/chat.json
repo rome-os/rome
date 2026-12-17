@@ -1022,7 +1022,8 @@
     "nameRequired": "Enter a name.",
     "mainTitle": "Settings",
     "instructions": "Instructions",
-    "ownerOnly": "Only the chat's owner changes these.",
+    "readOnly": "Only the chat's owner changes these settings.",
+    "ownerName": "Owner: {{owner}}",
     "notes": "Your instructions",
     "notesPlaceholder": "Check with me before changing code.",
     "notesTooLong": "Keep it under {{max}} characters.",
@@ -1032,7 +1033,6 @@
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”",
     "model": "Model",
-    "modelOwnerOnly": "Only the chat's owner picks its model.",
     "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
   },
   "connectionChat": {

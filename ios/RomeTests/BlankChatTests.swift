@@ -197,6 +197,17 @@ import Testing
         #expect(settings.notes == "Be brief.")
         #expect(settings.decisions?.first?.scope == "authorization")
         #expect(settings.canChangeInstructions == false)
+        // An older instance sends only the old field: it locks the instructions alone.
+        #expect(settings.editsAll && !settings.editsInstructions)
+    }
+
+    @Test func oneEditRightCoversEverySettingAndTheOwnerIsNamed() throws {
+        let json = #"{"name":"Trip","workingFolders":[],"notes":"","decisions":[],"canEdit":false,"canChangeInstructions":false,"owner":"Ada"}"#
+        let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8))
+        #expect(settings.owner == "Ada")
+        #expect(!settings.editsAll && !settings.editsInstructions)
+        let open = try JSONDecoder().decode(ChatSettings.self, from: Data(#"{"name":"Trip","workingFolders":[],"canEdit":true}"#.utf8))
+        #expect(open.editsAll && open.editsInstructions && open.owner == nil)
     }
 
     @Test func theDefaultProjectIsNoFolderToPick() throws {

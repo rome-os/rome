@@ -115,7 +115,7 @@ describe("a chat on a connection on the chat routes", () => {
     await expect(sent.json()).resolves.toMatchObject({ code: "on_connection" });
   });
 
-  it("lets only the owner who keeps it pin it or pick its model", async () => {
+  it("lets only the owner who keeps it pin it, and the whole team pick its model", async () => {
     expect((await request(ann, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(403);
     const pin = await request(guardian, at("/pin"), json("PATCH", { pinned: true }));
     expect(pin.status).toBe(200);
@@ -125,9 +125,10 @@ describe("a chat on a connection on the chat routes", () => {
       200,
     );
     expect((await deps.webchatRepo.getSession(chatId))?.pinnedAt ?? null).toBeNull();
+    // Its model is one of its Settings, which are the team's.
     expect(
       (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
-    ).toBe(403);
+    ).toBe(200);
     // A platform thread is no fork: its owner picks its model too.
     const thread = `/chat/sessions/${encodeURIComponent(threadId)}/model`;
     expect(

@@ -1022,7 +1022,8 @@
     "nameRequired": "请输入名称。",
     "mainTitle": "设置",
     "instructions": "指令",
-    "ownerOnly": "只有这个对话的主人能改这些。",
+    "readOnly": "只有这个对话的所有者能改这些设置。",
+    "ownerName": "所有者：{{owner}}",
     "notes": "你的指令",
     "notesPlaceholder": "改代码前先和我确认。",
     "notesTooLong": "请控制在 {{max}} 字以内。",
@@ -1032,7 +1033,6 @@
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”",
     "model": "模型",
-    "modelOwnerOnly": "只有这个对话的所有者能选模型。",
     "connectionShared": "这些设置对这个 {{platform}} 对话里的所有人生效。名称跟随 {{platform}}，不能在这里修改。"
   },
   "connectionChat": {

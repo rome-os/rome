@@ -630,6 +630,7 @@ describe("/concierge/chats/:chatId/settings", () => {
       testDb,
       {
         ownerOfConciergeChat: async (id: string) => (chats[id] ? "guardian" : null),
+        owners: { profileOf: async () => ({ name: "Eric", email: "eric@example.com" }) },
         chatSettings: async (id: string) =>
           chats[id]
             ? {
@@ -686,6 +687,7 @@ describe("/concierge/chats/:chatId/settings", () => {
         workingFolders: [{ kind: "project", path: "rome" }],
         notes: "Discuss first.",
         decisions: [],
+        canEdit: true,
         canChangeInstructions: true,
         // The main chat keeps its name.
         ...(id === "concierge" ? { fixedName: true } : {}),
@@ -694,11 +696,18 @@ describe("/concierge/chats/:chatId/settings", () => {
     expect((await app().request("/concierge/chats/gone/settings", guardian)).status).toBe(404);
   });
 
-  it("tells another member they can change the instructions too", async () => {
+  it("tells another member whose chat it is, and that they edit it too", async () => {
     const res = await app().request("/concierge/chats/concierge/settings", ann);
-    await expect(res.json()).resolves.toMatchObject({ canChangeInstructions: true });
-    const ok = await patch("topic-1", { workingFolders: [] }, ann);
-    await expect(ok.json()).resolves.toMatchObject({ canChangeInstructions: true });
+    await expect(res.json()).resolves.toMatchObject({
+      canEdit: true,
+      canChangeInstructions: true,
+      owner: "Eric",
+    });
+    const changed = await patch("topic-1", { workingFolders: [] }, ann);
+    await expect(changed.json()).resolves.toMatchObject({ canEdit: true, owner: "Eric" });
+    // The owner's own read names nobody.
+    const own = await app().request("/concierge/chats/topic-1/settings", guardian);
+    expect(((await own.json()) as { owner?: string }).owner).toBeUndefined();
   });
 
   it("changes them as the chat's owner, whoever asks, and says why a change is refused", async () => {
@@ -750,15 +759,20 @@ describe("/concierge/chats/:chatId/settings", () => {
     ).toBe(200);
   });
 
-  it("changes a chat's notes and decisions for another member, as the chat's owner", async () => {
+  it("changes every setting for another member, as the chat's owner", async () => {
     for (const id of ["topic-1", "concierge"]) {
-      for (const body of [{ notes: "Just do it." }, { removeDecisions: ["d1"] }]) {
+      for (const body of [
+        { notes: "Just do it." },
+        { removeDecisions: ["d1"] },
+        { workingFolders: [] },
+      ]) {
         const changed = await patch(id, body, ann);
         expect(changed.status).toBe(200);
         expect(updates.at(-1)).toEqual([id, "guardian", expect.objectContaining(body)]);
       }
     }
-    expect(updates).toHaveLength(4);
+    expect((await patch("topic-1", { name: "Mine" }, ann)).status).toBe(200);
+    expect(updates).toHaveLength(7);
   });
 });
 
@@ -950,6 +964,7 @@ describe("chats on connections", () => {
       workingFolders: [],
       notes: "",
       decisions: [],
+      canEdit: true,
       canChangeInstructions: true,
       fixedName: true,
     });
@@ -960,6 +975,11 @@ describe("chats on connections", () => {
         headers: { "Content-Type": "application/json", ...actor.headers },
       });
     expect((await patch({ name: "Plans" })).status).toBe(400);
+    // The team's to edit: a member changes the guardian's, and is told whose it is.
+    await expect((await routes.request(at, ann)).json()).resolves.toMatchObject({
+      canEdit: true,
+      owner: expect.any(String),
+    });
     const changed = await patch({ notes: "Tell me less." }, ann);
     expect(changed.status).toBe(200);
     await expect(changed.json()).resolves.toMatchObject({

@@ -1546,7 +1546,10 @@ function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSett
     workingFolders: topicWorkingFolders[chat.id] ?? [],
     notes: instructions.notes,
     decisions: instructions.decisions,
+    canEdit: true,
     canChangeInstructions: true,
+    // Ada's topic chat, listed under All chats, names her.
+    ...(chat.id === "mock-other-owner-topic" ? { owner: "ada@example.com" } : {}),
     // The main chat and a chat on a connection keep their names.
     ...(chat.id === CONCIERGE_CHAT_ID || mockConnectionChats.some((c) => c.id === chat.id)
       ? { fixedName: true as const }

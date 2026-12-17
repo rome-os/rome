@@ -2386,18 +2386,21 @@ export async function buildConciergeTools(
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
-          // A chat's instructions are its own person's words: only a turn
-          // their own message started changes them, whatever a decision's
-          // scope. A task event's, an automation's or another person's turn
-          // never does, so text a task read can never become a lasting rule.
+          // A chat's instructions are its team's words, as its Settings are
+          // (docs/domains/chats.md#chat-settings): only a turn a member of
+          // this Rome started with their own message changes them, the
+          // guardian or a member, whatever a decision's scope. A task event's,
+          // an automation's (Rome's loopback work), a community account's or a
+          // stranger's turn never does, so text a task read or someone outside
+          // wrote can never become a lasting rule.
           if (
             (args.notes !== undefined ||
               args.addDecisions !== undefined ||
               args.removeDecisions !== undefined) &&
-            !(isPerson(actor) && sessionOwnerKey(actor) === owner)
+            !(isPerson(actor) && !(actor.kind === "guardian" && actor.via === "loopback"))
           ) {
             throw new Error(
-              "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
+              "Not recorded: only members of this Rome, in their own message, can change this chat's instructions. Nothing was changed.",
             );
           }
           // On a connection anyone in the chat may write, and a working

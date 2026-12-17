@@ -1666,10 +1666,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   };
 
   /**
-   * A chat on a connection whose own settings the caller changes, such as its
-   * pin and its model: only the owner who keeps them, since they are the
-   * whole chat's (docs/domains/chats.md#chat-on-a-connection). A 403 answers
-   * anyone else; null for a chat that is not one.
+   * A chat on a connection whose pin the caller changes: only the owner who
+   * keeps the chat, since its pin is the whole chat's
+   * (docs/domains/chats.md#chat-on-a-connection). A 403 answers anyone else;
+   * null for a chat that is not one.
    */
   const ownConnectionChat = async (
     c: Context,
@@ -3475,7 +3475,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ? {
             name: onConnection.chat.name,
             connection: connectionOf(onConnection.chat),
-            // Whether the caller keeps its settings, its model and its pin.
+            // Whether the caller keeps the chat: its pin and its read mark.
+            // Its Settings are anyone's who opens them (`canChange`).
             canChangeSettings: onConnection.chat.owner === (await currentChatOwner()),
           }
         : {}),
@@ -3644,8 +3645,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.patch("/chat/sessions/:id/model", async (c) => {
     const sessionId = c.req.param("id");
     // A chat on a connection's model is the whole chat's, picked in its
-    // Settings: only the owner who keeps them picks it.
-    const onConnection = await ownConnectionChat(c, sessionId);
+    // Settings: anyone who opens them picks it, as every setting there.
+    const onConnection = await findConnectionChat(sessionId);
     const lookup = onConnection ?? (await getTopLevelWebchatSession(c, sessionId));
     if ("response" in lookup) return lookup.response;
     // A fork chat promoted to a chat runs on its branch's thread; picking a
