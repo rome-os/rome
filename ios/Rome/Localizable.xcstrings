@@ -41,26 +41,6 @@
         }
       }
     },
-    "Everyone in this %@ chat shares these settings." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这些设置对这个 %@ 对话里的所有人生效。"
-          }
-        }
-      }
-    },
-    "chat" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对话"
-          }
-        }
-      }
-    },
     "Already on. Open Routines to see it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -111,16 +91,6 @@
         }
       }
     },
-    "Decisions you hand over in this chat show up here." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你在这个对话里交给 Rome 决定的事会显示在这里。"
-          }
-        }
-      }
-    },
     "Instructions" : {
       "localizations" : {
         "zh-Hans" : {
@@ -151,12 +121,22 @@
         }
       }
     },
-    "Only the chat's owner changes these." : {
+    "These settings can't be changed from here." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有这个对话的主人能改这些。"
+            "value" : "这里不能修改这些设置。"
+          }
+        }
+      }
+    },
+    "Owner: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有者：%@"
           }
         }
       }

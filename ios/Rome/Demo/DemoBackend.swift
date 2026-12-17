@@ -386,7 +386,8 @@ final class DemoBackend: RomeBackend {
     func chatSettings(chatId: String) async throws -> ChatSettings {
         if let settings = demoChatSettings[chatId] { return settings }
         if chatId == Self.discordChatID {
-            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canChangeInstructions: true, fixedName: true)
+            // Kept by another member: Settings name her, and the team edits them.
+            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canEdit: true, canChangeInstructions: true, owner: "Ana Silva", fixedName: true)
         }
         if chatId == conciergeChatID {
             return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)

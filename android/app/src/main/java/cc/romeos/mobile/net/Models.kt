@@ -460,7 +460,10 @@ data class ChatSettings(
     val notes: String? = null,
     /** What the Concierge recorded in the chat, oldest first. */
     val decisions: List<ChatDecision>? = null,
-    /** The caller is the chat's own person, the only one who changes its instructions. */
+    /**
+     * The caller changes its instructions: always, except on an older instance, which lets
+     * only the chat's own person.
+     */
     val canChangeInstructions: Boolean? = null,
 )
 

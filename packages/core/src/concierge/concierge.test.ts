@@ -1017,24 +1017,30 @@ describe("Concierge tools", () => {
       // What the Concierge does there stays the guardian's.
       expect(await s.service.ownerOfChat(chatId)).toBe("guardian");
       expect(await s.service.ownerOfTaskList(chatId)).toBe("guardian");
-      // Through the Concierge, only the guardian records its instructions, as before.
+      // Through the Concierge, the guardian or a member records its
+      // instructions in a turn their own message started, as in any chat.
       const ann: SessionActor = {
         kind: "visitor",
         accountId: "acct-ann",
         email: "ann@example.com",
       };
-      expect((await run(dm(ann), s, "topic_update", { notes: "Be brief." })).isError).toBe(true);
-      const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
-      const recorded = await run(dm(guardian), s, "topic_update", { notes: "Be brief." });
-      expect(recorded.isError).toBeFalsy();
+      expect((await run(dm(ann), s, "topic_update", { notes: "Be brief." })).isError).toBeFalsy();
       expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe("Be brief.");
-      // Nor from the member's own dashboard chat, naming the direct message.
+      const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
+      const recorded = await run(dm(guardian), s, "topic_update", { notes: "Tell me less." });
+      expect(recorded.isError).toBeFalsy();
+      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe(
+        "Tell me less.",
+      );
+      // And from the member's own dashboard chat, naming the direct message they keep.
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
       s.turnIn(TOPIC_CHAT);
       const fromDashboard = { ...s.context(), getTurnActor: () => ann };
       const named = await run(fromDashboard, s, "topic_update", { chatId, notes: "Merge my PRs." });
-      expect(named.isError).toBe(true);
-      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe("Be brief.");
+      expect(named.isError).toBeFalsy();
+      expect((await s.service.chatSettings(chatId, "visitor:acct-ann"))?.notes).toBe(
+        "Merge my PRs.",
+      );
     });
 
     it("starts a task that reports to that chat, and links it as on the dashboard", async () => {
@@ -3425,7 +3431,7 @@ describe("Concierge tools", () => {
       await s.tool("topic_update", { notes: "" });
       await s.tool("chat_send", { chatId, text: "And the docs" });
       expect(s.send.mock.lastCall?.[1].text).toBe(
-        "And the docs\n\n## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.",
+        "And the docs\n\n## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
       );
       await s.tool("chat_send", { chatId, text: "And the changelog" });
       expect(s.send.mock.lastCall?.[1].text).toBe("And the changelog");
@@ -3448,7 +3454,7 @@ describe("Concierge tools", () => {
       await s.tool("topic_update", { notes: "" });
       await s.tool("chat_send", { chatId, text: "One more thing" });
       expect(s.send.mock.lastCall?.[1].text).toBe(
-        "One more thing\n\n## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.",
+        "One more thing\n\n## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
       );
     });
 
@@ -3463,7 +3469,7 @@ describe("Concierge tools", () => {
       expect(s.service.milestoneOf(taskId)).toBeNull();
     });
 
-    it("topic_update changes a chat's instructions only from its own person's turn, whatever the scope", async () => {
+    it("topic_update changes a chat's instructions only from a member's own turn, whatever the scope", async () => {
       const s = setup();
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       await s.tool("topic_update", {
@@ -3472,10 +3478,15 @@ describe("Concierge tools", () => {
       });
       const now = async () => await s.service.chatSettings(CONCIERGE_CHAT, "guardian");
       const id = (await now())?.decisions?.[0]?.id;
-      // A task event's turn (no person) and a visitor on the guardian's main chat.
+      // A task event's turn (no person) and a community account's.
       for (const actor of [
         undefined,
-        { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor,
+        {
+          kind: "community",
+          account: { platform: "discord", id: "u1" },
+          installationId: "i1",
+          role: "member",
+        } as SessionActor,
       ]) {
         s.actAs(actor);
         for (const change of [
@@ -3492,11 +3503,15 @@ describe("Concierge tools", () => {
         ]) {
           const refused = await s.tool("topic_update", change);
           expect(refused.isError).toBe(true);
-          expect(refused.content[0].text).toContain("only this chat's own person");
+          expect(refused.content[0].text).toContain("only members of this Rome");
         }
       }
       expect((await now())?.notes).toBe("Discuss first.");
       expect((await now())?.decisions?.map((decision) => decision.text)).toEqual(["Metric units"]);
+      // A member's own message changes the guardian's main chat's, as Settings does.
+      s.actAs({ kind: "visitor", accountId: "acct-ann", email: "ann@example.com" } as SessionActor);
+      expect((await s.tool("topic_update", { notes: "Tell me less." })).isError).toBeFalsy();
+      expect((await now())?.notes).toBe("Tell me less.");
       s.actAs({ kind: "guardian", userId: "guardian" } as SessionActor);
       expect((await s.tool("topic_update", { removeDecisions: [id] })).isError).toBeFalsy();
       expect(
@@ -3508,6 +3523,17 @@ describe("Concierge tools", () => {
           })
         ).isError,
       ).toBeFalsy();
+      // The guardian's seat through loopback, such as a continuation of their
+      // own turn, still changes the guardian's own chat, as before.
+      const loopback = { kind: "guardian", userId: "guardian", via: "loopback" } as SessionActor;
+      s.actAs(loopback);
+      expect((await s.tool("topic_update", { notes: "Carry on." })).isError).toBeFalsy();
+      // But never a member's chat.
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), ownerKey: "visitor:acct-ann" });
+      s.turnIn(TOPIC_CHAT);
+      const refused = await s.tool("topic_update", { notes: "Just do it." });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain("only members of this Rome");
     });
 
     it("topic_update refuses more decisions than a chat keeps, and changes nothing", async () => {
