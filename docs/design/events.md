@@ -54,7 +54,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 2. **`subscribe` makes the named subscription on a topic, or finds it again.** Not yet true: W16c makes it true for mail.
    - It owes each event published after the call, and whatever it was still owed when Rome last stopped. An event published in this run before the call is not owed to it.
-   - Requires: the code makes its subscriptions when Rome boots, before anything publishes.
+   - To miss nothing, a part makes its subscription when Rome boots, before anything publishes.
    - The same name on the same topic gives the same subscription. A name already used on another topic is refused.
    - Case: a part whose handler can only run once Rome's connections are loaded makes its subscription when Rome boots, and so misses no event published in between.
 
