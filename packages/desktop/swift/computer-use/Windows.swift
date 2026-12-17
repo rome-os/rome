@@ -1577,12 +1577,12 @@ final class Windows: @unchecked Sendable {
             guard value.context.elements.expires > ProcessInfo.processInfo.systemUptime,
                   actionable(node, in: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
+            if requestedText != nil { before = attribute(node, kAXValueAttribute) as? String }
             try access.check()
             return latest.row
         }) {
             try whileCurrent {
                 if let property {
-                    if requestedText != nil { before = attribute(node, kAXValueAttribute) as? String }
                     return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
                 }
                 return AXUIElementPerformAction(node, axAction as CFString)
@@ -1612,12 +1612,15 @@ final class Windows: @unchecked Sendable {
                                  read: () -> String?) throws -> Bool {
         guard subrole != kAXSecureTextFieldSubrole, let before, requested != before else { return true }
         let deadline = min(limit, now() + 0.2)
+        var sawValue = false
         while true {
             try live()
-            guard let after = read() else { return true }
-            if after != before { return true }
+            if let after = read() {
+                sawValue = true
+                if after != before { return true }
+            }
             let remaining = deadline - now()
-            guard remaining > 1e-6 else { return false }
+            guard remaining > 1e-6 else { return !sawValue }
             sleep(min(0.02, remaining))
         }
     }

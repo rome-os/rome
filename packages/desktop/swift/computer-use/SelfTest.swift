@@ -857,7 +857,14 @@ final class SelfTest {
         try expect(secure.applied && secure.sleeps.isEmpty, "secure text fields are exempt")
         let unreadableBefore = try run("x", before: nil, reads: [""])
         let unreadableAfter = try run("x", before: "", reads: [nil])
-        try expect(unreadableBefore.applied && unreadableAfter.applied, "an unreadable value is not judged")
+        try expect(unreadableBefore.applied && unreadableAfter.applied && unreadableAfter.sleeps.count == 10,
+                   "a persistently unreadable value is not judged")
+        let transientNilStillUnchanged = try run("EXP-212", before: "", reads: ["", nil, ""])
+        try expect(!transientNilStillUnchanged.applied && transientNilStillUnchanged.sleeps.count == 10,
+                   "a transient nil sample retries and still rejects an unchanged field")
+        let transientNilThenApplied = try run("EXP-212", before: "", reads: [nil, "EXP-212"])
+        try expect(transientNilThenApplied.applied && transientNilThenApplied.sleeps.count == 1,
+                   "a transient nil followed by the new value passes")
     }
 
     private func accessibilityDispatch() throws {
