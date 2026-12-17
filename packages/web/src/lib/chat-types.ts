@@ -1,5 +1,6 @@
 import type { DeviceFolder, DeviceList } from "@rome/api-types/devices";
 import type { ChatMessageSender, TranscriptPart } from "@rome/api-types/chat";
+import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import type { TraceErrorEvent, TraceEventDto, TraceSummary } from "@rome/api-types/trace-segments";
 import type {
   RomeSessionDetail,
@@ -53,6 +54,17 @@ export interface ChatSession {
    * reports to, which its header links back to.
    */
   taskOf?: { conciergeChatId: string; conciergeChatName: string; main: boolean } | null;
+  /**
+   * Present on `GET /chat/sessions/:id` for a chat on a connection the
+   * Concierge answers (docs/domains/chats.md#chat-on-a-connection): where it
+   * is. The dashboard reads it and never sends to it.
+   */
+  connection?: ConciergeChatConnection;
+  /**
+   * Present with `connection`: whether the caller keeps the chat's settings
+   * and its pin.
+   */
+  canChangeSettings?: boolean;
   /** ISO timestamp when the chat was archived (soft-hidden), or null. */
   archivedAt?: string | null;
   /** ISO timestamp when this chat was pinned by the guardian, or null. */

@@ -179,8 +179,8 @@ describe("topic list scope", () => {
     expect(await screen.findByText("mine-archived")).toBeTruthy();
     rendered.rerender(view("mine", "active"));
     expect(await screen.findByText("mine-active")).toBeTruthy();
-    expect(requests).toContain("?scope=all");
-    expect(requests).toContain("?status=archived&scope=all");
-    expect(requests).toContain("?status=archived&scope=mine");
+    expect(requests).toContain("?scope=all&includeChannelChats=1");
+    expect(requests).toContain("?status=archived&scope=all&includeChannelChats=1");
+    expect(requests).toContain("?status=archived&scope=mine&includeChannelChats=1");
   });
 });

@@ -38,6 +38,7 @@ import {
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
+import type { TurnOpening } from "./turn-opening.js";
 
 const log = createLogger("agent-runner");
 
@@ -190,6 +191,8 @@ export class AgentRunner {
     private openingFor: SessionOpeningFor = sessionOpeningFor({
       channelSurface: () => null,
     }),
+    /** What each turn's input opens with. Absent, only what the caller wrote. */
+    private turnOpening?: TurnOpening,
   ) {}
 
   /**
@@ -306,6 +309,14 @@ export class AgentRunner {
     // chat's own work waits in its input queue, which steers messages into
     // it. Its id is allocated by AgentSession and surfaced on the stream's
     // turn_start event.
+    const setup = await this.turnOpening?.({
+      agentName,
+      romeSessionId,
+      channel: threadContext?.channel,
+    });
+    // The chat's model, which its next turn runs.
+    if (setup) session.selectModel(setup.model);
+    const opening = setup?.opening;
     if (params.shouldRun && !params.shouldRun()) return;
     const receipt = session.submit(
       {
@@ -326,6 +337,7 @@ export class AgentRunner {
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
+        ...(opening ? { opening } : {}),
         ...(params.askedByGuardian ? { askedByGuardian: true as const } : {}),
       },
     );

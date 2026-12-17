@@ -446,7 +446,14 @@ export type ChatMessageSender =
       onBehalfOf?: { kind: "guardian"; name: string | null; avatarUrl: string | null };
     }
   | { kind: "guardian"; name: string | null; avatarUrl: string | null }
-  | { kind: "visitor"; accountId: string; name: string | null; avatarUrl: string | null };
+  | { kind: "visitor"; accountId: string; name: string | null; avatarUrl: string | null }
+  /**
+   * A person who said it on the platform of a chat on a connection
+   * (docs/domains/chats.md#chat-on-a-connection), by their account there and
+   * the name the platform gave. Clients before it draw such a message as one
+   * with no sender.
+   */
+  | { kind: "participant"; accountId: string; name: string | null; avatarUrl: null };
 
 // "workflow-planner" → "Workflow Planner". Canonical runtime ids are reduced
 // to their app-local name first, so `dream:skill-review` stays a runtime value

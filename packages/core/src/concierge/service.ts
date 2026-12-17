@@ -13,6 +13,7 @@ import { MessageStatusTracker } from "./message-status.js";
 import { type AppDescription, appContextBlock, appHomePath } from "./app-context.js";
 import {
   CONCIERGE_CHAT_ID,
+  type ConciergeChatConnection,
   type ConciergeChatRef,
   type MessageStatusEvent,
   type ChatInstructions,
@@ -24,7 +25,7 @@ import type { Place } from "../chats/place.js";
 import type { Body, SendResult } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "../webchat/dashboard-account.js";
 import { pinnedModelOf, type ChatProviders } from "../webchat/chat-providers.js";
-import { webchatSessionKey } from "../core/agent-session-key.js";
+import { channelSessionKey, chatSessionKey, webchatSessionKey } from "../core/agent-session-key.js";
 import {
   GUARDIAN_LANGUAGE_SETTING_KEY,
   type SettingsRepository,
@@ -96,6 +97,7 @@ import {
 import type { ChatCardSettledEvent, InputsSettledEvent } from "@rome/api-types/chat";
 import { openCards, settledCard, type TaskCardSources } from "./task-cards.js";
 import {
+  APP_VISITOR_AGENT_ID,
   CONCIERGE_AGENT_ID,
   isConciergeAgent,
   isConciergeChat,
@@ -105,6 +107,7 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
 import { OWNERS_BY_ROLE, type ConciergeOwners, type OwnerProfile } from "./owners.js";
+import { serviceIconUrls } from "@rome/api-types/service-icons";
 import { guardianNow } from "./alerts.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 
@@ -185,6 +188,38 @@ export interface ConciergeChatRow extends ConciergeChatRef {
   ownerKey?: ConciergeOwner;
   activityAt: Date | number;
   pinnedAt: Date | null;
+  /** Where a chat on a connection is. Absent for every other chat. */
+  connection?: ConciergeChatConnection;
+}
+
+/**
+ * A chat on a connection that a Concierge answers, or answered until its
+ * connection went (docs/domains/chats.md#chat-on-a-connection): a Discord or
+ * Slack DM, channel or thread, read on the dashboard, spoken in on the
+ * platform. It is the same `rome_sessions` row its messages and its tasks
+ * name, and its session runs under its address, never a dashboard key.
+ */
+export interface ConciergeConnectionChat {
+  id: string;
+  /** The name a list shows: the platform's name for the chat, when it gave one. */
+  name: string;
+  /** The channel it is on and the platform's id for it: where its messages go. */
+  channel: string;
+  threadId: string;
+  /** The platform, such as `discord`, while Rome records the channel's account. */
+  platform: string | null;
+  /** The connection kind of that account, such as `discord_app`, which names its mark. */
+  connectionKind: string | null;
+  /** The platform's name for the chat, when it gave one. */
+  place: string | null;
+  /** A DM, rather than a channel or a thread. */
+  direct: boolean;
+  /** Whether the Concierge answers there now: false once its connection is gone. */
+  reachable: boolean;
+  /** Who keeps its settings: the owner it records, the guardian when none. */
+  owner: ConciergeOwner;
+  activityAt: Date | number;
+  pinnedAt: Date | null;
 }
 
 /** A Concierge chat's app fields: the app it is with, and whether it is that app's main chat. */
@@ -196,6 +231,43 @@ function appFields(chat: {
 }): Pick<ConciergeChatRef, "appId" | "appMain"> {
   if (!chat.appId) return {};
   return { appId: chat.appId, ...(isAppMainChat(chat) ? { appMain: true as const } : {}) };
+}
+
+/** Whether a chat's Settings keep its name: the main chat's, an app main chat's and a chat on a connection's. */
+export function fixedName(chat: {
+  main: boolean;
+  appMain: boolean;
+  onConnection: boolean;
+}): boolean {
+  return chat.main || chat.appMain || chat.onConnection;
+}
+
+/** Where a chat on a connection is, as its list row and its routes say it. */
+export function connectionOf(chat: ConciergeConnectionChat): ConciergeChatConnection {
+  const { iconUrl, iconDarkUrl } = serviceIconUrls(
+    chat.connectionKind ? `brand:${chat.connectionKind}` : null,
+  );
+  return {
+    ...(chat.platform ? { platform: chat.platform } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
+    ...(iconDarkUrl ? { iconDarkUrl } : {}),
+    ...(chat.place ? { place: chat.place } : {}),
+    ...(chat.direct ? { direct: true as const } : {}),
+    reachable: chat.reachable,
+  };
+}
+
+/**
+ * The name a chat on a connection is listed by: its own, unless that is the
+ * address its row was made with, then the platform's name for it, else what
+ * kind of chat it is.
+ */
+function connectionChatName(
+  name: string,
+  chat: { channel: string; threadId: string; place: string | null; direct: boolean },
+): string {
+  if (name.trim() && name !== `${chat.channel}:${chat.threadId}`) return name;
+  return chat.place ?? (chat.direct ? "Direct message" : "Channel");
 }
 
 function chatRow(
@@ -242,10 +314,12 @@ export function conciergeChatLine(chat: ConciergeChatRef): string {
  * Whether a chat is a Concierge chat of the guardian's or a member's own, as
  * their settings, badge and task routes ask: a visitor chat is none of them.
  */
-function ownChat<T extends { id: string; agentName?: string | null }>(
+function ownChat<T extends { id: string; agentName?: string | null; type?: string }>(
   chat: T | null | undefined,
 ): chat is T {
-  return isConciergeChat(chat) && !isVisitorChat(chat);
+  // A chat on a connection is never a dashboard Concierge chat, whatever
+  // agent its row records: it is read as one apart (connectionChatOf).
+  return isConciergeChat(chat) && !isVisitorChat(chat) && chat?.type !== "channel";
 }
 
 export function conciergeOwnerLine(owner: OwnerProfile): string {
@@ -373,6 +447,7 @@ export interface ConciergeDeps {
     | "deleteSession"
     | "setWorkingFolders"
     | "setChatSettings"
+    | "listConciergeConnectionChats"
   >;
   /** The device connection, which checks a topic chat's new device working
    *  folder. Absent, none can be added. */
@@ -390,6 +465,12 @@ export interface ConciergeDeps {
    *  channel is, as Rome routes it. A chat on a connection stores no
    *  agent of its own. Absent, a chat's stored agent is read. */
   channelAgentOf?: (channel: string) => string | null | undefined;
+  /** The platform a channel's account is on, and whether a connection still
+   *  backs it, or null when Rome no longer records the channel. Absent, every
+   *  channel is connected, on no platform Rome names. */
+  channelAccountOf?: (
+    channel: string,
+  ) => { platform: string; connectionKind: string; connected: boolean } | null;
   /** Reacts to message `messageId` of a chat on a connection with `emoji`, as
    *  the account. Rejects when the chat's platform takes no reaction. Absent,
    *  no chat on a connection takes one. */
@@ -890,6 +971,51 @@ export class ConciergeService {
   }
 
   /**
+   * What a Concierge turn in chat on a connection `chatId` opens with: the
+   * chat's working folders and instructions, as a dashboard Concierge chat's
+   * turns open with theirs, so what its Settings hold reaches every turn
+   * there: one its platform's message starts, a task's report, a wake-up.
+   * Null for any other chat.
+   */
+  async connectionTurnHeader(chatId: string): Promise<string | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (chat?.type !== "channel") return null;
+    return [
+      workingFoldersBlock(chat.id, chat.workingFolders ?? []),
+      chatInstructionsBlock(chat.id, instructionsOf(chat.chatInstructions)),
+    ].join("\n");
+  }
+
+  /**
+   * What a Concierge turn in chat on a connection `chatId` takes from the
+   * chat: its header (`connectionTurnHeader`), and the model it runs: the one
+   * its owner picked in its Settings, else, as a topic chat's, the strong
+   * model of the provider the chat runs on, which is the default's unless a
+   * change of the default kept the chat's conversation where it was, stored
+   * on the chat as Rome's choice. It is read on every turn, so the session
+   * runs it whether it is open, resumed or opened anew. Null for any other
+   * chat.
+   */
+  async connectionTurnSetup(
+    chatId: string,
+  ): Promise<{ opening: string | null; model: ModelSelectionId | null } | null> {
+    const chat = await this.deps.webchatRepo.getSession(chatId);
+    if (chat?.type !== "channel") return null;
+    const opening = await this.connectionTurnHeader(chatId);
+    // The owner's pick stays: only Auto (none picked) is Rome's to choose.
+    const stored = chat.largeModelSelection;
+    if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) {
+      return { opening, model: stored };
+    }
+    const held = this.deps.chatProviders?.heldProvider(chatSessionKey(chat)) ?? null;
+    const model = this.taskModel("strong", held);
+    if (stored !== model || chat.largeModelSelectionBy !== "auto") {
+      await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, model, "auto");
+    }
+    return { opening, model };
+  }
+
+  /**
    * The open questions of chat `chatId` that are due a follow-up line, as a
    * `<follow_up_due>` block, or null for none: each task of the chat that
    * waits on the guardian's answer, unless one of the chat's last
@@ -939,20 +1065,32 @@ export class ConciergeService {
     chatId: string,
     owner: ConciergeOwner,
   ): Promise<
-    (ConciergeChatSettings & { main: boolean; appMain: boolean; archived: boolean }) | null
+    | (ConciergeChatSettings & {
+        main: boolean;
+        appMain: boolean;
+        archived: boolean;
+        onConnection: boolean;
+      })
+    | null
   > {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
-    const main = this.isMainChat(chat);
+    if (!chat || ownerOf(chat) !== owner) return null;
+    // A chat on a connection has the same settings, kept on its own row
+    // (docs/domains/chats.md#chat-on-a-connection), and keeps its platform's name.
+    const onConnection =
+      chat.type === "channel" ? await this.conciergeConnectionChat(chatId) : null;
+    if (chat.type === "channel" ? !onConnection : !isConciergeChat(chat)) return null;
+    const main = !onConnection && this.isMainChat(chat);
     const instructions = instructionsOf(chat.chatInstructions);
     return {
-      name: main ? MAIN_CHAT_NAME : chat.name,
+      name: main ? MAIN_CHAT_NAME : (onConnection?.name ?? chat.name),
       workingFolders: chat.workingFolders ?? [],
       notes: instructions.notes,
       decisions: instructions.decisions,
       main,
-      appMain: isAppMainChat(chat),
+      appMain: !onConnection && isAppMainChat(chat),
       archived: !!chat.archivedAt,
+      onConnection: !!onConnection,
     };
   }
 
@@ -1045,6 +1183,9 @@ export class ConciergeService {
     }
     if (settings.appMain && update.name !== undefined) {
       throw new ChatSettingsError("An app's main chat keeps the app's name", "invalid");
+    }
+    if (settings.onConnection && update.name !== undefined) {
+      throw new ChatSettingsError("A chat on a connection keeps its platform's name", "invalid");
     }
     // A client that read the list or the notes before someone else changed
     // them would overwrite that change: it reads them again instead. Checked
@@ -1193,6 +1334,7 @@ export class ConciergeService {
       workingFolders: next.workingFolders ?? folders,
       notes: written.notes,
       decisions: written.decisions,
+      ...(fixedName(settings) ? { fixedName: true as const } : {}),
     };
   }
 
@@ -1272,13 +1414,30 @@ export class ConciergeService {
    */
   async ownerOfConciergeChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return ownChat(chat) ? ownerOf(chat) : null;
+    const onConnection = chat?.type === "channel";
+    if (ownChat(chat)) return ownerOf(chat);
+    // A chat on a connection has settings too, kept by the owner it records.
+    return onConnection ? ((await this.conciergeConnectionChat(chatId))?.owner ?? null) : null;
   }
 
   /** Whose Concierge chat `chatId` is, or null when it is none or archived. */
   async ownerOfLiveChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     return ownChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
+  }
+
+  /**
+   * Whose task list chat `chatId` has: a live Concierge chat's owner's, and
+   * a chat on a connection's, the owner who keeps it, whose people's tasks
+   * started there it lists (docs/domains/chats.md#chat-on-a-connection).
+   * Null for any other chat.
+   */
+  async ownerOfTaskList(chatId: string): Promise<ConciergeOwner | null> {
+    return (
+      (await this.ownerOfLiveChat(chatId)) ??
+      (await this.conciergeConnectionChat(chatId))?.owner ??
+      null
+    );
   }
 
   /** A Concierge chat that is not archived, as a list shows it, or null. */
@@ -1344,6 +1503,61 @@ export class ConciergeService {
     };
   }
 
+  /**
+   * The chats on connections a Concierge chat list shows, the latest activity
+   * first (docs/domains/chats.md#chat-on-a-connection): each one a Concierge
+   * session ran in where the Concierge answers now, and, once its connection
+   * is gone, one where it answered, which can still be read. A chat whose
+   * account now answers with another agent is not one, nor is a row no
+   * Concierge session ran in, such as the channel a platform thread's row was
+   * made under.
+   */
+  async listConnectionChats(): Promise<ConciergeConnectionChat[]> {
+    const rows = await this.deps.webchatRepo.listConciergeConnectionChats();
+    return rows.flatMap((row) => {
+      const chat = this.connectionChatOf(row);
+      return chat ? [chat] : [];
+    });
+  }
+
+  /** Chat `chatId` when {@link listConnectionChats} would list it, else null. */
+  async conciergeConnectionChat(chatId: string): Promise<ConciergeConnectionChat | null> {
+    const [row] = await this.deps.webchatRepo.listConciergeConnectionChats({ id: chatId });
+    return row ? this.connectionChatOf(row) : null;
+  }
+
+  private connectionChatOf(
+    row: Awaited<ReturnType<WebChatRepository["listConciergeConnectionChats"]>>[number],
+  ): ConciergeConnectionChat | null {
+    const { sourceChannel: channel, sourceThreadId: threadId } = row;
+    if (!channel || !threadId) return null;
+    const account = this.deps.channelAccountOf ? this.deps.channelAccountOf(channel) : undefined;
+    // The agent that answers there now, as connectionChat reads it.
+    const agent = this.deps.channelAgentOf?.(channel) ?? row.agentName;
+    const answers = isConciergeAgent(agent) && agent !== APP_VISITOR_AGENT_ID;
+    // A chat whose account answers with another agent now is that agent's;
+    // only one whose connection is gone stays, to be read.
+    const gone = account === null || account?.connected === false;
+    if (!answers && !gone) return null;
+    const place = row.sourceThreadName?.trim() || null;
+    const direct = row.sourceThreadType === "private";
+    return {
+      id: row.id,
+      name: connectionChatName(row.name, { channel, threadId, place, direct }),
+      channel,
+      threadId,
+      platform: account?.platform ?? null,
+      connectionKind: account?.connectionKind ?? null,
+      place,
+      direct,
+      // A gone account reaches no one, whatever agent its row stored.
+      reachable: answers && !gone,
+      owner: ownerOf(row),
+      activityAt: row.activityAt,
+      pinnedAt: row.pinnedAt ?? null,
+    };
+  }
+
   /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */
   async listChats(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRef[]> {
     return (await this.listChatRows(owner)).map(({ id, name, main, appId, appMain }) => ({
@@ -1355,10 +1569,16 @@ export class ConciergeService {
     }));
   }
 
-  /** With allTopics, includes every owner's topic chats but only this owner's main chat. */
+  /**
+   * With allTopics, includes every owner's topic chats but only this owner's
+   * main chat. With connections, the chats on connections after the topic
+   * chats, by the same rule: the owner's own, or with allTopics every
+   * owner's.
+   */
   async listChatRows(
     owner: ConciergeOwner = GUARDIAN_OWNER,
     allTopics = false,
+    connections = false,
   ): Promise<ConciergeChatRow[]> {
     const mainChat = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
     const main =
@@ -1382,7 +1602,22 @@ export class ConciergeService {
         ...chatRow(chat, false),
         ...(allTopics ? { ownerKey: ownerOf(chat) } : {}),
       }));
-    return [...main, ...topics];
+    const onConnections = connections
+      ? (await this.listConnectionChats())
+          .filter((chat) => allTopics || chat.owner === owner)
+          .map(
+            (chat): ConciergeChatRow => ({
+              id: chat.id,
+              name: chat.name,
+              main: false,
+              activityAt: chat.activityAt,
+              pinnedAt: chat.pinnedAt,
+              ...(allTopics ? { ownerKey: chat.owner } : {}),
+              connection: connectionOf(chat),
+            }),
+          )
+      : [];
+    return [...main, ...topics, ...onConnections];
   }
 
   /**
@@ -1745,7 +1980,8 @@ export class ConciergeService {
     if (!current || current === "rome_credits" || !providers) return null;
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat) return null;
-    const pinned = pinnedModelOf(chat, providers.heldProvider(webchatSessionKey(chatId)));
+    // A chat on a connection is held under its address, where its session runs.
+    const pinned = pinnedModelOf(chat, providers.heldProvider(chatSessionKey(chat)));
     const provider = pinned?.providerId;
     if (provider !== "anthropic" && provider !== "openai") return null;
     return provider === providerOfDefault(current) ? null : provider;
@@ -2051,7 +2287,7 @@ export class ConciergeService {
     options: SystemTurnOptions,
   ): Promise<"completed" | "stopped" | "interrupted" | "failed"> {
     const stored = await this.deps.sessionRepository.current(
-      `${chat.channel}:${chat.threadId}`,
+      channelSessionKey(chat.channel, chat.threadId),
       CONCIERGE_AGENT_ID,
     );
     if (!stored) return "failed";

@@ -2318,9 +2318,9 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat or a topic chat. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
+        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat, a topic chat or a chat on a connection. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
         "Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
-        "In a topic chat only: name renames it. The main chat keeps its name. " +
+        "In a topic chat only: name renames it. The main chat keeps its name, and a chat on a connection keeps its platform's. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
@@ -2328,7 +2328,7 @@ export async function buildConciergeTools(
           chatId: {
             type: "string",
             description:
-              "The Concierge chat, the main chat or a topic chat. Defaults to the chat you are in.",
+              "The Concierge chat, the main chat, a topic chat or a chat on a connection. Defaults to the chat you are in.",
           },
           name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
           addWorkingFolders: {
@@ -2396,6 +2396,19 @@ export async function buildConciergeTools(
           ) {
             throw new Error(
               "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
+            );
+          }
+          // On a connection anyone in the chat may write, and a working
+          // folder is where its tasks work: only a member of this Rome, in a
+          // message of their own, changes the folders there, as only members
+          // change them on the dashboard.
+          if (
+            onConnection &&
+            (args.addWorkingFolders !== undefined || args.removeWorkingFolders !== undefined) &&
+            !isPerson(actor)
+          ) {
+            throw new Error(
+              "Not changed: on a connection, only a member of this Rome, in their own message, can change the working folders. Nothing was changed.",
             );
           }
           if (

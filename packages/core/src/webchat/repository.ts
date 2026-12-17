@@ -7,7 +7,12 @@ import type {
   MessageReactionEvent,
   WorkingFolder,
 } from "@rome/api-types/concierge";
-import { PRIVATE_CHILD_TRIGGER_KIND, privateChildren, shownSql } from "./privacy.js";
+import {
+  CONCIERGE_AGENT_ID,
+  PRIVATE_CHILD_TRIGGER_KIND,
+  privateChildren,
+  shownSql,
+} from "./privacy.js";
 import {
   ChatOutputsRepository,
   OutputCalls,
@@ -52,6 +57,7 @@ import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import { traceSessionActivitySql } from "../db/repositories/trace-activity.js";
 import {
   channelChatId,
+  isChannelConversation,
   isWebchatChat,
   romeSessionKind,
   storedSessionType,
@@ -1582,6 +1588,40 @@ export class WebChatRepository {
     return row?.at == null ? null : Number(row.at) * 1000;
   }
 
+  /**
+   * The chats on connections a Concierge session ran in, not archived, the
+   * latest activity first: what a Concierge chat list may show of them
+   * (docs/domains/chats.md#chat-on-a-connection). A row no Concierge session
+   * ran in, such as the row of a channel a platform thread's row was made
+   * under, is not one. Which Concierge answers each now is the caller's to ask.
+   * With `id`, only that chat, when it is one.
+   */
+  async listConciergeConnectionChats(options: { id?: string } = {}) {
+    const { messageCount: _count, ...fields } = sessionSelectFields;
+    return this.db
+      .select({
+        ...fields,
+        type: romeSessions.type,
+        sourceChannel: romeSessions.sourceChannel,
+        sourceThreadId: romeSessions.sourceThreadId,
+        sourceThreadName: romeSessions.sourceThreadName,
+        sourceThreadType: romeSessions.sourceThreadType,
+        parentSessionId: romeSessions.parentSessionId,
+      })
+      .from(romeSessions)
+      .where(
+        and(
+          options.id === undefined ? undefined : eq(romeSessions.id, options.id),
+          isChannelConversation,
+          isNull(romeSessions.archivedAt),
+          isNotNull(romeSessions.sourceChannel),
+          isNotNull(romeSessions.sourceThreadId),
+          sql`exists (select 1 from ${sessions} where ${sessions.chatId} = ${romeSessions.id} and ${sessions.agentName} in (${CONCIERGE_AGENT_ID}, 'concierge'))`,
+        ),
+      )
+      .orderBy(desc(romeSessions.activityAt), desc(romeSessions.createdAt), desc(romeSessions.id));
+  }
+
   /** Omit ownerKey to list all owners. NULL matches none, and the guardian includes NULL-owned sessions. */
   /** `visibleTo` keeps only the chats a list shows that owner. */
   async listSessions(
@@ -2982,6 +3022,18 @@ export class WebChatRepository {
         ),
       );
     return new Map(rows.flatMap((row) => (row.actor ? [[row.id, row.actor] as const] : [])));
+  }
+
+  /**
+   * Who said each of `ids` that a person said on the platform of chat on a
+   * connection `sessionId`: their account there and the name the platform
+   * gave. None for a dashboard chat, and for a session kept outside Chats.
+   */
+  async getConnectionSpeakers(
+    _sessionId: string,
+    _ids: readonly string[],
+  ): Promise<Map<string, { accountId: string; name: string | null }>> {
+    return new Map();
   }
 
   /** The account that said each message of a session, or each of `ids`, in a

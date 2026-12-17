@@ -661,6 +661,15 @@ describe("ChatsWebChatRepository", () => {
     expect([...(await repo.getMessageAccounts("channel:discord_app:900", ["3"])).keys()]).toEqual([
       "3",
     ]);
+    // A person's message that started no turn reads as a notification, and
+    // its speaker is still theirs, so the chat routes draw it as theirs.
+    const lines = await repo.getMessages("channel:discord_app:900");
+    expect(lines.find((line) => line.id === "3")?.role).toBe("notification");
+    const speakers = await repo.getConnectionSpeakers("channel:discord_app:900", ["1", "2", "3"]);
+    expect([...speakers].map(([id, speaker]) => [id, speaker.accountId])).toEqual([
+      ["1", "ana"],
+      ["3", "ben"],
+    ]);
   });
 
   it("reads a steered input after the card it answers, in the same turn", async () => {

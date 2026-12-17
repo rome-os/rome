@@ -309,9 +309,12 @@ final class LiveBackend: RomeBackend {
     }
 
     func conciergeChats() async throws -> [ConciergeChat] {
-        let response: ConciergeChatsResponse = try await client.get("/concierge/chats")
+        // The chats on connections come among the topic chats, which this
+        // build opens read only. An older instance lists none.
+        let response: ConciergeChatsResponse = try await client.get("/concierge/chats", query: [URLQueryItem(name: "includeChannelChats", value: "1")])
         // The instance's own total is the icon's count; a read here comes off it.
-        AppBadge.shared.listed(response.chats, total: response.unreadTotal)
+        // A chat on a connection's count is its row's alone, never the icon's.
+        AppBadge.shared.listed(response.chats.filter { $0.connection == nil }, total: response.unreadTotal)
         return response.chats
     }
 

@@ -378,6 +378,32 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
   });
 
+  it("a pick on a chat on a connection moves the hold its platform conversation runs under", async () => {
+    const { providers, webchatRepo, row } = await setup({
+      ran: { anthropic: ["discord_app:900"] },
+    });
+    await webchatRepo.ensureRomeSession({
+      id: "channel:discord_app:900",
+      type: "channel",
+      name: "Team",
+      agentName: null,
+      sourceChannel: "discord_app",
+      sourceThreadId: "900",
+    });
+    await providers.beforeDefaultChange(unchecked);
+    expect(providers.heldProvider("discord_app:900")).toBe("anthropic");
+    await providers.pick("channel:discord_app:900", "openai/gpt-6.1-sol");
+    expect(await row("channel:discord_app:900")).toEqual({
+      selection: "openai/gpt-6.1-sol",
+      by: "owner",
+    });
+    expect(providers.heldProvider("discord_app:900")).toBe("openai");
+    expect(providers.heldProvider("webchat:channel:discord_app:900")).toBeUndefined();
+    // Auto lets the conversation go.
+    await providers.pick("channel:discord_app:900", null);
+    expect(providers.heldProvider("discord_app:900")).toBeUndefined();
+  });
+
   it("an owner's pick and a card's switch at once leave the chat and its hold agreeing", async () => {
     const { providers, row } = await setup({ slowWrites: true });
     await providers.beforeDefaultChange(unchecked);

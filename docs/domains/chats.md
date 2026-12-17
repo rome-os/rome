@@ -232,7 +232,7 @@ A place a [Concierge chat](#concierge-chat)'s tasks can work in, the [main chat]
 
 ## Chat instructions
 
-What the guardian wants of the work started in one [Concierge chat](#concierge-chat): the [main chat](#main-chat)'s or a [topic chat](#topic-chat)'s own. Not a [chat rule](#chat-rule), which an account's wake gate applies on a connection's chat.
+What the guardian wants of the work started in one [Concierge chat](#concierge-chat): the [main chat](#main-chat)'s, a [topic chat](#topic-chat)'s or a [chat on a connection](#chat-on-a-connection)'s own. Not a [chat rule](#chat-rule), which an account's wake gate applies on a connection's chat.
 
 - They hold the guardian's **notes**, in their own words ("discuss with me before changing code", "tell me less"), and **decisions**. A decision is an authorization ("you may merge my PRs once CI is green") or a lasting correction ("always metric"), with the guardian's words it rests on, the task it came up in, and when. There is no separate list of authorizations and no report level: a note says how much they want to hear.
 - Facts about the guardian are not instructions: they stay in memory, which every chat and every task shares.
@@ -265,6 +265,19 @@ A person's one standing [app chat](#app-chat) with an app, as the [main chat](#m
 - Before its first message it shows the blank page with the app's icon and "What should we do with …?", and no working folders, as the main chat.
 - The chat list shows it as one row among the topic chats, with the app's icon and name, and a week without a message folds it into Older as any topic chat. Opened and never used, it still shows there, as an empty main chat would.
 - The Concierge's list of chats calls it an app main chat.
+
+## Chat on a connection
+
+A chat on one of Rome's connected accounts where the Concierge answers, such as a Discord or Slack DM, channel or thread. Its people speak in it on their platform. The dashboard and the iOS app list it among the topic chats, read it and change its settings, and never speak in it.
+
+- It is the chat its messages are said in, with the same id: listing it makes no topic chat and copies nothing. Its Concierge session stays the one its platform's messages run in, under the chat's address, with the context the chat's people share. Tasks started there report there, and nothing that reads it or changes its settings sends anything to the platform.
+- The chat list shows it with its platform's mark in place of the topic mark, under the name the platform gave it, among the topic chats by its last message, pinned or not, and folded into Older after a week as any topic chat. A row no Concierge session ran in is not listed, such as the row Rome made for the channel a platform thread is in. A chat whose account now answers with another agent is not listed either.
+- Opened, it shows its messages and its tasks read only, with no composer: a line where the composer would be says to reply on the platform. Rome refuses a message sent to it from the dashboard. Its header names the platform and the chat, and its ⋯ menu holds Settings and Pin. It has no Archive or Delete, and Rome refuses both: its platform keeps sending it messages.
+- Its **Settings** hold its [working folders](#working-folder) and its [instructions](#chat-instructions), as a topic chat's do, and its name, which is its platform's: shown greyed out, never changed here, and never changed on the platform. They are the whole chat's, for everyone in it, and Settings say so. Each Concierge turn there reads them, one a platform's message starts, a task's report and a wake-up alike, and its tasks read its instructions.
+- Its settings are kept by its owner, the guardian for a chat that names none, by the same rules as a topic chat's: any member changes its working folders, and only its owner its notes, its decisions, its model and its pin. A platform thread has its own settings, as its own chat, and takes none from its channel's.
+- Its model is picked in its Settings, as a topic chat's is. With Auto, it runs on the strong model of the default provider, as Rome's choice, as a topic chat does: it follows the default, and a change of the default that keeps the chats where they are keeps it too. Every turn there runs the model so picked, in whichever session the platform's message opens.
+- `GET /concierge/chats` lists it only when the request asks with `includeChannelChats=1`, with `connection` saying where it is, so an older client never gets a row it cannot open. It follows the topic chats' scope: My chats lists the chats on connections its owner keeps, All chats every owner's.
+- While its account is disconnected, it stays listed and can be read, its row in the muted text color and its header saying it is not connected.
 
 ## Visitor chat
 
@@ -376,7 +389,7 @@ The dashboard's list of chats, beside the rail.
 - With Agent only every blank chat opens as a blank topic chat, since the list shows no common chat. So New app, an app remix, an app's own new chat, a folder's "start chat" and deleting an open common chat each open one, with the same draft and skill, and a folder it was opened for becomes its working folder. A blank chat waits for the layout to know which it is. Only a blank chat that names an agent stays a common chat, and the dashboard offers none: search offers neither its New chat command nor messages to another agent, and an app's page offers no chat with one of its agents. An app that makes a chat through the app SDK's `startChat` still makes a common chat.
 - Deleting the open common chat or fork chat opens a blank chat, so the list stays in Chat mode. Deleting any other open chat opens the main chat.
 - Without a Concierge the list has no switch and no mode. It is the Chat mode list, with any task chat under its project, and a New chat row.
-- A topic chat's row has a ⋯ menu: Settings, Pin or Unpin, Archive or Unarchive, and Delete. An archived one's menu offers only Unarchive and Delete, and an [app main chat](#app-main-chat)'s only Settings and Pin.
+- A topic chat's row has a ⋯ menu: Settings, Pin or Unpin, Archive or Unarchive, and Delete. An archived one's menu offers only Unarchive and Delete, and an [app main chat](#app-main-chat)'s and a [chat on a connection](#chat-on-a-connection)'s only Settings and Pin.
 - Only topic chats are pinned, and the list is not grouped by date. A pinned row has no heading of its own: the pin marks it.
 - Its status filter, active, archived or all, applies to every chat in both modes. Under archived the main chat is hidden, since it is never archived, and an archived topic chat stays under the main chat, not in Projects.
 

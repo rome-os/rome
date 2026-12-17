@@ -398,6 +398,9 @@ struct ConciergeRow: View, Equatable {
         switch row {
         case .separator(_, let date):
             TimeSeparator(date: date)
+        case .userText(_, let text, _, _) where info.saidOnPlatform:
+            // Someone said it on the chat's platform: on the far side, by name.
+            ParticipantBubble(name: info.senderName ?? "", text: text, menu: menu)
         case .userText(let id, let text, let images, let pending):
             UserBubble(text: text, images: images, pending: pending, onRetry: { actions.retry(id) }, onDelete: info.isPending ? { actions.remove(id) } : nil, menu: menu,
                        mark: info.mark,

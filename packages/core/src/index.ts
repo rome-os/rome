@@ -122,7 +122,12 @@ import { taskChatSendGuard } from "./routines/task-chat-sends.js";
 import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
-import { CONCIERGE_AGENT_ID, isConciergeChat, isTaskChat } from "./webchat/privacy.js";
+import {
+  CONCIERGE_AGENT_ID,
+  isConciergeAgent,
+  isConciergeChat,
+  isTaskChat,
+} from "./webchat/privacy.js";
 
 const log = createLogger("startup");
 
@@ -352,6 +357,7 @@ import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
+import type { TurnOpening } from "./core/turn-opening.js";
 import { stopActiveConversationTurn } from "./core/chat-stop.js";
 import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
@@ -1606,6 +1612,16 @@ async function main() {
     // account's agent (a task started there reports there when it is the
     // Concierge).
     channelAgentOf: byChannel(channelRecords, accountAgentResolver(accountAgents, agentLoader)),
+    channelAccountOf: (channel) => {
+      const record = channelRecords.byId(channel);
+      return record
+        ? {
+            platform: record.platform,
+            connectionKind: record.connectionKind,
+            connected: record.connectionId !== null,
+          }
+        : null;
+    },
     owners: createConciergeOwners({
       settingsRepo,
       visitorProfiles: new VisitorProfilesRepository(db),
@@ -1851,6 +1867,13 @@ async function main() {
         "private"
     );
   };
+  // A Concierge turn in a chat on a connection opens with that chat's
+  // settings, and runs the model Rome chose for it, as a dashboard Concierge
+  // chat's turns do.
+  const conciergeConnectionOpening: TurnOpening = async ({ agentName, romeSessionId, channel }) =>
+    channel && channel !== WEBCHAT_CHANNEL && isConciergeAgent(agentName)
+      ? concierge.connectionTurnSetup(romeSessionId)
+      : null;
   const agentSessionBridge = new AgentSessionBridge(
     agentSessionManager,
     webchatRepo,
@@ -1876,6 +1899,7 @@ async function main() {
       (turn) => concierge.observeConnectionTurn(turn),
     ),
     isTextPrivate,
+    conciergeConnectionOpening,
   );
   actionEngine.setAgentSessionBridge(agentSessionBridge);
 
@@ -1888,6 +1912,7 @@ async function main() {
     { lines: chatsWired.speakerMessages, links: chatsWired.links, replies: chatsWired.replies },
     chatResetPolicy,
     openingFor,
+    conciergeConnectionOpening,
   );
   lifecycleAppRuntimeServices.agentRunner = agentRunner;
 

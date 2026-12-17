@@ -48,7 +48,7 @@ const fetchMock = rs.fn(async (input: RequestInfo | URL, init?: RequestInit): Pr
       unread: 0,
     });
   }
-  if (url === "/api/concierge/chats") {
+  if (url === "/api/concierge/chats?includeChannelChats=1") {
     return new Response(JSON.stringify({ chats: conciergeChats }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
