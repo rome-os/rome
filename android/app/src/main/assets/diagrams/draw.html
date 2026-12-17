@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  The page the app draws Mermaid diagrams on, in a WebView that is never shown
+  (ui/DiagramRenderer.kt). Pele, the renderer the web's chat uses
+  (packages/ui/src/diagram-renderer.ts), turns the source into an SVG in Rome's
+  colors; the SVG is painted on a canvas on its background, and the PNG goes
+  back to the app through the `Rome` bridge.
+
+  pele.global.js is Pele 1.8.0 as published on npm (dist/pele.global.js,
+  MIT License), the version the web's lockfile holds.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<script src="pele.global.js"></script>
+<script>
+"use strict";
+
+// Draws `source` with the `--pele-*` declarations in `theme`, its text `fontSize`
+// SVG pixels in `font`, `scale` canvas
+// pixels to an SVG pixel, but no side past `maxSide` and no more than
+// `maxPixels` in all. Answers Rome.drawn(id, png, width, height) with the
+// diagram's own size in SVG pixels, or Rome.failed(id, reason).
+function draw(id, source, theme, font, fontSize, scale, maxSide, maxPixels) {
+  let result;
+  try {
+    result = pele.render(source, { idPrefix: "d" + id + "-", fontFamily: font, fontSize });
+  } catch (error) {
+    Rome.failed(id, String((error && error.code) || error));
+    return;
+  }
+  const width = Math.ceil(result.width);
+  const height = Math.ceil(result.height);
+  if (!(width > 0 && height > 0)) {
+    Rome.failed(id, "empty");
+    return;
+  }
+  const s = Math.min(scale, maxSide / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));
+  const pixelWidth = Math.max(1, Math.round(width * s));
+  const pixelHeight = Math.max(1, Math.round(height * s));
+  // The palette goes on the SVG itself, as the web does, and the SVG is drawn
+  // at the canvas's size so its lines and text stay sharp.
+  const svg = result.svg
+    .replace(/^<svg\b([^>]*?)\bstyle="/, (_, attributes) => "<svg" + attributes + 'style="' + theme + ";")
+    .replace(/^<svg\b([^>]*?)\bwidth="[^"]*"/, (_, attributes) => "<svg" + attributes + 'width="' + pixelWidth + '"')
+    .replace(/^<svg\b([^>]*?)\bheight="[^"]*"/, (_, attributes) => "<svg" + attributes + 'height="' + pixelHeight + '"');
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      const context = canvas.getContext("2d");
+      context.fillStyle = background(theme);
+      context.fillRect(0, 0, pixelWidth, pixelHeight);
+      context.drawImage(image, 0, 0, pixelWidth, pixelHeight);
+      const png = canvas.toDataURL("image/png");
+      Rome.drawn(id, png.substring(png.indexOf(",") + 1), width, height);
+    } catch (error) {
+      Rome.failed(id, String(error));
+    }
+  };
+  image.onerror = () => Rome.failed(id, "image");
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+// The `--pele-bg` of `theme`, which the canvas is filled with under the diagram.
+function background(theme) {
+  const match = /(?:^|;)\s*--pele-bg\s*:\s*([^;]+)/.exec(theme);
+  return match ? match[1].trim() : "#fff";
+}
+
+Rome.ready();
+</script>
+</head>
+<body></body>
+</html>

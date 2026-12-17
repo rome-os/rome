@@ -2,10 +2,12 @@ package cc.romeos.mobile.chat
 
 /**
  * One picture the viewer shows: where its bytes are (`/api/…`, `/projects/…`, an
- * `http(s)` address or a `content://` one on the phone), the address the chat drew
- * it from, which shows while the full one loads, and the name a share gives it.
+ * `http(s)` address, or a `content://` or `file://` one on the phone), the address the
+ * chat drew it from, which shows while the full one loads, and the name a share gives it.
+ * `onFill`: drawn on the code block's fill, as a diagram is, which the viewer keeps
+ * instead of black.
  */
-data class Picture(val link: String, val thumb: String, val name: String)
+data class Picture(val link: String, val thumb: String, val name: String, val onFill: Boolean = false)
 
 /** How a `pictures` fence lays its pictures out: two columns of 4:3 tiles, or rows with a 3:4 picture beside its text. */
 enum class PictureLayout { Grid, List }
