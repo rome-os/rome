@@ -3,12 +3,13 @@ import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.j
 import { eventDeliveries } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { EventCatalog } from "../event-catalog.js";
-import { EventBus, type BusEvent } from "./event-bus.js";
+import { eventsHandedOn, testEvents } from "../test/events.js";
 import { EventService } from "./event-service.js";
 import {
   EventDeliveries,
   MAX_DELIVERY_PAYLOAD_BYTES,
   NOT_YET_RETRY_MS,
+  type BusEvent,
   type DeliveryAnswer,
   type DeliveryConsumer,
 } from "./deliveries.js";
@@ -209,11 +210,11 @@ describe("EventDeliveries", () => {
 });
 
 describe("EventService.publish with deliveries", () => {
-  it("fails, and the bus hears nothing, when the event cannot be stored", async () => {
-    const bus = new EventBus();
+  it("fails, and Events keeps nothing, when the event cannot be stored", async () => {
+    const { events } = testEvents();
     const heard: string[] = [];
-    bus.subscribe((event) => heard.push(event.name));
-    const service = new EventService(bus, new EventCatalog(), undefined, {
+    events.listen(MAIL, (event) => void heard.push(event.topic));
+    const service = new EventService(events, new EventCatalog(), undefined, {
       accept: () => {
         throw new Error("database is locked");
       },
@@ -221,17 +222,56 @@ describe("EventService.publish with deliveries", () => {
     await expect(service.publish({ name: MAIL, source: "connector" })).rejects.toThrow(
       "database is locked",
     );
+    await eventsHandedOn();
     expect(heard).toEqual([]);
   });
 
-  it("stores the event before the bus hands it on", async () => {
-    const bus = new EventBus();
+  it("stores the event before Events hands it on", async () => {
+    const { events } = testEvents();
     const order: string[] = [];
-    bus.subscribe(() => order.push("bus"));
-    const service = new EventService(bus, new EventCatalog(), undefined, {
+    events.listen(MAIL, () => void order.push("events"));
+    const service = new EventService(events, new EventCatalog(), undefined, {
       accept: () => void order.push("stored"),
     });
     await service.publish({ name: MAIL, source: "connector" });
-    expect(order).toEqual(["stored", "bus"]);
+    await eventsHandedOn();
+    expect(order).toEqual(["stored", "events"]);
+  });
+
+  it("keeps core mail's rows beside Events' records, and neither counts the other", async () => {
+    const testDb = createTestDb();
+    const { events } = testEvents(testDb.db);
+    const deliveries = new EventDeliveries(new EventDeliveriesRepository(testDb.db));
+    const taker = consumer(() => "taken");
+    deliveries.register(taker);
+    const service = new EventService(events, new EventCatalog(), undefined, deliveries);
+    const owed = () =>
+      testDb.db
+        .select()
+        .from(eventDeliveries)
+        .all()
+        .map((r) => [r.consumer, r.eventId]);
+
+    // Mail owed to core under the id Events is about to see is not a repeat:
+    // only a record row (consumer "") is.
+    deliveries.accept(mail("a", "1"));
+    expect(events.publish(MAIL, { id: "a:1", publisher: "connector", data: {} })).toBe("kept");
+    await service.publish({ name: MAIL, source: "connector", payload: { mailbox: "a", id: "1" } });
+    expect(events.publish(MAIL, { id: "a:1", publisher: "connector", data: {} })).toBe("repeat");
+    expect(owed()).toEqual(
+      expect.arrayContaining([
+        ["test:mail", "a:1"],
+        ["", "a:1"],
+      ]),
+    );
+    expect(owed().filter(([consumer]) => consumer === "test:mail")).toHaveLength(1);
+
+    deliveries.start();
+    for (let i = 0; i < 5; i++) await eventsHandedOn();
+    expect(taker.seen).toEqual(["1"]);
+    expect(owed().filter(([consumer]) => consumer !== "")).toEqual([]);
+    deliveries.stop();
+    await events.stop();
+    testDb.close();
   });
 });

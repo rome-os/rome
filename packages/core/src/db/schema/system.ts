@@ -1942,7 +1942,9 @@ export const eventDeliveries = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.consumer, t.eventId] }),
+    // Each subscription is on one topic; a row whose consumer is "" is the
+    // publish's own record, kept eight days to catch repeats (events.md).
+    primaryKey({ columns: [t.topic, t.eventId, t.consumer] }),
     index("event_deliveries_due_idx").on(t.consumer, t.deliveryKey, t.nextAttemptAt),
   ],
 );

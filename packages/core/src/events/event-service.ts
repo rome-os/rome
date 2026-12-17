@@ -6,33 +6,30 @@ import type {
   EventPublisher,
 } from "@rome-os/app-runtime";
 import { createLogger } from "../logger.js";
-import type { BusEvent, EventBus } from "./event-bus.js";
 import { inferPayloadSchema, searchCatalogEntries, type EventCatalog } from "../event-catalog.js";
 import { matchToFilter, type EventSources, type RunEnsureAction } from "./event-sources.js";
+import type { Events } from "./events.js";
+import type { BusEvent } from "./deliveries.js";
 
 const log = createLogger("event-service");
 
 /**
- * App-facing coordinator over the event subsystem. Publishing a domain event
- * delivers it on the data-plane {@link EventBus} *and* declares its type in the
- * control-plane {@link EventCatalog}; searching reads the catalog.
- *
- * The bus and catalog stay decoupled from each other — the bus is pure delivery
- * and the catalog pure registry. This service is the single place that knows
- * both, so the "publishing also declares the type" rule lives here rather than
- * leaking into either domain object. An action receives it (in the main
- * process) or an {@link EventPublisher}/{@link EventCatalogReader} proxy (in a
- * worker) and cannot tell the difference.
+ * The app-facing side of {@link Events}. An app, or a part of Rome, publishes
+ * by name; an event given no id is new each time. The catalog
+ * keeps the data shape each topic was seen with, for routine creation to
+ * find. An action receives it (in the main process) or an
+ * {@link EventPublisher}/{@link EventCatalogReader} proxy (in a worker) and
+ * cannot tell the difference.
  */
 export class EventService implements EventPublisher, EventCatalogReader {
   constructor(
-    private readonly bus: EventBus,
+    private readonly events: Events,
     private readonly catalog: EventCatalog,
     /** Types apps declare in app.yaml, merged into search results, and the
      * action runner a `match` search probes them with. */
     private readonly declared?: { sources: EventSources; run: RunEnsureAction },
-    /** Core consumers that must answer each event they take: the event is
-     * stored for them before the bus hands it to anyone. */
+    /** Core mail, which still keeps its own rows until it subscribes to
+     * Events: the event is stored for it before Events keeps it. */
     private readonly deliveries?: { accept(event: BusEvent): void },
   ) {}
 
@@ -40,23 +37,27 @@ export class EventService implements EventPublisher, EventCatalogReader {
     name: string;
     source: string;
     payload?: Record<string, unknown>;
+    id?: string;
+    orderingKey?: string;
   }): Promise<{ accepted: true }> {
-    const busEvent: BusEvent = {
+    const payload = event.payload ?? {};
+    // Stored for core mail first. When that fails the publish fails, Events
+    // keeps nothing, and the producer publishes the event again.
+    this.deliveries?.accept({
       name: event.name,
       source: event.source,
-      payload: event.payload ?? {},
+      payload,
       emittedAt: new Date().toISOString(),
-    };
-    // Stored for its consumers first. When that fails the publish fails, the
-    // bus hears nothing, and the producer publishes the event again.
-    this.deliveries?.accept(busEvent);
-    this.bus.publish(busEvent);
-    // A producer declares a watchable event type by emitting it: record it so
-    // routine creation can discover what's subscribable. A namespace collision
-    // (two sources claiming one type) must not break the publish — log and move
-    // on; publishing is the data plane and must never fail on catalog drift.
+    });
+    this.events.publish(event.name, {
+      ...(event.id !== undefined ? { id: event.id } : {}),
+      ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
+      publisher: event.source,
+      data: payload,
+    });
+    // The data shape the topic was seen with, for routine creation to find.
     try {
-      const payloadSchema = inferPayloadSchema(event.payload);
+      const payloadSchema = inferPayloadSchema(payload);
       this.catalog.register({
         eventType: event.name,
         appId: event.source,
@@ -81,11 +82,12 @@ export class EventService implements EventPublisher, EventCatalogReader {
     limit: number,
     options: EventCatalogSearchOptions = {},
   ): Promise<EventCatalogSearchResult> {
-    if (!this.declared) return this.catalog.search(query, limit);
+    const seen = this.catalog.list();
+    if (!this.declared) return searchCatalogEntries(seen, query, limit);
     const { sources, run } = this.declared;
 
     const merged = new Map<string, EventCatalogEntry>();
-    for (const entry of this.catalog.list()) {
+    for (const entry of seen) {
       const source = sources.sourceFor(entry.eventType);
       merged.set(
         entry.eventType,
@@ -114,10 +116,17 @@ export class EventService implements EventPublisher, EventCatalogReader {
         entries.push({ ...entry, active: probe.active });
         continue;
       }
-      log.info("event source probe failed", { eventType: entry.eventType, error: probe.error });
+      log.info("event source probe failed", {
+        eventType: entry.eventType,
+        error: probe.error,
+      });
       matchError ??= probe.error;
       entries.push(entry);
     }
-    return { entries, total: result.total, ...(matchError ? { matchError } : {}) };
+    return {
+      entries,
+      total: result.total,
+      ...(matchError ? { matchError } : {}),
+    };
   }
 }

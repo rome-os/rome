@@ -96,6 +96,8 @@ const EventsPublishParams = z.object({
   name: z.string().min(1),
   source: z.string().min(1),
   payload: z.record(z.string(), z.unknown()).default({}),
+  id: z.string().min(1).max(200).optional(),
+  orderingKey: z.string().min(1).max(200).optional(),
 });
 
 const EventsSearchCatalogParams = z.object({
@@ -285,12 +287,8 @@ export class WorkerRpcServer {
   }
 
   private async handleEventsPublish(params: unknown): Promise<{ accepted: true }> {
-    const { name, source, payload } = parseWorkerCallParams(
-      "events.publish",
-      EventsPublishParams,
-      params,
-    );
-    return await this.services.eventService.publish({ name, source, payload });
+    const event = parseWorkerCallParams("events.publish", EventsPublishParams, params);
+    return await this.services.eventService.publish(event);
   }
 
   private async handleEventsSearchCatalog(params: unknown): Promise<unknown> {

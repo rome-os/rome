@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { EventCatalog } from "../event-catalog.js";
-import { EventBus } from "./event-bus.js";
+import { testEvents } from "../test/events.js";
 import { EventService } from "./event-service.js";
 import { EventSources, type RunEnsureAction } from "./event-sources.js";
 
@@ -20,7 +20,7 @@ function setup(run: RunEnsureAction = rs.fn<RunEnsureAction>()) {
     ],
     isKnownEventType: (name) => catalog.get(name) !== undefined,
   });
-  const service = new EventService(new EventBus(), catalog, { sources, run });
+  const service = new EventService(testEvents().events, catalog, { sources, run });
   return { service, run };
 }
 

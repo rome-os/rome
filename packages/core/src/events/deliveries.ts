@@ -6,9 +6,19 @@ import type {
   EventDeliveryRow,
 } from "../db/repositories/event-deliveries.js";
 import { createLogger } from "../logger.js";
-import type { BusEvent } from "./event-bus.js";
 
 const log = createLogger("event-deliveries");
+
+/** An event as core mail stores and reads it, before mail subscribes to Events. */
+export interface BusEvent {
+  /** Event type, e.g. "connector.gmail.message_received". */
+  name: string;
+  /** Who emitted it: an app's id, or the name of a part of Rome. */
+  source: string;
+  payload: Record<string, unknown>;
+  /** ISO 8601 timestamp stamped at publish time. */
+  emittedAt: string;
+}
 
 /**
  * A consumer's answer to one event, as Rome Cloud's relay reads a receiver's
