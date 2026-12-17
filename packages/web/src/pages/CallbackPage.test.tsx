@@ -141,6 +141,13 @@ describe("CallbackPage error display", () => {
     expect(screen.queryByText("oauth2_error")).toBeNull();
   });
 
+  it("shows a description without spaces as sent", async () => {
+    stubRedeemFailure("此登录链接已过期，请重新登录。");
+    renderCallback("?handoff=h-zh&state=s-zh");
+
+    expect(await screen.findByText("此登录链接已过期，请重新登录。")).toBeTruthy();
+  });
+
   it("calls an unclaimed failure in a signed-in browser a connection, not a sign-in", async () => {
     stubFetch({
       setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 200 }),
@@ -570,6 +577,23 @@ describe("CallbackPage identity routing", () => {
     // Nowhere to send it — the page has to be the ending.
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
+
+  it("waits for a slow session answer before leaving a matched setup", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) return matchedGithubSetup();
+      if (url.includes("/api/auth/me")) {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        return new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    renderCallbackAndTrackLanding("?handoff=h-slow&state=s-slow");
+
+    // Past the 3 s error-path limit the answer still decides: no dashboard.
+    expect(await screen.findByText("Authorization received", {}, { timeout: 6000 })).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+  }, 10000);
 
   const matchedFrom = (returnOrigin: string) => () =>
     new Response(

@@ -88,13 +88,9 @@ const SETUP_RETURN_WAIT_MS = 3000;
  * a dashboard session as a `guardian`, so this reads as a negative rather than
  * an enumeration of the kinds that count.
  */
-async function sessionProbe(): Promise<boolean | null> {
+async function sessionProbe(signal?: AbortSignal): Promise<boolean | null> {
   try {
-    // The page waits on this answer, so a hung request must not hold it.
-    const response = await fetch("/api/auth/me", {
-      credentials: "same-origin",
-      signal: AbortSignal.timeout(SESSION_PROBE_TIMEOUT_MS),
-    });
+    const response = await fetch("/api/auth/me", { credentials: "same-origin", signal });
     if (!response.ok) return null;
     const identity = (await response.json()) as { kind?: string };
     return identity.kind === undefined ? null : identity.kind !== "anonymous";
@@ -106,13 +102,16 @@ async function sessionProbe(): Promise<boolean | null> {
 /** Can't tell counts as signed in: keep the navigation this flow has always
  *  done rather than strand a dashboard user on a page that says go back. */
 async function hasDashboardSession(): Promise<boolean> {
+  // No time limit: a slow answer that turns out anonymous must not navigate a
+  // sessionless browser into the dashboard.
   return (await sessionProbe()) ?? true;
 }
 
 /** Can't tell counts as signed out, so a failed sign-in is never shown as a
  *  connection. */
 async function hasSignedInSession(): Promise<boolean> {
-  return (await sessionProbe()) ?? false;
+  // The failure is already known, so a hung request must not hold it back.
+  return (await sessionProbe(AbortSignal.timeout(SESSION_PROBE_TIMEOUT_MS))) ?? false;
 }
 
 // Dedup by `(state, handoff, providerError)` so React's double-invoked effects
@@ -415,8 +414,8 @@ export default function CallbackPage() {
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
     if (reason === "connection_unfinished") return t("callback.errorConnectionUnfinished");
     // Any other code (redeem_failed, server_error, oauth2_error, …) means
-    // nothing to the reader. A sentence has a space; a code has none.
-    if (/^\S*$/.test(reason))
+    // nothing to the reader. A code is an ASCII token; a description is not.
+    if (/^[A-Za-z0-9_.-]*$/.test(reason))
       return t(connection ? "callback.errorConnectionUnfinished" : "callback.errorRedeemFailed");
     return reason;
   }
