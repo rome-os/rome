@@ -15,7 +15,6 @@ import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState"
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { DraftApp } from "@/components/concierge/DraftApp";
-import { ConnectionChat } from "@/components/concierge/ConnectionChat";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
 import { getSession } from "@/lib/chat-api";
@@ -430,17 +429,6 @@ export function ChatComponent({
   // Nothing to draw until the layout says what kind of chat a blank one is.
   if (layoutPending) return null;
 
-  if (sessionId && onConnection) {
-    return (
-      <ConnectionChat
-        key={sessionId}
-        chatId={sessionId}
-        connection={onConnection}
-        navbarSlot={navbarSlot}
-      />
-    );
-  }
-
   return (
     <>
       <Chat
@@ -464,6 +452,8 @@ export function ChatComponent({
         conciergeName={conciergeName}
         appChatId={isConcierge ? appId : undefined}
         appMainChat={isConcierge && openKind?.appMain === true}
+        // A chat on a connection opens as a topic chat, read only.
+        connection={isConcierge ? onConnection : undefined}
         startSession={topicDraft ? startTopicChat : undefined}
         draftFolders={
           topicDraft ? (

@@ -3436,6 +3436,64 @@ describe("Chat Concierge empty state", () => {
     ]);
   });
 
+  it("opens a chat on a connection as a topic chat, read only, with only Settings and Pin", async () => {
+    const user = userEvent.setup();
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "plans",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      canChangeSettings: true,
+    });
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    // The transcript, its jump to latest and the header are a topic chat's.
+    expect(await screen.findByTestId("message-list")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "jumpToLatest" })).toBeTruthy();
+    // Its people speak on their platform: a line stands where the composer would be.
+    expect(document.querySelector("[data-connection-chat-note]")?.textContent).toBe(
+      "connectionChat.readOnly",
+    );
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "navbar.more" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "concierge.menu.outputs",
+      "recentChats.topicSettings",
+      "recentChats.pin",
+    ]);
+  });
+
+  it("offers a chat on a connection's pin only to the owner who keeps it", async () => {
+    const user = userEvent.setup();
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "plans",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      canChangeSettings: false,
+    });
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: false }}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "navbar.more" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "concierge.menu.outputs",
+      "recentChats.topicSettings",
+    ]);
+    expect(document.querySelector("[data-connection-chat-note]")?.textContent).toBe(
+      "connectionChat.readOnlyUnreachable",
+    );
+  });
+
   it("offers Settings and Share chat but no Archive or Delete for the main chat, and all of them for a topic chat", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({

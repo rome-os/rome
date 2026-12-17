@@ -1,4 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { ConciergeChatConnection } from "@rome/api-types/concierge";
+import { ServiceMark } from "@/components/brand-icons/connector-icon";
+import { platformName } from "@/lib/connection-chat";
 import { markChatSessionReadInCache } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHAT_ID, markConciergeChatReadInCache } from "@/hooks/use-concierge";
 import {
@@ -33,6 +36,7 @@ import {
   Cpu,
   FileOutput,
   FolderOpen,
+  MessagesSquare,
   PanelRightOpen,
   Pencil,
   Pin,
@@ -519,7 +523,22 @@ export interface ChatProps {
    * is never archived or deleted.
    */
   appMainChat?: boolean;
+  /**
+   * Where this topic chat is when it is a chat on a connection
+   * (docs/domains/chats.md#chat-on-a-connection): it opens as any topic chat,
+   * with its platform's mark and name in its header, Settings and Pin in its
+   * menu, and a line in place of the composer, since its people speak on
+   * their platform.
+   */
+  connection?: ConciergeChatConnection;
 }
+
+/**
+ * How often an open chat on a connection reads itself again: its Concierge's
+ * turns come live, but its people speak on their platform, which tells the
+ * dashboard nothing. The iOS app reads it again as often.
+ */
+const CONNECTION_CHAT_REREAD_MS = 15_000;
 
 /** `snapshot` with only app `appId`'s tab, as an app chat's message sends it; null without that tab. */
 function appTabOnly(
@@ -567,6 +586,7 @@ export function Chat({
   conciergeName,
   appChatId,
   appMainChat = false,
+  connection,
 }: ChatProps) {
   const concierge = variant === "concierge";
   const pageSize = concierge ? CONCIERGE_PAGE_SIZE : CHAT_PAGE_SIZE;
@@ -716,6 +736,7 @@ export function Chat({
     projectPath,
     kind: sessionKind,
     pinnedModel,
+    canChangeSettings,
     applySession,
   } = useSessionIdentity(mainSessionId);
   // A main chat, the signed-in person's or another owner's, is never archived
@@ -1688,6 +1709,15 @@ export function Chat({
     },
     [loadMessages],
   );
+
+  const onConnection = connection !== undefined;
+  useEffect(() => {
+    if (!onConnection || !mainSessionId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") resyncSessionMessages(mainSessionId);
+    }, CONNECTION_CHAT_REREAD_MS);
+    return () => window.clearInterval(timer);
+  }, [onConnection, mainSessionId, resyncSessionMessages]);
 
   // On session switch, snap to the bottom and re-engage stickiness. Ongoing
   // growth (streaming text, late media) is followed by the hook's ResizeObserver
@@ -2984,73 +3014,77 @@ export function Chat({
         ]
       : []),
   ];
-  const actions: HeaderMenuItem[] = [
-    // A Concierge chat's settings, the main chat's or a topic chat's, hold a
-    // topic chat's name, and change once an archived one is unarchived.
-    ...(isTopicChat && isArchived
-      ? []
-      : isMainChat || isTopicChat
-        ? [
-            {
-              key: "settings",
-              icon: <Settings2 />,
-              label: t("recentChats.topicSettings", { ns: "common" }),
-              run: () => setSettingsOpen(true),
-            },
-          ]
-        : [
-            {
-              key: "rename",
-              icon: <Pencil />,
-              label: t("recentChats.rename", { ns: "common" }),
-              run: () => setRenameOpen(true),
-            },
-          ]),
-    // Only a topic chat is pinned, and an archived one shows no pin.
-    ...(isTopicChat && mainSessionId && !isArchived
-      ? [
-          {
-            key: "pin",
-            icon: pinnedAt ? <PinOff /> : <Pin />,
-            label: pinnedAt
-              ? t("recentChats.unpin", { ns: "common" })
-              : t("recentChats.pin", { ns: "common" }),
-            run: () => void togglePin(),
-          },
-        ]
-      : []),
-    {
-      key: "share",
-      icon: <Share2 />,
-      label: t("share.title", "Share chat"),
-      run: () => enterShareMode(),
-    },
-    // The main chat and an app main chat stay.
-    ...(isMainChat || appMainChat
-      ? []
-      : [
-          isArchived
-            ? {
-                key: "unarchive",
-                icon: <ArchiveRestore />,
-                label: t("navbar.unarchive"),
-                run: () => void topicArchive.unarchive(),
-              }
-            : {
-                key: "archive",
-                icon: <Archive />,
-                label: t("navbar.archive"),
-                run: () => void topicArchive.archive(),
-              },
-          {
-            key: "delete",
-            icon: <Trash2 />,
-            label: t("navbar.delete"),
-            destructive: true,
-            run: () => setDeleteConfirmOpen(true),
-          },
-        ]),
+  const settingsItem: HeaderMenuItem = {
+    key: "settings",
+    icon: <Settings2 />,
+    label: t("recentChats.topicSettings", { ns: "common" }),
+    run: () => setSettingsOpen(true),
+  };
+  const pinItem: HeaderMenuItem = {
+    key: "pin",
+    icon: pinnedAt ? <PinOff /> : <Pin />,
+    label: pinnedAt
+      ? t("recentChats.unpin", { ns: "common" })
+      : t("recentChats.pin", { ns: "common" }),
+    run: () => void togglePin(),
+  };
+  // A chat on a connection has its settings, and its pin for the owner who
+  // keeps them, and nothing else: its platform shares and keeps it.
+  const connectionActions: HeaderMenuItem[] = [
+    settingsItem,
+    ...(canChangeSettings && mainSessionId ? [pinItem] : []),
   ];
+  const actions: HeaderMenuItem[] = connection
+    ? connectionActions
+    : [
+        // A Concierge chat's settings, the main chat's or a topic chat's, hold a
+        // topic chat's name, and change once an archived one is unarchived.
+        ...(isTopicChat && isArchived
+          ? []
+          : isMainChat || isTopicChat
+            ? [settingsItem]
+            : [
+                {
+                  key: "rename",
+                  icon: <Pencil />,
+                  label: t("recentChats.rename", { ns: "common" }),
+                  run: () => setRenameOpen(true),
+                },
+              ]),
+        // Only a topic chat is pinned, and an archived one shows no pin.
+        ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
+        {
+          key: "share",
+          icon: <Share2 />,
+          label: t("share.title", "Share chat"),
+          run: () => enterShareMode(),
+        },
+        // The main chat and an app main chat stay.
+        ...(isMainChat || appMainChat
+          ? []
+          : [
+              isArchived
+                ? {
+                    key: "unarchive",
+                    icon: <ArchiveRestore />,
+                    label: t("navbar.unarchive"),
+                    run: () => void topicArchive.unarchive(),
+                  }
+                : {
+                    key: "archive",
+                    icon: <Archive />,
+                    label: t("navbar.archive"),
+                    run: () => void topicArchive.archive(),
+                  },
+              {
+                key: "delete",
+                icon: <Trash2 />,
+                label: t("navbar.delete"),
+                destructive: true,
+                run: () => setDeleteConfirmOpen(true),
+              },
+            ]),
+      ];
   const headerMenu: HeaderMenu = {
     sections: [opens, actions],
     caption: model ? (
@@ -3070,11 +3104,21 @@ export function Chat({
       // Every Concierge chat, main or topic, goes by the Concierge's name
       // here; a topic chat's own name is in the chat list. An app chat, its
       // main chat or a topic with it, goes by its app: the same round badge
-      // with the app's icon cut round inside it, and the app's name.
-      name={appChatId ? appChatName : conciergeDisplayName}
+      // with the app's icon cut round inside it, and the app's name. A chat on
+      // a connection goes by its platform's mark and the name its platform
+      // gave it, which says where it is.
+      name={connection ? (sessionName ?? null) : appChatId ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
       avatar={
-        appChatId ? (
+        connection ? (
+          <ServiceMark
+            iconUrl={connection.iconUrl}
+            iconDarkUrl={connection.iconDarkUrl}
+            label={platformName(connection.platform)}
+            className="size-8.5 rounded-full object-cover"
+            fallback={<MessagesSquare aria-hidden className="size-5 text-foreground/80" />}
+          />
+        ) : appChatId ? (
           appChatIcon ? (
             <img
               src={appChatIcon}
@@ -3530,6 +3574,19 @@ export function Chat({
                           {t("archived.unarchive")}
                         </Button>
                       </div>
+                    ) : connection ? (
+                      // Its people speak on their platform: no composer here.
+                      <div
+                        data-connection-chat-note
+                        className="rounded-16 border border-border bg-surface/95 px-4 py-3 text-ui text-muted-foreground shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80"
+                      >
+                        {connection.reachable === false
+                          ? t("connectionChat.readOnlyUnreachable")
+                          : t("connectionChat.readOnly", {
+                              platform:
+                                platformName(connection.platform) || t("connectionChat.platform"),
+                            })}
+                      </div>
                     ) : concierge ? (
                       <ConciergeComposer
                         ref={composerRef}
@@ -3667,6 +3724,7 @@ export function Chat({
               open={settingsOpen}
               main={isMainChat}
               {...(appMainChat ? { appName: appChatName } : {})}
+              {...(connection ? { connectionPlatform: connection.platform } : {})}
               chatId={mainSessionId}
               onClose={() => setSettingsOpen(false)}
             />

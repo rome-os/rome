@@ -127,16 +127,21 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
  * with a chevron, its name and how many chats it holds, and nothing else, so
  * no unread or running state shows on it. It starts collapsed, each device
  * remembers whether it is open, and it pages its rows as the list does.
+ * The open chat, when it is one of the group's, opens the group and shows in
+ * its place there, past the page too.
  */
 function TopicChatGroup({
   label,
   chats,
+  activeId,
   openKey,
   marker,
   renderTopic,
 }: {
   label: string;
   chats: ConciergeChatDto[];
+  /** The open chat's id when it is in this group. */
+  activeId: string | undefined;
   /** Where the device remembers whether the group is open. */
   openKey: string;
   /** The data attribute on the group's toggle; its end marker adds `-end`. */
@@ -149,6 +154,11 @@ function TopicChatGroup({
   useEffect(() => {
     writeStored(openKey, String(open));
   }, [open, openKey]);
+  // A chat opened while its group is closed, from search or a link, opens
+  // the group once; closing it again keeps it closed while that chat is open.
+  useEffect(() => {
+    if (activeId) setOpen(true);
+  }, [activeId]);
   const end = useListEnd({
     enabled: open && chats.length > limit,
     page: limit,
@@ -170,7 +180,11 @@ function TopicChatGroup({
         <span>{label}</span>
       </Button>
       <div id={id} hidden={!open}>
-        {open ? chats.slice(0, limit).map((chat) => renderTopic(chat)) : null}
+        {open
+          ? chats
+              .filter((chat, index) => index < limit || chat.id === activeId)
+              .map((chat) => renderTopic(chat))
+          : null}
         {open && chats.length > limit ? (
           <div ref={end.ref} aria-hidden className="h-px" {...{ [`${marker}-end`]: true }} />
         ) : null}
@@ -204,16 +218,27 @@ export function ConciergeChats({
   // list from the chat list's status stream, so no row subscribes on its own.
   const refresh = useRefreshTopicChats();
   useSessionsChanged(refresh);
-  // The open chat stays outside both groups.
+  // The open chat stays in the group it was in when it was first found in the
+  // list, so opening or reading it never moves its row: one outside both
+  // groups stays outside while it is open, even once reading it makes it older.
+  const activeChat = topics.find((chat) => chat.id === activeSessionId);
+  const outside = activeChat ? !activeChat.channels && !activeChat.older : null;
+  const [held, setHeld] = useState(() => ({ id: activeSessionId, outside }));
+  if (held.id !== activeSessionId || (held.outside === null && outside !== null)) {
+    setHeld({ id: activeSessionId, outside });
+  }
+  const heldOutside = held.id === activeSessionId && held.outside === true;
   const channels: ConciergeChatDto[] = [];
   const older: ConciergeChatDto[] = [];
   const current: ConciergeChatDto[] = [];
   for (const chat of topics) {
-    if (chat.id === activeSessionId) current.push(chat);
+    if (heldOutside && chat.id === activeSessionId) current.push(chat);
     else if (chat.channels) channels.push(chat);
     else if (chat.older) older.push(chat);
     else current.push(chat);
   }
+  const activeIn = (group: ConciergeChatDto[]) =>
+    group.some((chat) => chat.id === activeSessionId) ? (activeSessionId ?? undefined) : undefined;
   // Exceptions stay visible without revealing the rows between them and the page.
   const visible = current.filter(
     (chat, index) =>
@@ -253,6 +278,7 @@ export function ConciergeChats({
       <TopicChatGroup
         label={t("recentChats.channelChats", { count: channels.length })}
         chats={channels}
+        activeId={activeIn(channels)}
         openKey={CHANNEL_CHATS_OPEN_KEY}
         marker="data-channel-chats"
         renderTopic={renderTopic}
@@ -260,6 +286,7 @@ export function ConciergeChats({
       <TopicChatGroup
         label={t("recentChats.olderTopics", { count: older.length })}
         chats={older}
+        activeId={activeIn(older)}
         openKey={OLDER_TOPICS_OPEN_KEY}
         marker="data-older-topic-chats"
         renderTopic={renderTopic}

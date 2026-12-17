@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { ConciergeItem } from "@/components/chat/concierge-groups";
+import type { ConciergeItem, ConciergeSender } from "@/components/chat/concierge-groups";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 
 /** How one message draws what it replies to (docs/domains/chats.md#chat-thread). */
@@ -40,18 +40,19 @@ export function replyTarget(
  */
 export function replyDrawings(items: readonly ConciergeItem[]): Map<string, ReplyDrawing> {
   const drawings = new Map<string, ReplyDrawing>();
-  let previous: { id: string; sender: "guardian" | "agent" } | null = null;
+  let previous: { id: string; sender: ConciergeSender } | null = null;
   for (const item of items) {
     if (item.kind !== "group") continue;
     // The message right above, when it is in this group.
     let above: { id: string; target?: string } | null = null;
     for (const { message } of item.entries) {
       const target = replyTarget(message);
-      if (item.sender === "guardian") {
+      // A person's message, the owner's or one said on a connection's platform.
+      if (item.sender !== "agent") {
         if (target) drawings.set(message.id, { quote: true });
       } else if (target !== undefined) {
         const joins = above?.target === target;
-        const plain = joins || (previous?.sender === "guardian" && previous.id === target);
+        const plain = joins || (previous?.sender !== "agent" && previous?.id === target);
         drawings.set(message.id, { quote: !plain, ...(joins ? { join: "last" as const } : {}) });
         if (joins && above) {
           const first = drawings.get(above.id);

@@ -46,6 +46,11 @@ export interface SessionIdentity {
    * or null while it follows it. docs/domains/agents.md#pinned-chat
    */
   pinnedModel: NonNullable<ChatSession["pinnedModel"]> | null;
+  /**
+   * Whether the caller changes the chat's own settings, such as the pin of a
+   * chat on a connection, which only the owner who keeps it changes.
+   */
+  canChangeSettings: boolean;
   /** Takes the chat as a write returned it, such as Back to default or a model pick. */
   applySession: (session: ChatSession) => void;
 }
@@ -96,6 +101,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [kind, setKind] = useState<ChatKind | null>(null);
   const [pinnedModel, setPinnedModel] = useState<SessionIdentity["pinnedModel"]>(null);
+  const [canChangeSettings, setCanChangeSettings] = useState(false);
   // The session id whose first fetch has settled (success or failure). Keyed by
   // id so switching sessions is "loading" again with no reset-effect flash.
   const [settledSessionId, setSettledSessionId] = useState<string | null>(null);
@@ -115,6 +121,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       setProjectPath(null);
       setKind(null);
       setPinnedModel(null);
+      setCanChangeSettings(false);
       return;
     }
     setPinnedModel(null);
@@ -147,6 +154,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setProjectPath(session?.projectPath ?? null);
         setKind(session?.kind ?? null);
         setPinnedModel(pinnedModelOf(session));
+        setCanChangeSettings(session?.canChangeSettings === true);
         const agentName = session?.agentName ?? null;
         if (!agentName) {
           setPinnedAgentMention(null);
@@ -180,6 +188,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setTaskOf(null);
           setKind(null);
           setPinnedModel(null);
+          setCanChangeSettings(false);
         }
       }
     })();
@@ -215,6 +224,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setProjectPath(session?.projectPath ?? null);
         setKind(session?.kind ?? null);
         setPinnedModel(pinnedModelOf(session));
+        setCanChangeSettings(session?.canChangeSettings === true);
       } catch {
         // Best effort; the next mount / event reconciles.
       }
@@ -248,6 +258,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     projectPath,
     kind,
     pinnedModel,
+    canChangeSettings,
     applySession,
   };
 }

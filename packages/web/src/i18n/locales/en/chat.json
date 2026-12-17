@@ -1036,7 +1036,6 @@
     "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
   },
   "connectionChat": {
-    "loadFailed": "Couldn't load this chat.",
     "platform": "its platform",
     "readOnly": "People talk with Rome here on {{platform}}. Reply there: Rome doesn't send anything from this page.",
     "readOnlyUnreachable": "This chat's account is no longer connected. You can still read it."

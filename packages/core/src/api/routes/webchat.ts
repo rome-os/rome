@@ -3942,7 +3942,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.get("/chat/sessions/:id/events", async (c) => {
     const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
+    const lookup = await getReadableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
 
     return sessionEventsStream(c, sessionId);
@@ -6127,7 +6127,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     subscribeSessionEvents,
     async hasStoredSession(sessionId) {
       const session = await deps.webchatRepo.getSession(sessionId);
-      return Boolean(session && isStoredWebchatSession(session));
+      if (session && isStoredWebchatSession(session)) return true;
+      // A chat on a connection is read as a topic chat is, live too: its
+      // Concierge's replies and turns, as `getReadableSession` serves its messages.
+      return (await findConnectionChat(sessionId)) !== null;
     },
     async post(chatId, body, as) {
       if (!deps.agentLoader.find(as.id)) {
