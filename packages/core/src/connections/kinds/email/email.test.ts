@@ -227,6 +227,205 @@ describe("EmailAdapter.ingestInbound", () => {
     // The duplicate is dropped before the body pull, so no second provider hit.
     expect(provider.getMessage).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects a signed body that is no mail event, before asking the provider", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const notJson = ["not json", "{"];
+    for (const raw of notJson) {
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
+        status: "rejected",
+        reason: "invalid_json",
+      });
+    }
+
+    const bodies = [
+      "{}",
+      "null",
+      JSON.stringify({ ...buildEvent(), threadId: "" }),
+      JSON.stringify({ ...buildEvent(), attachments: {} }),
+      JSON.stringify({ ...buildEvent(), providerMessageId: "", id: "" }),
+      JSON.stringify({ ...buildEvent(), providerMessageId: 7 }),
+      JSON.stringify({ ...buildEvent(), attachments: [null] }),
+      JSON.stringify({ ...buildEvent(), from: { email: GUARDIAN } }),
+      JSON.stringify({ ...buildEvent(), receivedAt: 0 }),
+      // An event id is no provider message id: the body pull needs the latter.
+      JSON.stringify({ ...buildEvent(), providerMessageId: undefined }),
+      // A verdict whose flags are not booleans can never make a sender trusted.
+      JSON.stringify({ ...buildEvent(), authentication: { authenticated: true, blocked: 0 } }),
+      JSON.stringify({ ...buildEvent(), authentication: undefined }),
+    ];
+
+    for (const raw of bodies) {
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
+        status: "rejected",
+        reason: "not_mail_event",
+      });
+    }
+    expect(received).toHaveLength(0);
+    expect(provider.getMessage).not.toHaveBeenCalled();
+  });
+
+  it("rejects mail with no sender address, and still takes the same mail with one", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const senderless = [
+      buildEvent({ from: undefined }),
+      buildEvent({ from: [] }),
+      // Rome Cloud parses `Name < >` into an email of spaces inside brackets.
+      buildEvent({ from: [{ email: "Name < >" }] }),
+      // Empty brackets hold no address either.
+      buildEvent({ from: [{ email: "Name <>" }] }),
+      buildEvent({ from: [{ email: "<>" }] }),
+      // A bare display name holds no address.
+      buildEvent({ from: [{ email: "John Doe" }] }),
+      buildEvent({ from: [{ name: "John Doe", email: "" }] }),
+      // An @ with no local part or no domain names no mailbox.
+      buildEvent({ from: [{ email: "user@" }] }),
+      buildEvent({ from: [{ email: "@host" }] }),
+      buildEvent({ from: [{ email: "<@>" }] }),
+      // A stray delimiter is no mailbox.
+      buildEvent({ from: [{ email: "name@>" }] }),
+    ];
+    const malformed = [
+      // A first entry without a usable email names no sender.
+      { ...buildEvent(), from: [{}] },
+      { ...buildEvent(), from: [{ name: "Guardian" }] },
+      { ...buildEvent(), from: [{ email: " " }] },
+      { ...buildEvent(), from: [{ email: 42 }] },
+      { ...buildEvent(), from: [null] },
+    ];
+
+    for (const event of [...senderless, ...malformed]) {
+      const raw = JSON.stringify(event);
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({
+        status: "rejected",
+        reason: "no_sender",
+      });
+    }
+    expect(received).toHaveLength(0);
+    expect(provider.getMessage).not.toHaveBeenCalled();
+
+    // A refused deposit is not recorded as seen, so a corrected one with the
+    // same provider message id is no duplicate.
+    const raw = JSON.stringify(buildEvent());
+    expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+    expect(received).toHaveLength(1);
+    expect(received[0].senderId).toBe(GUARDIAN);
+  });
+
+  it("takes mail whose first sender is fine though a later From entry is not", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+    const raw = JSON.stringify({
+      ...buildEvent(),
+      from: [{ name: "Guardian", email: GUARDIAN }, { email: 42 }],
+    });
+
+    expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+    expect(received.map((m) => m.senderId)).toEqual([GUARDIAN]);
+  });
+
+  it("dates mail whose receivedAt is empty or no date when it arrives", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    adapter.onInbound(async (m) => {
+      received.push(channelMessageOf(m, "email"));
+    });
+
+    const before = Date.now();
+    for (const [i, receivedAt] of ["", "yesterday"].entries()) {
+      const raw = JSON.stringify({ ...buildEvent({ providerMessageId: `msg_${i}` }), receivedAt });
+      expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+    }
+
+    expect(received).toHaveLength(2);
+    for (const message of received) {
+      expect(message.timestamp.getTime()).toBeGreaterThanOrEqual(before);
+    }
+  });
+
+  it("reads an optional field sent as null as absent", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const received: ChannelMessage[] = [];
+    const raws: unknown[] = [];
+    adapter.onInbound(async (m) => {
+      raws.push(m.raw);
+      received.push(channelMessageOf(m, "email"));
+    });
+    const raw = JSON.stringify({
+      ...buildEvent(),
+      subject: null,
+      preview: null,
+      receivedAt: null,
+      from: [{ email: GUARDIAN, name: null }],
+      attachments: [
+        { blobId: "b1", type: "text/plain", name: null, cid: null, disposition: null },
+        // A part with no blob or type cannot be downloaded, so only it is skipped.
+        { blobId: null, type: null },
+      ],
+    });
+
+    const before = Date.now();
+    const result = await adapter.ingestInbound(raw, sign(raw));
+
+    expect(result.status).toBe("dispatched");
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      senderDisplayName: GUARDIAN,
+      text: "hello from the full body",
+      thread: { kind: "dm" },
+      attachments: [{ type: "document", mimeType: "text/plain" }],
+    });
+    expect(received[0].thread).not.toHaveProperty("name");
+    expect(received[0].timestamp.getTime()).toBeGreaterThanOrEqual(before);
+    // `raw` keeps the nulls Rome Cloud sent.
+    expect(raws).toEqual([JSON.parse(raw)]);
+  });
+
+  it("takes mail whose lists and unread fields are null", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    adapter.onInbound(async () => {});
+    const raw = JSON.stringify({
+      ...buildEvent(),
+      id: null,
+      provider: null,
+      mailboxAddress: null,
+      to: null,
+      cc: null,
+      sentAt: null,
+      hasAttachment: null,
+      attachments: null,
+      labels: null,
+    });
+
+    expect(await adapter.ingestInbound(raw, sign(raw))).toEqual({ status: "dispatched" });
+
+    // A null `from` is no sender.
+    const senderless = JSON.stringify({
+      ...buildEvent({ providerMessageId: "msg_2" }),
+      from: null,
+    });
+    expect(await adapter.ingestInbound(senderless, sign(senderless))).toEqual({
+      status: "rejected",
+      reason: "no_sender",
+    });
+  });
 });
 
 describe("EmailAdapter.send", () => {

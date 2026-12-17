@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { v4 as uuid } from "uuid";
+import { z } from "zod";
 import type {
   Attachment,
   ChannelMessage,
@@ -25,13 +25,7 @@ import {
   REPLY_LOOKUP_BUDGET_MS,
   resolveEmailReplyTarget,
 } from "./email-reply-target.js";
-import type {
-  MailProvider,
-  RomeMailEvent,
-  SendMailResult,
-  EmailAddress,
-  EmailBodyPart,
-} from "./rome-cloud-mail.js";
+import type { MailProvider, SendMailResult } from "./rome-cloud-mail.js";
 import { MailProviderError } from "./rome-cloud-mail.js";
 import {
   inboundBodyToMarkdown,
@@ -98,13 +92,30 @@ async function resolveOwnerEmailFromCloud(): Promise<string | undefined> {
 // name/email for us in the structured `from[]`, but we normalize defensively.
 function normalizeAddress(value: string | undefined): string {
   if (!value) return "";
-  const match = value.match(/<([^>]+)>/u);
+  // Empty brackets, as in `Name <>`, hold no address, so they read as missing.
+  const match = value.match(/<([^>]*)>/u);
   const raw = match ? match[1] : value;
   return raw.trim().toLowerCase();
 }
 
-function firstAddress(list: EmailAddress[] | undefined): EmailAddress | undefined {
-  return list && list.length > 0 ? list[0] : undefined;
+/** One mailbox, by the rule the Gmail and Outlook connections use: a local
+ *  part and a domain around one `@`, with no space, bracket, quote or list
+ *  separator. A quoted local part such as `"Jane Doe"@example.com` is valid
+ *  mail but left out, as it is there. */
+const MAILBOX = /^[^\s<>(),;:\\"@]+@[^\s<>(),;:\\"@]+$/;
+
+/** Who sent a mail, or null when its first From entry holds no address: none
+ *  at all, a malformed entry, or a bare display name such as `John Doe`. Only
+ *  the first entry counts, so a bad later one cannot refuse the mail. Rome
+ *  Cloud leaves `from` out only when the From header holds no address, which
+ *  RFC 5322 forbids, so such mail has no sender to gate or answer and is
+ *  refused rather than given a blank identity. */
+function senderOf(list: unknown[] | undefined): { address: string; name: string } | null {
+  const entry = mailAddressSchema.safeParse(list?.[0]);
+  if (!entry.success) return null;
+  const address = normalizeAddress(entry.data.email);
+  if (!MAILBOX.test(address)) return null;
+  return { address, name: entry.data.name?.trim() || address };
 }
 
 const REPLY_TARGET_CACHE_SIZE = 2000;
@@ -120,13 +131,13 @@ function attachmentTypeFromMime(mime: string | undefined): Attachment["type"] {
 // Real attachments worth surfacing: drop inline parts that the HTML body
 // references by Content-ID (logos, embedded images) — those belong to the
 // rendered body, not the attachment list.
-function downloadableParts(parts: EmailBodyPart[]): EmailBodyPart[] {
+function downloadableParts(parts: MailPart[]): MailPart[] {
   return parts.filter((p) => p.blobId && !(p.cid && (p.disposition ?? "") === "inline"));
 }
 
 // Body bytes are pulled lazily in `saveIncomingAttachments`; here we only
 // carry metadata so the message handler can see what's attached.
-function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
+function attachmentsFromParts(parts: MailPart[]): Attachment[] {
   return parts.map((p) => ({
     type: attachmentTypeFromMime(p.type),
     mimeType: p.type,
@@ -134,13 +145,76 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
   }));
 }
 
+/** A string with at least one non-space character. */
+const text = z.string().regex(/\S/);
+/** An optional field Rome Cloud may send as JSON null, read as absent. */
+const nullAsAbsent = <T>(schema: z.ZodType<T>) => schema.nullish().transform((v) => v ?? undefined);
+const optionalString = nullAsAbsent(z.string());
+
+const mailAddressSchema = z.looseObject({ email: optionalString, name: optionalString });
+
+// Rome Cloud sends optional metadata as absent or JSON null. A part without
+// `blobId` cannot be downloaded and is skipped, but the mail still goes through.
+const mailPartSchema = z.looseObject({
+  type: optionalString,
+  blobId: optionalString,
+  name: optionalString,
+  cid: optionalString,
+  disposition: optionalString,
+});
+type MailPart = z.infer<typeof mailPartSchema>;
+
+/** The fields of a Rome Cloud mail event that a message is built from. Every
+ *  optional field may be absent or JSON null; fields the adapter does not read
+ *  are left unchecked, so they cannot refuse a mail. */
+const mailEventSchema = z.looseObject({
+  type: z.literal("message.received"),
+  providerMessageId: text,
+  threadId: text,
+  // Only the first entry names the sender; `senderOf` reads it.
+  from: nullAsAbsent(z.array(z.unknown())),
+  attachments: nullAsAbsent(z.array(mailPartSchema)),
+  preview: optionalString,
+  subject: optionalString,
+  // A time that is empty or no date reads as absent, so the mail still goes
+  // through and is dated when it arrives.
+  receivedAt: optionalString.transform((value) =>
+    value !== undefined && Number.isFinite(Date.parse(value)) ? value : undefined,
+  ),
+  authentication: z.looseObject({ authenticated: z.boolean(), blocked: z.boolean() }),
+});
+type MailEvent = z.infer<typeof mailEventSchema>;
+
+/** The mail event a signed body holds, with the JSON it was read from, or why
+ *  it holds none: `invalid_json` when the body is no JSON, `not_mail_event`
+ *  when the JSON lacks the fields a message is built from. */
+function parseMailEvent(
+  rawBody: string,
+): { event: MailEvent; json: unknown } | "invalid_json" | "not_mail_event" {
+  let value: unknown;
+  try {
+    value = JSON.parse(rawBody);
+  } catch (err) {
+    log.warn("inbound email dropped: invalid JSON", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return "invalid_json";
+  }
+  const parsed = mailEventSchema.safeParse(value);
+  if (!parsed.success) {
+    log.warn("inbound email dropped: not a mail event", { error: parsed.error.message });
+    return "not_mail_event";
+  }
+  return { event: parsed.data, json: value };
+}
+
 /**
  * Email as a first-class channel. Inbound is push-driven by Rome Cloud: the
  * `system:email_inbound` core-side action calls `ingestInbound()` with the raw relay
  * deposit, which this adapter verifies (HMAC), gates (authentication + From),
  * pulls the body for, and hands to `onInbound` as a Connections message whose
- * `raw` is the `RomeMailEvent`. The Connection integration delivers it as it
- * is.
+ * `raw` is the event JSON exactly as Rome Cloud sent it. The Connection
+ * integration delivers it as it is.
  */
 export class EmailAdapter {
   private readonly provider: MailProvider;
@@ -164,7 +238,7 @@ export class EmailAdapter {
   // parts), set in ingestInbound and consumed by saveIncomingAttachments to pull
   // bytes via presigned URLs. Bounded by the number of unsaved inbound emails in
   // flight within one process lifetime.
-  private readonly pendingAttachments = new Map<string, EmailBodyPart[]>();
+  private readonly pendingAttachments = new Map<string, MailPart[]>();
 
   constructor(deps: EmailAdapterDeps) {
     this.provider = deps.provider;
@@ -576,36 +650,31 @@ export class EmailAdapter {
       return { status: "rejected", reason: "bad_signature" };
     }
 
-    let event: RomeMailEvent;
-    try {
-      event = JSON.parse(rawBody) as RomeMailEvent;
-    } catch (err) {
-      log.warn("inbound email dropped: invalid JSON", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return { status: "rejected", reason: "invalid_json" };
-    }
+    const parsed = parseMailEvent(rawBody);
+    if (typeof parsed === "string") return { status: "rejected", reason: parsed };
+    const { event } = parsed;
 
     if (!this.messageHandler) {
       log.warn("inbound email dropped: no message handler registered");
       return { status: "skipped", reason: "no_handler" };
     }
 
+    const sender = senderOf(event.from);
+    if (!sender) {
+      log.warn("inbound email dropped: no sender address");
+      return { status: "rejected", reason: "no_sender" };
+    }
+    const fromAddress = sender.address;
+    const fromName = sender.name;
+
     // Idempotency: the relay drainer is at-least-once, so an ack lost across a
     // reconnect redelivers the same deposit. Skip a providerMessageId we've
-    // already handled rather than re-dispatching (and possibly re-replying). Key
-    // on the stable provider/event id — never the random `uuid()` body fallback
-    // used below, which would defeat dedup. With neither id present we can't
-    // dedup, so fall through and process.
-    const dedupKey = event.providerMessageId || event.id;
-    if (dedupKey && this.inboundDedup.checkAndRecord(dedupKey)) {
+    // already handled rather than re-dispatching (and possibly re-replying).
+    const dedupKey = event.providerMessageId;
+    if (this.inboundDedup.checkAndRecord(dedupKey)) {
       log.info("inbound email skipped: duplicate redelivery", { dedupKey });
       return { status: "skipped", reason: "duplicate" };
     }
-
-    const fromContact = firstAddress(event.from);
-    const fromAddress = normalizeAddress(fromContact?.email);
-    const fromName = fromContact?.name?.trim() || fromAddress;
 
     // Auth gate: only authenticated mail (SPF/DKIM/DMARC passed — AgentMail
     // strips the `unauthenticated` label) is honored at face value. Because the
@@ -614,8 +683,7 @@ export class EmailAdapter {
     // From can never resolve to the guardian or a member and be let in
     // (docs/domains/participation.md#entry). `resolveRecipient` strips the
     // prefix so a reply still addresses the real mailbox.
-    const authenticated =
-      event.authentication?.authenticated === true && !event.authentication.blocked;
+    const authenticated = event.authentication.authenticated && !event.authentication.blocked;
     const claimsGuardian = !!this.guardianEmail && fromAddress === this.guardianEmail;
     const senderId = authenticated ? fromAddress : `unauthenticated:${fromAddress}`;
     if (!authenticated) {
@@ -647,7 +715,7 @@ export class EmailAdapter {
     // attachments so the download step can map each back to its provider blob.
     const parts = downloadableParts(event.attachments ?? []);
     const attachments: Attachment[] = attachmentsFromParts(parts);
-    const messageId = event.providerMessageId || uuid();
+    const messageId = event.providerMessageId;
     if (parts.length > 0) this.pendingAttachments.set(messageId, parts);
 
     const message: connections.Message = {
@@ -661,7 +729,7 @@ export class EmailAdapter {
       content: { text, attachments },
       receivedBy: this.address,
       saidAt: new Date(event.receivedAt ?? Date.now()),
-      raw: event,
+      raw: parsed.json,
     };
 
     await this.messageHandler(message);
