@@ -1136,7 +1136,7 @@
         "failed_one": "{{count}} 次嘗試失敗",
         "failed_other": "{{count}} 次嘗試失敗",
         "latest": "最近一次 {{time}}",
-        "unknownOwner": "未知地址"
+        "unnamedOwner": "投遞 URL 及其他地址"
       }
     },
     "diagnosis": {

@@ -7,8 +7,10 @@ import { relativeTime } from "@/lib/routine-language";
 
 /** Mirrors RelayOwnerFailures from @rome/core (packages/core/src/relay/drainer.ts). */
 export interface RelayOwnerFailures {
-  /** The name in the request's URL, such as `slack_app` or `apps/connector`;
-   *  null when Rome cannot name the owner. */
+  /** The name in the request's URL, such as `slack_app` or `apps/connector`.
+   *  Null for the deposit URL with no name, which Rome's own email and the
+   *  Connector app still use, for a name Rome cannot read, and for every owner
+   *  past the first 32. */
   owner: string | null;
   /** Requests Rome refused. */
   rejected: number;
@@ -22,7 +24,7 @@ const APP_OWNER_PREFIX = "apps/";
 /**
  * The owner's name as a guardian knows it: the app's name for `apps/<id>`, the
  * kind's name for a kind of connection, and the raw name when neither matches.
- * Null when Rome cannot name the owner.
+ * Null when the URL gave no name.
  */
 export function relayOwnerName(
   owner: string | null,
@@ -84,7 +86,7 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
               className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
             >
               <dt className="shrink-0 text-muted-foreground">
-                {name ?? t("advanced.relayHealth.ownerFailures.unknownOwner")}
+                {name ?? t("advanced.relayHealth.ownerFailures.unnamedOwner")}
               </dt>
               <dd className="text-right text-foreground">{counts.join(" · ")}</dd>
             </div>

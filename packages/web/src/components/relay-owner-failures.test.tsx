@@ -50,7 +50,7 @@ describe("relayOwnerName", () => {
     expect(relayOwnerName("telegram", kinds, apps)).toBe("telegram");
   });
 
-  it("is null for an owner Rome cannot name", () => {
+  it("is null when the URL gave no name", () => {
     expect(relayOwnerName(null, kinds, apps)).toBeNull();
   });
 });
@@ -88,7 +88,7 @@ describe("RelayOwnerFailuresList", () => {
 
     expect(await screen.findByText("Slack")).toBeTruthy();
     expect(screen.getByText("2 refused · latest 5 minutes ago")).toBeTruthy();
-    expect(screen.getByText("Unknown address")).toBeTruthy();
+    expect(screen.getByText("Deposit URL and other addresses")).toBeTruthy();
     expect(screen.getByText("1 failed try · latest 5 minutes ago")).toBeTruthy();
   });
 
