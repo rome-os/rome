@@ -2238,7 +2238,23 @@ final class DemoBackend: RomeBackend {
             user("ac2", demoText("今天身体怎么样？", "How's my health today?"), at: at(10, 5), session: "topic-cards"),
             parts([Self.agentHealth], at: at(10, 6), session: "topic-cards"),
         ]
-        // A narrow table, and one wider than the bubble that scrolls inside it.
+        // A narrow table, one wider than the bubble that scrolls inside it,
+        // and one with a picture in a cell.
+        func headphones(_ tint: UIColor) -> Data? {
+            UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).image { context in
+                UIColor(white: 0.93, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+                tint.setStroke()
+                let band = UIBezierPath(arcCenter: CGPoint(x: 400, y: 330), radius: 210, startAngle: .pi, endAngle: 0, clockwise: true)
+                band.lineWidth = 34
+                band.stroke()
+                tint.setFill()
+                UIBezierPath(roundedRect: CGRect(x: 135, y: 290, width: 130, height: 200), cornerRadius: 60).fill()
+                UIBezierPath(roundedRect: CGRect(x: 535, y: 290, width: 130, height: 200), cornerRadius: 60).fill()
+            }.jpegData(compressionQuality: 0.8)
+        }
+        assets["projects/demo/table/sony.jpg"] = headphones(UIColor(white: 0.18, alpha: 1))
+        assets["projects/demo/table/bose.jpg"] = headphones(UIColor(red: 0.78, green: 0.72, blue: 0.62, alpha: 1))
         messages["topic-table"] = [
             user("tb1", demoText("帮我比一下这三款降噪耳机。", "Compare these three noise-cancelling headphones for me."), at: at(12, 0), session: "topic-table"),
             agent(demoText("""
@@ -2275,6 +2291,22 @@ final class DemoBackend: RomeBackend {
             | Bose QC Ultra | Close to Sony, and cleaner on voices | Lightest and loosest, fine all day | OK | Commuters who wear them all day |
             | AirPods Max | A little weaker than the other two | Heavy, but the best built | Very good | People already on `iPhone` and Mac |
             """), at: at(12, 2), session: "topic-table"),
+            user("tb2", demoText("前两款长什么样？", "What do the first two look like?"), at: at(12, 3), session: "topic-table"),
+            agent(demoText("""
+            店里的照片：
+
+            | | |
+            |---|---|
+            | Sony WH-1000XM6（黑色） | ![Sony WH-1000XM6](/api/projects/asset/sony.jpg?path=projects%2Fdemo%2Ftable%2Fsony.jpg) |
+            | Bose QC Ultra（砂岩色） | ![Bose QC Ultra](/api/projects/asset/bose.jpg?path=projects%2Fdemo%2Ftable%2Fbose.jpg) |
+            """, """
+            Photos from the store:
+
+            | | |
+            |---|---|
+            | Sony WH-1000XM6 (black) | ![Sony WH-1000XM6](/api/projects/asset/sony.jpg?path=projects%2Fdemo%2Ftable%2Fsony.jpg) |
+            | Bose QC Ultra (sandstone) | ![Bose QC Ultra](/api/projects/asset/bose.jpg?path=projects%2Fdemo%2Ftable%2Fbose.jpg) |
+            """), at: at(12, 4), session: "topic-table"),
         ]
         // Lists nested three deep, bullets and numbers mixed.
         messages["topic-lists"] = [
