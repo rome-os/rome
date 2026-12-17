@@ -135,16 +135,41 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
   }));
 }
 
-/** The mail event a signed body holds, or null when it is no JSON. */
+/** The mail event a signed body holds, or null when it holds none: no JSON,
+ *  or JSON without the fields a message is built from. */
 function parseMailEvent(rawBody: string): RomeMailEvent | null {
+  let value: unknown;
   try {
-    return JSON.parse(rawBody) as RomeMailEvent;
+    value = JSON.parse(rawBody);
   } catch (err) {
     log.warn("inbound email dropped: invalid JSON", {
       error: err instanceof Error ? err.message : String(err),
     });
     return null;
   }
+  if (!isMailEvent(value)) {
+    log.warn("inbound email dropped: not a mail event");
+    return null;
+  }
+  return value;
+}
+
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+const isOptional = (value: unknown, test: (v: unknown) => boolean) =>
+  value === undefined || test(value);
+
+function isMailEvent(value: unknown): value is RomeMailEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as Record<string, unknown>;
+  return (
+    event.type === "message.received" &&
+    isText(event.threadId) &&
+    (isText(event.providerMessageId) || isText(event.id)) &&
+    isOptional(event.from, Array.isArray) &&
+    isOptional(event.attachments, Array.isArray) &&
+    isOptional(event.preview, (v) => typeof v === "string") &&
+    isOptional(event.subject, (v) => typeof v === "string")
+  );
 }
 
 /**
@@ -579,7 +604,18 @@ export class EmailAdapter {
     if (!this.inboundSecret || !this.verifySignature(rawBody, signature)) return "not_mine";
     const event = parseMailEvent(rawBody);
     if (!event) return "rejected";
-    return { messages: [await this.messageOf(event)] };
+    // A request comes again after a failure or a lost answer; only its first
+    // reading may move the thread's reply target, or a late copy would take
+    // it back from a newer mail.
+    const key = event.providerMessageId || event.id;
+    const firstReading = !this.inboundDedup.checkAndRecord(key);
+    // Without its body or preview the message would be empty and not recorded;
+    // failing lets the mailbox send the request again.
+    return {
+      messages: [
+        await this.messageOf(event, { rememberReplyTarget: firstReading, needsText: true }),
+      ],
+    };
   }
 
   /**
@@ -623,13 +659,18 @@ export class EmailAdapter {
       return { status: "skipped", reason: "duplicate" };
     }
 
-    await this.messageHandler(await this.messageOf(event));
+    await this.messageHandler(
+      await this.messageOf(event, { rememberReplyTarget: true, needsText: false }),
+    );
     log.info("inbound email dispatched", { threadId: event.threadId });
     return { status: "dispatched" };
   }
 
   /** The message an inbound mail event announces, with its body pulled. */
-  private async messageOf(event: RomeMailEvent): Promise<connections.Message> {
+  private async messageOf(
+    event: RomeMailEvent,
+    options: { rememberReplyTarget: boolean; needsText: boolean },
+  ): Promise<connections.Message> {
     const fromContact = firstAddress(event.from);
     const fromAddress = normalizeAddress(fromContact?.email);
     const fromName = fromContact?.name?.trim() || fromAddress;
@@ -661,13 +702,18 @@ export class EmailAdapter {
       const full = await this.provider.getMessage(event.providerMessageId);
       text = inboundBodyToMarkdown(full.body, event.preview);
     } catch (err) {
+      if (options.needsText && !text && downloadableParts(event.attachments ?? []).length === 0) {
+        throw err;
+      }
       log.warn("failed to pull email body; falling back to preview", {
         error: err instanceof Error ? err.message : String(err),
       });
     }
 
     const threadId = event.threadId;
-    this.rememberReplyTarget(threadId, { messageId: event.providerMessageId, outbound: false });
+    if (options.rememberReplyTarget) {
+      this.rememberReplyTarget(threadId, { messageId: event.providerMessageId, outbound: false });
+    }
 
     // Attachment manifest from the event (bytes pulled lazily by
     // saveIncomingAttachments). Keep the parts list aligned with the surfaced

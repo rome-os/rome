@@ -271,11 +271,64 @@ describe("EmailAdapter.read", () => {
     expect(provider.getMessage).not.toHaveBeenCalled();
   });
 
-  it("rejects a signed body that is no mail event", async () => {
-    const adapter = makeAdapter(makeProvider());
-    const raw = "not json";
+  it("rejects a signed body that is no mail event, before asking the provider", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const bodies = [
+      "not json",
+      "{}",
+      "null",
+      JSON.stringify({ ...buildEvent(), threadId: "" }),
+      JSON.stringify({ ...buildEvent(), attachments: {} }),
+      JSON.stringify({ ...buildEvent(), providerMessageId: "", id: "" }),
+    ];
 
-    expect(await adapter.read(raw, sign(raw))).toBe("rejected");
+    for (const raw of bodies) expect(await adapter.read(raw, sign(raw))).toBe("rejected");
+    expect(provider.getMessage).not.toHaveBeenCalled();
+  });
+
+  it("fails when it can pull neither the body nor a preview, and reads it when it comes again", async () => {
+    const getMessage = makeProvider().getMessage;
+    const provider = makeProvider({
+      getMessage: rs
+        .fn<MailProvider["getMessage"]>()
+        .mockRejectedValueOnce(new Error("provider down"))
+        .mockImplementation(getMessage),
+    });
+    const adapter = makeAdapter(provider);
+    const raw = JSON.stringify(buildEvent({ preview: "" }));
+
+    await expect(adapter.read(raw, sign(raw))).rejects.toThrow("provider down");
+    expect(await adapter.read(raw, sign(raw))).toMatchObject({
+      messages: [{ content: { text: "hello from the full body" } }],
+    });
+  });
+
+  it("keeps the preview when the body cannot be pulled", async () => {
+    const provider = makeProvider({
+      getMessage: rs.fn(async () => {
+        throw new Error("provider down");
+      }),
+    });
+    const raw = JSON.stringify(buildEvent());
+
+    expect(await makeAdapter(provider).read(raw, sign(raw))).toMatchObject({
+      messages: [{ content: { text: "preview text" } }],
+    });
+  });
+
+  it("answers the newest mail of a thread even after an older one comes again", async () => {
+    const provider = makeProvider();
+    const adapter = makeAdapter(provider);
+    const a = JSON.stringify(buildEvent({ id: "evt_a", providerMessageId: "msg_a" }));
+    const b = JSON.stringify(buildEvent({ id: "evt_b", providerMessageId: "msg_b" }));
+
+    await adapter.read(a, sign(a));
+    await adapter.read(b, sign(b));
+    await adapter.read(a, sign(a));
+    await adapter.send("t1" as ChatId, { text: "my reply" });
+
+    expect(provider.sent[0]?.inReplyToMessageId).toBe("msg_b");
   });
 });
 
