@@ -1221,7 +1221,7 @@ describe("Concierge tools", () => {
           ),
         ).toBe("working"),
       );
-      // The turn ends having said nothing: its message settles, and showed working, so no ✅.
+      // The turn ends having said nothing: its message settles, and its 👀 gives way to ✅.
       await s.finish({
         turnId: "c-work",
         agentName: CONCIERGE_AGENT_ID,
@@ -1234,7 +1234,7 @@ describe("Concierge tools", () => {
           "800000000000000001",
         ),
       ).toBeUndefined();
-      expect(reacted).toEqual([]);
+      await rs.waitFor(() => expect(reacted).toEqual([["800000000000000001", "✅"]]));
     });
 
     it("reacts ✅ on the platform to a message a turn there left without any sign", async () => {
@@ -8945,10 +8945,11 @@ describe("Concierge tasks started for a guardian message", () => {
       await conciergeEnds(s);
       await s.settle();
       expect(await statusOf(s, "g1")).toBeNull();
-      expect(seen).toEqual([
-        ["g1", "working"],
-        ["g1", null],
-      ]);
+      // The turn said nothing, so Rome's ✅ follows; the status stays none.
+      expect(seen[0]).toEqual(["g1", "working"]);
+      expect(seen[1]).toEqual(["g1", null]);
+      expect(seen.slice(1).every(([, status]) => status === null)).toBe(true);
+      expect(s.reactions.get(`${CONCIERGE_CHAT}:g1`)).toBe("✅");
     });
 
     it.each([
@@ -9055,23 +9056,23 @@ describe("Concierge tasks started for a guardian message", () => {
       expect(await statusOf(s, "g1")).toBe(expected);
     });
 
-    it("shows work past the grace as working, and takes no reaction after it", async () => {
+    it("shows work past the grace as working, and a reaction after it replaces the 👀", async () => {
       const s = setup({ said: false });
       s.fakeTimers();
       guardianSays(s, "g1");
       await taken(s, "g1");
       await workedLong(s);
       expect(await statusOf(s, "g1")).toBe("working");
-      const refused = await s.tool("react", { emoji: "✅" });
-      expect(refused.isError).toBeFalsy();
-      expect(refused.content[0].text).toContain("already showed 👀 working");
-      expect(s.reactions.has(`${CONCIERGE_CHAT}:g1`)).toBe(false);
-      expect(await statusOf(s, "g1")).toBe("working");
-      // The answer clears it; a reaction afterwards is refused all the same.
-      await s.tool("say", { text: "Noted." });
+      const reacted = await s.tool("react", { emoji: "✅" });
+      expect(reacted.isError).toBeFalsy();
+      expect(reacted.content[0].text).toBe("Reacted ✅.");
+      expect(s.reactions.get(`${CONCIERGE_CHAT}:g1`)).toBe("✅");
       expect(await statusOf(s, "g1")).toBeNull();
-      await s.tool("react", { emoji: "👍" });
-      expect(s.reactions.has(`${CONCIERGE_CHAT}:g1`)).toBe(false);
+      // The turn's end keeps the reaction: no second ✅, no 👀 back.
+      await conciergeEnds(s);
+      await s.settle();
+      expect(s.reactions.get(`${CONCIERGE_CHAT}:g1`)).toBe("✅");
+      expect(await statusOf(s, "g1")).toBeNull();
     });
 
     it.each([
@@ -9194,14 +9195,29 @@ describe("Concierge tasks started for a guardian message", () => {
       expect(s.reactions.get(`${CONCIERGE_CHAT}:g1`)).toBe("👍");
     });
 
-    it("refuses a reaction on a message a task works for", async () => {
+    it("refuses a reaction on a message a task still works for", async () => {
       const s = setup({ said: false });
       guardianSays(s, "g1");
       await taken(s, "g1");
       await started(s);
       expect(await statusOf(s, "g1")).toBe("working");
-      await s.tool("react", { emoji: "✅" });
+      const refused = await s.tool("react", { emoji: "👌" });
+      expect(refused.isError).toBeFalsy();
+      expect(refused.content[0].text).toContain("a task still follows this message");
       expect(s.reactions.has(`${CONCIERGE_CHAT}:g1`)).toBe(false);
+      expect(await statusOf(s, "g1")).toBe("working");
+    });
+
+    it("shows 👀 again when a reaction is taken back while the turn still works", async () => {
+      const s = setup({ said: false });
+      s.fakeTimers();
+      guardianSays(s, "g1");
+      await taken(s, "g1");
+      await workedLong(s);
+      await s.tool("react", { emoji: "👍" });
+      expect(await statusOf(s, "g1")).toBeNull();
+      await s.tool("react", { emoji: null });
+      expect(await statusOf(s, "g1")).toBe("working");
     });
 
     it("keeps a newer turn's triggers when an older turn's end arrives after it started", async () => {
@@ -9586,6 +9602,19 @@ describe("Concierge tasks started for a guardian message", () => {
         guardianSays(s, "g1");
         await taken(s, "g1");
         await quickCall(s);
+        await conciergeEnds(s);
+        await s.settle();
+        expect(s.reactions.get(`${CONCIERGE_CHAT}:g1`)).toBe("✅");
+        expect(await statusOf(s, "g1")).toBeNull();
+      });
+
+      it("reacts ✅ to a message that showed working when the turn said nothing", async () => {
+        const s = setup({ said: false });
+        s.fakeTimers();
+        guardianSays(s, "g1");
+        await taken(s, "g1");
+        await workedLong(s);
+        expect(await statusOf(s, "g1")).toBe("working");
         await conciergeEnds(s);
         await s.settle();
         expect(s.reactions.get(`${CONCIERGE_CHAT}:g1`)).toBe("✅");

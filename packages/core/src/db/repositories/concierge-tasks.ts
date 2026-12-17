@@ -782,22 +782,15 @@ export class ConciergeTasksRepository {
 
   /**
    * The Concierge reacted to guardian message `messageKey` of chat `chatId`,
-   * in its turn or later: that is how it handled it, so it never shows
-   * working, and an open turn shows it no failed should it fail or be cut
-   * off. With `reacted` false the reaction was taken back, so the message is
-   * work again.
+   * in its turn or later: that is how it handled it, so it shows working no
+   * more, and an open turn shows it no failed should it fail or be cut off.
+   * The reaction only hides a 👀 it showed: with `reacted` false the reaction
+   * was taken back, so the message is work again, and shows the 👀 again.
    */
   async markReacted(chatId: string, messageKey: string, reacted = true): Promise<void> {
     const changed = await this.db
       .update(conciergeMessageTurns)
-      .set(
-        reacted
-          ? {
-              reacted: true,
-              workingAt: sql`CASE WHEN ${conciergeMessageTurns.answeredAt} IS NULL THEN NULL ELSE ${conciergeMessageTurns.workingAt} END`,
-            }
-          : { reacted: false },
-      )
+      .set({ reacted })
       .where(
         and(
           eq(conciergeMessageTurns.chatId, chatId),
@@ -811,39 +804,26 @@ export class ConciergeTasksRepository {
     this.messageChanged(changed);
   }
 
-  /**
-   * Whether guardian message `messageKey` of chat `chatId` ever showed
-   * working: its turn showed it so, or a task was made for it.
-   */
-  async showedWorking(chatId: string, messageKey: string): Promise<boolean> {
-    const [turn] = await this.db
-      .select({ key: conciergeMessageTurns.messageKey })
-      .from(conciergeMessageTurns)
-      .where(
-        and(
-          eq(conciergeMessageTurns.chatId, chatId),
-          eq(conciergeMessageTurns.messageKey, messageKey),
-          isNotNull(conciergeMessageTurns.workingAt),
-        ),
-      )
-      .limit(1);
-    if (turn) return true;
-    const [task] = await this.db
+  /** Whether a task still works on guardian message `messageKey` of chat `chatId`: its result is not told yet. */
+  async taskFollows(chatId: string, messageKey: string): Promise<boolean> {
+    const [row] = await this.db
       .select({ key: conciergeMessageTasks.messageKey })
       .from(conciergeMessageTasks)
       .where(
         and(
           eq(conciergeMessageTasks.chatId, chatId),
           eq(conciergeMessageTasks.messageKey, messageKey),
+          isNull(conciergeMessageTasks.endedAs),
         ),
       )
       .limit(1);
-    return task !== undefined;
+    return row !== undefined;
   }
 
   /**
    * The open messages of Concierge chat `chatId` that turn `turnId` took and
-   * gave no sign: no reaction, no working shown and no task made for them.
+   * left with no reaction and no task made for them. A 👀 the turn showed is
+   * no answer: it goes once the turn ends.
    */
   async unansweredOf(chatId: string, turnId: string): Promise<string[]> {
     const rows = await this.db
@@ -862,7 +842,7 @@ export class ConciergeTasksRepository {
     );
   }
 
-  /** Which of `messageKeys` of chat `chatId` have no reaction, never showed working and have no task. */
+  /** Which of `messageKeys` of chat `chatId` have no reaction and no task, whether or not they showed working. */
   async silentAmong(chatId: string, messageKeys: readonly string[]): Promise<string[]> {
     if (messageKeys.length === 0) return [];
     const keys = [...messageKeys];
@@ -873,7 +853,6 @@ export class ConciergeTasksRepository {
         and(
           eq(conciergeMessageTurns.chatId, chatId),
           inArray(conciergeMessageTurns.messageKey, keys),
-          isNull(conciergeMessageTurns.workingAt),
           eq(conciergeMessageTurns.reacted, false),
         ),
       );
@@ -906,6 +885,8 @@ export class ConciergeTasksRepository {
           eq(conciergeMessageTurns.chatId, chatId),
           isNull(conciergeMessageTurns.answeredAt),
           isNotNull(conciergeMessageTurns.workingAt),
+          // A reaction hides the 👀 it showed: that message carries no work on.
+          eq(conciergeMessageTurns.reacted, false),
           sql`${conciergeMessageTurns.workingAt} < ${conciergeMessageTurns.takenAt}`,
         ),
       )

@@ -483,6 +483,12 @@ export async function buildConciergeTools(
       .filter((row) => row.role === "user")
       .map((row) => row.id);
 
+  // A message a task still follows shows how that task stands until its
+  // result is told: a reaction there would read as done
+  // (docs/domains/chats.md#reaction).
+  const TASK_WORKS_ON_IT =
+    "Not reacted: a task still follows this message, and its status follows that task until its result is told. Answer it in one short line with say instead.";
+
   // A reaction in a chat on a connection: one emoji on the turn's message,
   // sent to the platform. It cannot be taken back there, and no message status
   // follows it.
@@ -500,13 +506,10 @@ export async function buildConciergeTools(
     const target = asked && keys.includes(asked) ? asked : keys.at(-1);
     if (!target) throw new Error("No message in this turn to react to.");
     if (!service.deps.reactInChat) throw new Error("This chat takes no reaction.");
-    // A message shows one emoji for its whole life, as on the dashboard: one
-    // that showed working takes no reaction (docs/domains/chats.md#reaction).
-    if (await tasks.repo.showedWorking(chatId, target)) {
-      return "Not reacted: this message already showed 👀 working, and a message shows one emoji. Answer it in one short line with say instead.";
-    }
+    if (await tasks.repo.taskFollows(chatId, target)) return TASK_WORKS_ON_IT;
     await service.deps.reactInChat(chat, target, emoji as string);
-    // The reaction is how the turn handles the message: it shows working never.
+    // The reaction is how the turn handles the message: it takes the place of
+    // any 👀 it showed, and it shows working no more.
     await service.messageStatus.reactedTo(chatId, target);
     return `Reacted ${emoji as string}.`;
   };
@@ -1511,16 +1514,14 @@ export async function buildConciergeTools(
             throw new Error(`emoji must be one of ${CONCIERGE_REACTIONS.join(" ")}, or null`);
           }
           const messageId = await reactionTarget(optionalString(args, "message_id"));
-          // A message shows one emoji for its whole life: one that showed
-          // working takes no reaction (docs/domains/chats.md#reaction).
-          if (emoji !== null && (await tasks.repo.showedWorking(chatId, messageId))) {
-            return "Not reacted: this message already showed 👀 working, and a message shows one emoji. Answer it in one short line with say instead.";
+          if (emoji !== null && (await tasks.repo.taskFollows(chatId, messageId))) {
+            return TASK_WORKS_ON_IT;
           }
           if (!(await webchatRepo.setMessageReaction(chatId, messageId, emoji as string | null))) {
             throw new Error(`Could not react to message ${messageId} in this chat.`);
           }
-          // A reaction is how the turn handles the message, so it never shows
-          // working (docs/domains/chats.md#status).
+          // A reaction is how the turn handles the message: it replaces any 👀
+          // the message showed, which shows no more (docs/domains/chats.md#status).
           if (emoji !== null) await service.messageStatus.reactedTo(chatId, messageId);
           // Taken back, the message is the turn's work again.
           else await service.messageStatus.reactionCleared(chatId, messageId);
