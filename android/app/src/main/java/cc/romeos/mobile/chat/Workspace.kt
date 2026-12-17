@@ -36,6 +36,8 @@ class Workspace(
     private val scope: CoroutineScope,
     /** Whether this Rome takes dictation: the composer shows its microphone. */
     val voiceInput: Boolean = false,
+    /** Something covers the chats from the start (the Rome's update check): nothing is read until [cover] lifts it. */
+    covered: Boolean = false,
     /** Each chat's draft, kept on this phone. */
     val drafts: DraftStore? = null,
 ) {
@@ -199,10 +201,40 @@ class Workspace(
         return store
     }
 
+    /** Something covers the chats (the Rome's update page): what arrives is not marked read. */
+    private var covered = covered
+    /** The cover ended the chat's open: lifting it opens the chat again, so its unread line shows. */
+    private var openEnded = false
+
+    /**
+     * The Rome's update page covers the chats, or lifts. While covered nothing is marked read, so
+     * the guardian keeps the unread line for replies they never saw.
+     */
+    fun cover(on: Boolean) {
+        if (covered == on) return
+        covered = on
+        val stores = listOfNotNull(_current.value, _task.value)
+        if (on) {
+            for (store in stores) {
+                store.holdReads()
+                store.endOpen()
+            }
+            openEnded = true
+        } else {
+            for (store in stores) {
+                // A new open reads the read mark first; the read then waits for it.
+                if (openEnded) store.reopen()
+                store.releaseReads()
+            }
+            openEnded = false
+        }
+    }
+
     private fun show(store: ChatStore, empty: Boolean = false) {
         closeTask()
         closeAgentPage()
         _current.value?.stop()
+        if (covered) store.holdReads()
         _current.value = store.also { it.start(empty) }
         // A blank page has no tasks yet.
         _tasks.value?.stop()
@@ -336,7 +368,10 @@ class Workspace(
     fun openTask(chatId: String) {
         if (_task.value?.sessionId == chatId) return
         _task.value?.stop()
-        _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also { it.start() }
+        _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also {
+            if (covered) it.holdReads()
+            it.start()
+        }
     }
 
     fun closeTask() {

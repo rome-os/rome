@@ -216,10 +216,19 @@ class InstanceUpdater(
     private var probesSinceStatus = 0
     /** Rome Cloud's looks in a row that found the upgrade over without the target. Two end the wait. */
     private var endedLooks = 0
+    /** The release below the blocking minimum last read from this Rome, kept while reads fail. */
+    private var heldRelease: String? = null
 
     /** The instance an upgrade is waited on while no Rome is open; null once the wait ends. */
     val waitingInstanceId: String?
         get() = if (reconnect != null && current.state is RomeUpdateState.Updating) instanceId else null
+
+    /**
+     * Runs a command (update, retry, Try again) in the updater's own scope, not the screen's: a page
+     * that closes, or a drawer that goes, while Rome Cloud answers never cuts the request off half
+     * way, leaving the upgrade started but not waited on.
+     */
+    fun perform(command: suspend InstanceUpdater.() -> Unit): Job = scope.launch { command() }
 
     // Offering
 
@@ -281,6 +290,7 @@ class InstanceUpdater(
         backend = null
         instanceId = null
         reconnect = null
+        heldRelease = null
         set {
             copy(
                 state = RomeUpdateState.Idle, presented = false, runsInBackground = false, behindOn = null,
@@ -311,7 +321,7 @@ class InstanceUpdater(
         }
         if (current.state is RomeUpdateState.Updating) return
         val mine = ++generation
-        val release = runCatching { backend.release() }.getOrNull()
+        val release = readRelease(backend)
         if (mine != generation) return
         // Held at once; Rome Cloud's answer may then offer the update. A page that already offers it
         // keeps its Update button meanwhile.
@@ -332,10 +342,32 @@ class InstanceUpdater(
         Result.failure(e)
     }
 
+    /**
+     * The instance's own release, as `/build-info` answers it. A read that fails keeps the
+     * blocking release last read on this Rome, so a Try again without a connection never lets
+     * Chat through; only a read that answers replaces it. A Rome whose release was never read
+     * is not held.
+     */
+    private suspend fun readRelease(backend: UpgradeBackend): String? {
+        val read = try {
+            Result.success(backend.release())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        val release = read.getOrElse { return heldRelease }
+        heldRelease = release?.takeIf(::isBelowBlocking)
+        return release
+    }
+
     private fun isBelowBlocking(release: String) = UpdateGate.tier(release, current.minimums) == UpdateGate.Tier.Blocking
 
     /** Holds the app on an instance whose own release is below the blocking minimum, with no update offered. */
-    private fun hold(release: String) = set { copy(runningVersion = release, runsInBackground = false, state = RomeUpdateState.Unsupported(release)) }
+    private fun hold(release: String) {
+        heldRelease = release
+        set { copy(runningVersion = release, runsInBackground = false, state = RomeUpdateState.Unsupported(release)) }
+    }
 
     private fun noteRunning(result: Result<UpgradeCheck>) {
         val version = result.getOrNull()?.current?.version?.takeIf { it.isNotEmpty() } ?: return
@@ -381,7 +413,7 @@ class InstanceUpdater(
             var version = release?.release
             if (release == null) {
                 val mine = generation
-                version = runCatching { backend.release() }.getOrNull()
+                version = readRelease(backend)
                 if (mine != generation) return
             }
             if (version != null && isBelowBlocking(version)) {

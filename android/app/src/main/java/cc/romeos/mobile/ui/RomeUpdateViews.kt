@@ -47,7 +47,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +82,6 @@ import cc.romeos.mobile.romeupdate.RomeUpdateState
 import cc.romeos.mobile.romeupdate.UpdateStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** Words that name the Rome being updated, so no one reads them as an update to this app. */
 object RomeUpdateCopy {
@@ -135,7 +133,6 @@ private fun startFailureText(reason: UpdateGate.StartFailure): String = stringRe
 @Composable
 fun DrawerUpdateRow(updater: InstanceUpdater, state: RowState, agentName: String?) {
     val status by updater.status.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     val name = agentShort(agentName)
     var confirming by remember { mutableStateOf<String?>(null) }
     val tint = LocalStatusColors.current.success
@@ -172,7 +169,8 @@ fun DrawerUpdateRow(updater: InstanceUpdater, state: RowState, agentName: String
                 line(text, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        is RowState.Failed -> row({ scope.launch { updater.retryInBackground() } }) {
+        // In the updater's own scope: a drawer that closes meanwhile never cuts the request off.
+        is RowState.Failed -> row({ updater.perform { retryInBackground() } }) {
             Icon(RomeIcons.ErrorFilled, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
             line(
                 stringResource(
@@ -195,7 +193,7 @@ fun DrawerUpdateRow(updater: InstanceUpdater, state: RowState, agentName: String
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
-                    scope.launch { updater.updateInBackground() }
+                    updater.perform { updateInBackground() }
                 }) { Text(stringResource(R.string.rome_update_action)) }
             },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.action_cancel)) } },
@@ -252,7 +250,6 @@ fun RomeUpdatePage(model: AppModel) {
     val phase by model.phase.collectAsStateWithLifecycle()
     val workspace = (phase as? Phase.Ready)?.workspace
     val agentName = workspace?.agentName?.collectAsStateWithLifecycle()?.value
-    val scope = rememberCoroutineScope()
     val waiting = status.isUnderway
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -278,7 +275,7 @@ fun RomeUpdatePage(model: AppModel) {
                 }
             }
             Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 18.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.widthIn(max = 400.dp).fillMaxWidth()) { Bottom(updater, status, scope) }
+                Box(Modifier.widthIn(max = 400.dp).fillMaxWidth()) { Bottom(updater, status) }
             }
         }
     }
@@ -477,9 +474,10 @@ private fun AboveCenter(minHeight: Dp, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Bottom(updater: InstanceUpdater, status: UpdateStatus, scope: kotlinx.coroutines.CoroutineScope) {
+private fun Bottom(updater: InstanceUpdater, status: UpdateStatus) {
     val button: @Composable (String, suspend () -> Unit) -> Unit = { title, action ->
-        Button(onClick = { scope.launch { action() } }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+        // In the updater's own scope: the page closes as Update in background starts, and its request goes on.
+        Button(onClick = { updater.perform { action() } }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
     }

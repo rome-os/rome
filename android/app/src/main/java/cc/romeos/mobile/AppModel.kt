@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cc.romeos.mobile.auth.AuthError
@@ -14,20 +15,26 @@ import cc.romeos.mobile.auth.KeystoreStore
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Workspace
-import java.io.File
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.romeupdate.InstanceUpdater
+import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.LanguageSync
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
-import cc.romeos.mobile.romeupdate.InstanceUpdater
-import cc.romeos.mobile.romeupdate.UpdateKeep
-import androidx.core.content.edit
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -108,6 +115,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Opens the Rome on screen again, as it opened: after an upgrade from the update page. */
     private var reopen: (() -> Unit)? = null
 
+    /**
+     * The Rome being opened, from Rome Cloud's list to Chat showing. A newer open, or a sign-out,
+     * cancels it, so an open it replaced never shows its Rome over the newer one or after signing out.
+     */
+    private var opening: Job? = null
+
+    /** Starts an open, replacing the one under way. */
+    private fun opening(block: suspend CoroutineScope.() -> Unit): Job {
+        opening?.cancel()
+        return viewModelScope.launch(block = block).also { opening = it }
+    }
+
     init {
         // Rome Cloud's word on a Rome an upgrade waits on: one it no longer holds as upgrading, still
         // on the old release, did not update. A local Rome has no Rome Cloud.
@@ -117,6 +136,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // One from the drawer refreshes the Chat on screen in place; one from the page, or one that
         // landed while no Chat could open, opens the Rome again.
         romeUpdate.onFinished = { background -> if (background && _phase.value is Phase.Ready) refreshAfterUpgrade() else reopen?.invoke() }
+        // While the update page covers Chat, nothing in it is marked read.
+        viewModelScope.launch {
+            romeUpdate.status.map { it.blocking }.distinctUntilChanged().collect { blocking ->
+                (_phase.value as? Phase.Ready)?.workspace?.cover(blocking)
+            }
+        }
         if (auth.hasCredential) loadInstances() else _phase.value = Phase.SignedOut()
         update?.checkAtStart()
     }
@@ -153,6 +178,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
+        opening?.cancel()
         closeWorkspace()
         romeUpdate.reset()
         // The upgrades and answers kept were that guardian's.
@@ -173,17 +199,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadInstances() {
         _phase.value = Phase.Connecting
-        viewModelScope.launch {
+        opening {
             val instances = try {
                 auth.listInstances()
             } catch (e: AuthException) {
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
-                return@launch
+                return@opening
             }
             // Drafts of a Rome that is gone go with it.
             DraftStore.removeInstances(draftRoot, keeping = instances.mapNotNull { hostOf(it.origin) }.toSet())
             // Down for the upgrade this phone started: its wait shows, and it opens once it runs.
-            instances.firstOrNull { it.id == lastInstanceId && !it.isRunning }?.let { if (waitForUpgrade(it)) return@launch }
+            instances.firstOrNull { it.id == lastInstanceId && !it.isRunning }?.let { if (waitForUpgrade(it)) return@opening }
             val running = instances.filter { it.isRunning && !it.isVisitor }
             val last = running.firstOrNull { it.id == lastInstanceId }
             when {
@@ -206,7 +232,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         local = null
         lastInstanceId = instance.id
         _phase.value = Phase.Connecting
-        viewModelScope.launch {
+        opening {
             try {
                 val session = auth.session(instance)
                 val instanceSession = InstanceSession(instance.origin, session.token) {
@@ -221,7 +247,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 start(instance.name, instanceSession, drafts = hostOf(instance.origin) ?: instance.id, instanceId = instance.id)
             } catch (e: AuthException) {
                 // Mid-upgrade the Rome is down for a while: wait for it, and open it once it runs.
-                if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@launch
+                if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@opening
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
             }
         }
@@ -231,7 +257,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun waitForUpgrade(instance: CloudInstance): Boolean {
         val waiting = romeUpdate.waitWithoutInstance(instance.id) {
             val running = runCatching { auth.listInstances() }.getOrNull()?.firstOrNull { it.id == instance.id && it.isRunning }
-            if (running != null && romeUpdate.waitingInstanceId == instance.id) open(running, keepUpdate = true)
+            // Single-flight: only from the waiting screen, and the next tick waits for this open,
+            // session exchange included, so a slow Rome is never opened twice.
+            if (running != null && romeUpdate.waitingInstanceId == instance.id && _phase.value is Phase.NoRome) {
+                open(running, keepUpdate = true)
+                opening?.join()
+            }
         }
         if (waiting) {
             lastInstanceId = instance.id
@@ -250,11 +281,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (!keepUpdate) romeUpdate.reset()
         local = login
         _phase.value = Phase.Connecting
-        viewModelScope.launch {
+        opening {
             val token = localSession(login)
             if (token == null) {
                 _phase.value = Phase.Failed(AuthError.SessionRejected)
-                return@launch
+                return@opening
             }
             reopen = { openLocal(login, keepUpdate = true) }
             val host = hostOf(login.origin) ?: login.origin
@@ -288,17 +319,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { romeUpdate.attach(api, instanceId) }
         val voice = runCatching { api.voiceInput().available }.getOrDefault(false)
         val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
-        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore)
+        // Nothing is marked read until the check says whether the update page covers Chat.
+        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore, covered = true)
+        var shown = false
         try {
             workspace.load()
             romeUpdate.waitForFirstAnswer(UPDATE_CHECK_HOLD_MILLIS)
+            // Replaced meanwhile (a sign-out, another Rome, a reopen): this one never shows.
+            currentCoroutineContext().ensureActive()
+            workspace.cover(romeUpdate.status.value.blocking)
             _phase.value = Phase.Ready(workspace)
+            shown = true
             syncLanguage()
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            workspace.close()
+            if (e is CancellationException) throw e
             // Restarting into the upgrade this phone started: it opens again once the upgrade lands.
             _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(stopped = true, updating = true) else Phase.Failed(null)
+        } finally {
+            if (!shown) workspace.close()
         }
     }
 
