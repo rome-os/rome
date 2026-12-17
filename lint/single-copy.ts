@@ -17,7 +17,8 @@ export const SINGLE_COPY: Record<string, string> = {
     "With two copies, a dialog opened from a menu restores the body style the other copy saved (`none`), " +
     "and the whole page stops taking clicks. Each Radix floating package (dialog, dropdown-menu, popover, " +
     "select, tooltip, context-menu, hover-card) pins it exactly: bump them together, in `packages/ui` and " +
-    "`packages/web`, to versions whose pins agree.",
+    "`packages/web`, to versions whose pins agree. If the versions match and only the peer set in " +
+    "parentheses differs, align those peers (`react-dom`, `@types/react`) across the packages instead.",
 };
 
 /** The invariant could not be evaluated. Never reported as a pass. */
