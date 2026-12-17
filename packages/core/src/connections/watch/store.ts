@@ -169,7 +169,7 @@ export class WatchedEvents {
    * one, and each published one past the newest {@link WATCHED_EVENTS_KEPT}.
    */
   private prune(): void {
-    const tooOld = Math.floor((this.now().getTime() - KEPT_MS) / 1000);
+    const tooOld = this.now().getTime() - KEPT_MS;
     this.db.run(sql`
       DELETE FROM ${watchedEvents}
       WHERE ${watchedEvents.receivedAt} <= ${tooOld}

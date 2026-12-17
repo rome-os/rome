@@ -17,7 +17,7 @@ afterEach(() => {
 function setup() {
   testDb = createTestDb();
   const bus: Parameters<PublishEvent>[0][] = [];
-  const clock = { at: Date.parse("2026-12-17T08:00:00Z") };
+  const clock = { at: Date.parse("2026-12-17T08:00:00.750Z") };
   const refusing: { on: boolean; id?: string } = { on: false };
   /** How long each publish takes, on the test clock. */
   const publishing = { takesMs: 0 };
@@ -102,6 +102,18 @@ describe("WatchedEvents", () => {
     clock.at += MAX_EVENT_AGE_MS + 1000;
     expect(events.deliver(push("late"))).toBe("expired");
     expect(bus).toEqual([]);
+  });
+
+  it("publishes an owed event still short of a day by less than a second", () => {
+    const { bus, refusing, clock, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("start"))).toThrow();
+    expect(() => events.deliver(push("again"))).toThrow();
+    refusing.on = false;
+    clock.at += DAY_MS - 100;
+    expect(events.deliver(push("again"))).toBe("published");
+    expect(events.publishOwed()).toBe(1);
+    expect(bus.map((e) => e.payload.id)).toEqual(["again", "start"]);
   });
 
   it("publishes an event exactly a day old, on start as on delivery", () => {

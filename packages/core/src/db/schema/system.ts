@@ -1529,7 +1529,7 @@ export const watchedEvents = sqliteTable(
     eventId: text("event_id").primaryKey(),
     /** The bus event's name, such as `provider:event:github.push`. */
     topic: text("topic").notNull(),
-    receivedAt: integer("received_at", { mode: "timestamp" }).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
     payloadJson: text("payload_json").notNull(),
     publishedAt: integer("published_at", { mode: "timestamp" }),
   },
