@@ -184,6 +184,29 @@ describe("subscribeGithubWebhook", () => {
     expect(left.map((h) => [h.id, h.config?.url, h.events])).toEqual([[1, HOOK_URL, ["push"]]]);
   });
 
+  it("keeps the events of every duplicate hook on the app's GitHub path", async () => {
+    const client = makeClient([hook(1, HOOK_URL, ["push"]), hook(2, HOOK_URL, ["issues"])]);
+
+    const result = await subscribeGithubWebhook({
+      client,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
+      requestedEvents: ["pull_request"],
+      secret: "secret",
+    });
+
+    expect(result).toMatchObject({
+      hookId: 1,
+      migrated: false,
+      deletedDuplicates: 1,
+      events: ["push", "issues", "pull_request"],
+    });
+    const left = await client.listHooks();
+    expect(left.map((h) => [h.id, h.config?.url, h.events])).toEqual([
+      [1, HOOK_URL, ["push", "issues", "pull_request"]],
+    ]);
+  });
+
   it("reuses one relay hook and deletes duplicate relay and legacy hooks", async () => {
     const client = makeClient([
       hook(1, HOOK_URL, ["push"]),

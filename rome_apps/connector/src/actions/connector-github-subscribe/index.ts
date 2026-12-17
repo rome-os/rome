@@ -25,7 +25,11 @@ import {
 } from "../github-hook-client.js";
 import { ensureGithubAppWatch } from "../../watch/adapters/github/app-watch.js";
 import { isNonRetryableUpdateFailure, unionGithubEvents } from "./github-webhook-helpers.js";
-import { hasLegacyWebhook, migrateLegacyWebhook } from "./legacy-webhook-migration.js";
+import {
+  deliveredEvents,
+  hasLegacyWebhook,
+  migrateLegacyWebhook,
+} from "./legacy-webhook-migration.js";
 
 export { unionGithubEvents } from "./github-webhook-helpers.js";
 
@@ -122,7 +126,8 @@ export async function subscribeGithubWebhook(
   }
 
   const canonical = relayHooks[0];
-  const nextEvents = unionGithubEvents(canonical.events, input.requestedEvents);
+  // The duplicates deleted below deliver events too, so the one kept takes them.
+  const nextEvents = unionGithubEvents(deliveredEvents(relayHooks), input.requestedEvents);
   let hookId = canonical.id;
   let created = false;
   try {
