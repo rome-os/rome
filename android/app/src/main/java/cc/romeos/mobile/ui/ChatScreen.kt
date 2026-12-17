@@ -72,7 +72,6 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -240,7 +239,7 @@ fun ChatScreen(
     var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
     val scroll = rememberTranscriptScroll(place)
     // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
-    LaunchedEffect(store) { store.state.map { it.arrivals }.distinctUntilChanged().drop(1).collect { scroll.arrived() } }
+    LaunchedEffect(store, scroll) { store.state.map { it.arrivals }.distinctUntilChanged().collect(scroll::arrivals) }
     val jump: (String) -> Unit = { messageId ->
         scope.launch {
             if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
