@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
@@ -269,7 +271,7 @@ fun RomeUpdatePage(model: AppModel) {
                                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                                 label = "update-center",
                                 modifier = Modifier.widthIn(max = 320.dp),
-                            ) { shown -> Center(shown, agentName) }
+                            ) { shown -> Center(shown, agentName) { model.openGame(StackGameLaunch(fromUpdate = true)) } }
                         }
                     }
                 }
@@ -394,7 +396,7 @@ private fun InstancesSheet(model: AppModel, onOpen: (CloudInstance) -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Center(status: UpdateStatus, agentName: String?) {
+private fun Center(status: UpdateStatus, agentName: String?, onGame: () -> Unit) {
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val body: @Composable (String) -> Unit = { Text(it, fontSize = 16.sp, lineHeight = 22.sp, color = sub, textAlign = TextAlign.Center) }
     val title: @Composable (String, Int) -> Unit = { text, size ->
@@ -412,6 +414,13 @@ private fun Center(status: UpdateStatus, agentName: String?) {
                 }
                 Spacer(Modifier.height(4.dp))
                 body(stringResource(R.string.rome_update_waiting_detail))
+                // Something to do while it waits; the game keeps this status.
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(onClick = { onGame() }, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.height(40.dp)) {
+                    Icon(RomeIcons.Game, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.game_play), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
             }
             is RomeUpdateState.Failed -> when (val failure = state.failure) {
                 is RomeUpdateFailure.TimedOut -> {

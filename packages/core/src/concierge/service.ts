@@ -94,6 +94,7 @@ import {
   MAIN_CHAT_NAME,
   mainChatIdOf,
 } from "./main-chat.js";
+import { chatKindOf } from "./chat-kind.js";
 import type { ChatCardSettledEvent, InputsSettledEvent } from "@rome/api-types/chat";
 import { openCards, settledCard, type TaskCardSources } from "./task-cards.js";
 import {
@@ -102,7 +103,6 @@ import {
   isConciergeAgent,
   isConciergeChat,
   isVisitorChat,
-  isTaskChat,
   privateOwnerOf,
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
@@ -1080,7 +1080,7 @@ export class ConciergeService {
     const onConnection =
       chat.type === "channel" ? await this.conciergeConnectionChat(chatId) : null;
     if (chat.type === "channel" ? !onConnection : !isConciergeChat(chat)) return null;
-    const main = !onConnection && this.isMainChat(chat);
+    const main = !onConnection && isMainConciergeChat(chat);
     const instructions = instructionsOf(chat.chatInstructions);
     return {
       name: main ? MAIN_CHAT_NAME : (onConnection?.name ?? chat.name),
@@ -1383,11 +1383,6 @@ export class ConciergeService {
     return `<now>${guardianNow(Date.now(), zone)}</now>`;
   }
 
-  /** Whether a chat is its owner's main Concierge chat. */
-  isMainChat(chat: { id: string; ownerKey?: string | null }): boolean {
-    return chat.id === mainChatIdOf(ownerOf(chat));
-  }
-
   /**
    * Whose Concierge a chat is: the owner it records. No chat, and the
    * guardian's main chat's id, name the guardian. Null for a chat that no
@@ -1405,7 +1400,7 @@ export class ConciergeService {
    */
   async ownerOfTopicChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return ownChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
+    return ownChat(chat) && !isMainConciergeChat(chat) ? ownerOf(chat) : null;
   }
 
   /**
@@ -1447,7 +1442,7 @@ export class ConciergeService {
     return {
       id: chat.id,
       name: chat.name,
-      main: this.isMainChat(chat),
+      main: isMainConciergeChat(chat),
       ...appFields(chat),
     };
   }
@@ -1583,19 +1578,13 @@ export class ConciergeService {
     const mainChat = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
     const main =
       mainChat && isConciergeChat(mainChat) && !mainChat.archivedAt
-        ? [chatRow(mainChat, this.isMainChat(mainChat))]
+        ? [chatRow(mainChat, chatKindOf(mainChat) === "main")]
         : [];
     // A member who was a visitor once keeps that visitor chat out of their list.
     const topics = (
       await this.deps.webchatRepo.listSessions("active", allTopics ? undefined : owner)
     )
-      .filter(
-        (chat) =>
-          isConciergeChat(chat) &&
-          !this.isMainChat(chat) &&
-          !isVisitorChat(chat) &&
-          !isTaskChat(chat),
-      )
+      .filter((chat) => chatKindOf(chat) === "topic")
       .filter((chat) => !allTopics || !isAppMainChat(chat) || ownerOf(chat) === owner)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((chat) => ({
@@ -1632,13 +1621,7 @@ export class ConciergeService {
     const archivedAt = (chat: { archivedAt?: Date | number | null }) =>
       chat.archivedAt ? timestampToMillis(chat.archivedAt) : 0;
     return (await this.deps.webchatRepo.listSessions("archived", allTopics ? undefined : owner))
-      .filter(
-        (chat) =>
-          isConciergeChat(chat) &&
-          !this.isMainChat(chat) &&
-          !isVisitorChat(chat) &&
-          !isTaskChat(chat),
-      )
+      .filter((chat) => chatKindOf(chat) === "topic")
       .sort((a, b) => archivedAt(b) - archivedAt(a))
       .map((chat) => ({
         ...chatRow(chat, false),
@@ -1806,7 +1789,7 @@ export class ConciergeService {
    */
   async endChatWork(chatId: string): Promise<void> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (!chat || !isConciergeChat(chat) || this.isMainChat(chat)) return;
+    if (!chat || !isConciergeChat(chat) || isMainConciergeChat(chat)) return;
     const owner = ownerOf(chat);
     const { follows, openTasks } = await this.followsAndTasksOf(chatId, owner);
     const failed = (what: string, error: unknown) =>
@@ -1842,7 +1825,7 @@ export class ConciergeService {
    */
   async retireChat(chatId: string, how: RetiredHow): Promise<string | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (chatId === CONCIERGE_CHAT_ID || (chat && this.isMainChat(chat)))
+    if (chatId === CONCIERGE_CHAT_ID || (chat && isMainConciergeChat(chat)))
       throw new Error("The main Concierge chat cannot be archived or deleted");
     if (!chat || !isConciergeChat(chat)) return null;
     const owner = ownerOf(chat);
@@ -1889,7 +1872,7 @@ export class ConciergeService {
    */
   async restoreChat(chatId: string, moveFollowsBack: boolean): Promise<void> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    if (!chat || !isConciergeChat(chat) || this.isMainChat(chat)) return;
+    if (!chat || !isConciergeChat(chat) || isMainConciergeChat(chat)) return;
     const owner = ownerOf(chat);
     // Its unread messages count again.
     this.badge?.changed(owner);

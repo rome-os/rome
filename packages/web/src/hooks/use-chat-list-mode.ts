@@ -5,13 +5,13 @@ import {
   DEFAULT_CHAT_LIST_LAYOUT,
 } from "@rome/api-types/chat-list-layout";
 import type { ConciergeChatsResponse } from "@rome/api-types/concierge";
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
-import { findCachedChatSession, useChatSessionMayExist } from "@/hooks/use-chat-sessions";
+import { useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
+import { useChatKind } from "@/hooks/use-chat-kind";
 import { useSettings } from "@/hooks/use-settings";
-import { getSession } from "@/lib/chat-api";
 import {
   type ChatListMode,
   chatListModeForRoute,
@@ -24,14 +24,7 @@ import {
   writeLastConciergeChatId,
   writeLastOrdinaryChatId,
 } from "@/lib/chat-list-mode";
-import {
-  activeSessionFromPath,
-  type ChatKind,
-  chatKind,
-  chatPath,
-  isChatPath,
-  MAIN_CHAT_PATH,
-} from "@/lib/chat-session";
+import { activeSessionFromPath, chatPath, isChatPath, MAIN_CHAT_PATH } from "@/lib/chat-session";
 
 /** The stored mode, or null on a device that has not shown one. */
 export function useStoredChatListMode(): ChatListMode | null {
@@ -94,31 +87,14 @@ export function useLastOrdinaryChatId(): string | null {
  */
 export function useChatListFollowsRoute(mainChatId: string | null): void {
   const location = useLocation();
-  const queryClient = useQueryClient();
   const openId = activeSessionFromPath(location.pathname, mainChatId);
-  const loadedKind = (id: string): ChatKind | null => {
-    const session = findCachedChatSession(queryClient, id);
-    if (session) return chatKind(session, mainChatId);
-    const topics = queryClient.getQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY);
-    return topics?.chats.some((chat) => chat.id === id) ? "topic" : null;
-  };
-  const known = openId !== null ? loadedKind(openId) : null;
-  const { data: fetched } = useQuery({
-    queryKey: ["chat-list-route-session", openId],
-    queryFn: () => getSession(openId as string),
-    // The open chat reads its session through `getSession` outside React Query,
-    // so this read is separate unless the two overlap, and then `getSession`
-    // joins them.
-    enabled: openId !== null && openId !== mainChatId && known === null,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  });
+  // The main chat's mode is known by its id; any other open chat's by its kind.
+  const known = useChatKind(openId === mainChatId ? null : openId);
   const route = chatListModeForRoute({
     pathname: location.pathname,
     state: location.state,
     mainChatId,
-    kindOf: (id) =>
-      id === openId ? (known ?? (fetched ? chatKind(fetched, mainChatId) : null)) : null,
+    kindOf: (id) => (id === openId ? (known?.kind ?? null) : null),
   });
   const applied = useRef<string | null>(null);
   const routeKey = `${location.key}:${location.pathname}`;

@@ -17,7 +17,8 @@ import { artifactOwnerId } from "@/lib/artifact-name";
 import { prettyAgentName } from "@/lib/agent-name";
 import { resolveAppToOpen } from "@/lib/chat-helpers";
 import { deleteSession } from "@/lib/chat-api";
-import { chatPath, MAIN_CHAT_PATH } from "@/lib/chat-session";
+import { chatPath, isConciergeChatKind, MAIN_CHAT_PATH } from "@/lib/chat-session";
+import { useChatKind } from "@/hooks/use-chat-kind";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
 import { SessionAvatar } from "@/components/chat/SessionAvatar";
@@ -38,7 +39,7 @@ import { ChatWidget } from "./ChatWidget";
 import { DesktopWidget } from "./DesktopWidget";
 import { ProjectsWidget } from "./ProjectsWidget";
 import { ChatComponent } from "@/components/chat/ChatComponent";
-import { useConciergeChatId, useConciergeChats, useConciergeName } from "@/hooks/use-concierge";
+import { useConciergeChatId, useConciergeName } from "@/hooks/use-concierge";
 import { COMPACT_WIDTH, ToolWorkspace } from "./ToolWorkspace";
 import { useToolTrace } from "./tool-trace";
 import { getWidgetFullHref } from "./widget-links";
@@ -294,10 +295,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
 
   // An app chat opens with its app's tab shown, once each time it is entered
   // and its layout is in (docs/domains/chats.md#app-chat).
-  const conciergeChats = useConciergeChats();
-  const appChatAppId = urlSessionId
-    ? conciergeChats.find((chat) => chat.id === urlSessionId)?.appId
-    : undefined;
+  const appChatAppId = useChatKind(urlSessionId)?.appId;
   const appChatAppIdRef = useRef(appChatAppId);
   appChatAppIdRef.current = appChatAppId;
   const appShownForRef = useRef<string | null>(null);
@@ -448,14 +446,10 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     forkable,
   } = useSessionIdentity(chatSessionId);
   const conciergeName = useConciergeName();
-  const isConcierge =
-    chatSessionId !== undefined &&
-    (chatSessionId === conciergeChatId || conciergeChats.some((chat) => chat.id === chatSessionId));
+  const openKind = useChatKind(chatSessionId);
+  const isConcierge = openKind ? isConciergeChatKind(openKind.kind) : false;
   // The main chat goes by the guardian's name for the agent, not the session name the server stores.
-  const isMainConcierge =
-    chatSessionId !== undefined &&
-    (chatSessionId === conciergeChatId ||
-      conciergeChats.some((chat) => chat.id === chatSessionId && chat.main));
+  const isMainConcierge = openKind?.kind === "main";
   const chatName = isMainConcierge ? conciergeName : sessionName;
   // The chat a guardian names is the one they keep a tab on, so the name
   // outranks the route's own title. Claimed here rather than in FreePage so it

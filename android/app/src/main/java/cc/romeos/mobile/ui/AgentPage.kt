@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.game.TapStreak
 import cc.romeos.mobile.agent.OutputType
 import cc.romeos.mobile.agent.Outputs
 import cc.romeos.mobile.agent.OutputsStore
@@ -91,7 +92,7 @@ import kotlinx.coroutines.launch
 /** The Agent page: the mascot and the Concierge's name, over the chat's Tasks and Outputs. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgentPage(workspace: Workspace, tab: AgentTab) {
+fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}) {
     val name by workspace.agentName.collectAsStateWithLifecycle()
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
@@ -109,9 +110,22 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).readableColumn()) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                // A tap pokes it: the next reaction, as on iOS.
+                // A tap pokes it: the next reaction, as on iOS. Ten quick ones open the stacking game.
                 var pokes by remember { mutableIntStateOf(0) }
-                MascotAvatar(88.dp, busy = false, pokes = pokes, modifier = Modifier.pointerInput(Unit) { detectTapGestures { pokes += 1 } })
+                val streak = remember { TapStreak() }
+                val shownName = agentDisplayName(name)
+                val currentName by rememberUpdatedState(shownName)
+                MascotAvatar(
+                    88.dp,
+                    busy = false,
+                    pokes = pokes,
+                    modifier = Modifier.pointerInput(Unit) {
+                        detectTapGestures {
+                            pokes += 1
+                            if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
+                        }
+                    },
+                )
                 Spacer(Modifier.size(12.dp))
                 Text(agentDisplayName(name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             }

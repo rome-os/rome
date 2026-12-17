@@ -546,14 +546,18 @@ final class Workspace {
 
     /// Where a link to chat `id` opens: the main Chat, a topic chat or a task
     /// chat, from the lists already read, else from the chat list read again
-    /// (a topic chat just started is in neither yet). Nil for a chat the app
-    /// does not open, such as another agent's, or one it cannot find.
+    /// (a topic chat just started is in neither yet), else from the chat's own
+    /// read, which also finds another person's Concierge chat and an archived
+    /// one that no list holds. Nil for a chat the app does not open, such as
+    /// another agent's, or one it cannot find.
     func chatLinkTarget(_ id: String) async -> SearchHitTarget? {
         if isMainChat(id) { return .main }
         if topics.chat(id) != nil || archivedTopics.contains(id) { return .topic(id) }
         if let known = taskChats.chats[id], let target = Self.chatLinkTarget(known) { return target }
         await taskChats.refresh()
-        guard let session = taskChats.chats[id], let target = Self.chatLinkTarget(session) else { return nil }
+        var found = taskChats.chats[id]
+        if found == nil { found = try? await backend.chatSession(id) }
+        guard let session = found, let target = Self.chatLinkTarget(session) else { return nil }
         if case .topic = target {
             if archivedTopics.note(session) { topics.remove(id) } else { topics.refresh() }
         }
@@ -563,9 +567,11 @@ final class Workspace {
     /// What kind of chat `session` is, for a link to it: a task chat, a
     /// Concierge topic chat, or nil for any other agent's chat.
     nonisolated static func chatLinkTarget(_ session: ChatSession) -> SearchHitTarget? {
-        if session.triggerKind == ChatSession.taskChatTrigger { return .taskChat(session.id, title: session.name) }
-        if session.agentName == ChatSession.conciergeAgent { return .topic(session.id) }
-        return nil
+        switch session.chatKind {
+        case "task": return .taskChat(session.id, title: session.name)
+        case "topic", "main": return .topic(session.id)
+        default: return nil
+        }
     }
 
     /// Whether topic chat `chatId` is archived: it opens read only.

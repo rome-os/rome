@@ -18,6 +18,7 @@ const session: ChatSession = {
   name: "Planning the launch",
   projectName: "default",
   agentName: "replay",
+  kind: "common",
   archivedAt: null,
   pinnedAt: null,
   createdAt: "2026-08-11T00:00:00.000Z",
@@ -46,10 +47,10 @@ afterEach(() => {
 describe("useSessionIdentity forkable", () => {
   it.each([
     ["a common chat", {}, true],
-    ["a fork chat", { parentSessionId: "s0" }, true],
-    ["a task chat", { triggerKind: "concierge" }, false],
-    ["a fork of a Concierge chat", { agentName: "core:concierge", parentSessionId: "t1" }, false],
-  ])("reports whether %s can be forked", async (_label, fields, forkable) => {
+    ["a fork chat", { kind: "fork" }, true],
+    ["a task chat", { kind: "task" }, false],
+    ["a fork of a Concierge chat", { kind: "topic", parentSessionId: "t1" }, false],
+  ] as const)("reports whether %s can be forked", async (_label, fields, forkable) => {
     rs.mocked(getSession).mockResolvedValue({ ...session, ...fields });
     rs.mocked(listChatAgents).mockResolvedValue(groups);
     const { result } = renderHook(() => useSessionIdentity("s1"));
@@ -58,22 +59,19 @@ describe("useSessionIdentity forkable", () => {
   });
 });
 
-describe("useSessionIdentity Concierge session", () => {
+describe("useSessionIdentity kind", () => {
   it.each([
-    ["a topic chat", { agentName: "core:concierge" }, true],
-    [
-      "an archived topic chat",
-      { agentName: "core:concierge", archivedAt: "2026-11-01T00:00:00.000Z" },
-      true,
-    ],
-    ["a task chat", { agentName: "core:concierge", triggerKind: "concierge" }, false],
-    ["a common chat", {}, false],
-  ])("reads from the session itself whether %s is a Concierge chat", async (_label, fields, topic) => {
+    ["a topic chat", { kind: "topic" }, "topic"],
+    ["an archived topic chat", { kind: "topic", archivedAt: "2026-11-01T00:00:00.000Z" }, "topic"],
+    // Whatever agent the row names, the kind is the server's.
+    ["another owner's main chat", { kind: "main", agentName: "core:concierge" }, "main"],
+    ["a task chat", { kind: "task", agentName: "core:concierge" }, "task"],
+  ] as const)("reads %s's kind off the session", async (_label, fields, kind) => {
     rs.mocked(getSession).mockResolvedValue({ ...session, ...fields });
     rs.mocked(listChatAgents).mockResolvedValue(groups);
     const { result } = renderHook(() => useSessionIdentity("s1"));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.isConciergeSession).toBe(topic);
+    expect(result.current.kind).toBe(kind);
   });
 });
 

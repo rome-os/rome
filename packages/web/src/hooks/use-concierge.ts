@@ -13,7 +13,7 @@ import { LIVE_QUERY_OPTIONS, patchQueries } from "@/lib/query-client";
 import { useSettings } from "@/hooks/use-settings";
 import { mainAgentDisplayName } from "@/lib/agent-name";
 
-export { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "@/lib/chat-session";
+export { CONCIERGE_AGENT_ID } from "@/lib/chat-session";
 /** The guardian's main Concierge chat's id. A visitor's main chat has its own, which the server answers. */
 export const CONCIERGE_CHAT_ID = "concierge";
 /** The Concierge chat and its unread count; invalidate it to recount. */
@@ -155,8 +155,9 @@ export function conciergeChatsQueryKey(
  * The query behind {@link useConciergeChats}, for a reader that tells a list
  * still loading (`data` undefined) from an empty one.
  */
-export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
+export function useConciergeChatsQuery(scope: "mine" | "all" = "mine", enabled = true) {
   return useQuery({
+    enabled,
     queryKey: conciergeChatsQueryKey("active", scope),
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>(

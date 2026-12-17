@@ -19,6 +19,8 @@
       "!scripts/concierge-eval/fixtures/**",
       "!**/mockServiceWorker.js",
       "!packages/web/mock/public/recorded-apps/**",
+      // Pele's published build, which the Android app draws diagrams with.
+      "!android/app/src/main/assets/diagrams/pele.global.js",
       "!**/*.css",
       "!**/*.html"
     ]

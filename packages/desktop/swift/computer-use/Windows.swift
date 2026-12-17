@@ -1551,9 +1551,11 @@ final class Windows: @unchecked Sendable {
         guard available() else { throw Failure("action_unavailable") }
 
         let property: CFTypeRef?
+        var requestedText: String?
         switch (native ? "perform" : action, role, input) {
         case ("set_value", kAXTextFieldRole, .text(let value)), ("set_value", kAXTextAreaRole, .text(let value)):
             property = value as CFString
+            requestedText = value
         case ("set_value", kAXCheckBoxRole, .checked(let checked)):
             property = NSNumber(value: checked ? 1 : 0)
         case ("set_value", kAXSliderRole, .number(let number)):
@@ -1567,7 +1569,8 @@ final class Windows: @unchecked Sendable {
 
         // Read the frame before the final checks because AX can block and the action can move or dismiss the element.
         let elementBounds = boundsOfElement(node)
-        return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
+        var before: String?
+        let result = try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
                                                     approachUntil: value.context.elements.expires - 0.1, role: role, scrollPage: { direction in
             let (point, viewport) = try scrollViewport(id, target: .element(ref), direction: direction)
@@ -1578,6 +1581,13 @@ final class Windows: @unchecked Sendable {
             guard value.context.elements.expires > ProcessInfo.processInfo.systemUptime,
                   actionable(node, in: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
+            if requestedText != nil {
+                before = Self.readTextBaseline {
+                    var raw: CFTypeRef?
+                    let status = AXUIElementCopyAttributeValue(node, kAXValueAttribute as CFString, &raw)
+                    return (status, raw as? String)
+                }
+            }
             try access.check()
             return latest.row
         }) {
@@ -1587,6 +1597,54 @@ final class Windows: @unchecked Sendable {
                 }
                 return AXUIElementPerformAction(node, axAction as CFString)
             }
+        }
+        if let requestedText {
+            // Safari web inputs accept the AX write but can leave the page's value unchanged.
+            let applied = try Self.confirmTextWrite(
+                requestedText, before: before, until: requestDeadline,
+                now: { ProcessInfo.processInfo.systemUptime },
+                sleep: Thread.sleep(forTimeInterval:),
+                live: live,
+                read: { attribute(node, kAXValueAttribute) as? String }
+            )
+            guard applied else { throw Failure("action_rejected") }
+        }
+        return result
+    }
+
+    /// Reads the baseline text value before writing, retrying once on a transient `.cannotComplete`.
+    static func readTextBaseline(_ read: () -> (AXError, String?)) -> String? {
+        let (status, value) = read()
+        if status == .cannotComplete {
+            let (retryStatus, retryValue) = read()
+            return retryStatus == .success ? retryValue : nil
+        }
+        return status == .success ? value : nil
+    }
+
+    /// Polls `read` until a text write applies or the short readback window ends.
+    /// Fast native fields pass on the first read; async AX trees get up to 200 ms.
+    static func confirmTextWrite(_ requested: String, before: String?,
+                                 until limit: TimeInterval,
+                                 now: () -> TimeInterval,
+                                 sleep: (TimeInterval) -> Void,
+                                 live: () throws -> Void,
+                                 read: () -> String?) throws -> Bool {
+        guard let before, requested != before else { return true }
+        let deadline = min(limit, now() + 0.2)
+        var sawValue = false
+        while true {
+            try live()
+            if let after = read() {
+                sawValue = true
+                if after != before { return true }
+            }
+            let remaining = deadline - now()
+            guard remaining > 1e-6 else {
+                try live()
+                return !sawValue
+            }
+            sleep(min(0.02, remaining))
         }
     }
 
@@ -1852,10 +1910,28 @@ final class Windows: @unchecked Sendable {
         return (CGPoint(x: anchor.x - window.minX, y: anchor.y - window.minY), size)
     }
 
+    private func drainKeys(_ id: String, for delay: TimeInterval) throws {
+        let end = min(requestDeadline, ProcessInfo.processInfo.systemUptime + delay)
+        while ProcessInfo.processInfo.systemUptime < end {
+            try live()
+            Thread.sleep(forTimeInterval: min(0.02, max(0, end - ProcessInfo.processInfo.systemUptime)))
+        }
+        try live()
+        // An AX read waits for the app's main thread, so a busy app holds the next step back.
+        let app = AXUIElementCreateApplication(try bindings.current(id).context.match.row.pid)
+        AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
+        _ = attribute(app, kAXFocusedUIElementAttribute)
+        try live()
+    }
+
     private func batch(_ id: String, steps: [ActionStep], element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         _ = try resume(id)
+        var keyDrain = ActionStep.KeyDrain()
         try ActionStep.run(steps) { step in
             try live()
+            if let delay = keyDrain.delay(before: step) {
+                try drainKeys(id, for: delay)
+            }
             switch step {
             case .element(let ref, let action, let value, let native):
                 _ = try act(id, element: ref, action: action, input: value, native: native)

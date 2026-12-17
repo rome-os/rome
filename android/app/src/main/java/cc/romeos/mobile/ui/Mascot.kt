@@ -208,7 +208,7 @@ enum class MascotReaction {
 }
 
 /** The web icon's paths (packages/web/public/icon.svg), in its own units, as iOS `MascotPaths` has them. */
-private object MascotPaths {
+internal object MascotPaths {
     const val WIDTH = 51f
     const val HEIGHT = 47.53f
 
@@ -239,22 +239,37 @@ private fun DrawScope.drawMascot(pose: MascotPose, squash: Float, ink: Color, sc
         translate(left, top)
         scale(unit, unit, pivot = Offset.Zero)
         scale(squash, squash, pivot = Offset(MascotPaths.WIDTH / 2, MascotPaths.HEIGHT))
-    }) {
-        drawPath(MascotPaths.body, ink)
-        translate(top = pose.nod) {
-            rotate(pose.tilt, pivot = MascotPaths.neckAnchor) {
-                drawPath(MascotPaths.headFill, ink)
-                drawPath(MascotPaths.headRing, ink)
-                drawPath(MascotPaths.screen, screen)
-                drawPath(MascotPaths.screen, ink, style = screenStroke)
-                translate(left = pose.glance) {
-                    scale(1f, pose.eyeScale, pivot = MascotPaths.eyeAnchor) {
-                        drawPath(MascotPaths.leftEye, ink)
-                        drawPath(MascotPaths.leftEye, ink, style = eyeStroke)
-                        scale(1f, pose.rightEyeScale, pivot = MascotPaths.eyeAnchor) {
-                            drawPath(MascotPaths.rightEye, ink)
-                            drawPath(MascotPaths.rightEye, ink, style = eyeStroke)
-                        }
+    }) { drawMascotUnits(pose, ink, screen) }
+}
+
+/**
+ * Draws the mascot [width] wide with its feet's middle at the origin, as a game places it: the
+ * caller moves and turns the origin.
+ */
+internal fun DrawScope.drawMascotFigure(width: Float, pose: MascotPose, ink: Color, screen: Color) {
+    val unit = width / MascotPaths.WIDTH
+    withTransform({
+        scale(unit, unit, pivot = Offset.Zero)
+        translate(-MascotPaths.WIDTH / 2, -MascotPaths.HEIGHT)
+    }) { drawMascotUnits(pose, ink, screen) }
+}
+
+/** The figure in the paths' own units. */
+private fun DrawScope.drawMascotUnits(pose: MascotPose, ink: Color, screen: Color) {
+    drawPath(MascotPaths.body, ink)
+    translate(top = pose.nod) {
+        rotate(pose.tilt, pivot = MascotPaths.neckAnchor) {
+            drawPath(MascotPaths.headFill, ink)
+            drawPath(MascotPaths.headRing, ink)
+            drawPath(MascotPaths.screen, screen)
+            drawPath(MascotPaths.screen, ink, style = screenStroke)
+            translate(left = pose.glance) {
+                scale(1f, pose.eyeScale, pivot = MascotPaths.eyeAnchor) {
+                    drawPath(MascotPaths.leftEye, ink)
+                    drawPath(MascotPaths.leftEye, ink, style = eyeStroke)
+                    scale(1f, pose.rightEyeScale, pivot = MascotPaths.eyeAnchor) {
+                        drawPath(MascotPaths.rightEye, ink)
+                        drawPath(MascotPaths.rightEye, ink, style = eyeStroke)
                     }
                 }
             }

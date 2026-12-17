@@ -47,6 +47,7 @@ function chatSession(
     name,
     projectName: projectPath.split("/").at(-1) ?? projectPath,
     projectPath,
+    kind: "common",
     archivedAt: null,
     createdAt: "2026-07-14T08:00:00.000Z",
     activityAt: "2026-07-14T10:00:00.000Z",
@@ -404,14 +405,24 @@ describe("ChatSearchDialog", () => {
   it("says what kind of chat each row is, and whether a task is done", async () => {
     mockSessionSearch(
       [
-        chatSession("main", "Rome", "default", { agentName: "core:concierge" }),
-        chatSession("topic", "Trip planning", "default", { agentName: "core:concierge" }),
+        chatSession("main", "Rome", "default", { agentName: "core:concierge", kind: "main" }),
+        chatSession("topic", "Trip planning", "default", {
+          agentName: "core:concierge",
+          kind: "topic",
+        }),
         chatSession("app-chat", "Plan the week", "default", {
           agentName: "core:concierge",
+          kind: "topic",
           appId: "calendar",
         }),
-        chatSession("task-done", "Book flights", "default", { triggerKind: "concierge" }),
-        chatSession("task-active", "Find a hotel", "default", { triggerKind: "concierge" }),
+        chatSession("task-done", "Book flights", "default", {
+          triggerKind: "concierge",
+          kind: "task",
+        }),
+        chatSession("task-active", "Find a hotel", "default", {
+          triggerKind: "concierge",
+          kind: "task",
+        }),
         chatSession("common", "Notes", "default"),
       ],
       [],
@@ -870,6 +881,7 @@ describe("ChatSearchDialog", () => {
     const task = (index: number) =>
       chatSession(`task-${index}`, `Concierge task ${index}`, "default", {
         triggerKind: "concierge",
+        kind: "task",
         activityAt: `2026-07-14T1${index}:00:00.000Z`,
       });
     mockSessionSearch(
@@ -877,7 +889,10 @@ describe("ChatSearchDialog", () => {
       [
         {
           // Only its words match, so it is listed after the title matches.
-          session: chatSession("topic", "Speed", "default", { agentName: "core:concierge" }),
+          session: chatSession("topic", "Speed", "default", {
+            agentName: "core:concierge",
+            kind: "topic",
+          }),
           message: {
             id: "m-1",
             role: "assistant",

@@ -347,6 +347,11 @@ with `settable: true`. It takes a string of up to 16384 UTF-8 bytes for text
 input, a Boolean for a checkbox, or a number within the slider's range.
 The helper checks membership and capabilities again before dispatch.
 Secure text fields withhold values and value actions.
+After a text write, the helper polls the value for up to 200 ms. If the field
+still holds its old value, the step fails with `action_rejected`, as Safari web
+inputs can accept the write without changing the page. Check the field with
+`refresh` and, if needed, click it, select existing text with `cmd+a`, and use
+`type_text`.
 
 Pointer coordinates use logical points from the current window's top-left
 corner. Both drag endpoints and all intermediate points must lie inside the
@@ -376,6 +381,10 @@ A single character of up to 16 UTF-16 units uses the current keyboard layout.
 Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
+The helper pauses 4 ms between batches of 16 key pairs. In a batch, a step
+that can move focus (an element action, a pointer click, or a modified key)
+waits for all pending keys queued since the last drain, 40 ms plus 4 ms per
+grapheme and at most 250 ms, so the keys reach the field they were typed into.
 
 Before dispatch, the helper checks the host, console, Screen Recording grant, and target
 process identity. Pointer events name the bound window. Keyboard events
