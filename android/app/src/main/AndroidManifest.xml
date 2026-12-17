@@ -26,12 +26,14 @@
         android:theme="@style/Theme.Rome">
 
         <!-- Folding, unfolding, turning and resizing the window keep the activity: Compose lays the
-             app out again, so the keyboard, the text being typed and the open page stay. -->
+             app out again, so the keyboard, the text being typed and the open page stay. A new
+             density (another screen, a new display size) starts it again: kept across a move to
+             another screen, the window goes on getting the old screen's system bar insets. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:theme="@style/Theme.Rome.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
