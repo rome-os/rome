@@ -363,14 +363,15 @@ function ImageSteps({ path, children }: { path: string; children: ReactNode }) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
       return;
-    // The browser may be one pane among others, so a key aimed at something
-    // else is left alone; with nothing focused, the key steps the picture.
+    // The browser may be one pane among others, so a key aimed at another
+    // pane is left alone. One aimed inside the browser, at what holds it (the
+    // page itself), or anywhere in a sheet around it steps the picture.
     const target = event.target;
-    if (target !== document.body) {
-      const browser = frame.current?.closest("[data-file-browser]");
-      if (!(target instanceof Element && browser?.contains(target))) return;
-      if (target.closest("input, textarea, select, [contenteditable]")) return;
-    }
+    const browser = frame.current?.closest("[data-file-browser]");
+    if (!(target instanceof Element && browser)) return;
+    const sheet = browser.closest('[role="dialog"]');
+    if (!target.contains(browser) && !browser.contains(target) && !sheet?.contains(target)) return;
+    if (target.closest("input, textarea, select, [contenteditable]")) return;
     event.preventDefault();
     go(event.key === "ArrowLeft" ? -1 : 1);
   };

@@ -64,20 +64,32 @@ function stubApi(pictures = [A, B, C]) {
   );
 }
 
-function renderBrowser(path: string) {
+function renderBrowser(path: string, { inSheet = false } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const browser = (
+    <FileBrowserPage
+      apiBasePath="/api/projects"
+      embedded
+      externalSelection={{ path, type: "file" }}
+      logicalRootPath="projects"
+      rootLabel="Projects"
+      searchPlaceholder="Search projects"
+    />
+  );
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider>
         <MemoryRouter>
-          <FileBrowserPage
-            apiBasePath="/api/projects"
-            embedded
-            externalSelection={{ path, type: "file" }}
-            logicalRootPath="projects"
-            rootLabel="Projects"
-            searchPlaceholder="Search projects"
-          />
+          {inSheet ? (
+            // Like the chat's memory sheet: a dialog that keeps focus on itself
+            // or on a header link beside the browser.
+            <div role="dialog" tabIndex={-1} data-testid="sheet">
+              <a href="/memory">Open page</a>
+              {browser}
+            </div>
+          ) : (
+            browser
+          )}
         </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
@@ -146,6 +158,16 @@ describe("stepping through a folder's pictures", () => {
 
     fireEvent.keyDown(button("Previous picture"), { key: "ArrowRight" });
     await waitFor(() => expect(shown()).toBe(B));
+  });
+
+  it("steps in a sheet whose focus sits on the sheet or its header link", async () => {
+    stubApi();
+    renderBrowser(A, { inSheet: true });
+    await screen.findByRole("button", { name: "Next picture" });
+    fireEvent.keyDown(screen.getByTestId("sheet"), { key: "ArrowRight" });
+    await waitFor(() => expect(shown()).toBe(B));
+    fireEvent.keyDown(screen.getByRole("link", { name: "Open page" }), { key: "ArrowRight" });
+    await waitFor(() => expect(shown()).toBe(C));
   });
 
   it("steps a picture opened from a link in a folder the tree has not loaded yet", async () => {
