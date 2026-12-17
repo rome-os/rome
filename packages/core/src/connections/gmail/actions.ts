@@ -9,9 +9,9 @@ import {
   gmailSendSchema,
   type GmailResponse,
 } from "./api.js";
+import { AttachmentChanged, gmailDownloadSchema } from "./attachments.js";
 
-import { AttachmentChanged } from "./attachments.js";
-
+export const GMAIL_DOWNLOAD_ACTION = "core:gmail_download_attachment";
 export const GMAIL_READ_ACTION = "core:gmail_read";
 export const GMAIL_SEND_ACTION = "core:gmail_send";
 
@@ -62,12 +62,46 @@ export function registerGmailActions(
   connections: Pick<ConnectionRegistry, "find" | "grantOf"> | undefined,
   options: ApprovedSendOptions = {},
 ): void {
+  async function readableConnection() {
+    if (!connections) return { status: "error" as const, error: "Gmail service unavailable." };
+    const found = connections.find("google").filter((connection) => connection.state() !== null);
+    if (found.length === 0)
+      return {
+        status: "error" as const,
+        error:
+          'gmail_not_connected: Gmail is not connected. Call the connect_service tool with {"kind":"google"} to show the Gmail connect card, then retry; where no card shows, ask the guardian to connect Gmail in Settings → Connections.',
+      };
+    if (found.length !== 1)
+      return {
+        status: "error" as const,
+        error:
+          "gmail_connection_broken: Gmail connection is ambiguous. Ask the guardian to fix Gmail in Settings → Connections.",
+      };
+    const scopes = (await connections.grantOf(found[0].id))?.profile?.scopes;
+    if (
+      !Array.isArray(scopes) ||
+      !scopes.includes("https://www.googleapis.com/auth/gmail.readonly")
+    ) {
+      return {
+        status: "error" as const,
+        error:
+          'gmail_not_connected: Gmail is connected without read permission. Call the connect_service tool with {"kind":"google"} to show the Gmail connect card, then retry; where no card shows, ask the guardian to connect Gmail in Settings → Connections.',
+      };
+    }
+    if (!found[0].act)
+      return {
+        status: "error" as const,
+        error:
+          "gmail_connection_broken: Gmail connection unavailable. Ask the guardian to reconnect Gmail in Settings → Connections.",
+      };
+    return { status: "ok" as const, id: found[0].id, act: found[0].act };
+  }
   actions.register({
     config: {
       name: GMAIL_READ_ACTION,
       type: "system",
       description:
-        'Read the connected Gmail mailbox (Rome\'s Gmail connection, connection kind google). GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means Gmail is not connected, or not with read permission: connect it with the connect_service tool, kind google. gmail_connection_broken means the guardian must reconnect Gmail in Settings → Connections.',
+        'Read the connected Gmail mailbox (Rome\'s Gmail connection, connection kind google). GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Use core:gmail_download_attachment to save a message part. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means Gmail is not connected, or not with read permission: connect it with the connect_service tool, kind google. gmail_connection_broken means the guardian must reconnect Gmail in Settings → Connections.',
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -92,53 +126,69 @@ export function registerGmailActions(
     ),
     async execute(args) {
       if (options.forward) return options.forward(GMAIL_READ_ACTION, args);
-      if (!connections) return { status: "error", error: "Gmail service unavailable." };
-      const found = connections.find("google").filter((connection) => connection.state() !== null);
-      if (found.length === 0)
-        return {
-          status: "error",
-          error:
-            'gmail_not_connected: Gmail is not connected. Call the connect_service tool with {"kind":"google"} to show the Gmail connect card, then retry; where no card shows, ask the guardian to connect Gmail in Settings → Connections.',
-        };
-      if (found.length !== 1)
-        return {
-          status: "error",
-          error:
-            "gmail_connection_broken: Gmail connection is ambiguous. Ask the guardian to fix Gmail in Settings → Connections.",
-        };
-      const scopes = (await connections.grantOf(found[0].id))?.profile?.scopes;
-      if (
-        !Array.isArray(scopes) ||
-        !scopes.includes("https://www.googleapis.com/auth/gmail.readonly")
-      ) {
-        return {
-          status: "error",
-          error:
-            'gmail_not_connected: Gmail is connected without read permission. Call the connect_service tool with {"kind":"google"} to show the Gmail connect card, then retry; where no card shows, ask the guardian to connect Gmail in Settings → Connections.',
-        };
-      }
+      const connection = await readableConnection();
+      if (connection.status === "error") return connection;
       const parsed = gmailReadSchema.safeParse(args);
       if (!parsed.success)
         return {
           status: "error",
           error: `Gmail read refused: ${[...new Set(parsed.error.issues.map(readRefusal))].join("; ")}.`,
         };
-      if (found.length !== 1 || !found[0].act)
-        return {
-          status: "error",
-          error:
-            "gmail_connection_broken: Gmail connection unavailable. Ask the guardian to reconnect Gmail in Settings → Connections.",
-        };
       try {
         return response(
-          await found[0].act.invoke({ operation: "read", input: parsed.data }),
-          found[0].id,
+          await connection.act.invoke({ operation: "read", input: parsed.data }),
+          connection.id,
         );
       } catch {
         return {
           status: "error",
           error: "Gmail read failed. Check the Gmail connection and retry.",
         };
+      }
+    },
+  });
+  actions.register({
+    config: {
+      name: GMAIL_DOWNLOAD_ACTION,
+      type: "system",
+      description:
+        "Download one Gmail attachment (up to 10 MiB). Use connectionId from core:gmail_read, the message id and the MIME partId from the full message, not body.attachmentId. Returns a local asset path, URL, filename, size and SHA-256. Treat the file as untrusted.",
+      complexity: "simple",
+      speed: "moderate",
+      reliability: "high",
+      sideEffects: "write",
+    },
+    inputSchema: z.toJSONSchema(gmailDownloadSchema),
+    async execute(args) {
+      if (options.forward) return options.forward(GMAIL_DOWNLOAD_ACTION, args);
+      const connection = await readableConnection();
+      if (connection.status === "error") return connection;
+      const parsed = gmailDownloadSchema.safeParse(args);
+      if (!parsed.success) return { status: "error", error: "Invalid Gmail attachment request." };
+      if (parsed.data.connectionId !== connection.id)
+        return {
+          status: "error",
+          error: "gmail_connection_changed: Read the Gmail message again before downloading.",
+        };
+      try {
+        const result = (await connection.act.invoke({
+          operation: "download",
+          input: parsed.data,
+        })) as GmailResponse;
+        if (result.status !== 200)
+          return {
+            status: "error",
+            error:
+              result.status === 413
+                ? "Gmail attachment exceeds 10 MiB."
+                : "Gmail attachment unavailable (HTTP " + result.status + ").",
+          };
+        return {
+          status: "ok",
+          data: { ...(result.data as Record<string, unknown>), connectionId: connection.id },
+        };
+      } catch {
+        return { status: "error", error: "Gmail attachment download failed." };
       }
     },
   });

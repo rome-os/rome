@@ -6,6 +6,7 @@ import type { WorkerRpcHandler } from "../apps/actions/worker-rpc.js";
 import { parseWorkerCallParams } from "../lib/worker-call-params.js";
 import { withForwardedApprovalId } from "../connections/approved-send.js";
 import {
+  GMAIL_DOWNLOAD_ACTION,
   GMAIL_READ_ACTION,
   GMAIL_SEND_ACTION,
   registerGmailActions,
@@ -26,6 +27,7 @@ const METHOD = "mail.execute";
 const paramsSchema = z
   .object({
     name: z.enum([
+      GMAIL_DOWNLOAD_ACTION,
       GMAIL_READ_ACTION,
       "core:source_records_query",
       "core:source_record_detail",

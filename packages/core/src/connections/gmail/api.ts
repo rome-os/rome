@@ -3,7 +3,13 @@ import mime from "mime";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
-import { approvedBytes, gmailAttachments, GMAIL_UPLOAD_TIMEOUT_MS } from "./attachments.js";
+import {
+  approvedBytes,
+  downloadAttachment,
+  gmailAttachments,
+  gmailDownloadSchema,
+  GMAIL_UPLOAD_TIMEOUT_MS,
+} from "./attachments.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
 // Gmail repeats these parameters for several values (`metadataHeaders=From&
@@ -303,6 +309,11 @@ export function createGmailActor(credential: Credential): Actor {
         inputSchema: z.toJSONSchema(gmailReadSchema),
       },
       {
+        name: "download",
+        description: "Save a Gmail message part as a local asset.",
+        inputSchema: z.toJSONSchema(gmailDownloadSchema),
+      },
+      {
         name: "send",
         description: "Send an exact message approved through core:gmail_send.",
         inputSchema: z.toJSONSchema(gmailSendSchema),
@@ -318,6 +329,9 @@ export function createGmailActor(credential: Credential): Actor {
       if (operation === "read") {
         const parsed = gmailReadSchema.parse(input);
         return request(parsed.path, parsed.query);
+      }
+      if (operation === "download") {
+        return downloadAttachment(gmailDownloadSchema.parse(input), request);
       }
       if (operation === "send") {
         const parsed = gmailSendSchema.parse(input);

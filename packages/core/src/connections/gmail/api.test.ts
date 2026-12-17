@@ -70,7 +70,7 @@ describe("Gmail API boundary", () => {
       actor()
         .operations()
         .map((operation) => operation.name),
-    ).toEqual(["read", "send", "watch"]);
+    ).toEqual(["read", "download", "send", "watch"]);
     expect(
       actor()
         .operations()
