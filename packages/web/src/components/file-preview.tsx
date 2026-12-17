@@ -7,7 +7,12 @@ import { type ReactNode, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "@/components/markdown";
 import { PreviewNeedsReload } from "@/components/file-browser/PreviewNeedsReload";
-import { FileAskRome, FrameAskRome, type QuotedFile } from "@/components/file-ask-rome";
+import {
+  FileAskRome,
+  FrameAskRome,
+  type QuotedFile,
+  useFileAskRomeTarget,
+} from "@/components/file-ask-rome";
 import {
   getDelimitedSeparator,
   getTextPreviewKind,
@@ -101,9 +106,13 @@ function FilePreviewContent({
   source,
   runPages,
   fallback,
+  quoted,
   frameRef,
 }: FilePreviewProps & { frameRef: (frame: HTMLIFrameElement | null) => void }) {
   const { t } = useTranslation("files");
+  // A page shares the dashboard's origin only where Ask Rome reads it.
+  const askRome = useFileAskRomeTarget();
+  const sharesOrigin = Boolean(quoted && askRome);
   const textPreviewKind =
     file.kind === "text" && textView === "preview"
       ? getTextPreviewKind(file.path, file.mimeType)
@@ -159,16 +168,19 @@ function FilePreviewContent({
 
   if (textPreviewKind === "html") {
     if (!runPages) {
-      // Only `allow-same-origin`: the page draws, and no script, form or plugin
-      // in it runs, so nothing in it can use the origin it shares with the
-      // dashboard. Sharing it lets Ask Rome read what is selected in the page.
+      // No script, form or plugin in the page runs. Where Ask Rome reads what
+      // is selected in it, the page shares the dashboard's origin
+      // (`allow-same-origin` alone), which nothing in it can use; elsewhere it
+      // gets no allow-* token. A frame's sandbox holds from its next load, so
+      // a change makes a new frame.
       return (
         <div className="h-full bg-surface-muted p-4">
           <iframe
+            key={sharesOrigin ? "shared" : "opaque"}
             ref={frameRef}
             srcDoc={text}
             title={title}
-            sandbox="allow-same-origin"
+            sandbox={sharesOrigin ? "allow-same-origin" : ""}
             className="h-full w-full rounded-12 border border-border bg-white shadow-1"
           />
         </div>

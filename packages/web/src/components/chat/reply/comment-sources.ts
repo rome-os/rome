@@ -49,7 +49,10 @@ export function fileCommentText(comment: DraftComment & { file: FileQuoteSource 
   const text = comment.quotes.map((part) => part.quote).join("\n");
   const marks = comment.file.code ? fence(text) : null;
   const quote = blockQuote(marks ? `${marks}\n${text}\n${marks}` : text);
-  return quotedText(quote, fileQuoteLabel(comment.file), comment.file.path, comment.note);
+  // The path names a file as it is, so each part is encoded: a `#` or `?` in
+  // a name is the name, not a fragment or a query.
+  const href = comment.file.path.split("/").map(encodeURIComponent).join("/");
+  return quotedText(quote, fileQuoteLabel(comment.file), href, comment.note);
 }
 
 /**

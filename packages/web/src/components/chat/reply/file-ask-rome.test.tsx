@@ -12,6 +12,7 @@ import {
   type FileAskRomeTarget,
   quotedFileOf,
   readEditorSelection,
+  readFrameSelection,
   selectedLines,
 } from "@/components/file-ask-rome";
 import { FilePreview, type FilePreviewProps } from "@/components/file-preview";
@@ -138,6 +139,16 @@ describe("a quote from a file", () => {
         "> — [a b.ts · L7–9](</projects/default/a%20b.ts>)",
       ].join("\n"),
     );
+  });
+
+  it("links a file whose name holds a # ? or % to the file itself", () => {
+    const text = fileCommentText({
+      id: "c",
+      quotes: [{ messageId: "", author: "guardian", quote: "Hi" }],
+      note: "",
+      file: { path: "/projects/default/plan#1?v=2%.md", name: "plan#1?v=2%.md" },
+    });
+    expect(text).toContain("](</projects/default/plan%231%3Fv%3D2%25.md>)");
   });
 
   it("stays in the chat's draft with the file it came from", async () => {
@@ -404,5 +415,49 @@ describe("Ask Rome in a file's editor", () => {
       note: "why a?",
       file: { path: "/projects/a.ts", name: "a.ts", lines: { start: 4, end: 4 }, code: true },
     });
+  });
+});
+
+describe("Ask Rome on a page an HTML file draws", () => {
+  const page = (target: FileAskRomeTarget | null, path = "/projects/default/map.html") => (
+    <Page target={target}>
+      <FilePreview
+        {...previewOf(path, "<h1>Trip</h1><p>Two nights by the lake</p>")}
+        file={{ kind: "text", path, mimeType: "text/html", url: null, size: null }}
+      />
+    </Page>
+  );
+
+  it("shares the dashboard's origin only where Ask Rome reads it, and never runs it", () => {
+    const { unmount } = render(page({ add: rs.fn() }));
+    expect(screen.getByTitle("/projects/default/map.html").getAttribute("sandbox")).toBe(
+      "allow-same-origin",
+    );
+    unmount();
+    render(page(null));
+    expect(screen.getByTitle("/projects/default/map.html").getAttribute("sandbox")).toBe("");
+    cleanup();
+    render(page({ add: rs.fn() }, "/tmp/map.html"));
+    expect(screen.getByTitle("/tmp/map.html").getAttribute("sandbox")).toBe("");
+  });
+
+  it("reads the page's selection only while the frame has the focus", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = "<p>Two nights by the lake</p>";
+    const range = doc.createRange();
+    range.selectNodeContents(doc.querySelector("p")!);
+    doc.getSelection()!.addRange(range);
+    const file = { path: "/projects/default/map.html", name: "map.html" };
+
+    // Its selection stays once the focus leaves it, as after Add.
+    expect(readFrameSelection(frame, file)).toBeNull();
+    rs.spyOn(document, "activeElement", "get").mockReturnValue(frame);
+    expect(readFrameSelection(frame, file)).toMatchObject({
+      quotes: [{ quote: "Two nights by the lake" }],
+      file,
+    });
+    frame.remove();
   });
 });

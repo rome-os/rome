@@ -1,11 +1,7 @@
 import { X } from "lucide-react";
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  FileAskRomeContext,
-  type FileAskRomeTarget,
-  useFileAskRomeTarget,
-} from "@/components/file-ask-rome";
+import { ClosingAskRome } from "@/components/file-ask-rome";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { type OutputsTabOptions, useToolOutputs } from "@/pages/free/tool-outputs";
@@ -39,23 +35,6 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
   const leaveGuard: LeaveGuard = useRef(null);
   const closeNow = () => setSheet(null);
   const close = () => leaveEditor(leaveGuard, closeNow);
-  // The sheet covers the chat, so Ask Rome in a file in it closes it, and the
-  // composer the comment went to shows.
-  const askRome = useFileAskRomeTarget();
-  const closeRef = useRef(close);
-  closeRef.current = close;
-  const sheetAskRome = useMemo<FileAskRomeTarget | null>(
-    () =>
-      askRome
-        ? {
-            add: (comment) => {
-              askRome.add(comment);
-              closeRef.current();
-            },
-          }
-        : null,
-    [askRome],
-  );
   const sheetElement = chatId ? (
     <Sheet
       open={sheet !== null}
@@ -74,7 +53,8 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
         className="min-h-0 flex-1"
         style={{ "--scroll-edge-bg": "var(--color-surface)" } as CSSProperties}
       >
-        <FileAskRomeContext.Provider value={sheetAskRome}>
+        {/* The sheet covers the chat: Ask Rome in a file in it closes it, so the composer shows. */}
+        <ClosingAskRome close={close}>
           <OutputsPanel
             chatId={chatId}
             selectedId={sheet?.outputId ?? null}
@@ -83,7 +63,7 @@ export function useOutputsPane(chatId: string | null, options: OutputsTabOptions
             leaveGuard={leaveGuard}
             taskChats={options.taskChats}
           />
-        </FileAskRomeContext.Provider>
+        </ClosingAskRome>
       </div>
     </Sheet>
   ) : null;

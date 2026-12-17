@@ -112,6 +112,7 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import {
   ASK_ROME_COMMENT_EVENT,
   type AskRomeComment,
@@ -2659,6 +2660,13 @@ export function Chat({
   const paneCoversChatRef = useRef(paneCoversChat);
   paneCoversChatRef.current = paneCoversChat;
   const addComment = replyDraft.addComment;
+  // A file this chat opens over itself, in its Outputs sheet or a memory
+  // file's sheet, puts its comment in this chat's own composer, a task chat's
+  // in the side pane too. A chat not made yet takes none.
+  const ownFileAskRome = useMemo<FileAskRomeTarget | null>(
+    () => (mainSessionId && addComment ? { add: (comment) => addComment(comment) } : null),
+    [mainSessionId, addComment],
+  );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
     if (!workspaceEventBus || inPane || !addComment || !mainSessionId) return;
@@ -3656,8 +3664,10 @@ export function Chat({
             <LiveTaskCardsProvider value={liveCards}>
               <OutputLinksContext.Provider value={outputLinks}>
                 <PinnedMessagesProvider value={pinnedMessages}>
-                  {page}
-                  {outputsPane.sheet}
+                  <FileAskRomeContext.Provider value={ownFileAskRome}>
+                    {page}
+                    {outputsPane.sheet}
+                  </FileAskRomeContext.Provider>
                 </PinnedMessagesProvider>
               </OutputLinksContext.Provider>
             </LiveTaskCardsProvider>

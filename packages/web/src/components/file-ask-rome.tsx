@@ -1,5 +1,5 @@
 import type { OnMount } from "@monaco-editor/react";
-import { createContext, useCallback, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useRef } from "react";
 import {
   type AskRomeEvents,
   type AskRomePick,
@@ -31,6 +31,30 @@ export const FileAskRomeContext = createContext<FileAskRomeTarget | null>(null);
 /** The chat beside this file's preview, or null where none takes comments. */
 export function useFileAskRomeTarget(): FileAskRomeTarget | null {
   return useContext(FileAskRomeContext);
+}
+
+/**
+ * Gives what `children` show a target that, after adding the comment, calls
+ * `close`: for a sheet over the chat, so the composer the comment went to
+ * shows. Under no target, they get none.
+ */
+export function ClosingAskRome({ close, children }: { close: () => void; children: ReactNode }) {
+  const target = useFileAskRomeTarget();
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const closing = useMemo<FileAskRomeTarget | null>(
+    () =>
+      target
+        ? {
+            add: (comment) => {
+              target.add(comment);
+              closeRef.current();
+            },
+          }
+        : null,
+    [target],
+  );
+  return <FileAskRomeContext.Provider value={closing}>{children}</FileAskRomeContext.Provider>;
 }
 
 /** A file as a comment on it names it: its `/projects/…` or `/memory/…` path, and its name. */
@@ -148,17 +172,23 @@ function FileAskRomePopover({
   context,
   events,
   target,
+  onAdded,
 }: {
   read: (() => FilePick | null) | null;
   context: Element | null;
   events?: AskRomeEvents;
   target: FileAskRomeTarget;
+  /** Runs once the comment is added, as to clear a selection the page's own does not hold. */
+  onAdded?: () => void;
 }) {
   const ask = useAskRome(read, context, events);
   return (
     <AskRomePopover
       ask={ask}
-      onAdd={(picked, note) => target.add({ quotes: picked.quotes, note, file: picked.file })}
+      onAdd={(picked, note) => {
+        target.add({ quotes: picked.quotes, note, file: picked.file });
+        onAdded?.();
+      }}
     />
   );
 }
@@ -241,9 +271,11 @@ export function EditorAskRome({ file, editor }: { file: QuotedFile; editor: Code
 /**
  * What is selected in `frame`, a page an HTML file draws with nothing in it
  * running (`allow-same-origin` alone). Its text reads as rendered Markdown's
- * does, with no lines.
+ * does, with no lines. Only while the frame has focus: its selection stays
+ * when the focus goes elsewhere.
  */
 export function readFrameSelection(frame: HTMLIFrameElement, file: QuotedFile): FilePick | null {
+  if (frame.ownerDocument.activeElement !== frame) return null;
   const doc = frame.contentDocument;
   const selection = doc?.getSelection();
   if (!doc || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
@@ -310,5 +342,13 @@ export function FrameAskRome({
     [frame],
   );
   if (!target || !frame) return null;
-  return <FileAskRomePopover read={read} context={frame} events={events} target={target} />;
+  return (
+    <FileAskRomePopover
+      read={read}
+      context={frame}
+      events={events}
+      target={target}
+      onAdded={() => frame.contentDocument?.getSelection()?.removeAllRanges()}
+    />
+  );
 }

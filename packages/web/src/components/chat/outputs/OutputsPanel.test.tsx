@@ -460,8 +460,7 @@ describe("OutputsPanel", () => {
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Trip map.html" }));
     const frame = await screen.findByTitle("trip-map.html");
-    // Shared with the dashboard so Ask Rome can read a selection in it, with nothing in it running.
-    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
+    expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame.getAttribute("srcdoc")).toBe("<h1>Trip</h1><script>alert(1)</script>");
     expect(frame.getAttribute("src")).toBeNull();
     const open = within(await openHeaderMenu(user)).getByRole("menuitem", {
@@ -475,9 +474,7 @@ describe("OutputsPanel", () => {
 
     // A copy of a file outside both folders only downloads, so it has nowhere to open.
     await user.click(screen.getByRole("button", { name: "Copy.html" }));
-    expect((await screen.findByTitle("copy.html")).getAttribute("sandbox")).toBe(
-      "allow-same-origin",
-    );
+    expect((await screen.findByTitle("copy.html")).getAttribute("sandbox")).toBe("");
     expect(menuItems(await openHeaderMenu(user))).toEqual(["Download"]);
   });
 
