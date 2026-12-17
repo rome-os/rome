@@ -21,6 +21,7 @@ import type {
   ImageProviderAvailability,
   ImageProviderGenerateResult,
 } from "@rome-os/app-runtime";
+import { eventToPublish } from "../events/event-to-publish.js";
 import { callMain, isTransportUncertain } from "../apps/actions/worker-rpc-client.js";
 import { ROME_CREDITS_IMAGE_PROVIDER } from "../capabilities/image-generation/index.js";
 import { getCurrentHookInvocationContext } from "../core/hook-recursion.js";
@@ -66,6 +67,8 @@ import type {
   EventCatalogSearchOptions,
   EventCatalogSearchResult,
   EventPublisher,
+  EventToPublish,
+  LegacyEventToPublish,
   Routine,
   RoutineEngine,
   Account,
@@ -228,20 +231,14 @@ export class ActionRegistryProxy {
  * the main process's `events.publish` handler.
  */
 export class EventBusProxy implements EventPublisher {
-  async publish(event: {
-    name: string;
-    source: string;
-    payload?: Record<string, unknown>;
-    id?: string;
-    orderingKey?: string;
-  }): Promise<{ accepted: true }> {
-    // No `?? {}` here: the `events.publish` Zod schema defaults a missing
-    // payload to `{}` at the (validated) wire boundary, so defaulting again on
-    // the way in is redundant.
+  async publish(given: EventToPublish | LegacyEventToPublish): Promise<{ accepted: true }> {
+    // No `?? {}` here: the `events.publish` Zod schema defaults missing data
+    // to `{}` at the (validated) wire boundary.
+    const event = eventToPublish(given);
     return await callMain<{ accepted: true }>("events.publish", {
-      name: event.name,
-      source: event.source,
-      payload: event.payload,
+      topic: event.topic,
+      publisher: event.publisher,
+      data: event.data,
       ...(event.id !== undefined ? { id: event.id } : {}),
       ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
     });

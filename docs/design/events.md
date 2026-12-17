@@ -96,6 +96,7 @@ It uses no other part of Rome.
 - **Rejected is its own answer**, so that Events, not every handler, logs what can never be taken.
 - **Repeats are caught for eight days, when published.** GitHub, Gmail and Outlook may deliver one happening again for up to seven days. SQS FIFO catches repeats for five minutes, and Pub/Sub and Kafka not at publish.
 - **The publisher is a name per event, with no owner of a topic.** An owner taken from a topic prefix would rename the topics that apps and saved routines use today. An owner set by the first publish could be taken by whoever publishes first, for good.
+- **The words are topic, publisher and data, for apps too.** Apps that still publish with name, source and payload keep working; those words are deprecated.
 - **The fixed numbers stay in the code** (8 days, 30 seconds doubling to an hour and varied by a fifth either way, 10 at once, 200 characters, 256 KB, 30 seconds for `stop`) until a caller needs another value.
 - **Only what has a caller.** Typed topics with data schemas, a declare step, and reading or deleting subscriptions come back with their first caller. Typed topics come back when core publishes mail itself.
 

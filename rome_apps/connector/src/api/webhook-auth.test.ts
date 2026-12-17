@@ -104,10 +104,10 @@ describe("inbound webhook credential failures", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await events.listEvents({ limit: 10 })).toHaveLength(1);
     expect(runAction).toHaveBeenCalledExactlyOnceWith("system:publish_event", {
-      name: "provider:event:gmail.gmail_new_gmail_message",
-      source: "connector",
+      topic: "provider:event:gmail.gmail_new_gmail_message",
+      publisher: "connector",
       id: expect.any(String),
-      payload: { subject: "Fixture message", _deliveryId: "evt_webhook_auth_test" },
+      data: { subject: "Fixture message", _deliveryId: "evt_webhook_auth_test" },
     });
 
     const duplicate = await createApiHandler(ctx).handle(delivery);

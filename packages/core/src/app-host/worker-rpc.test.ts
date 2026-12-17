@@ -800,9 +800,9 @@ describe("WorkerRpcServer events.publish", () => {
     const fake = connect(server);
 
     const response = await rpc(fake, "events.publish", {
-      name: "order.created",
-      source: "connector",
-      payload: { orderId: 1 },
+      topic: "order.created",
+      publisher: "connector",
+      data: { orderId: 1 },
     });
 
     await eventsHandedOn();
@@ -824,13 +824,13 @@ describe("WorkerRpcServer events.publish", () => {
     const { server } = makeServer({ eventBus: bus });
     const fake = connect(server);
 
-    await rpc(fake, "events.publish", { name: "ping", source: "sys" });
+    await rpc(fake, "events.publish", { topic: "ping", publisher: "sys" });
     await eventsHandedOn();
 
     expect(received[0].data).toEqual({});
   });
 
-  it("rejects a publish missing name or source and emits nothing", async () => {
+  it("rejects a publish missing topic or publisher and emits nothing", async () => {
     const bus = testEvents().events;
     const heard: string[] = [];
     bus.listen("x", (event) => {
@@ -839,15 +839,15 @@ describe("WorkerRpcServer events.publish", () => {
     const { server } = makeServer({ eventBus: bus });
     const fake = connect(server);
 
-    const missingName = await rpc(fake, "events.publish", { source: "sys" });
-    const missingSource = await rpc(fake, "events.publish", { name: "x" });
+    const missingName = await rpc(fake, "events.publish", { publisher: "sys" });
+    const missingSource = await rpc(fake, "events.publish", { topic: "x" });
 
     await eventsHandedOn();
     expect(heard).toEqual([]);
     expect(missingName.error).toContain("events.publish: invalid params");
-    expect(missingName.error).toContain("name");
+    expect(missingName.error).toContain("topic");
     expect(missingSource.error).toContain("events.publish: invalid params");
-    expect(missingSource.error).toContain("source");
+    expect(missingSource.error).toContain("publisher");
   });
 
   it("starts event-triggered actions outside the pooled worker's stale replay context", async () => {
@@ -908,7 +908,7 @@ describe("WorkerRpcServer events.publish", () => {
         type: "rpc_request",
         reqId: "publish-1",
         method: "events.publish",
-        params: { name: "github.pull_request", source: "connector", payload: {} },
+        params: { topic: "github.pull_request", publisher: "connector", data: {} },
       });
     });
     await rs.waitFor(() =>
@@ -1007,7 +1007,7 @@ describe("WorkerRpcServer trace context", () => {
           type: "rpc_request",
           reqId: "publish-traced",
           method: "events.publish",
-          params: { name: "github.pull_request", source: "connector", payload: {} },
+          params: { topic: "github.pull_request", publisher: "connector", data: {} },
           traceCarrier,
         });
       });
@@ -1090,9 +1090,9 @@ describe("WorkerRpcServer event discovery", () => {
     expect(empty.result).toEqual({ entries: [], total: 0 });
 
     const publish = await rpc(fake, "events.publish", {
-      name: "provider:event:gmail.gmail_new_gmail_message",
-      source: "connector",
-      payload: { from: { email: "dana@example.com" } },
+      topic: "provider:event:gmail.gmail_new_gmail_message",
+      publisher: "connector",
+      data: { from: { email: "dana@example.com" } },
     });
     expect(publish.result).toEqual({ accepted: true });
 
@@ -1162,9 +1162,9 @@ describe("WorkerRpcServer event discovery", () => {
     // A different source claims the same type — registration is skipped, but the
     // event still publishes (publishing must never break on catalog drift).
     const response = await rpc(fake, "events.publish", {
-      name: "order.created",
-      source: "other-app",
-      payload: {},
+      topic: "order.created",
+      publisher: "other-app",
+      data: {},
     });
 
     expect(response.result).toEqual({ accepted: true });

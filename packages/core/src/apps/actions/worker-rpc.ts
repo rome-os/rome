@@ -93,9 +93,9 @@ const AppStoreGetListingParams = z.object({
 });
 
 const EventsPublishParams = z.object({
-  name: z.string().min(1),
-  source: z.string().min(1),
-  payload: z.record(z.string(), z.unknown()).default({}),
+  topic: z.string().min(1),
+  publisher: z.string().min(1),
+  data: z.record(z.string(), z.unknown()).default({}),
   id: z.string().min(1).max(200).optional(),
   orderingKey: z.string().min(1).max(200).optional(),
 });

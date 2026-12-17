@@ -3300,19 +3300,35 @@ export interface RoutineEngine {
   deactivate(routineId: string): Promise<void>;
 }
 
+/** An event to publish on a topic. */
+export interface EventToPublish {
+  /** What kind of happening this is, such as `gmail:message:received`. */
+  topic: string;
+  /** Who published it; a routine's `sourcePattern` is matched against it. */
+  publisher: string;
+  /** What the event carries, a JSON object. Defaults to `{}`. */
+  data?: Record<string, unknown>;
+  /** The publisher's name for this happening, the same each time it is
+   * published again; a repeat within eight days is not kept again. Without
+   * one, each publish is a new event. */
+  id?: string;
+  /** Events with one ordering key reach each durable consumer one at a
+   * time, in the order published, such as one mailbox's mail. */
+  orderingKey?: string;
+}
+
+/** @deprecated Use {@link EventToPublish}: `name` is `topic`, `source` is
+ * `publisher`, `payload` is `data`. */
+export interface LegacyEventToPublish {
+  name: string;
+  source: string;
+  payload?: Record<string, unknown>;
+  id?: string;
+  orderingKey?: string;
+}
+
 export interface EventPublisher {
-  publish(event: {
-    name: string;
-    source: string;
-    payload?: Record<string, unknown>;
-    /** The publisher's name for this happening, the same each time it is
-     * published again; a repeat within eight days is not kept again. Without
-     * one, each publish is a new event. */
-    id?: string;
-    /** Events with one ordering key reach each durable consumer one at a
-     * time, in the order published, such as one mailbox's mail. */
-    orderingKey?: string;
-  }): Promise<{ accepted: true }>;
+  publish(event: EventToPublish | LegacyEventToPublish): Promise<{ accepted: true }>;
 }
 
 export interface EventCatalogReader {

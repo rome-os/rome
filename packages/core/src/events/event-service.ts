@@ -4,7 +4,10 @@ import type {
   EventCatalogSearchOptions,
   EventCatalogSearchResult,
   EventPublisher,
+  EventToPublish,
+  LegacyEventToPublish,
 } from "@rome-os/app-runtime";
+import { eventToPublish } from "./event-to-publish.js";
 import { createLogger } from "../logger.js";
 import { inferPayloadSchema, searchCatalogEntries, type EventCatalog } from "../event-catalog.js";
 import { matchToFilter, type EventSources, type RunEnsureAction } from "./event-sources.js";
@@ -13,8 +16,8 @@ import type { Events } from "./events.js";
 const log = createLogger("event-service");
 
 /**
- * The app-facing side of {@link Events}. An app, or a part of Rome, publishes
- * by name; an event given no id is new each time. The catalog
+ * The app-facing side of {@link Events}. An event given no id is new each
+ * time. The catalog
  * keeps the data shape each topic was seen with, for routine creation to
  * find. An action receives it (in the main process) or an
  * {@link EventPublisher}/{@link EventCatalogReader} proxy (in a worker) and
@@ -29,32 +32,27 @@ export class EventService implements EventPublisher, EventCatalogReader {
     private readonly declared?: { sources: EventSources; run: RunEnsureAction },
   ) {}
 
-  async publish(event: {
-    name: string;
-    source: string;
-    payload?: Record<string, unknown>;
-    id?: string;
-    orderingKey?: string;
-  }): Promise<{ accepted: true }> {
-    const payload = event.payload ?? {};
-    this.events.publish(event.name, {
+  async publish(given: EventToPublish | LegacyEventToPublish): Promise<{ accepted: true }> {
+    const event = eventToPublish(given);
+    const payload = event.data ?? {};
+    this.events.publish(event.topic, {
       ...(event.id !== undefined ? { id: event.id } : {}),
       ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
-      publisher: event.source,
+      publisher: event.publisher,
       data: payload,
     });
     // The data shape the topic was seen with, for routine creation to find.
     try {
       const payloadSchema = inferPayloadSchema(payload);
       this.catalog.register({
-        eventType: event.name,
-        appId: event.source,
+        eventType: event.topic,
+        appId: event.publisher,
         ...(payloadSchema ? { payloadSchema, schemaOrigin: "observed" as const } : {}),
       });
     } catch (err) {
       log.warn("event-catalog registration skipped", {
-        eventType: event.name,
-        appId: event.source,
+        eventType: event.topic,
+        appId: event.publisher,
         error: err instanceof Error ? err.message : String(err),
       });
     }
