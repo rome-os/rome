@@ -399,7 +399,8 @@ describe("CallbackPage return-leg routing", () => {
     await i18n.changeLanguage("zh-CN");
     try {
       renderCallback("?error=access_denied&state=s-denied-zh");
-      expect(await screen.findByText(/访问被拒绝/)).toBeTruthy();
+      expect(await screen.findByText(/你拒绝了授权/)).toBeTruthy();
+      expect(screen.queryByText(/有权限的账号/)).toBeNull();
       expect(screen.queryByText(/Authorization was declined/i)).toBeNull();
     } finally {
       await i18n.changeLanguage("en");
