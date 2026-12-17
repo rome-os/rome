@@ -16,7 +16,8 @@ function lockfile(...versions: string[]): string {
     ...packages,
     "  '@radix-ui/react-dialog@1.1.15(react@19.2.6)':",
     "    dependencies:",
-    `      '${NAME}': ${versions[0]}(react@19.2.6)`,
+    // A version no key carries, so reading this line would show up as a copy.
+    `      '${NAME}': 9.9.9(react@19.2.6)`,
     "snapshots:",
     ...snapshots,
   ].join("\n");
