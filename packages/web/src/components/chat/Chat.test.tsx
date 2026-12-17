@@ -30,6 +30,7 @@ import {
 } from "@/pages/free/tool-tasks";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { Chat } from "./Chat";
+import { cacheChatMessages } from "./chat-message-cache";
 import enChat from "@/i18n/locales/en/chat.json";
 import zhChat from "@/i18n/locales/zh-CN/chat.json";
 import { LiveEventsClientContext } from "@/hooks/use-live-events";
@@ -1581,16 +1582,20 @@ describe("Chat history paging", () => {
     await waitFor(() => expect(shownKeys()).toEqual(["user-1", "user-3"]));
   });
 
-  it("keeps the older pages a chat loaded, and where its history goes on, across a switch", async () => {
+  it("replaces the cached messages, older pages too, with the newest page and its cursor", async () => {
+    let answerReopen!: (page: {
+      messages: ReturnType<typeof userMessage>[];
+      nextCursor: string;
+    }) => void;
     rs.mocked(listSessionMessagePage)
       .mockResolvedValueOnce({ messages: [userMessage(3), userMessage(4)], nextCursor: "c1" })
-      .mockResolvedValueOnce({ messages: [userMessage(1), userMessage(2)], nextCursor: "c0" })
+      .mockResolvedValueOnce({ messages: [userMessage(1), userMessage(2)], nextCursor: null })
       .mockResolvedValueOnce({
         messages: [{ ...userMessage(9), sessionId: "session-2" }],
         nextCursor: null,
       })
-      .mockResolvedValueOnce({ messages: [userMessage(4), userMessage(5)], nextCursor: "c3" })
-      .mockResolvedValueOnce({ messages: [userMessage(0)], nextCursor: null });
+      .mockImplementationOnce(() => new Promise((resolve) => (answerReopen = resolve)))
+      .mockResolvedValueOnce({ messages: [userMessage(3)], nextCursor: null });
     const view = renderChat(<Chat key="first" sessionId="session-1" />);
     await waitFor(() => expect(shownKeys()).toEqual(["user-3", "user-4"]));
     await reachTop();
@@ -1599,14 +1604,16 @@ describe("Chat history paging", () => {
     await waitFor(() => expect(shownKeys()).toEqual(["user-9"]));
 
     switchTo(view, <Chat key="again" sessionId="session-1" />);
-
-    await waitFor(() =>
-      expect(shownKeys()).toEqual(["user-1", "user-2", "user-3", "user-4", "user-5"]),
+    expect(shownKeys()).toEqual(["user-1", "user-2", "user-3", "user-4"]);
+    await act(async () =>
+      answerReopen({ messages: [userMessage(4), userMessage(5)], nextCursor: "c3" }),
     );
-    // Paging on starts before the oldest message held, not the newest page's own cursor.
+
+    // As on a first opening: only the newest page, older history read again on the way up.
+    await waitFor(() => expect(shownKeys()).toEqual(["user-4", "user-5"]));
     await reachTop();
-    await waitFor(() => expect(shownKeys()).toHaveLength(6));
-    expect(rs.mocked(listSessionMessagePage).mock.calls[4]?.[1]).toMatchObject({ before: "c0" });
+    await waitFor(() => expect(shownKeys()).toEqual(["user-3", "user-4", "user-5"]));
+    expect(rs.mocked(listSessionMessagePage).mock.calls[4]?.[1]).toMatchObject({ before: "c3" });
   });
 
   it("pages on from the newest page when it reaches none of the cached messages", async () => {
@@ -4092,6 +4099,36 @@ describe("Chat Concierge jump to a message", () => {
       await waitFor(() => expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(true));
       expect(toast.error).not.toHaveBeenCalled();
       expect(listSessionMessagePage).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits for the newest page when the chat opens on cached messages without the match", async () => {
+      const client = queries();
+      cacheChatMessages(client, "concierge", [message(1), message(2)]);
+      let answer!: (page: { messages: ReturnType<typeof message>[]; nextCursor: null }) => void;
+      rs.mocked(listSessionMessagePage).mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      render(
+        <MemoryRouter
+          initialEntries={[
+            { pathname: "/chat/concierge", state: searchJumpState("concierge", "m-3") },
+          ]}
+        >
+          {pane(<Chat sessionId="concierge" variant="concierge" />)}
+        </MemoryRouter>,
+        {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={client}>{children}</QueryClientProvider>
+          ),
+        },
+      );
+      await waitFor(() => expect(anchor("m-1")).not.toBeNull());
+
+      await act(async () => answer({ messages: [message(2), message(3)], nextCursor: null }));
+
+      await waitFor(() => expect(anchor("m-3")?.hasAttribute("data-timeline-landed")).toBe(true));
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(listSessionMessagePage).toHaveBeenCalledTimes(1);
     });
 
     it("says so when the chat no longer has the message", async () => {

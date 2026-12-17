@@ -1,17 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ChatMessage } from "@/lib/chat-types";
 
-/**
- * What a chat had loaded when it was last closed: its messages, in the order
- * the transcript draws them, and where its older history starts (null when none
- * is left). Opening the chat again draws these at once, then the newest page
- * is read and merged in.
- */
-export interface CachedChatMessages {
-  messages: ChatMessage[];
-  olderCursor: string | null;
-}
-
 const CHAT_MESSAGES_KEY = "chat-messages";
 
 /** How many chats keep their messages. Opening one more drops the one closed longest ago. */
@@ -21,11 +10,16 @@ function chatMessagesKey(chatId: string) {
   return [CHAT_MESSAGES_KEY, chatId] as const;
 }
 
+/**
+ * The messages chat `chatId` had loaded when it was last closed, in the order
+ * the transcript draws them. Opening it again draws these at once, until the
+ * newest page read on open takes their place.
+ */
 export function readCachedChatMessages(
   client: QueryClient,
   chatId: string,
-): CachedChatMessages | undefined {
-  return client.getQueryData<CachedChatMessages>(chatMessagesKey(chatId));
+): ChatMessage[] | undefined {
+  return client.getQueryData<ChatMessage[]>(chatMessagesKey(chatId));
 }
 
 /**
@@ -35,10 +29,10 @@ export function readCachedChatMessages(
 export function cacheChatMessages(
   client: QueryClient,
   chatId: string,
-  loaded: CachedChatMessages,
+  messages: ChatMessage[],
 ): void {
   client.setQueryDefaults([CHAT_MESSAGES_KEY], { gcTime: Number.POSITIVE_INFINITY });
-  client.setQueryData<CachedChatMessages>(chatMessagesKey(chatId), loaded);
+  client.setQueryData<ChatMessage[]>(chatMessagesKey(chatId), messages);
   const cached = client
     .getQueryCache()
     .findAll({ queryKey: [CHAT_MESSAGES_KEY] })
