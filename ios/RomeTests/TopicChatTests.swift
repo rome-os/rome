@@ -401,6 +401,69 @@ import Testing
         #expect(TopicChatsStore.groups(chats, held: "old").current.map(\.id) == ["pin", "unread", "old"])
     }
 
+    /// The instance puts chats on connections in Channels, pinned ones
+    /// excepted; the drawer groups by its mark, Channels before Older, and an
+    /// open one stays in its group.
+    @Test func channelsHoldTheChatsTheInstanceMarks() {
+        let discord = ChatConnection(platform: "discord", reachable: true)
+        let chats = [
+            ConciergeChat(id: "pinned-channel", name: "p", main: false, pinnedAt: "2026-12-01T00:00:00.000Z", connection: discord),
+            ConciergeChat(id: "topic", name: "t", main: false),
+            ConciergeChat(id: "busy", name: "b", main: false, unread: 4, channels: true, connection: discord),
+            // Old enough for Older too: Channels wins.
+            ConciergeChat(id: "old", name: "o", main: false, older: true),
+            ConciergeChat(id: "quiet", name: "q", main: false, older: true, channels: true, connection: discord),
+        ]
+        let groups = TopicChatsStore.groups(chats)
+        #expect(groups.current.map(\.id) == ["pinned-channel", "topic"])
+        #expect(groups.channels.map(\.id) == ["busy", "quiet"])
+        #expect(groups.older.map(\.id) == ["old"])
+        #expect(TopicChatsStore.groups(chats, held: "busy").current.map(\.id) == ["pinned-channel", "topic", "busy"])
+    }
+
+    /// A stand-in instance marks them as a real one does, however new or
+    /// unread, and still marks an old one older for builds before Channels.
+    @Test func aStandInInstanceMarksChatsOnConnections() {
+        let discord = ChatConnection(platform: "discord", reachable: true)
+        let now = Date.now
+        let fresh = RomeDate.string(now)
+        let stale = RomeDate.string(now.addingTimeInterval(-30 * 86400))
+        let listed = DemoBackend.listedAsInstance([
+            ConciergeChat(id: "fresh", name: "f", main: false, activityAt: fresh, connection: discord),
+            ConciergeChat(id: "stale", name: "s", main: false, activityAt: stale, connection: discord),
+            ConciergeChat(id: "pinned", name: "p", main: false, activityAt: stale, pinnedAt: fresh, connection: discord),
+            ConciergeChat(id: "topic", name: "t", main: false, activityAt: stale),
+        ], now: now)
+        let marks = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, [$0.channels == true, $0.older == true]) })
+        #expect(marks == ["fresh": [true, false], "stale": [true, true], "pinned": [false, false], "topic": [false, true]])
+    }
+
+    /// A chat on a connection's unread replies show on its own row only: not
+    /// on the folded header nor the drawer button, as the web's total.
+    @Test func chatsOnConnectionsLeaveTheDrawerDotAlone() async {
+        let backend = FakeBackend()
+        backend.topicChats = [ConciergeChat(id: "channel", name: "plans", main: false, unread: 3, connection: ChatConnection(platform: "discord", reachable: true))]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        #expect(store.chats.map(\.id) == ["channel"])
+        #expect(store.unreadCount == 0)
+        #expect(!store.hasUnread(besides: nil))
+    }
+
+    @Test func channelsStartCollapsedAndRememberTheirOwnStatePerInstance() {
+        let defaults = UserDefaults(suiteName: "channel-chats-\(UUID())")!
+        let fold = TopicChatsFold(host: "me.romeos.cc", defaults: defaults)
+        let store = TopicChatsStore(backend: FakeBackend(), fold: fold)
+        #expect(!store.channelsExpanded)
+        store.setChannelsExpanded(true)
+        #expect(!store.olderExpanded)
+        #expect(TopicChatsStore(backend: FakeBackend(), fold: fold).channelsExpanded)
+        #expect(!TopicChatsStore(backend: FakeBackend(), fold: TopicChatsFold(host: "other", defaults: defaults)).channelsExpanded)
+        TopicChatsFold.removeAll(defaults: defaults)
+        #expect(!fold.loadChannelsExpanded())
+    }
+
     @Test func olderCountsComeBeforePaging() {
         let chats = (0..<130).map { ConciergeChat(id: "old-\($0)", name: "Old", main: false, older: true) }
         let groups = TopicChatsStore.groups(chats)
@@ -492,7 +555,8 @@ import Testing
         store.start()
         await settle()
         func groups() -> (current: [ConciergeChat], older: [ConciergeChat]) {
-            TopicChatsStore.groups(store.chats)
+            let groups = TopicChatsStore.groups(store.chats)
+            return (groups.current, groups.older)
         }
         #expect(groups().older.count == 1)
         backend.sessionRows.append(ChatSession(id: "task", name: "Background task", activityAt: RomeDate.string(now)))

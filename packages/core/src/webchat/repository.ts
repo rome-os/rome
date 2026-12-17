@@ -1830,6 +1830,18 @@ export class WebChatRepository {
       .where(and(eq(romeSessions.id, id), isWebchatChat));
   }
 
+  /**
+   * Pins or unpins a chat on a connection, whose row is a channel's rather
+   * than a dashboard chat's (docs/domains/chats.md#chat-on-a-connection). The
+   * caller checks that it is one.
+   */
+  async setConnectionChatPinned(id: string, pinned: boolean, options: { now?: Date } = {}) {
+    await this.db
+      .update(romeSessions)
+      .set({ pinnedAt: pinned ? (options.now ?? new Date()) : null })
+      .where(and(eq(romeSessions.id, id), isChannelConversation));
+  }
+
   async listProjectPaths() {
     const rows = await this.listProjects();
     return rows.map((row) => row.path);

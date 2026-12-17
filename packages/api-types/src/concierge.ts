@@ -129,9 +129,18 @@ export interface ConciergeChatDto extends ConciergeChatRef {
   pinnedAt?: string | null;
   /**
    * The topic chat is in the Older group (docs/domains/chats.md#topic-chat).
-   * Absent for every other chat, and from servers before it.
+   * Absent for every other chat, and from servers before it. A chat on a
+   * connection gets it by the same rule, for clients that do not know
+   * `channels`, such as the iOS app; one marked `channels` is not in Older.
    */
   older?: true;
+  /**
+   * The chat on a connection is in the Channels group
+   * (docs/domains/chats.md#chat-list): every one that is not pinned, however
+   * new or unread. It wins over `older`. Absent for every other chat, and from
+   * servers before it.
+   */
+  channels?: true;
   /** The topic chat is archived. Only `status=archived` and `all` list one. */
   archived?: true;
   /**
@@ -149,8 +158,8 @@ export interface ConciergeChatDto extends ConciergeChatRef {
  * first, with no main chat; `all` lists them after the rest; the default is
  * `active`. No archived topic chat is in Older. `includeChannelChats=1` lists
  * the chats on connections among the topic chats, in the same order, each
- * with `connection`; a client that cannot open one leaves it out of the
- * request, and a server before it lists none.
+ * with `connection` and, unless pinned, `channels`; a client that cannot open
+ * one leaves it out of the request, and a server before it lists none.
  */
 export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];

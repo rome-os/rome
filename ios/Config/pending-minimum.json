@@ -23,6 +23,12 @@
       "reason": "The drawer lists chats on connections (Discord, Slack) among the topic chats with GET /api/concierge/chats?includeChannelChats=1 and opens them read only through the chat routes, which instances know only from #3468. Against an older instance the drawer lists none",
       "pr": 3468,
       "server": "#3468"
+    },
+    {
+      "tier": "background",
+      "reason": "The drawer puts chats on connections in a Channels group by the channels mark GET /api/concierge/chats gives, which instances know only from #3537. Against an older instance the drawer lists them among the topic chats and folds them into Older, as before",
+      "pr": 3537,
+      "server": "#3537"
     }
   ]
 }
