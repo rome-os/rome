@@ -189,6 +189,29 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.kept()).toEqual([]);
   });
 
+  it("moves every kept watch to the newest mailbox URL, so renewals send one URL", async () => {
+    const OLD = "https://relay.test/h/mailbox.signature";
+    const NEW = "https://relay.test/h/mailbox.signature/apps/connector/github";
+    const NEW_SECRET = "t".repeat(64);
+    const s = setup({
+      kept: ["acme/a", "acme/b"].map((repo) => ({ repo, depositUrl: OLD, depositSecret: SECRET })),
+      answer: { status: 200, body: { repo: "acme/b" } },
+    });
+    await s.run({ repo: "acme/b", depositUrl: NEW, depositSecret: NEW_SECRET });
+    expect(s.kept()).toEqual([
+      { repo: "acme/a", depositUrl: NEW, depositSecret: NEW_SECRET },
+      { repo: "acme/b", depositUrl: NEW, depositSecret: NEW_SECRET },
+    ]);
+
+    s.fetchImpl.mockClear();
+    await s.renew();
+    const renewed = s.fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(renewed.map((body) => body.repo)).toEqual(["acme/a", "acme/b"]);
+    for (const body of renewed) {
+      expect(body).toMatchObject({ depositUrl: NEW, depositSecret: NEW_SECRET });
+    }
+  });
+
   it("keeps every watch when several start or stop at once", async () => {
     let action: Action | undefined;
     let kept: GithubAppWatch[] = [{ repo: "acme/old", depositUrl: MAILBOX, depositSecret: SECRET }];

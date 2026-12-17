@@ -223,7 +223,13 @@ export function registerGithubAppActions(
             depositUrl,
             depositSecret,
           };
-          await edit((watches) => [...without(watch.repo)(watches), watch]);
+          // The gateway keeps one URL and secret for this Rome, not one per
+          // repository, so every kept watch takes the newest. A renewal that
+          // sent a watch's own older URL would switch the gateway back.
+          await edit((watches) => [
+            ...without(watch.repo)(watches).map((w) => ({ ...w, depositUrl, depositSecret })),
+            watch,
+          ]);
         }
         return result;
       });

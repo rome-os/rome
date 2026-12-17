@@ -35,8 +35,9 @@ export async function ensureGithubAppWatch(
   if (dryRun) {
     result = await run({ dryRun: true });
   } else {
-    // The gateway keeps one URL for this Rome, so a watch on the app's GitHub
-    // path replaces one on the mailbox's URL with no name.
+    // The gateway keeps one URL for this Rome, and core moves every repository
+    // it renews to the URL of the newest watch, so this replaces the mailbox's
+    // URL with no name for them all.
     const depositUrl = await resolveRelayEndpointUrl(
       app.appContext.repositories.settings,
       "github",
