@@ -12,6 +12,15 @@ import type { ConciergeService, SystemTurnOptions } from "./service.js";
 import type { Action } from "../apps/actions/types.js";
 import type { BriefCandidate } from "./brief.js";
 
+/** The chosen items' words, each marked with its ref from the run's prompt. */
+function marked(prompt: string, choice: { id: string; text: string }[]): string {
+  const { candidates } = JSON.parse(prompt.split("\n\n").at(-1)!) as {
+    candidates: { id: string; ref: string }[];
+  };
+  const refs = new Map(candidates.map((item) => [item.id, item.ref]));
+  return choice.map((item) => `[${item.text}](${refs.get(item.id) ?? "item:0"})`).join(" ");
+}
+
 const closes: (() => void)[] = [];
 afterEach(() => {
   for (const close of closes.splice(0)) close();
@@ -88,7 +97,7 @@ async function setup(existing = false, chats: { id: string; owner: string }[] = 
       await (service as unknown as ConciergeService).briefPublisher!.publish(
         String(options.sharedContext?.conciergeBriefRun),
         "main",
-        { text: pool.choice.map((item) => item.text).join(" "), items: pool.choice },
+        { text: marked(_prompt, pool.choice), items: pool.choice },
         async (text, id) => {
           messages.set(id, { role: "assistant", content: text });
           return id;

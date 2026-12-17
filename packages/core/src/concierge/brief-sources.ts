@@ -45,6 +45,8 @@ export interface BriefSourceDeps {
   >;
 }
 
+const FAILED = "The task's latest work failed and its outcome has not been reported.";
+
 const STOP_CAUSES: Record<ProviderFailurePart["reason"], string> = {
   quota: "reached its usage limit",
   login: "could not sign in",
@@ -250,9 +252,9 @@ export async function collectBriefSources(
           id: `task:${row.id}:failed:${row.updatedAt.getTime()}`,
           source: "failed_routine",
           title: row.title,
-          facts: stops.has(row.id)
-            ? stoppedFacts(stops.get(row.id)!, context.timeZone)
-            : "The task's latest work failed and its outcome has not been reported.",
+          facts: stops.has(row.id) ? stoppedFacts(stops.get(row.id)!, context.timeZone) : FAILED,
+          // Why it stopped is for the words: a card settling is no new failure to tell.
+          version: { title: row.title, facts: FAILED, url },
           url,
           allowed: true,
           at: row.updatedAt.getTime(),

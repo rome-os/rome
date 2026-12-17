@@ -108,10 +108,22 @@ describe("brief publication validation", () => {
     ...candidate(`${index}`),
     ref: `item:${index + 1}`,
   }));
-  const say = (items: unknown[], text = "Alex needs your answer today.") => ({ text, items });
+  const say = (items: unknown[], text = "Alex needs [your answer](item:1) today.") => ({
+    text,
+    items,
+  });
   it("allows silence and any number of items", () => {
     expect(validateBriefDraft({ items: [] }, pool)).toEqual({ text: "", items: [] });
-    expect(validateBriefDraft(say(pool.map((item) => draft(item.id))), pool).items).toHaveLength(7);
+    const all = pool.map((item) => `[news](${item.ref})`).join(" ");
+    expect(
+      validateBriefDraft(
+        say(
+          pool.map((item) => draft(item.id)),
+          all,
+        ),
+        pool,
+      ).items,
+    ).toHaveLength(7);
   });
   it("rejects invented ids, duplicate ids and stale fact versions", () => {
     expect(() => validateBriefDraft(say([draft("unknown")]), pool)).toThrow("Unknown");
@@ -145,12 +157,23 @@ describe("brief publication validation", () => {
       '<a href="x">here</a>',
       "[x][1]\n\n[1]: /settings",
       "[another item](item:2)",
+      "Alex [wrote][1].\n\n> [1]: //evil.test/login",
+      "Alex [wrote][1].\n\n- [1]: //evil.test/login",
+      "[wrote](item:1), see www.evil.test/login",
+      "[wrote](item:1), mail evil@evil.test",
+      "[wrote](item:1) <https://evil.test>",
+      "[wrote](item:1) `https://evil.test`",
     ]) {
       expect(() => validateBriefDraft(say([draft("0")], text), pool)).toThrow();
     }
     expect(validateBriefDraft(say([draft("0")], "Alex [wrote](item:1)."), pool).text).toBe(
       "Alex [wrote](item:1).",
     );
+  });
+  it("marks every item it tells, so the told ledger matches the words", () => {
+    expect(() =>
+      validateBriefDraft(say([draft("0"), draft("1")], "Alex [wrote](item:1)."), pool),
+    ).toThrow("not marked: item:2");
   });
   it("puts the source's canonical link on the words, or leaves the words when it has none", () => {
     const message = {

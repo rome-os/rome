@@ -26,7 +26,11 @@ const candidate = (id = "mail"): BriefCandidate => ({
   allowed: true,
 });
 const selected = (id = "mail") => ({ id, fingerprint: "v1" });
-const message = (items: unknown[], text = "Alex asks for your answer.") => ({ text, items });
+// Marks the items as the first refs of the run, the order the tests' pools give them.
+const message = (
+  items: unknown[],
+  text = items.map((_, i) => `[news](item:${i + 1})`).join(" "),
+) => ({ text, items });
 function setup() {
   const test = createTestDb();
   closes.push(test.close);
@@ -120,7 +124,11 @@ describe("Concierge brief runtime", () => {
     expect(await s.repository.told("guardian", new Date(0))).toEqual(new Set());
   });
   it("rejects injected candidate ids and a message with no items or no text", async () => {
-    for (const output of [message([selected("invented")]), message([]), { items: [selected()] }]) {
+    for (const output of [
+      message([selected("invented")]),
+      message([], "Nothing new."),
+      { items: [selected()] },
+    ]) {
       const s = setup();
       s.output(output);
       await expect(s.runtime.run(context)).rejects.toThrow();
@@ -219,7 +227,7 @@ describe("proactive publication regressions", () => {
     s.output(
       message(
         [{ ...selected("held"), deadlineRisk: risk }],
-        "The new review deadline makes your postponed answer necessary.",
+        "The new review deadline makes [your postponed answer](item:1) necessary.",
       ),
     );
     await s.runtime.run(context);
@@ -343,7 +351,7 @@ it("reconciles an earlier immediate batch before a retry whose new mail changes 
   );
   s.failAfterSend(false);
   s.pool.current.push(candidate("new"));
-  s.output(message([selected("new")], "A new request arrived."));
+  s.output(message([selected("new")], "[A new request](item:1) arrived."));
   await s.runtime.run({ ...context, slot: "now" }, { runKey: "batch-a-plus-new" });
   expect(s.messages.size).toBe(2);
   expect(s.turns).toHaveLength(2);
