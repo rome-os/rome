@@ -16,7 +16,7 @@ import type {
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
-import type { ChatLink, NeededSetting } from "@rome/api-types/connection-kinds";
+import type { ChatLink, FinishesOn, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -560,14 +560,15 @@ export interface ConnectionDescriptor {
    *  keeps working. Clients draw the list as core answers it and filter
    *  nothing. Vocabulary: docs/design/connections.md. */
   unlisted?: boolean;
-  /** `"web"` when only the dashboard finishes connecting this kind: its setup
-   *  asks for a form, shows a QR code or Rome's browser, or the account is of
-   *  use only after a step on the dashboard's page. The Connections list says
-   *  so on the kind's `connect` and an account's `reconnect`, so a client that
-   *  draws none of them, as the iOS app, sends the guardian to the dashboard
-   *  without starting a setup. Absent, any client finishes it.
-   *  Vocabulary: docs/design/connections.md. */
-  finishesOn?: "web";
+  /** Where connecting this kind is finished when not every client can:
+   *  `"web"` when only the dashboard finishes it, as a setup that asks for a
+   *  form or Rome's browser, or an account of use only after a step on the
+   *  dashboard's page; `"computer"` when the dashboard must be on a device
+   *  apart from the phone, as a QR code the phone's own app scans. The
+   *  Connections list says so on the kind's `connect` and an account's
+   *  `reconnect`, so the iOS app starts no setup it cannot finish. Absent,
+   *  any client finishes it. Vocabulary: docs/design/connections.md. */
+  finishesOn?: FinishesOn;
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
    *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */

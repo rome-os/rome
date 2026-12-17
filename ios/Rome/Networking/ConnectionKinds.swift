@@ -140,11 +140,19 @@ enum ConnectAction: Equatable, Sendable {
     /// shows a QR code (`finishesOn: "web"`): the app opens the dashboard's
     /// page and starts nothing. An instance that predates it answers `start`.
     case onTheWeb
+    /// Only the dashboard on a device apart from this phone finishes it, as
+    /// a QR code WhatsApp on this phone must scan (`finishesOn: "computer"`):
+    /// the app says to use a computer and starts nothing.
+    case onAComputer
     case unavailable(String)
 
     init?(json value: JSONValue) {
         if let path = value["start"]?.string {
-            self = value["finishesOn"]?.string == "web" ? .onTheWeb : .start(path)
+            switch value["finishesOn"]?.string {
+            case "web": self = .onTheWeb
+            case "computer": self = .onAComputer
+            default: self = .start(path)
+            }
         } else if let reason = value["unavailable"]?.string {
             self = .unavailable(reason)
         } else {

@@ -167,6 +167,14 @@ describe("kindEntries", () => {
       finishesOn: "web",
     });
     expect(gmail!.accounts[0]!.reconnect).toEqual({ start: "/api/connections/g1/start" });
+    const [whatsapp] = kindEntries([view("whatsapp")], {
+      ...noExcludes,
+      finishesOn: () => "computer" as const,
+    });
+    expect(whatsapp!.connect).toEqual({
+      start: "/api/connections/whatsapp/start",
+      finishesOn: "computer",
+    });
   });
 
   it("marks an account Rome is still asking the platform about, and only that one", () => {

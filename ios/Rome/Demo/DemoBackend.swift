@@ -1192,7 +1192,8 @@ final class DemoBackend: RomeBackend {
         ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
         ("discord_app", "Discord", nil, "connection", "dashboard"),
         ("linkedin", "LinkedIn", nil, "connection", "dashboard"),
-        ("whatsapp", "WhatsApp", nil, "connection", "unavailable"),
+        ("whatsapp", "WhatsApp", nil, "connection", "computer"),
+        ("shopify", "Shopify", nil, "connection", "computer"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
         ("slack", "Slack", "brand:slack", "composio", "composio"),
@@ -1326,6 +1327,7 @@ final class DemoBackend: RomeBackend {
         func start(_ path: String) -> JSONValue {
             var fields: [String: JSONValue] = ["start": .string(path)]
             if entry.kind == "dashboard" { fields["finishesOn"] = .string("web") }
+            if entry.kind == "computer" { fields["finishesOn"] = .string("computer") }
             return .object(fields)
         }
         func status(_ service: String) -> JSONValue {

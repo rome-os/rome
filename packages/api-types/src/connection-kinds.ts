@@ -45,11 +45,18 @@ export type ConnectionStatus =
   | { state: "needs-setup"; settings: NeededSetting[] }
   | { state: "broken"; reason: BrokenReason };
 
+/** Where a connection is finished when not every client can: `"web"` on the
+ *  dashboard, which a phone can open too, as for a setup that asks for a
+ *  form; `"computer"` on the dashboard from a device apart from the phone,
+ *  as for a QR code the phone's own app must scan. */
+export type FinishesOn = "web" | "computer";
+
 /** How a client starts connecting: POST `start`, or why this Rome cannot.
- *  `finishesOn: "web"` says only the dashboard finishes it, as for a setup
- *  that asks for a form or shows a QR code: a client that draws neither, as
- *  the iOS app, sends the guardian there and starts nothing. */
-export type ConnectStart = { start: string; finishesOn?: "web" } | { unavailable: string };
+ *  `finishesOn` says where it is finished, so a client that cannot finish it,
+ *  as the iOS app, starts nothing: it opens the dashboard for `"web"`, and
+ *  tells the guardian to use a computer for `"computer"`. A client meets a
+ *  value it does not know as no mark. */
+export type ConnectStart = { start: string; finishesOn?: FinishesOn } | { unavailable: string };
 
 export interface AccountEntry {
   id: string;

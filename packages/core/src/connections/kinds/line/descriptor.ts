@@ -285,7 +285,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
   return {
     connectionKind: LINE_KIND,
     label: "LINE",
-    // Finished on the dashboard: Its setup asks for the channel's id and secret in a form.
+    // Finished on the dashboard: its setup asks for the channel's id and secret in a form.
     finishesOn: "web",
     reviveProfile: toLineDisplay,
     settingsToCheck: (record) => lineSettingsToCheck(basicIdOf(record)),

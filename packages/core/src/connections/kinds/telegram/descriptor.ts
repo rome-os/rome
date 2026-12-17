@@ -208,7 +208,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
   return {
     connectionKind: "telegram",
     label: "Telegram bot",
-    // Finished on the dashboard: Its setup asks for the bot's token in a form.
+    // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (wiring/connection-kinds.test.ts names it).

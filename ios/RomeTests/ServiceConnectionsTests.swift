@@ -366,13 +366,13 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         }
         backend.replies["/api/connections"] = [list(
             kind("telegram", "Telegram bot", connect: onTheWeb, accounts: [bot]),
-            kind("whatsapp", "WhatsApp", connect: onTheWeb),
+            kind("whatsapp", "WhatsApp", connect: .object(["start": .string("/api/connections/whatsapp/start"), "finishesOn": .string("computer")])),
             // A value this app does not know starts the setup as before.
             kind("slack_app", "Slack", connect: .object(["start": .string("/api/connections/slack_app/start"), "finishesOn": .string("desk")])),
         )]
         let store = store(backend)
         await store.load()
-        #expect(store.kind("whatsapp")?.connect == .onTheWeb)
+        #expect(store.kind("whatsapp")?.connect == .onAComputer)
         #expect(store.kind("telegram")?.accounts.first?.reconnect == .onTheWeb)
         #expect(store.kind("slack_app")?.connect == .start("/api/connections/slack_app/start"))
         store.start(store.kind("whatsapp")?.connect, for: "whatsapp")

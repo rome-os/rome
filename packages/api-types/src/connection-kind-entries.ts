@@ -11,6 +11,7 @@ import type {
   ChatLink,
   ConnectionStatus,
   ConnectStart,
+  FinishesOn,
   KindEntry,
   NeededSetting,
 } from "./connection-kinds.js";
@@ -198,9 +199,9 @@ export interface KindRules {
   /** Whether this Rome offers the kind at all: false for a deprecated kind
    *  or a provider turned off here. */
   offers: (kind: string) => boolean;
-  /** `"web"` for a kind only the dashboard finishes connecting; absent or
-   *  undefined, any client does. */
-  finishesOn?: (kind: string) => "web" | undefined;
+  /** Where a kind is finished when not every client can; undefined, any
+   *  client does. */
+  finishesOn?: (kind: string) => FinishesOn | undefined;
 }
 
 /**

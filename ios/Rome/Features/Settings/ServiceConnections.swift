@@ -503,7 +503,8 @@ struct ConnectionListRow<Mark: View>: View {
 /// (none when no account is connected) and a chevron. The whole row opens
 /// the kind's page, where Connect and any fix are. A kind with no account
 /// that only the web connects says On the web and opens the dashboard's
-/// page instead. A kind this Rome cannot add is faded, with no chevron (its
+/// page instead; one only a computer connects says On a computer, and its
+/// page says how. A kind this Rome cannot add is faded, with no chevron (its
 /// page says why).
 struct KindRow: View {
     let kind: ConnectionKind
@@ -519,13 +520,23 @@ struct KindRow: View {
         if let status = kind.status, status != .working { return true }
         if !kind.accounts.isEmpty { return true }
         switch kind.connect {
-        case .start, .onTheWeb: return true
+        case .start, .onTheWeb, .onAComputer: return true
         case .unavailable, nil: return false
         }
     }
 
     /// Nothing to show here yet, and only the dashboard connects it.
     private var onTheWeb: Bool { kind.accounts.isEmpty && kind.connect == .onTheWeb }
+
+    /// Where a kind with no account is connected, when not here.
+    private var note: String? {
+        guard kind.accounts.isEmpty else { return nil }
+        switch kind.connect {
+        case .onTheWeb: return String(localized: "On the web")
+        case .onAComputer: return String(localized: "On a computer")
+        default: return nil
+        }
+    }
 
     var body: some View {
         Button {
@@ -539,7 +550,7 @@ struct KindRow: View {
                 title: Text(verbatim: kind.name),
                 dot: kind.status?.dot,
                 state: kind.status?.words ?? String(localized: "Not connected"),
-                note: onTheWeb ? String(localized: "On the web") : nil,
+                note: note,
                 faded: !addable,
                 last: last
             ) {
@@ -790,7 +801,8 @@ struct ServiceConnectionScreen: View {
 
     /// A setup to start, as a button with what it came to; one only the web
     /// finishes, as a button to the dashboard's page for `target`, a kind or
-    /// an account; or why this Rome cannot start it.
+    /// an account; one only a computer finishes, as a line saying so; or why
+    /// this Rome cannot start it.
     @ViewBuilder
     private func action(_ action: ConnectAction?, title: LocalizedStringKey, webTitle: LocalizedStringKey, target: String, phaseKey: String) -> some View {
         let phase = store.phases[phaseKey]
@@ -802,6 +814,12 @@ struct ServiceConnectionScreen: View {
                 PrimaryButton(title: webTitle) {
                     if let web = store.webPage(target) { openInstancePage(web) }
                 }
+            case .onAComputer:
+                Text("Do this on a computer: open Settings → Connections on the web.")
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
             case .unavailable(let reason):
                 Text(verbatim: reason)
                     .romeFont(15)

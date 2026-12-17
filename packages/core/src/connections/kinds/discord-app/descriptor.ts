@@ -162,7 +162,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
     label: "Discord",
-    // Finished on the dashboard: The bot is of use only once it is in a server, and only the dashboard's page adds it to one.
+    // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (wiring/connection-kinds.test.ts names it).

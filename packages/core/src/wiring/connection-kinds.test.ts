@@ -69,20 +69,22 @@ describe("kinds finished on the web", () => {
         registered.set(descriptor.connectionKind, descriptor),
     } as unknown as ConnectionRegistry);
 
-    const onTheWeb = [...registered.values()]
-      .filter((descriptor) => descriptor.finishesOn === "web")
-      .map((descriptor) => descriptor.connectionKind)
-      .sort();
-    expect(onTheWeb).toEqual([
+    const finishedOn = (where: string) =>
+      [...registered.values()]
+        .filter((descriptor) => descriptor.finishesOn === where)
+        .map((descriptor) => descriptor.connectionKind)
+        .sort();
+    expect(finishedOn("web")).toEqual([
       "discord",
       "discord_app",
       "feishu",
       "linkedin",
-      "shopify",
       "telegram",
       "telegram_user",
-      "whatsapp",
     ]);
+    // A QR code the phone's own app scans, and an install that comes back
+    // to a browser signed in to the dashboard.
+    expect(finishedOn("computer")).toEqual(["shopify", "whatsapp"]);
   });
 });
 
