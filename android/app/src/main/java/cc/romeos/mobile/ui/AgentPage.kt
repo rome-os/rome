@@ -290,17 +290,13 @@ private fun TaskRowItem(row: TaskRow, pending: TaskAction?, onOpenChat: (String)
                     RomeMenu(
                         expanded = menu,
                         onDismiss = { menu = false },
-                        sections = listOf(
-                            MenuSection(
-                                label = row.createdAt?.let { stringResource(R.string.created_at, dateText(it)) },
-                                actions = actions.map { action ->
-                                    MenuAction(
-                                        stringResource(actionText(action)),
-                                        destructive = action == TaskAction.Stop || action == TaskAction.Delete,
-                                    ) { onAction(action) }
-                                },
-                            ),
-                        ),
+                        label = row.createdAt?.let { stringResource(R.string.created_at, dateText(it)) },
+                        actions = actions.map { action ->
+                            MenuAction(
+                                stringResource(actionText(action)),
+                                destructive = action == TaskAction.Stop || action == TaskAction.Delete,
+                            ) { onAction(action) }
+                        },
                     )
                 }
             }
@@ -625,9 +621,7 @@ private fun OutputRow(output: ChatOutput, opening: Boolean, open: (ChatOutput) -
                         RomeMenu(
                             expanded = menu,
                             onDismiss = { menu = false },
-                            sections = listOf(
-                                MenuSection(actions = listOf(MenuAction(stringResource(R.string.open_task_chat)) { openChat(taskChat) })),
-                            ),
+                            actions = listOf(MenuAction(stringResource(R.string.open_task_chat)) { openChat(taskChat) }),
                         )
                     }
                 }
