@@ -1735,13 +1735,19 @@ export function Chat({
 
   useEffect(() => {
     if (!onConnection || !mainSessionId) return;
-    const timer = window.setInterval(() => {
+    const reread = () => {
       if (document.visibilityState !== "visible") return;
       void loadMessages(mainSessionId, { force: true, onlyNew: true });
       // Its Outputs hear no live change either: the next look reads them again.
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
-    }, CONNECTION_CHAT_REREAD_MS);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(reread, CONNECTION_CHAT_REREAD_MS);
+    // Coming back to the tab reads it at once, not at the next tick.
+    document.addEventListener("visibilitychange", reread);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", reread);
+    };
   }, [onConnection, mainSessionId, loadMessages, queryClient]);
 
   // On session switch, snap to the bottom and re-engage stickiness. Ongoing
