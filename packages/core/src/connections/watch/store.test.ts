@@ -154,6 +154,33 @@ describe("WatchedEvents", () => {
     expect(bus.map((e) => e.payload.id)).toEqual(["b", "c", "a"]);
   });
 
+  it("sees a repeat delivered by a listener while the event is published", () => {
+    testDb = createTestDb();
+    const seen: string[] = [];
+    const answers: string[] = [];
+    let events: WatchedEvents;
+    const publish: PublishEvent = (event) => {
+      seen.push(String(event.payload.id));
+      if (seen.length === 1) answers.push(events.deliver(push("same")));
+    };
+    events = new WatchedEvents(testDb.db, publish);
+    expect(events.deliver(push("same"))).toBe("published");
+    expect(answers).toEqual(["repeat"]);
+    expect(seen).toEqual(["same"]);
+  });
+
+  it("forgets old events when read after a quiet week", () => {
+    const { refusing, clock, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("owed"))).toThrow();
+    refusing.on = false;
+    for (let i = 0; i < WATCHED_EVENTS_KEPT + 1; i++) events.deliver(push(`e${i}`));
+    clock.at += 9 * DAY_MS;
+    const kept = events.recent({ limit: 1000 }).map((e) => e.eventId);
+    expect(kept).toHaveLength(WATCHED_EVENTS_KEPT);
+    expect(kept).not.toContain("owed");
+  });
+
   it("publishes owed events of the same second in the order they came", () => {
     const { bus, refusing, events } = setup();
     refusing.on = true;

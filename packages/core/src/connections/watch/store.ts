@@ -94,7 +94,7 @@ export class WatchedEvents {
     if (!row) throw new Error(`watched event ${event.eventId} was not recorded`);
     if (row.publishedAt) return "repeat";
     if (this.expired(row.receivedAt)) return "expired";
-    this.publishRow(row);
+    if (!this.publishRow(row)) return "repeat";
     this.prune();
     return "published";
   }
@@ -119,8 +119,7 @@ export class WatchedEvents {
     for (const row of owed) {
       if (this.expired(row.receivedAt)) continue;
       try {
-        this.publishRow(row);
-        published += 1;
+        if (this.publishRow(row)) published += 1;
       } catch (error) {
         refused.push(error);
       }
@@ -134,6 +133,7 @@ export class WatchedEvents {
 
   /** The newest events, newest first, of one topic or of all. */
   recent(options: { topic?: string; limit: number }): RecordedEvent[] {
+    this.prune();
     const query = this.db.select().from(watchedEvents);
     const rows = (options.topic ? query.where(eq(watchedEvents.topic, options.topic)) : query)
       .orderBy(desc(watchedEvents.receivedAt), sql`rowid DESC`)
@@ -151,17 +151,34 @@ export class WatchedEvents {
     return this.now().getTime() - receivedAt.getTime() > MAX_EVENT_AGE_MS;
   }
 
-  private publishRow(row: typeof watchedEvents.$inferSelect): void {
-    this.publish({
-      name: row.topic,
-      source: WATCHED_EVENT_SOURCE,
-      payload: JSON.parse(row.payloadJson) as Record<string, unknown>,
-    });
-    this.db
+  /**
+   * Marks the event published, then publishes it; undoes the mark if the bus
+   * refuses. Marking first means a listener that delivers the same event
+   * again, inside the publish, sees a repeat. Answers false when the event
+   * was already marked.
+   */
+  private publishRow(row: typeof watchedEvents.$inferSelect): boolean {
+    const claimed = this.db
       .update(watchedEvents)
       .set({ publishedAt: this.now() })
-      .where(eq(watchedEvents.eventId, row.eventId))
+      .where(and(eq(watchedEvents.eventId, row.eventId), isNull(watchedEvents.publishedAt)))
       .run();
+    if (claimed.changes === 0) return false;
+    try {
+      this.publish({
+        name: row.topic,
+        source: WATCHED_EVENT_SOURCE,
+        payload: JSON.parse(row.payloadJson) as Record<string, unknown>,
+      });
+    } catch (error) {
+      this.db
+        .update(watchedEvents)
+        .set({ publishedAt: null })
+        .where(eq(watchedEvents.eventId, row.eventId))
+        .run();
+      throw error;
+    }
+    return true;
   }
 
   /**
