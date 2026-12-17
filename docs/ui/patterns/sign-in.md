@@ -14,34 +14,35 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 | Region | Component | Choices |
 |---|---|---|
-| Frame | `AuthScreen` | `background` canvas, no sidebar. The card is centered on both axes. |
-| Card | `AuthScreen` | `surface` fill, `border`, `rounded-12`, no shadow. At most 416px wide, 24px padding, 32px from `sm` up. Everything below sits inside it, left-aligned. |
-| Mark | `RomeLogo` | 32px, at the top left of the card. |
-| Title | `h1` | `text-display`, balanced wrap, 24px under the mark. |
-| Description | `p` | Optional. `text-ui` in `muted-foreground`, 8px under the title. |
-| Content | children | 24px under the title or description: the action, a form, or the account and what is asking. |
-| Action | `AuthActionButton` | `md`, the full width of the card. One primary action. |
-| Other ways | text button | Optional. `text-ui` in `muted-foreground`, left-aligned, 16px under the action. |
-| Error | `AuthError` | `text-ui` in `destructive-fg`, 12px under the action it belongs to. |
-| Foot | `LanguageSwitcher` | At the bottom of the screen, centered, outside the card. |
+| Frame | `AuthScreen` | `app-canvas` ground, no sidebar, no card. One 320px column, centered on both axes. |
+| Mark | `RomeLogo` | 40px, centered above the title. |
+| Title | `h1` | `text-display`, centered, balanced wrap. 20px under the mark, 32px above the content. |
+| Content | children | The action, a form, or the account and what is asking. |
+| Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
+| Other ways | text button | Optional. `text-ui` in `primary`, centered, underline on hover, under the action. |
+| Body | `p` | Optional. `text-ui` in `muted-foreground`, from the column's left edge. |
+| Error | `AuthError` | `text-ui` in `destructive-fg`, 12px under the action it belongs to, from the left edge. |
+| Foot | `LanguageSwitcher` | At the bottom of the screen, centered. |
 
 ## Decisions
 
-**One card holds the whole step.** On Rome Cloud's `/oauth2/authorize` the account, the warning about the address, the name field and Connect sit in one card, so the reader sees what they are agreeing to as one unit. Every sign-in screen takes the same card, even with one button, so the reader meets one shape each time they come to the door. In Rome the card has a border and no shadow, by [the State Shadow Rule](../../../DESIGN.md#named-rules-2).
+**No card, on the bright ground.** On `/join` the mark, the title and the button stand on `app-canvas` with nothing around them, as on the sign-in pages of Linear, Vercel and GitHub. A card around one button frames nothing, and the bright ground keeps small muted text easy to read.
 
-**The mark and the title start at the left edge of the card.** On `/join` the logo, the inviter's name and the button line up on one edge. A form, a warning or an account row reads from the left, so a centered title above them would break the line the eye follows.
+**Only the mark, the title, buttons and one-line links are centered.** On `/callback` the title "Sign-in failed" is centered, and the two-line reason under it starts at the left edge. Centered lines that wrap each start somewhere else, so paragraphs, fields and errors start left.
+
+**A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device` use a 448px column with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
 
 **The title takes the Display role.** On `/join` it names the person who sent the invite. The title is the only heading on the screen, so it is the screen's one hero moment. Title and Section are for headings inside a page or a card.
 
 **The title says what this step is, or what went wrong.** On `/join` with a dead link, the title says the link is dead, and the description says to ask the inviter for a new one. The mark already says this is Rome, so the title never repeats a bare "Rome".
 
-**One primary action, the full width of the card.** On `/connect` the only thing to press is "Connect to Rome Cloud". Another way to do the same step, such as "Use local password" on `/login`, is a quiet text button under it, never a second filled button.
+**One primary action, the full width of the column.** On `/connect` the only thing to press is "Connect to Rome Cloud". Another way to do the same step, such as "Use local password" on `/login`, is a text button under it in `primary`, so it reads as something to press, never a second filled button.
 
-**Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the card. Filling one would tell the reader that Rome prefers it, and Rome does not.
+**Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a white fill and a border. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
 **An error is one sentence under the action it belongs to.** On `/login` a failed Rome Cloud sign-in reads "Sign-in failed. Please try again." under the button. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
 
-**Before the reader lets something act for them, the screen names their account and what is asking.** On Rome Cloud's `/device` the screen reads "Signed in as" with the email, and then the computer's name, above Approve and Deny. A browser often holds an old session, and approving with the wrong account binds the computer to someone else.
+**Before the reader lets something act for them, the screen names their account and what is asking.** On Rome Cloud's `/device` an account row shows the email with "Switch account" as a link, and then the computer's name, above Approve and Deny. A browser often holds an old session, and approving with the wrong account binds the computer to someone else.
 
 **While the step starts, the button keeps its color and shows a spinner.** On `/connect` it reads "Opening Rome Cloud…". A faded primary button reads as broken, not as working.
 
@@ -49,7 +50,7 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 ## Not there yet
 
-- Rome Cloud's `/login` and `/device`: a card under the site navigation with the Title role for the title. [amantru/rome-cloud#450](https://github.com/amantru/rome-cloud/pull/450) moves them onto this pattern, with the consent screen's card.
+- Rome Cloud's `/login`, `/oauth2/authorize` and `/device`: shadowed cards under the site navigation. [amantru/rome-cloud#450](https://github.com/amantru/rome-cloud/pull/450) moves them onto this pattern.
 
 ## Check
 
