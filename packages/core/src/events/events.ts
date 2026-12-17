@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, asc, eq, gt, lt, ne, notExists } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import type { DrizzleDb } from "../db/index.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
@@ -290,15 +290,30 @@ export class Events {
         const batch = this.pending;
         this.pending = [];
         if (this.stopped) return;
-        // Every publish since the last flush is in this batch, and a seq is
-        // given again only after the publish that had it was rolled back, so
-        // only the last publish with a seq can be the one kept. handOn then
-        // checks that it was committed.
+        // A seq is given again only after the publish that had it was rolled
+        // back, and every publish since the last flush is in this batch, so
+        // only the last publish with a seq can be the one kept. Which of them
+        // were committed is read before any listener runs: a listener may
+        // publish, and that publish can take a rolled-back seq of this batch.
         const last = new Map(batch.map((entry, i) => [entry.seq, i]));
-        batch.forEach(({ seq, event, inContext, listeners }, i) => {
-          if (last.get(seq) === i) this.handOn(seq, event, inContext, listeners);
-        });
+        const mayHandOn = batch.filter((entry, i) => last.get(entry.seq) === i);
+        const committed = this.committed(mayHandOn.map((entry) => entry.seq));
+        for (const { seq, event, inContext, listeners } of mayHandOn) {
+          if (committed.has(seq)) this.handOn(seq, event, inContext, listeners);
+        }
       }),
+    );
+  }
+
+  private committed(seqs: number[]): Set<number> {
+    if (seqs.length === 0) return new Set();
+    return new Set(
+      this.db
+        .select({ seq: eventsTable.seq })
+        .from(eventsTable)
+        .where(inArray(eventsTable.seq, seqs))
+        .all()
+        .map((row) => row.seq),
     );
   }
 
@@ -308,12 +323,6 @@ export class Events {
     inContext: <R>(fn: () => R) => R,
     listeners: Listener[],
   ): void {
-    const kept = this.db
-      .select({ seq: eventsTable.seq })
-      .from(eventsTable)
-      .where(eq(eventsTable.seq, seq))
-      .get();
-    if (!kept) return;
     for (const listener of listeners) {
       try {
         const done = inContext(() => listener(event));
