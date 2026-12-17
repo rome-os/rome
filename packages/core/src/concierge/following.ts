@@ -30,7 +30,16 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { Action } from "../apps/actions/types.js";
 import type { AgentRunnerInterface } from "../core/types.js";
-import type { WatchNormalized, WatchProvider } from "../connections/watch/providers.js";
+import type {
+  ProviderSources,
+  ProviderWatchSectionWithTriggers,
+  RetiredSource,
+  WatchNormalized,
+  WatchProvider,
+  WatchTrigger,
+} from "../connections/watch/providers.js";
+
+export type { ProviderSources, RetiredSource };
 import type {
   ConciergeFollowItemRow,
   ConciergeFollowItemsRepository,
@@ -107,35 +116,6 @@ export const CONCIERGE_FOLLOWING_SETTING_KEY = "conciergeFollowing";
 const CONSUMER = "core:concierge";
 /** Sources change with connections, so their list is reused for at most this long. */
 const SOURCES_TTL_MS = 30_000;
-
-type WatchTrigger = { eventName: string; filter?: { field: string; equals: string }[] };
-
-/**
- * What a provider's `sources` action answers: the services it connects itself,
- * and the watch section of each service it watches, with the raw events behind
- * each kind.
- */
-export interface ProviderSources {
-  services: ProviderService[];
-  watch: ProviderWatchSectionWithTriggers[];
-  /**
-   * Sources it no longer lets anyone follow, each with its name as people
-   * read it. Their follows end, once, with a notice (`retireFollows`). Only a
-   * provider shipped with Rome may retire a source.
-   */
-  retires?: RetiredSource[];
-}
-
-/** A source a provider retired. */
-export interface RetiredSource {
-  source: string;
-  label: string;
-}
-
-/** A provider's watch section, with the raw events behind each kind. */
-export interface ProviderWatchSectionWithTriggers extends Omit<ProviderWatchSection, "kinds"> {
-  kinds: (ConciergeFollowKindDto & { triggers: WatchTrigger[] })[];
-}
 
 /** A watch section, for following: its service is the follow's source. */
 export interface WatchSource extends ProviderWatchSectionWithTriggers {
@@ -626,9 +606,9 @@ export function startConciergeFollowing(
     const watch: WatchSource[] = [];
     const retired: RetiredSource[] = [];
     for (const provider of deps.providers()) {
-      let data: Partial<ProviderSources>;
+      let data: ProviderSources;
       try {
-        data = ((await outside(() => provider.sources())) ?? {}) as Partial<ProviderSources>;
+        data = await outside(() => provider.sources());
       } catch (error) {
         log.warn("watch provider unavailable", { provider: provider.id, error: messageOf(error) });
         continue;

@@ -2,9 +2,75 @@
 // providers and never names a service. Contract: docs/design/connections.md
 // (Watch) and docs/adrs/act-and-watch-live-in-core.md.
 
+import type {
+  ConciergeConnectEntry,
+  ConciergeFollowKindDto,
+  ConciergeFollowOptionDto,
+} from "@rome/api-types/concierge";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("watch-providers");
+
+// The catalog a provider answers from `sources`.
+
+/** A service a watch provider connects itself, such as a Composio toolkit. */
+export interface ProviderService {
+  service: string;
+  label: string;
+  /** The provider's id for the service's mark, such as a Composio catalog glyph. */
+  glyph?: string;
+  state: "working" | "broken" | null;
+  connect: Extract<ConciergeConnectEntry, { kind: "composio" }> | null;
+}
+
+/** The watch section a provider gives for one service, before follows are added. */
+export interface ProviderWatchSection {
+  collection?: "mail";
+  service: string;
+  label: string;
+  status: "ready" | "not_connected" | "no_relay" | "error";
+  statusReason?: string;
+  /** The kinds whose events are not arriving because their subscription at the source is missing, with what to do. */
+  undelivered?: { kinds: string[]; reason: string };
+  account?: string;
+  target: { format: string; example: string } | null;
+  kinds: ConciergeFollowKindDto[];
+  options: ConciergeFollowOptionDto[];
+  /**
+   * Sources this one took over, such as a service that moved to another
+   * connection. Their follows move here (`moveReplacedFollows`).
+   */
+  replaces?: string[];
+}
+
+export type WatchTrigger = { eventName: string; filter?: { field: string; equals: string }[] };
+
+/**
+ * What a provider's `sources` action answers: the services it connects itself,
+ * and the watch section of each service it watches, with the raw events behind
+ * each kind.
+ */
+export interface ProviderSources {
+  services: ProviderService[];
+  watch: ProviderWatchSectionWithTriggers[];
+  /**
+   * Sources it no longer lets anyone follow, each with its name as people
+   * read it. Their follows end, once, with a notice (`retireFollows`). Only a
+   * provider shipped with Rome may retire a source.
+   */
+  retires?: RetiredSource[];
+}
+
+/** A source a provider retired. */
+export interface RetiredSource {
+  source: string;
+  label: string;
+}
+
+/** A provider's watch section, with the raw events behind each kind. */
+export interface ProviderWatchSectionWithTriggers extends Omit<ProviderWatchSection, "kinds"> {
+  kinds: (ConciergeFollowKindDto & { triggers: WatchTrigger[] })[];
+}
 
 /** A watched event in the common shape: always an id and a kind, then whatever else the service tells. */
 export type WatchedEvent = { id: string; kind: string } & Record<string, unknown>;
@@ -46,11 +112,16 @@ export interface WatchProvider {
   readonly firstParty?: boolean;
   /**
    * The services it connects, and the watch section of each service it
-   * watches, as an object. Following checks each part of it.
+   * watches, and the sources it retired.
    */
-  sources(): Promise<Record<string, unknown>>;
+  sources(): Promise<ProviderSources>;
   /** Checks, or with `dryRun` false makes, the subscription behind the kinds of one target. */
   ensure(request: WatchEnsureRequest): Promise<void>;
+  /**
+   * Puts one raw event in the common shape. Any failure is thrown and the
+   * routine runs again: there is no final failure, so an event a provider
+   * will never read is answered as dropped, with the reason.
+   */
   normalize(request: WatchNormalizeRequest): Promise<WatchNormalized>;
   /** Says a follower no longer needs a target's subscription. */
   release(request: WatchReleaseRequest): Promise<void>;
@@ -134,12 +205,7 @@ export function appWatchProvider(
   return {
     id: appId,
     ...(firstParty ? { firstParty: true } : {}),
-    sources: async () => {
-      const data = (await run(names.sources, {})) ?? {};
-      if (typeof data !== "object" || Array.isArray(data))
-        throw new Error(`${names.sources} answered no object`);
-      return data as Record<string, unknown>;
-    },
+    sources: async () => sourcesOf(names.sources, await run(names.sources, {})),
     ensure: async (request) => void (await run(names.ensure, { ...request })),
     // The event itself (a whole mail, say) stays out of the execution record.
     normalize: async (request) =>
@@ -168,4 +234,43 @@ function normalizedOf(name: string, data: unknown): WatchNormalized {
     throw new Error(`${name} answered no event with an id and a kind`);
   }
   return { keep: true, event: event as WatchedEvent };
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Checks what an app's sources action answered: lists where lists belong, and
+ * each service and watch section named by a string. Throws on any other shape.
+ */
+function sourcesOf(name: string, data: unknown): ProviderSources {
+  const answer = data ?? {};
+  const refuse = (what: string) => new Error(`${name} answered ${what}`);
+  if (!isObject(answer)) throw refuse("no object");
+  const { services = [], watch = [], retires } = answer;
+  if (
+    !Array.isArray(services) ||
+    !services.every((s) => isObject(s) && typeof s.service === "string")
+  ) {
+    throw refuse("a service without a name");
+  }
+  if (
+    !Array.isArray(watch) ||
+    !watch.every(
+      (w) =>
+        isObject(w) &&
+        typeof w.service === "string" &&
+        typeof w.label === "string" &&
+        Array.isArray(w.kinds) &&
+        w.kinds.every(
+          (k) => isObject(k) && typeof k.kind === "string" && Array.isArray(k.triggers),
+        ),
+    )
+  ) {
+    throw refuse("a watch section without a service, a label or kinds");
+  }
+  if (retires !== undefined && (!Array.isArray(retires) || !retires.every(isObject))) {
+    throw refuse("retired sources that are not a list");
+  }
+  return answer as unknown as ProviderSources;
 }

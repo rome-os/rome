@@ -17,36 +17,9 @@ import type {
 } from "@rome/api-types/concierge";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { ConnectionView } from "../api/routes/connections.js";
+import type { ProviderService, ProviderWatchSection } from "../connections/watch/providers.js";
 
-/** A service a watch provider connects itself, such as a Composio toolkit. */
-export interface ProviderService {
-  service: string;
-  label: string;
-  /** The provider's id for the service's mark, such as a Composio catalog glyph. */
-  glyph?: string;
-  state: "working" | "broken" | null;
-  connect: Extract<ConciergeConnectEntry, { kind: "composio" }> | null;
-}
-
-/** The watch section a provider gives for one service, before follows are added. */
-export interface ProviderWatchSection {
-  collection?: "mail";
-  service: string;
-  label: string;
-  status: "ready" | "not_connected" | "no_relay" | "error";
-  statusReason?: string;
-  /** The kinds whose events are not arriving because their subscription at the source is missing, with what to do. */
-  undelivered?: { kinds: string[]; reason: string };
-  account?: string;
-  target: { format: string; example: string } | null;
-  kinds: ConciergeFollowKindDto[];
-  options: ConciergeFollowOptionDto[];
-  /**
-   * Sources this one took over, such as a service that moved to another
-   * connection. Their follows move here (`moveReplacedFollows`).
-   */
-  replaces?: string[];
-}
+export type { ProviderService, ProviderWatchSection };
 
 /**
  * A provider's watch status in the connection model's words. Not connected

@@ -1344,6 +1344,15 @@ describe("watch providers", () => {
     expect(watchIn(await s.following().list(), "github")?.state).toBe("unlocked");
   });
 
+  it("reads the next provider when one answers a catalog of the wrong shape", async () => {
+    const s = setup({
+      catalog: { services: [], watch: [null] } as unknown as ProviderSources,
+      second: { services: [composio("linear", "Linear", true)], watch: [] },
+    });
+    const { connectors } = await s.following().list();
+    expect(connectors.map((c) => c.service)).toContain("linear");
+  });
+
   it("merges two providers, the first winning a shared service", async () => {
     const s = setup({
       second: {

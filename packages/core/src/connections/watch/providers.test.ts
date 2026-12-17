@@ -114,6 +114,15 @@ describe("appWatchProviders", () => {
       recorder({ status: "ok", data: ["github"] }).run,
     );
     await expect(provider!.sources()).rejects.toThrow("connector:s answered no object");
+    const sources = (data: unknown) =>
+      appWatchProviders(
+        [{ appId: "connector", manifest: { watchProvider: actions } }],
+        ownerOf,
+        recorder({ status: "ok", data }).run,
+      )[0]!.sources();
+    await expect(sources({ watch: [null] })).rejects.toThrow("a watch section without");
+    await expect(sources({ services: [{ label: "x" }] })).rejects.toThrow("a service without");
+    await expect(sources(undefined)).resolves.toEqual({});
   });
 
   it("ignores a provider that names an action it does not own", () => {
