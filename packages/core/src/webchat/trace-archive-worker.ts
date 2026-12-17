@@ -112,7 +112,9 @@ async function exportFile(
     }[];
     if (!messages.length) return null;
     const raw = db
-      .prepare(`SELECT coalesce(sum(length(cast(b.content AS blob))), 0) AS bytes
+      .prepare(`SELECT coalesce(sum(length(cast(b.content AS blob))
+        + coalesce((SELECT length(cast(p.content AS blob)) FROM rome_system_prompts p
+          WHERE p.hash = b.system_prompt_ref), 0)), 0) AS bytes
       FROM rome_agent_messages m JOIN rome_agent_trace_blocks b ON b.message_id = m.id
       WHERE m.session_id = ? AND m.role = 'trace' AND m.trace_archive_id IS NULL`)
       .get(input.sessionId) as { bytes: number };
