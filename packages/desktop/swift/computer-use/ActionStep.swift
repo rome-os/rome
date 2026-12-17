@@ -86,6 +86,37 @@ enum ActionStep: Decodable {
         }
     }
 
+    /// Graphemes of keyboard input the step queues in the target app, or nil when it sends none.
+    var queuedKeys: Int? {
+        guard case .input(let input) = self else { return nil }
+        switch input.operation {
+        case .text(let text): return text.count
+        case .key: return 1
+        case .click, .drag, .scroll: return nil
+        }
+    }
+
+    /// Whether the step can move keyboard focus before earlier keys reach the old target.
+    var movesFocus: Bool {
+        switch self {
+        case .element: return true
+        case .scroll: return false
+        case .input(let input):
+            switch input.operation {
+            case .click: return true
+            case .key: return !input.flags.isEmpty
+            case .drag, .scroll, .text: return false
+            }
+        }
+    }
+
+    /// How long to let posted keys drain before the next step, or nil when it need not wait.
+    /// Keys are posted asynchronously, while an AX action runs at once and can move focus mid-text.
+    static func drainDelay(after previous: Self, before next: Self) -> TimeInterval? {
+        guard let keys = previous.queuedKeys, next.movesFocus else { return nil }
+        return min(0.25, 0.04 + Double(keys) * 0.004)
+    }
+
     static func run(_ steps: [Self], execute: (Self) throws -> Void) throws {
         for (index, step) in steps.enumerated() {
             do { try execute(step) }

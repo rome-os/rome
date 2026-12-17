@@ -47,6 +47,8 @@ final class SelfTest {
         try test.pointerFeedback()
         try test.accessibilityPointerFrames()
         try test.accessibilityDispatch()
+        try test.batchKeyDrain()
+        try test.textWriteReadback()
         try test.performScrollByPage()
         try test.pointerDrag()
         try test.pointerPulseBursts()
@@ -756,6 +758,55 @@ final class SelfTest {
             pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXButtonRole,
             live: {}, revalidate: { window }) { native += 1; return .success }
         try expect(native == 1, "other roles retain their native AX action")
+    }
+
+    private func batchKeyDrain() throws {
+        func step(_ json: String) throws -> ActionStep { try JSONDecoder().decode(ActionStep.self, from: Data(json.utf8)) }
+        let text = try step(#"{"type":"type_text","text":"Approved by Rome Computer Use"}"#)
+        let key = try step(#"{"type":"key_press","key":"tab"}"#)
+        let shortcut = try step(#"{"type":"key_press","key":"cmd+a"}"#)
+        let elementClick = try step(#"{"type":"click","element":3}"#)
+        let point = try step(#"{"type":"click","x":4,"y":5}"#)
+        let setValue = try step(#"{"type":"set_value","element":3,"value":"x"}"#)
+        let perform = try step(#"{"type":"perform","element":3,"action":"AXPress"}"#)
+        let scroll = try step(#"{"type":"scroll","element":3,"pages":1,"direction":"down"}"#)
+        let drag = try step(#"{"type":"drag","x":1,"y":2,"toX":3,"toY":4}"#)
+        for next in [elementClick, point, setValue, perform, shortcut] {
+            try expect(ActionStep.drainDelay(after: text, before: next) != nil, "focus-moving steps wait for typed text")
+        }
+        for next in [text, key, scroll, drag] {
+            try expect(ActionStep.drainDelay(after: text, before: next) == nil, "steps that keep focus follow typed text at once")
+        }
+        for previous in [elementClick, point, setValue, scroll, drag] {
+            try expect(ActionStep.drainDelay(after: previous, before: elementClick) == nil, "only keyboard steps need a drain")
+        }
+        try expect(ActionStep.drainDelay(after: key, before: elementClick) == 0.044, "a single key drains briefly")
+        try expect(abs((ActionStep.drainDelay(after: text, before: elementClick) ?? 0) - 0.156) < 1e-9,
+                   "the drain grows with the typed graphemes")
+        let long = try step(#"{"type":"type_text","text":"\#(String(repeating: "a", count: 4096))"}"#)
+        try expect(ActionStep.drainDelay(after: long, before: point) == 0.25, "the drain is capped")
+
+        guard case .input(let typing) = try step(#"{"type":"type_text","text":"\#(String(repeating: "a", count: 40))"}"#)
+        else { throw Failure("self-test: type_text decodes as input") }
+        var order: [String] = []
+        try typing.execute(window: WindowRow(id: 1, pid: 2, bounds: CGRect(x: 0, y: 0, width: 10, height: 10)),
+                           locate: { $0 }, lookupKey: { _, _ in nil }, send: { _, events in order.append("send \(events.count)") },
+                           release: { _ in }, pace: { order.append("pause \($0)") })
+        try expect(order == ["send 32", "pause 0.004", "send 32", "pause 0.004", "send 16"],
+                   "typed text pauses between key batches only")
+    }
+
+    private func textWriteReadback() throws {
+        try expect(!Windows.textWriteApplied("EXP-212", before: "", after: "", subrole: nil),
+                   "an unchanged web input rejects the write")
+        try expect(Windows.textWriteApplied("EXP-212", before: "", after: "EXP-212", subrole: nil), "an applied write passes")
+        try expect(Windows.textWriteApplied("1000", before: "", after: "1,000", subrole: nil), "a reformatted value passes")
+        try expect(Windows.textWriteApplied("same", before: "same", after: "same", subrole: nil),
+                   "writing the current value passes")
+        try expect(Windows.textWriteApplied("x", before: "", after: "", subrole: kAXSecureTextFieldSubrole),
+                   "secure text fields are exempt")
+        try expect(Windows.textWriteApplied("x", before: nil, after: "", subrole: nil) &&
+                   Windows.textWriteApplied("x", before: "", after: nil, subrole: nil), "an unreadable value is not judged")
     }
 
     private func accessibilityDispatch() throws {

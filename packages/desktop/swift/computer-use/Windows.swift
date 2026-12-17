@@ -1489,9 +1489,11 @@ final class Windows: @unchecked Sendable {
         guard available() else { throw Failure("action_unavailable") }
 
         let property: CFTypeRef?
+        var requestedText: String?
         switch (native ? "perform" : action, role, input) {
         case ("set_value", kAXTextFieldRole, .text(let value)), ("set_value", kAXTextAreaRole, .text(let value)):
             property = value as CFString
+            requestedText = value
         case ("set_value", kAXCheckBoxRole, .checked(let checked)):
             property = NSNumber(value: checked ? 1 : 0)
         case ("set_value", kAXSliderRole, .number(let number)):
@@ -1505,7 +1507,9 @@ final class Windows: @unchecked Sendable {
 
         // Read the frame before the final checks because AX can block and the action can move or dismiss the element.
         let elementBounds = boundsOfElement(node)
-        return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
+        let subrole = requestedText == nil ? nil : attribute(node, kAXSubroleAttribute) as? String
+        var before: String?
+        let result = try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
                                                     approachUntil: value.context.elements.expires - 0.1, role: role, scrollPage: { direction in
             let (point, viewport) = try scrollViewport(id, target: .element(ref), direction: direction)
@@ -1521,11 +1525,30 @@ final class Windows: @unchecked Sendable {
         }) {
             try whileCurrent {
                 if let property {
+                    if requestedText != nil { before = attribute(node, kAXValueAttribute) as? String }
                     return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
                 }
                 return AXUIElementPerformAction(node, axAction as CFString)
             }
         }
+        if let requestedText {
+            // Safari web inputs accept the AX write but can leave the page's value unchanged.
+            Thread.sleep(forTimeInterval: max(0, min(requestDeadline, ProcessInfo.processInfo.systemUptime + 0.03) -
+                ProcessInfo.processInfo.systemUptime))
+            try live()
+            let after = attribute(node, kAXValueAttribute) as? String
+            guard Self.textWriteApplied(requestedText, before: before, after: after, subrole: subrole) else {
+                throw Failure("action_rejected")
+            }
+        }
+        return result
+    }
+
+    /// False when a text write reported success but left a different value unchanged.
+    /// A changed value passes even if the field reformatted it.
+    static func textWriteApplied(_ requested: String, before: String?, after: String?, subrole: String?) -> Bool {
+        guard subrole != kAXSecureTextFieldSubrole, let before, let after else { return true }
+        return requested == before || after != before
     }
 
     static func accessibilityPointerFeedback(action: String, elementBounds: CGRect?,
@@ -1790,10 +1813,29 @@ final class Windows: @unchecked Sendable {
         return (CGPoint(x: anchor.x - window.minX, y: anchor.y - window.minY), size)
     }
 
+    private func drainKeys(_ id: String, for delay: TimeInterval) throws {
+        let end = min(requestDeadline, ProcessInfo.processInfo.systemUptime + delay)
+        while ProcessInfo.processInfo.systemUptime < end {
+            try live()
+            Thread.sleep(forTimeInterval: min(0.02, max(0, end - ProcessInfo.processInfo.systemUptime)))
+        }
+        try live()
+        // An AX read waits for the app's main thread, so a busy app holds the next step back.
+        let app = AXUIElementCreateApplication(try bindings.current(id).context.match.row.pid)
+        AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
+        _ = attribute(app, kAXFocusedUIElementAttribute)
+        try live()
+    }
+
     private func batch(_ id: String, steps: [ActionStep], element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         _ = try resume(id)
+        var previous: ActionStep?
         try ActionStep.run(steps) { step in
             try live()
+            if let previous, let delay = ActionStep.drainDelay(after: previous, before: step) {
+                try drainKeys(id, for: delay)
+            }
+            previous = step
             switch step {
             case .element(let ref, let action, let value, let native):
                 _ = try act(id, element: ref, action: action, input: value, native: native)
