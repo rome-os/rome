@@ -28,12 +28,15 @@ export interface WatchedEvent {
   payload: Record<string, unknown>;
 }
 
-/** Puts one event on Rome's event bus. Throws when it cannot. */
+/**
+ * Puts one event on Rome's event bus, synchronously: the event is on the bus
+ * when it returns. Throws when it cannot.
+ */
 export type PublishEvent = (event: {
   name: string;
   source: string;
   payload: Record<string, unknown>;
-}) => unknown;
+}) => void;
 
 /**
  * The events Rome's connections watched. An event is put on the bus at most
@@ -49,11 +52,12 @@ export class WatchedEvents {
 
   /**
    * Records the event and puts it on the bus. Answers `published` when this
-   * call published it, and `repeat` for an event already on the bus, which is
-   * not published again. Throws when the bus refuses, with the event recorded
-   * and owed: delivering it again retries.
+   * call published it; `repeat` for an event already on the bus; `expired`
+   * for an event first recorded more than a day ago and never published. An
+   * owed event is published as it was first recorded. Throws when the bus
+   * refuses, with the event recorded and owed: delivering it again retries.
    */
-  deliver(event: WatchedEvent): "published" | "repeat" {
+  deliver(event: WatchedEvent): "published" | "repeat" | "expired" {
     const at = this.now();
     this.db
       .insert(watchedEvents)
@@ -66,17 +70,23 @@ export class WatchedEvents {
       .onConflictDoNothing({ target: watchedEvents.eventId })
       .run();
     const row = this.db
-      .select({ publishedAt: watchedEvents.publishedAt })
+      .select()
       .from(watchedEvents)
       .where(eq(watchedEvents.eventId, event.eventId))
       .get();
-    if (row?.publishedAt) return "repeat";
-    this.publishRow(event);
+    if (!row) throw new Error(`watched event ${event.eventId} was not recorded`);
+    if (row.publishedAt) return "repeat";
+    if (this.expired(row.receivedAt)) return "expired";
+    this.publishRow(row);
     this.prune();
     return "published";
   }
 
-  /** Puts each event recorded within a day but not on the bus there. Answers how many it published. */
+  /**
+   * Puts each event recorded within a day but not on the bus there, oldest
+   * first. Answers how many it published. Call it once routines listen on the
+   * bus: the bus drops an event nobody listens for.
+   */
   publishOwed(): number {
     const since = new Date(this.now().getTime() - MAX_EVENT_AGE_MS);
     const owed = this.db
@@ -85,12 +95,10 @@ export class WatchedEvents {
       .where(and(isNull(watchedEvents.publishedAt), gt(watchedEvents.receivedAt, since)))
       .orderBy(watchedEvents.receivedAt)
       .all();
-    for (const row of owed) {
-      this.publishRow({
-        eventId: row.eventId,
-        topic: row.topic,
-        payload: JSON.parse(row.payloadJson) as Record<string, unknown>,
-      });
+    try {
+      for (const row of owed) this.publishRow(row);
+    } finally {
+      this.prune();
     }
     return owed.length;
   }
@@ -109,12 +117,20 @@ export class WatchedEvents {
     }));
   }
 
-  private publishRow(event: WatchedEvent): void {
-    this.publish({ name: event.topic, source: WATCHED_EVENT_SOURCE, payload: event.payload });
+  private expired(receivedAt: Date): boolean {
+    return this.now().getTime() - receivedAt.getTime() > MAX_EVENT_AGE_MS;
+  }
+
+  private publishRow(row: typeof watchedEvents.$inferSelect): void {
+    this.publish({
+      name: row.topic,
+      source: WATCHED_EVENT_SOURCE,
+      payload: JSON.parse(row.payloadJson) as Record<string, unknown>,
+    });
     this.db
       .update(watchedEvents)
       .set({ publishedAt: this.now() })
-      .where(eq(watchedEvents.eventId, event.eventId))
+      .where(eq(watchedEvents.eventId, row.eventId))
       .run();
   }
 

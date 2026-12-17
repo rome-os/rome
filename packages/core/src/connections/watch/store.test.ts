@@ -85,6 +85,41 @@ describe("WatchedEvents", () => {
     expect(kept).not.toContain("e0");
   });
 
+  it("never publishes an event first recorded more than a day ago", () => {
+    const { bus, refusing, clock, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("late"))).toThrow();
+    refusing.on = false;
+    clock.at += MAX_EVENT_AGE_MS + 1000;
+    expect(events.deliver(push("late"))).toBe("expired");
+    expect(bus).toEqual([]);
+  });
+
+  it("publishes an owed event as it was first recorded", () => {
+    const { bus, refusing, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("d1"))).toThrow();
+    refusing.on = false;
+    events.deliver({ ...push("d1"), payload: { changed: true } });
+    expect(bus.map((e) => e.payload)).toEqual([{ ref: "refs/heads/main", id: "d1" }]);
+  });
+
+  it(`keeps no more than ${WATCHED_EVENTS_KEPT} published events after publishing what was owed`, () => {
+    const { refusing, clock, events } = setup();
+    for (let i = 0; i < WATCHED_EVENTS_KEPT; i++) {
+      clock.at += 1000;
+      events.deliver(push(`e${i}`));
+    }
+    refusing.on = true;
+    clock.at += 1000;
+    expect(() => events.deliver(push("owed"))).toThrow();
+    refusing.on = false;
+    expect(events.publishOwed()).toBe(1);
+    const kept = events.recent({ limit: 1000 }).map((e) => e.eventId);
+    expect(kept).toHaveLength(WATCHED_EVENTS_KEPT);
+    expect(kept[0]).toBe("owed");
+  });
+
   it("lists the newest events of one topic", () => {
     const { clock, events } = setup();
     events.deliver(push("p1"));
