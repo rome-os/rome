@@ -41,6 +41,8 @@ export const RISKY_PATHS = {
     /^lint\//,
     /^infra\//,
     /^scripts\/merge-gate/,
+    // CI runs the branch's copy of these to choose which tests run.
+    /^scripts\/(ci-changed-areas|test-env)/,
     /(^|\/)CODEOWNERS$/,
   ],
 };
@@ -205,8 +207,8 @@ async function writersAmong(logins) {
 async function main() {
   const number = process.env.PR_NUMBER;
   const pr = await github(`/pulls/${number}`);
-  // A review event fires for every PR. Only `main` requires this check, and a
-  // PR retargeted to it is judged again by the `edited` event.
+  // Only `main` requires this check. A PR retargeted to it is judged again by
+  // the `edited` event.
   if (pr.base.ref !== pr.base.repo.default_branch) {
     console.log("Not a pull request into the default branch, so the gate has no say.");
     return;

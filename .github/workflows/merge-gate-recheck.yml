@@ -1,0 +1,41 @@
+name: Merge gate recheck
+
+# An approval, a verdict and an owner's release all arrive as reviews, and each
+# can change the merge gate's verdict. GitHub runs a review's workflow from the
+# pull request, so this one judges nothing: it re-runs the gate's latest run
+# for the reviewed commit. A branch that edits this file can lose the re-run,
+# never win a green gate.
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  actions: write
+
+# A newer review makes an older re-run pointless: the gate reads the pull
+# request as it is when it starts.
+concurrency:
+  group: merge-gate-recheck-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  recheck:
+    if: github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run_id="$(gh api "repos/$GH_REPO/actions/workflows/merge-gate.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          if [ -z "$run_id" ]; then
+            echo "No merge gate run for $HEAD_SHA yet."
+            exit 0
+          fi
+          # GitHub refuses to re-run a run that has not finished, and a run that
+          # started before this review may have missed it.
+          gh run watch "$run_id" >/dev/null
+          gh run rerun "$run_id"
