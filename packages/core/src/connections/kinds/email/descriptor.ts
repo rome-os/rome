@@ -310,8 +310,9 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
               adapter.onInbound(async (msg) => deliver(msg));
               // Mail comes through the mailbox, read here and delivered by
               // Connections, which answers the mailbox once Chats has it on
-              // record (connections/mailbox.ts). The ingress serves Connector
-              // app builds that still pass mail on.
+              // record (connections/mailbox.ts). Mail no longer reaches the
+              // Connector app, so the ingress below runs for nothing; it goes
+              // with `system:email_inbound` in the next step of #3322 W5.
               unregisterReader = kit.registerMailboxReader((request) =>
                 adapter.read(
                   new TextDecoder().decode(request.body ?? new Uint8Array(0)),
