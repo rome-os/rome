@@ -134,7 +134,7 @@ A person judges the direction of a PR, and the review bot judges its code. So th
 Three events change it, and nothing else does:
 
 - **The gate finds a risk in an `ordinary` PR, and marks it `held`.** A risk is a risky path, more than 400 added lines not counting lockfiles and snapshots, or an author without write access. The risky paths are a database schema or migration, a design or domain doc, a view a person sees, an app SDK or the API types, and the gate's own files. The list is `RISKY_PATHS` in [`scripts/merge-gate.mjs`](../../scripts/merge-gate.mjs).
-- **The owner releases a `held` PR** by adding `human-approved` and removing `needs-human`. A `human-approved` label from anyone else counts for nothing.
+- **The owner releases a `held` PR** by adding `human-approved` and removing `needs-human`. A `human-approved` from anyone else counts for nothing, and so does one older than the PR's last hold: to release a PR that was held again, the owner takes `human-approved` off and adds it again.
 - **Anyone holds a PR** by adding `needs-human`. With both labels a PR is `held`.
 
 A released PR stays released when its agent pushes again: the owner approved a direction, not a commit. A held PR leaves that state only through its owner's release.

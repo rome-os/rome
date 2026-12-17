@@ -184,8 +184,8 @@ function riskReasons({ pr, files, writers }) {
  * it `held`.
  *
  * `writers` holds the logins with write access. Only their reviews count, and
- * a dismissed review counts for nothing. `releasedBy` is the login that added
- * `human-approved`. It releases the PR only when it is the owner: the author,
+ * a dismissed review counts for nothing. `releasedBy` is the login whose
+ * `human-approved` stands. It releases the PR only when it is the owner: the author,
  * or any writer when the author cannot write. A release covers every later
  * push, and never replaces the review of the head commit.
  */
@@ -200,7 +200,9 @@ export function judge({ pr, files, reviews, writers, releasedBy }) {
     const risks = riskReasons({ pr, files, writers });
     if (risks.length > 0) {
       if (labels.has(RELEASED))
-        risks.push(`carries \`${RELEASED}\` from an account that is not its owner`);
+        risks.push(
+          `carries a \`${RELEASED}\` that is not its owner's or is older than its last hold`,
+        );
       return { verdict: "human", hold: true, reasons: risks };
     }
   }
@@ -259,9 +261,17 @@ export async function writersAmong(logins, lookup) {
   return new Set(checked.filter(Boolean));
 }
 
-/** The login that last added `label`, from a PR's issue events, oldest first. */
-export function lastLabeledBy(events, label) {
-  return events.findLast((e) => e.event === "labeled" && e.label?.name === label)?.actor?.login;
+/**
+ * The login whose `human-approved` stands, from a PR's issue events, oldest
+ * first. A release stands only when it is newer than the last hold: taking
+ * `needs-human` off a PR that was held again does not bring an old release back.
+ */
+export function standingRelease(events) {
+  const added = (label) => events.findLast((e) => e.event === "labeled" && e.label?.name === label);
+  const release = added(RELEASED);
+  const hold = added(HELD);
+  if (!release || (hold && events.indexOf(hold) > events.indexOf(release))) return undefined;
+  return release.actor?.login;
 }
 
 /**
@@ -290,7 +300,7 @@ async function main() {
     everyPage(`/pulls/${number}/reviews`),
     released ? everyPage(`/issues/${number}/events`) : [],
   ]);
-  const releasedBy = lastLabeledBy(events, RELEASED);
+  const releasedBy = standingRelease(events);
   const writers = await writersAmong(
     [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
     (login) => github(`/collaborators/${login}/permission`),

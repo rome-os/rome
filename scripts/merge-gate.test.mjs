@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   judge,
-  lastLabeledBy,
   MAX_ADDED_LINES,
   riskyPathReasons,
   sameRevision,
+  standingRelease,
   writersAmong,
 } from "./merge-gate.mjs";
 
@@ -209,16 +210,50 @@ test("another writer cannot release a writer's PR, and any writer releases an ou
   assert.equal(verdictOf({ ...released, author: "stranger", reviews: outsider }), "merge");
 });
 
-test("the release is whoever added human-approved last", () => {
-  const labeled = (login, name) => ({ event: "labeled", label: { name }, actor: { login } });
-  const events = [
-    labeled("reviewer", "human-approved"),
-    { event: "unlabeled", label: { name: "human-approved" }, actor: { login: "reviewer" } },
-    labeled("author", "human-approved"),
-    labeled("reviewer", "needs-human"),
+test("a release stands only while it is newer than the last hold", () => {
+  const event = (kind, login, name) => ({ event: kind, label: { name }, actor: { login } });
+  const released = [
+    event("labeled", "github-actions[bot]", "needs-human"),
+    event("labeled", "author", "human-approved"),
+    event("unlabeled", "author", "needs-human"),
   ];
-  assert.equal(lastLabeledBy(events, "human-approved"), "author");
-  assert.equal(lastLabeledBy([], "human-approved"), undefined);
+  assert.equal(standingRelease(released), "author");
+  // Another member holds the PR again, and someone takes the hold off.
+  const heldAgain = [
+    ...released,
+    event("labeled", "reviewer", "needs-human"),
+    event("unlabeled", "stranger", "needs-human"),
+  ];
+  assert.equal(standingRelease(heldAgain), undefined);
+  const releasedAgain = [
+    ...heldAgain,
+    event("unlabeled", "author", "human-approved"),
+    event("labeled", "author", "human-approved"),
+  ];
+  assert.equal(standingRelease(releasedAgain), "author");
+  assert.equal(standingRelease([]), undefined);
+});
+
+test("a release that no longer stands leaves a risky PR held", () => {
+  const stale = { files: RISKY, labels: ["human-approved"], releasedBy: undefined };
+  assert.deepEqual(
+    { verdict: judged(stale).verdict, hold: judged(stale).hold },
+    { verdict: "human", hold: true },
+  );
+});
+
+test("the recheck looks for the name the gate gives its run", () => {
+  const read = (name) =>
+    readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+  // Unquoted, YAML reads ` #` as the start of a comment and drops the number.
+  assert.match(
+    read("merge-gate.yml"),
+    /^run-name: "Merge gate #\$\{\{ github\.event\.pull_request\.number \}\}"$/m,
+  );
+  assert.match(
+    read("merge-gate-recheck.yml"),
+    /RUN_NAME: "Merge gate #\$\{\{ github\.event\.pull_request\.number \}\}"$/m,
+  );
 });
 
 test("a judgement that spans a push or a new base is of no revision", () => {

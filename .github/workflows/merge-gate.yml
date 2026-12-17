@@ -1,7 +1,7 @@
 name: Merge gate
 
 # The recheck workflow finds a pull request's run by this name.
-run-name: Merge gate #${{ github.event.pull_request.number }}
+run-name: "Merge gate #${{ github.event.pull_request.number }}"
 
 # Decides whether a pull request may merge without a person. Once `main`
 # requires this check, auto-merge waits on it. Rules: docs/authoring/prs.md#merging.
