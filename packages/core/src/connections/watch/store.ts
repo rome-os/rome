@@ -91,8 +91,10 @@ export class WatchedEvents {
 
   /**
    * Puts each event recorded within a day but not on the bus there, oldest
-   * first. Answers how many it published. Call it once routines listen on the
-   * bus: the bus drops an event nobody listens for.
+   * first. Answers how many it published. An event the bus refuses stays
+   * owed, the rest are still tried, and then it throws with every refusal.
+   * Call it once routines listen on the bus: the bus drops an event nobody
+   * listens for.
    */
   publishOwed(): number {
     const since = new Date(this.now().getTime() - MAX_EVENT_AGE_MS);
@@ -102,10 +104,17 @@ export class WatchedEvents {
       .where(and(isNull(watchedEvents.publishedAt), gt(watchedEvents.receivedAt, since)))
       .orderBy(watchedEvents.receivedAt, sql`rowid`)
       .all();
-    try {
-      for (const row of owed) this.publishRow(row);
-    } finally {
-      this.prune();
+    const refused: unknown[] = [];
+    for (const row of owed) {
+      try {
+        this.publishRow(row);
+      } catch (error) {
+        refused.push(error);
+      }
+    }
+    this.prune();
+    if (refused.length > 0) {
+      throw new AggregateError(refused, `${refused.length} owed watched events not published`);
     }
     return owed.length;
   }

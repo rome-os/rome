@@ -18,9 +18,10 @@ function setup() {
   testDb = createTestDb();
   const bus: Parameters<PublishEvent>[0][] = [];
   const clock = { at: Date.parse("2026-12-17T08:00:00Z") };
-  const refusing = { on: false };
+  const refusing: { on: boolean; id?: string } = { on: false };
   const publish: PublishEvent = (event) => {
-    if (refusing.on) throw new Error("bus refused");
+    if (refusing.on || (refusing.id && event.payload.id === refusing.id))
+      throw new Error("bus refused");
     bus.push(event);
   };
   const events = new WatchedEvents(testDb.db, publish, () => new Date(clock.at));
@@ -101,9 +102,24 @@ describe("WatchedEvents", () => {
     expect(() => events.deliver(push("late"))).toThrow();
     refusing.on = false;
     clock.at += 7 * MAX_EVENT_AGE_MS;
+    // Neither start-up publishing nor another delivery forgets it.
+    expect(events.publishOwed()).toBe(0);
     events.deliver(push("other"));
     expect(events.deliver(push("late"))).toBe("expired");
     expect(bus.map((e) => e.payload.id)).toEqual(["other"]);
+  });
+
+  it("publishes the rest of what is owed when the bus refuses one", () => {
+    const { bus, refusing, events } = setup();
+    refusing.on = true;
+    for (const id of ["a", "b", "c"]) expect(() => events.deliver(push(id))).toThrow();
+    refusing.on = false;
+    refusing.id = "a";
+    expect(() => events.publishOwed()).toThrow("1 owed watched events not published");
+    expect(bus.map((e) => e.payload.id)).toEqual(["b", "c"]);
+    refusing.id = undefined;
+    expect(events.publishOwed()).toBe(1);
+    expect(bus.map((e) => e.payload.id)).toEqual(["b", "c", "a"]);
   });
 
   it("publishes owed events of the same second in the order they came", () => {
