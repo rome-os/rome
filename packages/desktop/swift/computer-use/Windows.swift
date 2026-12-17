@@ -1043,7 +1043,7 @@ final class Windows: @unchecked Sendable {
         monitor.resume()
         session.exit = monitor
         do {
-            let windows = try readWindows(session, requested: requested, requireAll: true)
+            let windows = try readWindows(session, requested: requested, requireAll: true, retryUnmounted: true)
             guard !windows.isEmpty else { throw Failure("window_unavailable") }
             var result: [String: Any] = ["binding": key, "bundleId": bundle, "windows": windows]
             if running.count > 1 || instance != nil { result["instanceId"] = Self.instanceId(identity) }
@@ -1058,7 +1058,8 @@ final class Windows: @unchecked Sendable {
         }
     }
 
-    private func readWindows(_ session: AppSession, requested: [CGWindowID]?, requireAll: Bool) throws -> [[String: Any]] {
+    private func readWindows(_ session: AppSession, requested: [CGWindowID]?, requireAll: Bool,
+                             retryUnmounted: Bool = false) throws -> [[String: Any]] {
         var matches: [Match] = []
         var windows = try inventory(session) { matches.append($0) }
         let ids = matches.map { $0.row.id }
@@ -1066,7 +1067,7 @@ final class Windows: @unchecked Sendable {
         guard ids.count == windows.count, !requireAll || selected.isSubset(of: ids) else {
             throw Failure("window_unavailable")
         }
-        try readTrees(session, matches: matches, selected: selected, windows: &windows)
+        try readTrees(session, matches: matches, selected: selected, windows: &windows, retryUnmounted: retryUnmounted)
         try requireRecording()
         try requireAccessibility()
         try live()
@@ -1076,7 +1077,7 @@ final class Windows: @unchecked Sendable {
 
     // Leave time to return the session and keep the first window's element numbers usable.
     private func readTrees(_ session: AppSession, matches: [Match], selected: Set<CGWindowID>,
-                           windows: inout [[String: Any]]) throws {
+                           windows: inout [[String: Any]], retryUnmounted: Bool) throws {
         let outer = requestDeadline
         requestDeadline = min(outer - 0.5, ProcessInfo.processInfo.systemUptime + 10)
         defer { requestDeadline = outer }
@@ -1092,13 +1093,69 @@ final class Windows: @unchecked Sendable {
                 session.selected = try bindings.batchCapture(session.selected) {
                     try start(current, owner: session.owner, numbers: session.numbers, elements: elements)
                 }
-                let (state, _) = try readTree(current, numbers: session.numbers, refs: elements,
-                                              element: nil, treeLimit: budget, image: { nil })
+                func read() throws -> [String: Any] {
+                    try readTree(current, numbers: session.numbers, refs: elements,
+                                 element: nil, treeLimit: budget, image: { nil }).0
+                }
+                let state = try retryUnmounted ? Self.mountedTree(read, remaining: {
+                    requestDeadline - ProcessInfo.processInfo.systemUptime
+                }, wait: { seconds in
+                    let until = ProcessInfo.processInfo.systemUptime + seconds
+                    while ProcessInfo.processInfo.systemUptime < until {
+                        try live()
+                        Thread.sleep(forTimeInterval: min(0.05, max(0, until - ProcessInfo.processInfo.systemUptime)))
+                    }
+                    try live()
+                }) : read()
                 session.elements[window] = elements
                 return state
             }
             windows[index].merge(fields) { _, new in new }
         }
+    }
+
+    static let mountRetryDelay: TimeInterval = 0.3
+    // The wait plus one more window read, which readTree caps at 0.8 seconds.
+    static let mountRetryReserve: TimeInterval = mountRetryDelay + 1
+
+    /// Reads a window, and when the tree is an unmounted shell and `remaining()` covers the reserve,
+    /// waits `mountRetryDelay` and reads it once more. Returns the last read, mounted or not.
+    static func mountedTree(_ read: () throws -> [String: Any], remaining: () -> TimeInterval,
+                            wait: (TimeInterval) throws -> Void) throws -> [String: Any] {
+        let state = try read()
+        guard unmountedShell(state["tree"] as? String, truncated: state["truncated"] as? Bool ?? false),
+              remaining() >= mountRetryReserve else { return state }
+        try wait(mountRetryDelay)
+        return try read()
+    }
+
+    /// True when the window section of a tree holds only the window, title bar buttons, toolbars and empty
+    /// containers. An app still mounting its content, such as SwiftUI or a page's AXWebArea, reads this way.
+    static func unmountedShell(_ tree: String?, truncated: Bool) -> Bool {
+        guard let tree, !truncated else { return false }
+        let containers: Set<String> = [kAXGroupRole, kAXSplitGroupRole, kAXScrollAreaRole, kAXSplitterRole]
+        var section = "", nodes = 0, toolbarDepth: Int?
+        for line in tree.split(separator: "\n", omittingEmptySubsequences: true) {
+            if !line.hasPrefix(" "), !line.contains(" ") { section = String(line); continue }
+            guard section == "window" else { continue }
+            let depth = line.prefix(while: { $0 == " " }).count / 2
+            let parts = line.drop(while: { $0 == " " }).split(separator: " ", maxSplits: 2)
+            guard parts.count == 3 else { return false }
+            if let toolbar = toolbarDepth, depth > toolbar { continue }
+            toolbarDepth = nil
+            let role = String(parts[1])
+            nodes += 1
+            if depth == 0 { if role == kAXWindowRole { continue } else { return false } }
+            if role == kAXToolbarRole { toolbarDepth = depth; continue }
+            // Close, minimize and zoom are direct children of the window.
+            if depth == 1 && role == kAXButtonRole { continue }
+            guard containers.contains(role),
+                  let fields = try? JSONSerialization.jsonObject(with: Data(parts[2].utf8)) as? [String: Any],
+                  fields["settable"] == nil,
+                  ["title", "description", "value"].allSatisfy({ (fields[$0] as? String ?? "").isEmpty && !(fields[$0] is NSNumber) })
+            else { return false }
+        }
+        return nodes > 0
     }
 
     static func initialTree(_ read: () throws -> [String: Any]) throws -> [String: Any] {
