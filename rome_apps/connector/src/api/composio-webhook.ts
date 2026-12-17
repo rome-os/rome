@@ -1,7 +1,7 @@
 import type { AppSettingsRepository } from "@rome-os/app-runtime";
 
 import type { ComposioClient } from "./composio-client.js";
-import { resolveRelayDepositUrl } from "./relay-webhook.js";
+import { resolveRelayDepositUrl, resolveRelayEndpointUrl } from "./relay-webhook.js";
 import type { SettingsStore } from "./settings-store.js";
 
 export class RelayWebhookUnavailableError extends Error {
@@ -26,8 +26,10 @@ function assertHttpsRelayDepositUrl(value: string): void {
 }
 
 /**
- * Point the active Composio project at this instance's relay mailbox and store
- * the signing material needed to verify deliveries after core drains them.
+ * Point the active Composio project at the app's Composio path in this
+ * instance's relay mailbox, and store the signing material needed to verify
+ * deliveries after core drains them. A webhook on the mailbox's URL with no
+ * name moves to that path, since the project has only one.
  *
  * `setWebhookUrl` is already a non-destructive LIST -> PATCH/POST upsert. We
  * intentionally run it on every explicit recovery point instead of trusting a
@@ -39,7 +41,7 @@ export async function ensureComposioWebhookRegistered(input: {
   appSettings: Pick<SettingsStore, "set">;
   settings: Pick<AppSettingsRepository, "get">;
 }): Promise<{ webhookUrl: string }> {
-  const webhookUrl = await resolveRelayDepositUrl(input.settings);
+  const webhookUrl = await resolveRelayEndpointUrl(input.settings, "composio");
   if (!webhookUrl) throw new RelayWebhookUnavailableError();
   assertHttpsRelayDepositUrl(webhookUrl);
 
@@ -51,9 +53,10 @@ export async function ensureComposioWebhookRegistered(input: {
 
 /**
  * Where the Composio project's one webhook delivers: to this instance's relay
- * mailbox (`ours`), to another URL (`elsewhere`, usually another Rome on the
- * same project, which registered after this one), nowhere (`none`), or
- * `unknown` when Composio, the relay or the URL could not be read.
+ * mailbox (`ours`), on the app's Composio path or the URL with no name it used
+ * before; to another URL (`elsewhere`, usually another Rome on the same
+ * project, which registered after this one); nowhere (`none`); or `unknown`
+ * when Composio, the relay or the URL could not be read.
  */
 export type ComposioWebhookTarget = "ours" | "elsewhere" | "none" | "unknown";
 
@@ -70,8 +73,11 @@ export async function composioWebhookTarget(input: {
   client: Pick<ComposioClient, "getWebhookUrl"> | null;
   settings: Pick<AppSettingsRepository, "get">;
 }): Promise<ComposioWebhookTarget> {
-  const ours = await resolveRelayDepositUrl(input.settings);
-  if (!input.client || !ours) return "unknown";
+  const [endpointUrl, depositUrl] = await Promise.all([
+    resolveRelayEndpointUrl(input.settings, "composio"),
+    resolveRelayDepositUrl(input.settings),
+  ]);
+  if (!input.client || !endpointUrl || !depositUrl) return "unknown";
   let current: string | null | undefined;
   try {
     current = await input.client.getWebhookUrl();
@@ -79,5 +85,6 @@ export async function composioWebhookTarget(input: {
     return "unknown";
   }
   if (current === undefined) return "unknown";
-  return current === null ? "none" : sameUrl(current, ours) ? "ours" : "elsewhere";
+  if (current === null) return "none";
+  return sameUrl(current, endpointUrl) || sameUrl(current, depositUrl) ? "ours" : "elsewhere";
 }

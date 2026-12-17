@@ -8,11 +8,12 @@ import {
   type Action,
   type ActionConfig,
   type AppActionRuntimeDeps,
+  type AppSettingsRepository,
 } from "@rome-os/app-runtime";
 
 import { readGithubOAuthToken } from "../../api/github-proxy.js";
 import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
-import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
+import { resolveRelayDepositUrl, resolveRelayEndpointUrl } from "../../api/relay-webhook.js";
 import { SettingsStore } from "../../api/settings-store.js";
 import { buildTopic } from "../../api/topic.js";
 import { romeManagedConnectHint } from "../../shared.js";
@@ -60,8 +61,8 @@ export const MISSING_RELAY_ERROR =
 
 export interface SubscribeGithubWebhookInput {
   client: GithubHookClient;
-  relayDepositUrl: string;
-  legacyInstanceUrl: string | null;
+  hookUrl: string;
+  legacyUrls: string[];
   requestedEvents: string[];
   secret: string;
 }
@@ -82,19 +83,19 @@ export async function subscribeGithubWebhook(
     active: true,
     events,
     config: {
-      url: input.relayDepositUrl,
+      url: input.hookUrl,
       content_type: "json",
       secret: input.secret,
       insecure_ssl: "0",
     },
   });
 
-  if (hasLegacyWebhook({ hooks, legacyInstanceUrl: input.legacyInstanceUrl })) {
+  if (hasLegacyWebhook({ hooks, legacyUrls: input.legacyUrls })) {
     const migrated = await migrateLegacyWebhook({
       client: input.client,
       hooks,
-      legacyInstanceUrl: input.legacyInstanceUrl,
-      relayDepositUrl: input.relayDepositUrl,
+      legacyUrls: input.legacyUrls,
+      hookUrl: input.hookUrl,
       requestedEvents: input.requestedEvents,
       secret: input.secret,
     });
@@ -107,7 +108,7 @@ export async function subscribeGithubWebhook(
     };
   }
 
-  const relayHooks = hooks.filter((hook) => hook.config?.url === input.relayDepositUrl);
+  const relayHooks = hooks.filter((hook) => hook.config?.url === input.hookUrl);
 
   if (relayHooks.length === 0) {
     const created = await input.client.createHook(mutation(input.requestedEvents));
@@ -158,12 +159,38 @@ export async function subscribeGithubWebhook(
   };
 }
 
+/**
+ * Where Rome's hooks deliver: `hookUrl`, the Connector app's GitHub path in the
+ * relay mailbox, and `legacyUrls`, where they delivered before. A hook on a
+ * legacy URL is Rome's own and still delivers, so it is moved to `hookUrl` when
+ * its subscription is next ensured, and removed by an unsubscribe.
+ */
+export interface GithubHookUrls {
+  /** Null when this Rome has no mailbox. */
+  hookUrl: string | null;
+  /** The mailbox's URL with no name, and the instance's direct URL from before the relay. */
+  legacyUrls: string[];
+}
+
+export async function resolveGithubHookUrls(
+  settings: Pick<AppSettingsRepository, "get">,
+): Promise<GithubHookUrls> {
+  const [hookUrl, depositUrl] = await Promise.all([
+    resolveRelayEndpointUrl(settings, "github"),
+    resolveRelayDepositUrl(settings),
+  ]);
+  const legacyUrls = [depositUrl, resolveInstanceWebhookUrl()].filter(
+    (url): url is string => Boolean(url) && url !== hookUrl,
+  );
+  return { hookUrl, legacyUrls };
+}
+
 /** What every GitHub hook call needs: the guardian's token and where Rome's
  * hooks deliver. Read-only. */
 export interface GithubHookSetup {
   octokit: Octokit;
-  relayDepositUrl: string;
-  legacyInstanceUrl: string | null;
+  hookUrl: string;
+  legacyUrls: string[];
 }
 
 /** Resolve {@link GithubHookSetup}, or the readable reason it is missing. */
@@ -175,16 +202,11 @@ export async function resolveGithubHookSetup(
   // deliveries ourselves. No `connector:connector_login` / `connector:connector_connect`.
   const token = await readGithubOAuthToken();
   if (!token) return { ok: false, error: romeManagedConnectHint("github") };
-  const relayDepositUrl = await resolveRelayDepositUrl(deps.appContext.repositories.settings);
-  if (!relayDepositUrl) return { ok: false, error: MISSING_RELAY_ERROR };
-  return {
-    ok: true,
-    setup: {
-      octokit: new Octokit({ auth: token }),
-      relayDepositUrl,
-      legacyInstanceUrl: resolveInstanceWebhookUrl(),
-    },
-  };
+  const { hookUrl, legacyUrls } = await resolveGithubHookUrls(
+    deps.appContext.repositories.settings,
+  );
+  if (!hookUrl) return { ok: false, error: MISSING_RELAY_ERROR };
+  return { ok: true, setup: { octokit: new Octokit({ auth: token }), hookUrl, legacyUrls } };
 }
 
 /** One HMAC secret per instance, shared by every GitHub hook Rome registers
@@ -230,7 +252,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       }
       const resolved = await resolveGithubHookSetup(deps);
       if (!resolved.ok) return { status: "error", error: resolved.error };
-      const { octokit, relayDepositUrl, legacyInstanceUrl } = resolved.setup;
+      const { octokit, hookUrl, legacyUrls } = resolved.setup;
       const secret = await ensureGithubWebhookSecret(deps);
 
       try {
@@ -238,8 +260,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         const result = await withGithubHookLock(deps.appContext.db, target, () =>
           subscribeGithubWebhook({
             client: createGithubHookClient(octokit, target),
-            relayDepositUrl,
-            legacyInstanceUrl,
+            hookUrl,
+            legacyUrls,
             requestedEvents: events,
             secret,
           }),

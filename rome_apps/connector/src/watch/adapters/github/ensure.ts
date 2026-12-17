@@ -13,6 +13,7 @@ import {
   resolveGithubHookSetup,
   subscribeGithubWebhook,
 } from "../../../actions/connector-github-subscribe/index.js";
+import { hasLegacyWebhook } from "../../../actions/connector-github-subscribe/legacy-webhook-migration.js";
 import {
   createGithubHookClient,
   type GithubHook,
@@ -45,11 +46,11 @@ export function githubTargetFromFilter(
   return null;
 }
 
-/** Whether one of Rome's active relay hooks already delivers `event`. */
-export function hooksDeliver(hooks: GithubHook[], relayDepositUrl: string, event: string): boolean {
+/** Whether one of Rome's active hooks on `urls` already delivers `event`. */
+export function hooksDeliver(hooks: GithubHook[], urls: string[], event: string): boolean {
   return hooks.some(
     (hook) =>
-      hook.config?.url === relayDepositUrl &&
+      urls.includes(hook.config?.url ?? "") &&
       hook.active !== false &&
       (hook.events?.includes(event) || hook.events?.includes("*")),
   );
@@ -78,8 +79,8 @@ export interface EnsureGithubEventInput {
   canonicalName: () => Promise<string>;
   /** The filter field that names the target. */
   targetField: string;
-  relayDepositUrl: string;
-  legacyInstanceUrl: string | null;
+  hookUrl: string;
+  legacyUrls: string[];
   /** GitHub event name, e.g. `workflow_run`. */
   event: string;
   dryRun: boolean;
@@ -99,21 +100,20 @@ export async function ensureGithubEvent(
       `GitHub spells ${input.targetName} as ${canonical}. Filter ${input.targetField} on "${canonical}"; events carry that exact value.`,
     );
   }
-  const delivering = hooksDeliver(
-    await input.client.listHooks(),
-    input.relayDepositUrl,
-    input.event,
-  );
+  const hooks = await input.client.listHooks();
+  // A hook on a legacy URL still delivers, so it counts; ensuring moves it to
+  // `hookUrl`, which also drops a second hook that would deliver every event twice.
+  const delivering = hooksDeliver(hooks, [input.hookUrl, ...input.legacyUrls], input.event);
   if (input.dryRun) return delivering ? "active" : "inactive";
-  if (delivering) return "existing";
+  if (delivering && !hasLegacyWebhook({ hooks, legacyUrls: input.legacyUrls })) return "existing";
   await subscribeGithubWebhook({
     client: input.client,
-    relayDepositUrl: input.relayDepositUrl,
-    legacyInstanceUrl: input.legacyInstanceUrl,
+    hookUrl: input.hookUrl,
+    legacyUrls: input.legacyUrls,
     requestedEvents: [input.event],
     secret: await input.secret(),
   });
-  return "created";
+  return delivering ? "existing" : "created";
 }
 
 async function readGithubCanonicalName(
@@ -158,7 +158,7 @@ export async function ensureGithubFollow(
   ];
   const resolved = await resolveGithubHookSetup(app);
   if (!resolved.ok) return { ok: false, error: resolved.error };
-  const { octokit, relayDepositUrl, legacyInstanceUrl } = resolved.setup;
+  const { octokit, hookUrl, legacyUrls } = resolved.setup;
   const client = createGithubHookClient(octokit, { repo });
   const [owner, name] = repo.split("/") as [string, string];
   const states: string[] = [];
@@ -172,8 +172,8 @@ export async function ensureGithubFollow(
             targetField: "repository.full_name",
             canonicalName: async () =>
               (await octokit.rest.repos.get({ owner, repo: name })).data.full_name,
-            relayDepositUrl,
-            legacyInstanceUrl,
+            hookUrl,
+            legacyUrls,
             event,
             dryRun,
             secret: () => ensureGithubWebhookSecret(app),
@@ -226,7 +226,7 @@ export async function ensureGithubWait(
 
   const resolved = await resolveGithubHookSetup(app);
   if (!resolved.ok) return { ok: false, error: resolved.error };
-  const { octokit, relayDepositUrl, legacyInstanceUrl } = resolved.setup;
+  const { octokit, hookUrl, legacyUrls } = resolved.setup;
   try {
     const subscription = await withGithubHookLock(app.appContext.db, target, () =>
       ensureGithubEvent({
@@ -234,8 +234,8 @@ export async function ensureGithubWait(
         targetName,
         targetField,
         canonicalName: () => readGithubCanonicalName(octokit, target),
-        relayDepositUrl,
-        legacyInstanceUrl,
+        hookUrl,
+        legacyUrls,
         event,
         dryRun,
         secret: () => ensureGithubWebhookSecret(app),

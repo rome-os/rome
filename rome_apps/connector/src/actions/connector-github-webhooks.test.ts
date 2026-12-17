@@ -1,6 +1,10 @@
 import type { ActionConfig, AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { subscribeGithubWebhook, unionGithubEvents } from "./connector-github-subscribe/index.js";
+import {
+  resolveGithubHookUrls,
+  subscribeGithubWebhook,
+  unionGithubEvents,
+} from "./connector-github-subscribe/index.js";
 import { unsubscribeGithubWebhook } from "./connector-github-unsubscribe/index.js";
 import type {
   GithubHook,
@@ -27,6 +31,7 @@ const config: ActionConfig = {
 };
 
 const RELAY_URL = "https://relay.example/h/mbox";
+const HOOK_URL = `${RELAY_URL}/apps/connector/github`;
 const LEGACY_URL = "https://acme.romeos.cc/api/app-api/connector/webhook";
 
 function hook(id: number, url: string, events: string[] = ["push"]): GithubHook {
@@ -93,15 +98,15 @@ describe("subscribeGithubWebhook", () => {
 
     const result = await subscribeGithubWebhook({
       client,
-      relayDepositUrl: RELAY_URL,
-      legacyInstanceUrl: LEGACY_URL,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
       requestedEvents: ["push"],
       secret: "secret",
     });
 
     expect(result).toMatchObject({ created: true, migrated: false, events: ["push"] });
     expect(client.calls.map((c) => c.op)).toEqual(["list", "create"]);
-    expect(client.calls[1].input?.config.url).toBe(RELAY_URL);
+    expect(client.calls[1].input?.config.url).toBe(HOOK_URL);
   });
 
   it("migrates an existing legacy direct hook to the relay URL", async () => {
@@ -109,8 +114,8 @@ describe("subscribeGithubWebhook", () => {
 
     const result = await subscribeGithubWebhook({
       client,
-      relayDepositUrl: RELAY_URL,
-      legacyInstanceUrl: LEGACY_URL,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
       requestedEvents: ["issues"],
       secret: "secret",
     });
@@ -123,20 +128,54 @@ describe("subscribeGithubWebhook", () => {
     });
     expect(client.calls.map((c) => c.op)).toEqual(["list", "update"]);
     expect(client.calls[1]).toMatchObject({ op: "update", hookId: 7 });
-    expect(client.calls[1].input?.config.url).toBe(RELAY_URL);
+    expect(client.calls[1].input?.config.url).toBe(HOOK_URL);
+  });
+
+  it("moves a hook on the mailbox's URL with no name to the app's GitHub path", async () => {
+    const client = makeClient([hook(7, RELAY_URL, ["push"])]);
+
+    const result = await subscribeGithubWebhook({
+      client,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
+      requestedEvents: ["issues"],
+      secret: "secret",
+    });
+
+    expect(result).toMatchObject({ hookId: 7, migrated: true, events: ["push", "issues"] });
+    expect(client.calls.map((c) => c.op)).toEqual(["list", "update"]);
+    expect(client.calls[1].input?.config.url).toBe(HOOK_URL);
+  });
+
+  it("leaves one hook, with both hooks' events, when the old and the new URL each have one", async () => {
+    const client = makeClient([hook(1, HOOK_URL, ["push"]), hook(2, RELAY_URL, ["issues"])]);
+
+    const result = await subscribeGithubWebhook({
+      client,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
+      requestedEvents: ["push"],
+      secret: "secret",
+    });
+
+    expect(result).toMatchObject({ hookId: 1, deletedDuplicates: 1, events: ["push", "issues"] });
+    const left = await client.listHooks();
+    expect(left.map((h) => [h.id, h.config?.url, h.events])).toEqual([
+      [1, HOOK_URL, ["push", "issues"]],
+    ]);
   });
 
   it("reuses one relay hook and deletes duplicate relay and legacy hooks", async () => {
     const client = makeClient([
-      hook(1, RELAY_URL, ["push"]),
-      hook(2, RELAY_URL, ["issues"]),
+      hook(1, HOOK_URL, ["push"]),
+      hook(2, HOOK_URL, ["issues"]),
       hook(3, LEGACY_URL, ["pull_request"]),
     ]);
 
     const result = await subscribeGithubWebhook({
       client,
-      relayDepositUrl: RELAY_URL,
-      legacyInstanceUrl: LEGACY_URL,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
       requestedEvents: ["pull_request"],
       secret: "secret",
     });
@@ -145,7 +184,7 @@ describe("subscribeGithubWebhook", () => {
       hookId: 1,
       migrated: true,
       deletedDuplicates: 2,
-      events: ["push", "pull_request"],
+      events: ["push", "issues", "pull_request"],
     });
     expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete", "delete"]);
     expect(client.calls.slice(2).map((c) => c.hookId)).toEqual([2, 3]);
@@ -160,8 +199,8 @@ describe("subscribeGithubWebhook", () => {
 
     const result = await subscribeGithubWebhook({
       client,
-      relayDepositUrl: RELAY_URL,
-      legacyInstanceUrl: LEGACY_URL,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
       requestedEvents: ["issues"],
       secret: "secret",
     });
@@ -181,8 +220,8 @@ describe("subscribeGithubWebhook", () => {
     await expect(
       subscribeGithubWebhook({
         client,
-        relayDepositUrl: RELAY_URL,
-        legacyInstanceUrl: LEGACY_URL,
+        hookUrl: HOOK_URL,
+        legacyUrls: [RELAY_URL, LEGACY_URL],
         requestedEvents: ["issues"],
         secret: "secret",
       }),
@@ -191,7 +230,7 @@ describe("subscribeGithubWebhook", () => {
   });
 
   it("falls back to delete-then-create for non-retryable relay update failures", async () => {
-    const client = makeClient([hook(11, RELAY_URL, ["push"])]);
+    const client = makeClient([hook(11, HOOK_URL, ["push"])]);
     client.updateHook = async () => {
       client.calls.push({ op: "update", hookId: 11 });
       throw Object.assign(new Error("gone"), { status: 410 });
@@ -199,8 +238,8 @@ describe("subscribeGithubWebhook", () => {
 
     const result = await subscribeGithubWebhook({
       client,
-      relayDepositUrl: RELAY_URL,
-      legacyInstanceUrl: LEGACY_URL,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
       requestedEvents: ["issues"],
       secret: "secret",
     });
@@ -228,8 +267,8 @@ describe("subscribeGithubWebhook", () => {
     await expect(
       subscribeGithubWebhook({
         client,
-        relayDepositUrl: RELAY_URL,
-        legacyInstanceUrl: LEGACY_URL,
+        hookUrl: HOOK_URL,
+        legacyUrls: [RELAY_URL, LEGACY_URL],
         requestedEvents: ["issues"],
         secret: "secret",
       }),
@@ -239,6 +278,26 @@ describe("subscribeGithubWebhook", () => {
 });
 
 describe("unsubscribeGithubWebhook", () => {
+  it("deletes Rome's hooks on the app's GitHub path and on the URLs they used before", async () => {
+    rs.stubEnv("PANTHEON_INSTANCE_ORIGIN", "https://acme.romeos.cc");
+    const urls = await resolveGithubHookUrls({ get: async () => ({ depositUrl: RELAY_URL }) });
+    expect(urls).toEqual({ hookUrl: HOOK_URL, legacyUrls: [RELAY_URL, LEGACY_URL] });
+    const client = makeClient([
+      hook(1, HOOK_URL),
+      hook(2, RELAY_URL),
+      hook(3, LEGACY_URL),
+      hook(4, "https://other.example/webhook"),
+    ]);
+
+    const deleted = await unsubscribeGithubWebhook(client, [
+      urls.hookUrl ?? "",
+      ...urls.legacyUrls,
+    ]);
+
+    expect(deleted).toBe(3);
+    expect(client.calls.slice(1).map((c) => c.hookId)).toEqual([1, 2, 3]);
+  });
+
   it("deletes exact relay and legacy URL matches only", async () => {
     const client = makeClient([
       hook(1, RELAY_URL),
@@ -331,7 +390,7 @@ describe("connector_github_subscribe action", () => {
     });
     expect(runAction).toHaveBeenCalledWith("core:github_app_watch", {
       repo: "acme/widgets",
-      depositUrl: "https://relay.test/h/mailbox.signature",
+      depositUrl: "https://relay.test/h/mailbox.signature/apps/connector/github",
       depositSecret: "s".repeat(64),
     });
     expect(readGithubOAuthToken).not.toHaveBeenCalled();

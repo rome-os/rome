@@ -10,8 +10,7 @@ import {
 
 import { GITHUB_APP_WATCH_ACTION } from "../../watch/adapters/github/app-watch.js";
 import { readGithubOAuthToken } from "../../api/github-proxy.js";
-import { resolveInstanceWebhookUrl } from "../../api/github-webhook.js";
-import { resolveRelayDepositUrl } from "../../api/relay-webhook.js";
+import { resolveGithubHookUrls } from "../connector-github-subscribe/index.js";
 import { romeManagedConnectHint } from "../../shared.js";
 import { withGithubHookLock } from "../github-hook-lock.js";
 import {
@@ -83,17 +82,16 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         return { status: "error", error: romeManagedConnectHint("github") };
       }
 
-      const relayDepositUrl = await resolveRelayDepositUrl(deps.appContext.repositories.settings);
-      const legacyInstanceUrl = resolveInstanceWebhookUrl();
-      const urls = [relayDepositUrl, legacyInstanceUrl].filter((url): url is string =>
-        Boolean(url),
+      const { hookUrl, legacyUrls } = await resolveGithubHookUrls(
+        deps.appContext.repositories.settings,
       );
+      const urls = hookUrl ? [hookUrl, ...legacyUrls] : legacyUrls;
 
       const octokit = new Octokit({ auth: token });
       try {
-        // List every hook, then keep only exact URL matches for Rome's relay or
-        // legacy direct URL — never touch a hook the guardian added by hand or
-        // another tool owns.
+        // List every hook, then keep only exact matches for a URL Rome's hooks
+        // deliver to now or did before — never touch a hook the guardian added
+        // by hand or another tool owns.
         const target = repo ? { repo } : { org: org as string };
         const deleted = await withGithubHookLock(deps.appContext.db, target, () =>
           unsubscribeGithubWebhook(createGithubHookClient(octokit, target), urls),

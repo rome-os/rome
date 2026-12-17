@@ -3,6 +3,7 @@ import type { GithubHook, GithubHookClient } from "../../../actions/github-hook-
 import { describeGithubError, ensureGithubEvent, githubTargetFromFilter } from "./ensure.js";
 
 const RELAY_URL = "https://relay.example/h/mbox";
+const HOOK_URL = `${RELAY_URL}/apps/connector/github`;
 
 function makeClient(hooks: GithubHook[]) {
   const ops: string[] = [];
@@ -39,8 +40,8 @@ function ensure(
     targetName: names.asked,
     targetField: "repository.full_name",
     canonicalName: async () => names.github,
-    relayDepositUrl: RELAY_URL,
-    legacyInstanceUrl: null,
+    hookUrl: HOOK_URL,
+    legacyUrls: [RELAY_URL],
     event,
     dryRun,
     secret,
@@ -53,7 +54,7 @@ describe("ensureGithubEvent", () => {
     id: 1,
     events,
     active,
-    config: { url: RELAY_URL },
+    config: { url: HOOK_URL },
   });
 
   it("dry run reports active when Rome's hook already delivers the event", async () => {
@@ -96,6 +97,36 @@ describe("ensureGithubEvent", () => {
     expect(await run).toBe("created");
     expect(ops).toEqual(["list", "list", "create:workflow_run"]);
     expect(secret).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () => {
+  const hook = (id: number, url: string, events: string[]): GithubHook => ({
+    id,
+    events,
+    config: { url },
+  });
+
+  it("dry run counts the old hook as Rome's, since it still delivers", async () => {
+    const { run, ops } = ensure([hook(3, RELAY_URL, ["push"])], "push", true);
+    expect(await run).toBe("active");
+    expect(ops).toEqual(["list"]);
+  });
+
+  it("moves the old hook to the app's GitHub path when the event is ensured", async () => {
+    const { run, ops } = ensure([hook(3, RELAY_URL, ["push"])], "push", false);
+    expect(await run).toBe("existing");
+    expect(ops).toEqual(["list", "list", "update:3:push"]);
+  });
+
+  it("keeps one hook when both URLs have one, so no event is delivered twice", async () => {
+    const { run, ops } = ensure(
+      [hook(1, HOOK_URL, ["push"]), hook(3, RELAY_URL, ["issues"])],
+      "push",
+      false,
+    );
+    expect(await run).toBe("existing");
+    expect(ops).toEqual(["list", "list", "update:1:push,issues", "delete:3"]);
   });
 });
 

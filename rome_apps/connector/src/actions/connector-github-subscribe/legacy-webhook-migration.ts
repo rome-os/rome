@@ -30,8 +30,9 @@ export interface LegacyGithubHookMutationInput {
 export interface LegacyWebhookMigrationInput {
   client: LegacyGithubHookClient;
   hooks: LegacyGithubHook[];
-  legacyInstanceUrl: string | null;
-  relayDepositUrl: string;
+  /** URLs Rome's hooks delivered to before, still Rome's own (`GithubHookUrls`). */
+  legacyUrls: string[];
+  hookUrl: string;
   requestedEvents: string[];
   secret: string;
 }
@@ -45,27 +46,32 @@ export interface LegacyWebhookMigrationResult {
 
 export function hasLegacyWebhook(input: {
   hooks: LegacyGithubHook[];
-  legacyInstanceUrl: string | null;
+  legacyUrls: string[];
 }): boolean {
-  return findLegacyHooks(input.hooks, input.legacyInstanceUrl).length > 0;
+  return findLegacyHooks(input.hooks, input.legacyUrls).length > 0;
 }
 
 export async function migrateLegacyWebhook(
   input: LegacyWebhookMigrationInput,
 ): Promise<LegacyWebhookMigrationResult> {
-  const legacyHooks = findLegacyHooks(input.hooks, input.legacyInstanceUrl);
-  const relayHooks = input.hooks.filter((hook) => hook.config?.url === input.relayDepositUrl);
+  const legacyHooks = findLegacyHooks(input.hooks, input.legacyUrls);
+  const relayHooks = input.hooks.filter((hook) => hook.config?.url === input.hookUrl);
   const canonical = relayHooks[0] ?? legacyHooks[0];
   if (!canonical) {
     throw new Error("No legacy GitHub webhook found to migrate.");
   }
 
-  const nextEvents = unionGithubEvents(canonical.events, input.requestedEvents);
+  // The hooks deleted below are Rome's too, so the one kept takes their events.
+  const ownEvents = [...relayHooks, ...legacyHooks].reduce<string[]>(
+    (events, hook) => unionGithubEvents(events, hook.events ?? []),
+    [],
+  );
+  const nextEvents = unionGithubEvents(ownEvents, input.requestedEvents);
   const mutation = legacyMutation(input, nextEvents);
   let hookId = canonical.id;
   let created = false;
 
-  const canonicalIsLegacy = canonical.config?.url === input.legacyInstanceUrl;
+  const canonicalIsLegacy = legacyHooks.includes(canonical);
   if (canonicalIsLegacy) {
     try {
       const updated = await input.client.updateHook(canonical.id, mutation);
@@ -99,23 +105,22 @@ export async function migrateLegacyWebhook(
   return { hookId, events: nextEvents, created, deletedDuplicates };
 }
 
-function findLegacyHooks(
-  hooks: LegacyGithubHook[],
-  legacyInstanceUrl: string | null,
-): LegacyGithubHook[] {
-  if (!legacyInstanceUrl) return [];
-  return hooks.filter((hook) => hook.config?.url === legacyInstanceUrl);
+function findLegacyHooks(hooks: LegacyGithubHook[], legacyUrls: string[]): LegacyGithubHook[] {
+  return hooks.filter((hook) => {
+    const url = hook.config?.url;
+    return typeof url === "string" && legacyUrls.includes(url);
+  });
 }
 
 function legacyMutation(
-  input: Pick<LegacyWebhookMigrationInput, "relayDepositUrl" | "secret">,
+  input: Pick<LegacyWebhookMigrationInput, "hookUrl" | "secret">,
   events: string[],
 ): LegacyGithubHookMutationInput {
   return {
     active: true,
     events,
     config: {
-      url: input.relayDepositUrl,
+      url: input.hookUrl,
       content_type: "json",
       secret: input.secret,
       insecure_ssl: "0",
