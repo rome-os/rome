@@ -2,6 +2,7 @@ package cc.romeos.mobile.auth
 
 import android.net.Uri
 import cc.romeos.mobile.net.CloudInstance
+import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.RomeJson
 import java.io.IOException
@@ -60,7 +61,7 @@ data class StoredSession(val token: String, val expiresAt: String, val origin: S
 class CloudAuth(
     val origin: HttpUrl,
     private val store: SecretStore,
-    private val http: OkHttpClient = OkHttpClient.Builder().followRedirects(false).build(),
+    private val http: OkHttpClient = Http.client.newBuilder().followRedirects(false).build(),
     private val device: DeviceInfo = DeviceInfo("Android", "Android", "", ""),
 ) {
     /** What Rome Cloud is told about this phone. */

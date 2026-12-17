@@ -96,6 +96,7 @@ import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
+import cc.romeos.mobile.net.Http
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
@@ -103,7 +104,6 @@ import com.mikepenz.markdown.model.ImageData
 import com.mikepenz.markdown.model.ImageTransformer
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -112,7 +112,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** Opens pictures full screen: a gallery, and the page to start at. `PictureViewerHost` provides it. */
@@ -528,13 +527,7 @@ private class Zoom {
  * (`ImageAuth`), as the chat's pictures do.
  */
 private object PictureFiles {
-    private val http by lazy {
-        OkHttpClient.Builder()
-            .addInterceptor(ImageAuth)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-    }
+    private val http get() = Http.pictures
 
     data class Head(val size: Long?, val type: String?)
 

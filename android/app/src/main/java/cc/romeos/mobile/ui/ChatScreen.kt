@@ -62,7 +62,6 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.AppModel
-import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.BlankChat
 import cc.romeos.mobile.chat.ChatState
@@ -77,6 +76,7 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ConciergeChat
+import cc.romeos.mobile.net.Http
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -84,7 +84,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -99,7 +98,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // Pictures in replies load with the open Rome's session (ImageAuth).
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().addInterceptor(ImageAuth).build() })) }
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { Http.pictures })) }
             .build()
     }
     val chats by workspace.chats.collectAsStateWithLifecycle()

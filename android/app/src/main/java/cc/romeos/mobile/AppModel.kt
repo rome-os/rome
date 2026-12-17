@@ -16,6 +16,7 @@ import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.CloudInstance
+import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.romeupdate.InstanceUpdater
@@ -136,7 +137,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * Updates of the app from its GitHub releases. Not in a debug build: it is another app
      * (`cc.romeos.mobile.dev`), which a release would install beside, not over.
      */
-    val update: AppUpdater? = if (BuildConfig.DEBUG) null else AppUpdater(application, viewModelScope, ReleaseFeed(InstanceApi.defaultClient()), BuildConfig.VERSION_CODE)
+    val update: AppUpdater? = if (BuildConfig.DEBUG) null else AppUpdater(application, viewModelScope, ReleaseFeed(Http.client), BuildConfig.VERSION_CODE)
     /** What the Rome's updater keeps per Rome: the upgrade waited on, and the release the page handed over. */
     private val romeUpdatePrefs = application.getSharedPreferences("romeUpdate", Context.MODE_PRIVATE)
 
@@ -376,7 +377,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val request = Request.Builder().url("${login.origin}/api/auth/login")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
         runCatching {
-            InstanceApi.defaultClient().newCall(request).execute().use { response ->
+            Http.client.newCall(request).execute().use { response ->
                 response.headers("Set-Cookie").firstNotNullOfOrNull { cookie ->
                     cookie.substringBefore(';').takeIf { it.startsWith("rome_session=") }?.substringAfter('=')
                 }

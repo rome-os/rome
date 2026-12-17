@@ -4,7 +4,6 @@ import cc.romeos.mobile.romeupdate.UpgradeBackend
 import cc.romeos.mobile.romeupdate.UpgradeCheck
 import cc.romeos.mobile.romeupdate.UpgradeStarted
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -64,7 +63,7 @@ class InstanceSession(
  */
 class InstanceApi(
     val session: InstanceSession,
-    val http: OkHttpClient = defaultClient(),
+    val http: OkHttpClient = Http.client,
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
 
@@ -503,12 +502,6 @@ class InstanceApi(
     companion object {
         const val PAGE = 50
         private val JSON = "application/json".toMediaType()
-
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .pingInterval(25, TimeUnit.SECONDS)
-            .build()
 
         fun originOf(url: HttpUrl): String {
             val defaultPort = HttpUrl.defaultPort(url.scheme)
