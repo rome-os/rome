@@ -384,7 +384,7 @@ describe("ConnectionDetailBody — Discord's two kinds", () => {
   it("shows only Rome's bot on its card, with no own bot under it", async () => {
     renderBody(cardFor([app("authorized"), bot("b1", "discord", "Mochi")], "discord_app"));
 
-    expect(await screen.findByText("Servers")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add to server" })).toBeTruthy();
     expect(screen.queryByText("Mochi")).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect your own Discord bot" })).toBeNull();
   });
@@ -415,7 +415,7 @@ describe("ConnectionDetailBody — remaining channels", () => {
     mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
     renderBody(officialDiscord("authorized"));
 
-    expect(await screen.findByText("Servers")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add to server" })).toBeTruthy();
     const summary = screen.getByText("Rome Discord").closest("[data-slot=card]");
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(screen.getByText("This connection lets your agent")).toBeTruthy();

@@ -1,18 +1,9 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ellipsis, Plus, Trash2 } from "lucide-react";
-import {
-  Section,
-  SectionActions,
-  SectionDescription,
-  SectionHeader,
-  SectionHeading,
-  SectionTitle,
-} from "@rome-os/ui/page";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { List, ListRow, ListRowTitle } from "@/components/ui/list-row";
 import { openReservedPage, reservePageTab } from "@/lib/external-page";
 
 /** A server bound to this Rome, as the Discord bot's Worker lists it. */
@@ -205,7 +197,13 @@ export function DiscordServersSection() {
   }
 
   const addButton = (
-    <Button size="sm" onClick={() => void addToServer()} disabled={adding}>
+    <Button
+      variant="outline"
+      size="sm"
+      className="self-start"
+      onClick={() => void addToServer()}
+      disabled={adding}
+    >
       <Plus data-icon="inline-start" aria-hidden />
       {t("channels.discordApp.add")}
     </Button>
@@ -229,58 +227,52 @@ export function DiscordServersSection() {
   );
   const errorLine = actionError && <p className="text-aux text-destructive-fg">{actionError}</p>;
 
+  // Laid out as Slack's page lays out its workspaces: one list, each server
+  // with the switch Slack shows for its workspace, then the add button.
   return (
-    <Section className="gap-3">
-      <SectionHeader className="items-center">
-        <SectionHeading>
-          <SectionTitle className="text-ui font-medium">
-            {t("channels.discordApp.servers")}
-          </SectionTitle>
-          {servers !== null && servers.length > 0 && (
-            <SectionDescription>{t("channels.discordApp.howTo")}</SectionDescription>
-          )}
-        </SectionHeading>
-        <SectionActions>{addButton}</SectionActions>
-      </SectionHeader>
+    <div className="flex flex-col gap-4">
       {servers !== null && servers.length === 0 && !loadError ? (
         <div className="rounded-12 border border-dashed border-border-strong px-4 py-8 text-center text-ui text-muted-foreground">
           {t("channels.discordApp.empty")}
         </div>
-      ) : (
-        <ul className="grid gap-2">
-          {servers?.map((server) => (
-            <li key={server.serverId} className="grid">
-              <Card className="gap-3 p-3">
-                <div className="flex items-center gap-3">
-                  <Mark name={server.serverName || "?"} icon={server.serverIcon} />
-                  <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
-                    {server.serverName || server.serverId}
-                  </span>
-                  {removing === server.serverId ? (
-                    <span className="text-aux text-muted-foreground">
-                      {t("channels.discordApp.removing")}
-                    </span>
-                  ) : (
-                    serverMenu(server)
+      ) : servers !== null && servers.length > 0 ? (
+        <List asChild className="overflow-hidden rounded-12 border border-border-subtle">
+          <ul>
+            {servers.map((server) => (
+              <ListRow key={server.serverId} asChild className="flex-col items-stretch gap-3">
+                <li>
+                  <div className="flex items-center gap-3">
+                    <Mark name={server.serverName || "?"} icon={server.serverIcon} />
+                    <ListRowTitle className="min-w-0 flex-1 truncate">
+                      {server.serverName || server.serverId}
+                    </ListRowTitle>
+                    {removing === server.serverId ? (
+                      <span className="text-aux text-muted-foreground">
+                        {t("channels.discordApp.removing")}
+                      </span>
+                    ) : (
+                      serverMenu(server)
+                    )}
+                  </div>
+                  {server.installationId && (
+                    <CommunityTrustSwitch
+                      community="server"
+                      installationId={server.installationId}
+                      trusted={server.trusted}
+                      readAt={reads}
+                      disabled={removing === server.serverId}
+                      onChanged={load}
+                    />
                   )}
-                </div>
-                {server.installationId && (
-                  <CommunityTrustSwitch
-                    community="server"
-                    installationId={server.installationId}
-                    trusted={server.trusted}
-                    readAt={reads}
-                    disabled={removing === server.serverId}
-                    onChanged={load}
-                  />
-                )}
-              </Card>
-            </li>
-          ))}
-        </ul>
-      )}
+                </li>
+              </ListRow>
+            ))}
+          </ul>
+        </List>
+      ) : null}
       {loadFailed}
       {errorLine}
-    </Section>
+      {addButton}
+    </div>
   );
 }

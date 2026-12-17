@@ -75,7 +75,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
 
 /** Opens the "…" menu of the tile named `name`. */
 async function openMenuOf(name: string) {
-  const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
+  const tile = (await screen.findByText(name)).closest("[data-slot=list-row]") as HTMLElement;
   const trigger = within(tile).getByRole("button", { name: "More" });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
   return screen.findByRole("menu");
@@ -109,14 +109,16 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(calls).not.toContain("GET /api/connections/discord-app/servers");
   });
 
-  it("lists servers, with how to reach Rome under the heading", async () => {
+  it("lists servers in one list, as Slack lists its workspaces, with Add to server below", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
     section();
-    expect(await screen.findByText("Ray's Lab")).toBeTruthy();
-    expect(screen.getByText("@Rome in a channel.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
+    const row = (await screen.findByText("Ray's Lab")).closest("[data-slot=list-row]");
+    expect(row?.closest("[data-slot=list]")).toBeTruthy();
+    expect(screen.queryByText("Servers")).toBeNull();
+    const add = screen.getByRole("button", { name: "Add to server" });
+    expect(row?.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("removes a server from its menu and reads the list again", async () => {

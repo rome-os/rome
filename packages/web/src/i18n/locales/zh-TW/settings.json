@@ -782,8 +782,6 @@
       "loadFailed": "無法載入你的伺服器。",
       "addFailed": "無法開啟 Discord，請重試。",
       "removeFailed": "無法移除 {{name}}，請重試。",
-      "howTo": "在頻道中 @Rome。",
-      "servers": "伺服器",
       "empty": "加到伺服器後，就能在頻道裡 @Rome。",
       "manage": "更多"
     },

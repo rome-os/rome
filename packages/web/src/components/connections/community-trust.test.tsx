@@ -62,7 +62,7 @@ const discordServers = (trusted: Set<string>) => ({
 });
 
 const switchOf = async (name: string) => {
-  const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
+  const tile = (await screen.findByText(name)).closest("[data-slot=list-row]") as HTMLElement;
   return within(tile).queryByRole("switch", { name: TRUST_SERVER });
 };
 
@@ -71,7 +71,7 @@ describe("the switch on each Discord server", () => {
     const { trusted, calls } = server({
       "/api/connections/discord-app/servers": discordServers,
     });
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    render(<DiscordServersSection />);
 
     const toggle = (await switchOf("Ray's Lab"))!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -97,7 +97,7 @@ describe("the switch on each Discord server", () => {
         return discordServers(each);
       },
     });
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    render(<DiscordServersSection />);
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -123,7 +123,7 @@ describe("the switch on each Discord server", () => {
       if (refuseNext && init?.method === "DELETE") throw new Error("Rome is unreachable");
       return answer(input, init);
     }) as typeof fetch);
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    render(<DiscordServersSection />);
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -148,7 +148,7 @@ describe("the switch on each Discord server", () => {
       null,
       held,
     );
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    render(<DiscordServersSection />);
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -164,7 +164,7 @@ describe("the switch on each Discord server", () => {
 
   it("offers no switch on a server whose installation Rome Cloud did not name", async () => {
     server({ "/api/connections/discord-app/servers": discordServers });
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    render(<DiscordServersSection />);
 
     expect(await switchOf("Old Hikes")).toBeNull();
   });
@@ -174,7 +174,7 @@ describe("the switch on each Discord server", () => {
       { "/api/connections/discord-app/servers": discordServers },
       "Rome can't tell which communities it is in right now. Try again later.",
     );
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    render(<DiscordServersSection />);
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);

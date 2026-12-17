@@ -782,8 +782,6 @@
       "loadFailed": "Couldn't load your servers.",
       "addFailed": "Couldn't open Discord. Try again.",
       "removeFailed": "Couldn't remove {{name}}. Try again.",
-      "howTo": "@Rome in a channel.",
-      "servers": "Servers",
       "empty": "Add Rome to a server to @mention it in channels.",
       "manage": "More"
     },
