@@ -1286,6 +1286,11 @@ export function Chat({
     setShareMode(false);
     setSelectedShareTurns(new Set());
   }, []);
+  // A chat opened by its link is known to be on a connection only once its
+  // kind is read: a share started before then ends.
+  useEffect(() => {
+    if (onConnection) exitShareMode();
+  }, [onConnection, exitShareMode]);
 
   const toggleShareTurn = useCallback((turnId: string) => {
     setSelectedShareTurns((prev) => {
@@ -2131,8 +2136,10 @@ export function Chat({
   );
   // A `session_running` event or a reconnect kicks the poll, so its timer is
   // only a fallback for a lost event.
+  // A chat on a connection's turns are not followed by its chat id: its
+  // reread brings what they said.
   const kickTurnPoll = useTurnPoll(
-    activeSessionId,
+    onConnection ? null : activeSessionId,
     { paused: isActiveSessionStreaming, revision: streamReconnectRevision },
     pollTurns,
   );
@@ -3706,6 +3713,8 @@ export function Chat({
           <TraceDrawer
             target={traceDrawerTarget}
             onClose={closeTraceDrawer}
+            // A chat on a connection's raw trace is not served.
+            readOnly={onConnection}
             outlet={toolTrace.outlet}
             actions={toolTrace.actions}
             renderInlineBlock={(block, key) =>
