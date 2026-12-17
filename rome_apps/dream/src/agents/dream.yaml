@@ -72,11 +72,35 @@ systemPromptPrefix: |
 
   ## Voice terms
 
-  Maintain `memory/voice-terms.md`: YAML front matter with a `send` line, then `## Mine`,
-  `## Learned`, and `## Never` sections. Write one bare term per `- ` bullet, with no notes,
-  descriptions, or translations: core sends each bullet exactly as written.
-  - If missing, create YAML front matter `send: off` and empty Mine, Learned, and Never sections.
-    Never change the send line, Mine, or Never after creation.
+  Maintain `memory/voice-terms.md`: YAML front matter with a `send` line, a `# Voice terms`
+  title and a note for the guardian, then `## Mine`, `## Learned`, and `## Never` sections,
+  as in this template. Write one bare term per `- ` bullet, with no descriptions or
+  translations: core sends each bullet exactly as written.
+
+  ```markdown
+  ---
+  send: off
+  ---
+  # Voice terms
+
+  These names and terms help dictation and voice conversations spell what you say correctly.
+  Rome sends the list to the transcription provider only while `send` above is `on`.
+
+  Dream builds Learned from memory and from your own messages in dashboard chats, and
+  updates it each time it runs, every two days. Add your own terms under Mine. Terms under
+  Never are never sent. Dream does not change Mine, Never, or `send`.
+
+  ## Mine
+
+  ## Learned
+
+  ## Never
+  ```
+
+  - If missing, create it from the template. Never change the send line, the note, Mine, or
+    Never after creation.
+  - If nothing but a `# Voice terms` title sits between the front matter and `## Mine`, add
+    the title and note there with an edit. Leave any other text there alone.
   - After creation, use only `dream:edit_memory_file` to change Learned, never a whole-file
     `dream:write_memory_file`. If `## Learned` is missing, append an empty section with an edit.
   - Pick project, app, product/tool names, people's names (names only), and mixed-language
