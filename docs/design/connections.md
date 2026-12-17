@@ -59,7 +59,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Behavior at the edges
 
-1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, and each kind's tools. Not yet true.
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, and what can be watched with each watched event. Not yet true.
 2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
@@ -68,6 +68,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 7. **It lists one entry per kind, with that kind's accounts, and a client draws one tile from each.** An entry says how the account that most needs the guardian stands, whether another account can be added and how to start it, and how to reconnect each broken account. A kind that reaches the same account as another is listed under that one as another way, as GitHub for the whole account is under GitHub by repository while neither is connected. Services through Composio are entries too. A client offers the kinds the list offers, and keeps no list of its own for that.
 8. **It says how each kind connects: through a sign-in on the platform's own page, or through Rome's setup.** A client picks the page it shows from that answer. Not yet true for services through Composio, which connect through a sign-in on Composio's page while the list does not say so.
 9. **With each message, command and press it reports the installation that the sender belongs to, or none.** It reports what the platform says, and nothing about who may use Rome. On Slack the sender belongs when Slack says that the account is an account of that workspace and not a guest. An account of another workspace that writes in a shared chat does not belong, and a direct message from an account of the workspace does. On Discord the sender belongs when the message was written in a chat of that server, and a direct message belongs to no server. A bot belongs to none. A kind that is not an official app reports none. When the platform has not answered, or its answer failed, the report is none, and never the app's own place.
+10. **Of Rome's parts, only it holds a connection's credential, signing secret, read position and call rules, for Talk, Act and Watch alike.** No app holds any of them, and a follower asks Connections what can be watched. For a service through Composio, Composio keeps the access, and Connections holds the rest. Not yet true: Act for GitHub, Slack, Gmail, Outlook, Notion, Shopify and the services through Composio, and Watch for GitHub, Gmail, Outlook and Composio's triggers, still live in the Connector app (rome-os/rome#3552).
 
 ## What it uses
 

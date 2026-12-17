@@ -218,6 +218,38 @@ describe("feature-local proactive sources", () => {
     expect(ids.some((id) => id.startsWith("task:delayed:failed:"))).toBe(true);
     expect(ids.some((id) => /visitor|approval|fresh-failure|routine:event/.test(id))).toBe(false);
   });
+  it("says why a provider failure stopped a failed task, until when and whether it continues", async () => {
+    const s = setup();
+    const failed = { lastOutcome: "failed", reportGivenUp: true };
+    s.fixture.tasks = [s.task("quota", failed), s.task("login", failed), s.task("plain", failed)];
+    s.deps.stoppedChats = async () => [
+      {
+        chatId: "quota",
+        part: {
+          provider: "anthropic",
+          reason: "quota",
+          until: "2026-12-17T03:00:00.000Z",
+          continues: true,
+        },
+      },
+      { chatId: "login", part: { provider: "openai", reason: "login" } },
+    ];
+    const facts = new Map(
+      (await s.collect({ ...context, timeZone: "America/Los_Angeles" })).map((item) => [
+        item.title,
+        item.facts,
+      ]),
+    );
+    expect(facts.get("quota")).toBe(
+      "The task stopped because Claude reached its usage limit, until Dec 16, 7:00 PM PST. Rome continues it by itself once that ends.",
+    );
+    expect(facts.get("login")).toBe(
+      "The task stopped because ChatGPT could not sign in. It stays stopped until someone continues it from its chat.",
+    );
+    expect(facts.get("plain")).toBe(
+      "The task's latest work failed and its outcome has not been reported.",
+    );
+  });
   it("never leaks guardian connection health to visitors and recognizes a repaired then broken version", async () => {
     const s = setup();
     s.fixture.connections = [
