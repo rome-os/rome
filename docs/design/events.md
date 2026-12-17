@@ -25,7 +25,7 @@ Events carries word that something happened from the part of Rome that saw it to
 | Data | What an event carries: a JSON object. Data over 256 KB is owed to no subscription. |
 | Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |
 | Event id | The publisher's name for one happening, the same each time it publishes that happening again, such as a mailbox and a message id. An event published without one is new each time, and Events names it. |
-| Repeat | A publish with an event id first published on the topic less than eight days before. It keeps nothing new and reaches nobody. |
+| Repeat | A publish with the id of an event published on the topic less than eight days before. It keeps nothing new and reaches nobody. |
 | Ordering key | A name for a group of events on one topic that are handled in the order published, such as one mailbox. It is not tied to the publisher. |
 | Subscription | A kept place on one topic where each event published after it was made waits until a handler takes or rejects it. Only Rome itself makes one; apps listen. |
 | Subscription name | The name that finds a subscription again after a restart. |
@@ -37,7 +37,7 @@ Events carries word that something happened from the part of Rome that saw it to
 ## Constraints
 
 - **Events never drops an owed event.** It is owed until a handler takes or rejects it, however long that takes. Case: mail owed while a Gmail connection is broken for a week is still owed when it is reconnected. Not yet true: W16c makes it true for mail.
-- **One happening is one event, for eight days.** A publish with an id first published on the topic less than eight days before keeps nothing new and reaches nobody. Eight days after that first publish, the same id is a new event. Not yet true: W16b makes it true.
+- **One happening is one event, for eight days.** A publish with the id of an event published on the topic less than eight days before keeps nothing new and reaches nobody. Eight days after that event was published, the same id is a new event. Not yet true: W16b makes it true.
 - **Events of one ordering key reach a subscription one at a time, in the order published.** A later event of the key waits while an earlier one is owed, and while a detached handler is still working on one. Not yet true: W16c makes it true for mail.
 - **A publish that is rolled back reaches nobody.** Nothing of it is kept, and no handler or listener sees it. Not yet true: W16b makes it true.
 - **A listener gets an event at most once, and only if it was listening when the event was published.** Not yet true: W16b makes it true.
@@ -91,7 +91,7 @@ It uses no other part of Rome.
 
 - **`publish` is synchronous and joins the caller's transaction.** better-sqlite3 runs a transaction without waiting, so only a synchronous call can join one. This is for Watch once it moves into core: a reader can then save where it read up to and publish what it read in one step, and never publish twice or lose an event between the two. No caller joins a transaction yet.
 - **Each event is kept once, and what each subscription owes is kept apart.** Table `events` holds one row per event, with its data; table `event_deliveries` holds one small row per subscription and event it still owes, with no copy of the data. Pub/Sub keeps a message once per topic and its acknowledgements per subscription in the same way. The event row is also what catches a repeat: it is kept eight days, and longer while a subscription owes it. Its sequence number names one publish, so a rolled-back publish and a committed retry with the same id are told apart. Subscriptions are not stored; code makes them at boot.
-- **A subscription answers each event, and the answer deletes that event's row**, as in Pub/Sub and SQS FIFO. An offset, as Kafka keeps, says only that everything before a point is done, so one mailbox's stuck mail would hold up every mailbox behind it.
+- **A subscription answers each event, and the answer deletes the subscription's owed row for it**, while the event itself stays, as in Pub/Sub and SQS FIFO. An offset, as Kafka keeps, says only that everything before a point is done, so one mailbox's stuck mail would hold up every mailbox behind it.
 - **Events lives inside Rome, not in a separate broker.** Rome is one process on SQLite, and only a write in the same database can join the caller's transaction.
 - **Making a subscription and attaching its handler are two steps.** A subscriber whose work must wait makes its subscription at boot and misses nothing.
 - **`subscribe` and `listen` are two calls, not one call with an option.** They differ in whether Events keeps anything, and an option would allow combinations that mean nothing.
@@ -109,7 +109,7 @@ It uses no other part of Rome.
 - **Offsets and seeking, as in Kafka.** No part of Rome replays a topic from a point, and an offset cannot let one ordering key wait while others go on.
 - **A copy of the data for each subscription.** It saves nothing to read, and a topic with several subscriptions would keep its data several times.
 - **Filters on data.** A subscription that skips some events of its topic would need its own order and its own owed events, so it would be a second subscription in disguise.
-- **A history of published events.** No part of Rome reads one. An event is deleted once every subscription has taken or rejected it, and only its id is kept, for eight days.
+- **A history of published events.** No part of Rome reads one. An event, with its data, is kept for eight days after it was published, or longer while a subscription still owes it, and then deleted. Data over 256 KB is not kept: its event keeps `{}`.
 - **A dead-letter topic.** A handler that can never take an event rejects it. A handler that keeps failing has a bug, which the log shows.
 - **A delay chosen by the handler.** One schedule, plus `retryNow` when the subscriber knows its wait is over, serves every subscriber.
 
