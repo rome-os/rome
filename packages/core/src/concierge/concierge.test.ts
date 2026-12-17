@@ -9192,7 +9192,7 @@ describe("Concierge tasks started for a guardian message", () => {
       expect(await statusOf(s, "g1")).toBe("working");
       const refused = await s.tool("react", { emoji: "👌" });
       expect(refused.isError).toBeFalsy();
-      expect(refused.content[0].text).toContain("a task still works on this message");
+      expect(refused.content[0].text).toContain("a task still follows this message");
       expect(s.reactions.has(`${CONCIERGE_CHAT}:g1`)).toBe(false);
       expect(await statusOf(s, "g1")).toBe("working");
     });

@@ -483,10 +483,11 @@ export async function buildConciergeTools(
       .filter((row) => row.role === "user")
       .map((row) => row.id);
 
-  // A message a task still works on keeps its 👀 until the task's result is
-  // told: a reaction there would read as done (docs/domains/chats.md#reaction).
+  // A message a task still follows shows how that task stands until its
+  // result is told: a reaction there would read as done
+  // (docs/domains/chats.md#reaction).
   const TASK_WORKS_ON_IT =
-    "Not reacted: a task still works on this message, so it shows 👀 until the task's result is told.";
+    "Not reacted: a task still follows this message, and its status follows that task until its result is told. Answer it in one short line with say instead.";
 
   // A reaction in a chat on a connection: one emoji on the turn's message,
   // sent to the platform. It cannot be taken back there, and no message status
