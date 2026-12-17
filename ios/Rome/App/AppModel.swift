@@ -563,9 +563,11 @@ final class Workspace {
     /// What kind of chat `session` is, for a link to it: a task chat, a
     /// Concierge topic chat, or nil for any other agent's chat.
     nonisolated static func chatLinkTarget(_ session: ChatSession) -> SearchHitTarget? {
-        if session.triggerKind == ChatSession.taskChatTrigger { return .taskChat(session.id, title: session.name) }
-        if session.agentName == ChatSession.conciergeAgent { return .topic(session.id) }
-        return nil
+        switch session.chatKind {
+        case "task": return .taskChat(session.id, title: session.name)
+        case "topic", "main": return .topic(session.id)
+        default: return nil
+        }
     }
 
     /// Whether topic chat `chatId` is archived: it opens read only.

@@ -27,7 +27,6 @@ import {
 import {
   activeSessionFromPath,
   type ChatKind,
-  chatKind,
   chatPath,
   isChatPath,
   MAIN_CHAT_PATH,
@@ -98,9 +97,11 @@ export function useChatListFollowsRoute(mainChatId: string | null): void {
   const openId = activeSessionFromPath(location.pathname, mainChatId);
   const loadedKind = (id: string): ChatKind | null => {
     const session = findCachedChatSession(queryClient, id);
-    if (session) return chatKind(session, mainChatId);
-    const topics = queryClient.getQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY);
-    return topics?.chats.some((chat) => chat.id === id) ? "topic" : null;
+    if (session) return session.kind;
+    const row = queryClient
+      .getQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY)
+      ?.chats.find((chat) => chat.id === id);
+    return row ? (row.main ? "main" : "topic") : null;
   };
   const known = openId !== null ? loadedKind(openId) : null;
   const { data: fetched } = useQuery({
@@ -117,8 +118,7 @@ export function useChatListFollowsRoute(mainChatId: string | null): void {
     pathname: location.pathname,
     state: location.state,
     mainChatId,
-    kindOf: (id) =>
-      id === openId ? (known ?? (fetched ? chatKind(fetched, mainChatId) : null)) : null,
+    kindOf: (id) => (id === openId ? (known ?? fetched?.kind ?? null) : null),
   });
   const applied = useRef<string | null>(null);
   const routeKey = `${location.key}:${location.pathname}`;

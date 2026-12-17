@@ -114,6 +114,15 @@ An agent outside Rome, such as a Dot, Muse or another Rome, that talks to Rome t
 - The dashboard shows assistants' chats on one Assistants page, one chat at a time: it opens on the chat that moved last, and its header switches to another assistant, each marked with its kind. The page stays off the sidebar until the guardian adds it. Assistants' chats are not in the dashboard's chat list.
 - Another Rome is an assistant, but the dashboard does not list it. Rome can still message it, and its messages still reach Rome.
 
+## Chat kind
+
+What a dashboard chat is: a [main chat](#main-chat), a [topic chat](#topic-chat), a [task chat](#task-chat), a [fork chat](#fork-chat), a [common chat](#common-chat) or a [visitor chat](#visitor-chat).
+
+- Core decides a chat's kind from what the chat records: its agent, its owner, what started it and the chat it was forked from. Every client reads the kind off the chat, as `kind` in `GET /chat/sessions`, `GET /chat/sessions/:id` and search, and never works it out again. `appMain` marks an [app main chat](#app-main-chat).
+- A chat keeps its kind whoever opens it and whether or not it is archived. Another owner's main chat is a main chat and an archived topic chat is a topic chat, so the dashboard shows each as the Concierge chat it is.
+- `GET /concierge/chats` lists Concierge chats by the same decision, each marked `main` when it is its owner's main chat.
+- The iOS app, reading an older server that sends no `kind`, works the kind out as that server's dashboard did.
+
 ## Common chat
 
 A dashboard chat a person starts themselves, in a project. The dashboard calls it a chat.
@@ -175,7 +184,7 @@ A dashboard chat where its owner talks with their Concierge: a [main chat](#main
 - A Concierge chat is a chat of its own, not a thread. What is said in one does not show in another, and each has its own agent session.
 - The Concierge reads another Concierge chat of the same owner when the question needs it, and not on every turn. What it keeps across chats is what it writes to memory, follows and tasks.
 - While the Concierge is on, the guardian and every dashboard admin each have their own Concierge. App users have none.
-- The guardian and every dashboard admin open any Concierge chat and send messages into it, like any other chat. My chats and search show a person their own. All chats also shows other owners' topic chats. A fork or a subagent session of it, or of a task chat it started, has its owner from the moment it is made.
+- The guardian and every dashboard admin open any Concierge chat and send messages into it, like any other chat. It opens as a Concierge chat, whoever owns it. My chats and search show a person their own. All chats also shows other owners' topic chats. A fork or a subagent session of it, or of a task chat it started, has its owner from the moment it is made.
 - Its follows and unfinished tasks go to its owner's main chat when it is archived or deleted, and everything that reported to it stays its owner's. Archiving or deleting it can instead stop them, when the person who does it chooses so.
 - A dashboard admin dropped from the allow-list keeps their Concierge chats and follows, and what they follow [goes on being delivered there](../architecture/concierge.md), which they cannot open until they are back on the list.
 - Each follow sends its alerts to one Concierge chat: the one it was followed from, until its owner **moves** it to another. One owner follows one thing once, whatever chat asks for it. Two owners may follow the same thing, and each hears it.

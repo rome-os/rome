@@ -13,7 +13,7 @@ import { LIVE_QUERY_OPTIONS, patchQueries } from "@/lib/query-client";
 import { useSettings } from "@/hooks/use-settings";
 import { mainAgentDisplayName } from "@/lib/agent-name";
 
-export { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "@/lib/chat-session";
+export { CONCIERGE_AGENT_ID } from "@/lib/chat-session";
 /** The guardian's main Concierge chat's id. A visitor's main chat has its own, which the server answers. */
 export const CONCIERGE_CHAT_ID = "concierge";
 /** The Concierge chat and its unread count; invalidate it to recount. */

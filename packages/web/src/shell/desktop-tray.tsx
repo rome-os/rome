@@ -10,7 +10,7 @@ import { useAppsList } from "@/hooks/use-apps";
 import { findCachedChatSession } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHATS_QUERY_KEY, useConciergeChatsQuery } from "@/hooks/use-concierge";
 import { appDisplayName } from "@/lib/app-display-name";
-import { chatKind } from "@/lib/chat-session";
+import { isConciergeChatKind } from "@/lib/chat-session";
 import type { DesktopTrayBridge, DesktopTrayChat } from "@/lib/electron-shell";
 
 /**
@@ -59,7 +59,7 @@ export function recountAfterTurn(
   }
   if (absent.has(sessionId)) return;
   const held = findCachedChatSession(queryClient, sessionId);
-  if (held && chatKind(held) !== "topic") return;
+  if (held && !isConciergeChatKind(held.kind)) return;
   void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY }).then(() => {
     if (!listed(queryClient.getQueryData(CONCIERGE_CHATS_QUERY_KEY))) absent.add(sessionId);
   });

@@ -25,6 +25,13 @@ export {
   widgetStatTone,
 } from "@rome-os/app-runtime";
 
+/**
+ * What kind a dashboard chat is, in the words of docs/domains/chats.md#chat-kind.
+ * Core decides it, and every client reads it off the chat: `main` is any
+ * owner's main chat, and a fork of a Concierge chat is a `topic`.
+ */
+export type ChatKind = "main" | "topic" | "task" | "fork" | "common" | "visitor";
+
 /** Error core stores as a turn's assistant content when model resolution fails
  * before the turn runs. It carries the trace error event's fields. */
 export type StoredErrorPart = Pick<

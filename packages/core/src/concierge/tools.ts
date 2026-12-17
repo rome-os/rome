@@ -649,7 +649,7 @@ export async function buildConciergeTools(
       chats.filter(isConciergeChat).map(async (chat) => ({
         chatId: chat.id,
         title: chat.name,
-        kind: service.isMainChat(chat)
+        kind: isMainConciergeChat(chat)
           ? "main chat"
           : isAppMainChat(chat)
             ? "app main chat"

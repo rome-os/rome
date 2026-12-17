@@ -58,13 +58,12 @@ import { SlotProvider } from "../components/slot";
 import { RomeShellLayout } from "./RomeShellLayout";
 import { resetVoiceCallForTests, startCall } from "@/lib/voice-conversation/call";
 
-const CONCIERGE_AGENT = "core:concierge";
 // What the server answers for each chat id, as `GET /api/chat/sessions/:id`.
 const sessions: Record<string, Record<string, unknown>> = {
-  topic: { id: "topic", agentName: CONCIERGE_AGENT },
-  task: { id: "task", triggerKind: "concierge" },
-  mine: { id: "mine" },
-  fork: { id: "fork", parentSessionId: "mine" },
+  topic: { id: "topic", kind: "topic" },
+  task: { id: "task", kind: "task" },
+  mine: { id: "mine", kind: "common" },
+  fork: { id: "fork", kind: "fork" },
 };
 let fetched: string[] = [];
 
@@ -177,7 +176,7 @@ describe("the shell keeps the chat list's mode with the open chat", () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(
       ["chat-sessions", "active", "mine"],
-      [{ id: "listed-task", triggerKind: "concierge" }],
+      [{ id: "listed-task", kind: "task" }],
     );
     openShell("/chat/listed-task", queryClient);
     await waitFor(() => expect(readChatListMode()).toBe("concierge"));

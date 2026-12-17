@@ -714,12 +714,13 @@ export function Chat({
     isTaskChat,
     taskOf,
     projectPath,
-    isConciergeSession,
+    kind: sessionKind,
     pinnedModel,
     applySession,
   } = useSessionIdentity(mainSessionId);
-  // The main chat is never archived or deleted, so its menu offers neither.
-  const isMainChat = concierge && mainSessionId === conciergeMainChatId;
+  // A main chat, the signed-in person's or another owner's, is never archived
+  // or deleted, so its menu offers neither.
+  const isMainChat = concierge && (mainSessionId === conciergeMainChatId || sessionKind === "main");
   // The open chat's model pick, shown as soon as the guardian makes it. It is
   // stored on the chat and the next turn runs on it.
   const [pickedModel, setPickedModel] = useState<{ sessionId: string; value: string } | null>(null);
@@ -1484,10 +1485,7 @@ export function Chat({
     [mainSessionId, setArchived],
   );
 
-  // An archived topic chat is in no active list, so it opens as an ordinary
-  // chat: the session itself says it is a topic chat.
-  const isTopicChat =
-    !isMainChat && mainSessionId !== conciergeMainChatId && (concierge || isConciergeSession);
+  const isTopicChat = concierge && !isMainChat;
   // Pins or unpins the open topic chat; the chat list and this header read it again.
   const togglePin = useCallback(async () => {
     if (!mainSessionId) return;
