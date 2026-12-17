@@ -920,8 +920,10 @@ class ComposioApiHandler implements RomeAppApiHandler {
     }
 
     // Gmail's announcements for Rome's Google connection, deposited by Rome
-    // Cloud's Google gateway and signed with this instance's own secret.
-    if (rawHeader(request.headers, GOOGLE_DEPOSIT_HEADER) === "1") {
+    // Cloud's Google gateway and signed with this instance's own secret. On
+    // its own path the path says so; on the route alone, the header.
+    const service = request.path[1];
+    if (service === "google" || rawHeader(request.headers, GOOGLE_DEPOSIT_HEADER) === "1") {
       return await handleGoogleDeposit(
         this.ctx,
         request.body ?? new Uint8Array(0),
@@ -931,7 +933,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
 
     // Microsoft Graph's notifications for Rome's Outlook connection, deposited
     // by Rome Cloud's Microsoft gateway and signed with this instance's own secret.
-    if (rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
+    if (service === "microsoft" || rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
       return await handleMicrosoftDeposit(
         this.ctx,
         request.body ?? new Uint8Array(0),

@@ -456,6 +456,29 @@ describe("connector API GitHub webhook outbox", () => {
     sqlite.close();
   });
 
+  it("checks a request on Google's or Microsoft's path as that service's, whatever its headers", async () => {
+    const { db, sqlite } = migratedDb();
+    const ctx = {
+      db,
+      repositories: { settings: { get: async () => null, set: async () => {} } },
+      runAction: rs.fn(async () => ({ status: "ok" })),
+      log: { debug: rs.fn(), warn: rs.fn(), error: rs.fn(), info: rs.fn() },
+    } as unknown as RomeAppContext;
+    const api = createApiHandler(ctx);
+    const unsigned = (service: string) =>
+      ({
+        path: ["webhook", service],
+        method: "POST",
+        headers: { host: "rome.test" },
+        body: new TextEncoder().encode("{}"),
+      }) as unknown as RomeAppApiRequest;
+
+    // Not dropped as a Composio delivery with no Composio account (202).
+    expect((await api.handle(unsigned("google"))).status).toBe(401);
+    expect((await api.handle(unsigned("microsoft"))).status).toBe(401);
+    sqlite.close();
+  });
+
   it("retries an event left unpublished on a delivery after its backoff", async () => {
     const { db, sqlite } = migratedDb();
     const runAction = rs
