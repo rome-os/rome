@@ -214,12 +214,11 @@ export async function resolveGithubHookSetup(
  * first subscribe and reused thereafter so existing hooks keep verifying. */
 export async function ensureGithubWebhookSecret(deps: AppActionRuntimeDeps): Promise<string> {
   const settings = new SettingsStore(deps.appContext.db);
-  let secret = await settings.get("githubWebhookSecret");
-  if (!secret) {
-    secret = randomBytes(32).toString("hex");
-    await settings.set("githubWebhookSecret", secret);
-  }
-  return secret;
+  const secret = await settings.get("githubWebhookSecret");
+  if (secret) return secret;
+  // Two first subscribes in separate action workers may both mint one; the
+  // first stored wins, so every hook is registered with the same secret.
+  return settings.setIfAbsent("githubWebhookSecret", randomBytes(32).toString("hex"));
 }
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {

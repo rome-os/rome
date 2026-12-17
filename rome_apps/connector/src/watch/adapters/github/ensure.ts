@@ -13,7 +13,10 @@ import {
   resolveGithubHookSetup,
   subscribeGithubWebhook,
 } from "../../../actions/connector-github-subscribe/index.js";
-import { hasLegacyWebhook } from "../../../actions/connector-github-subscribe/legacy-webhook-migration.js";
+import {
+  hasLegacyWebhook,
+  LegacyHookKeptError,
+} from "../../../actions/connector-github-subscribe/legacy-webhook-migration.js";
 import {
   createGithubHookClient,
   type GithubHook,
@@ -116,9 +119,10 @@ export async function ensureGithubEvent(
       secret: await input.secret(),
     });
   } catch (err) {
-    // A failed move leaves the legacy hook in place, and it still delivers the event, so the
-    // event stays subscribed and the next check tries the move again.
-    if (!delivering) throw err;
+    // A move that changed nothing leaves the legacy hook delivering the event, so the event
+    // stays subscribed and the next check tries the move again. Any other failure may have
+    // left two hooks delivering, so it surfaces.
+    if (!delivering || !(err instanceof LegacyHookKeptError)) throw err;
     migrateLog.warn("legacy hook move failed", {
       event: input.event,
       error: err instanceof Error ? err.message : String(err),

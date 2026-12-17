@@ -51,6 +51,16 @@ export class SettingsStore {
       });
   }
 
+  /** Stores `value` only when `key` has none, and returns the value kept. When
+   * two writers race, both get the first one's value. */
+  async setIfAbsent(key: SettingsKey, value: string): Promise<string> {
+    await this.db.connection
+      .insert(settings)
+      .values({ key, value, updatedAt: new Date() })
+      .onConflictDoNothing({ target: settings.key });
+    return (await this.get(key)) ?? value;
+  }
+
   async delete(key: SettingsKey): Promise<void> {
     await this.db.connection.delete(settings).where(eq(settings.key, key));
   }

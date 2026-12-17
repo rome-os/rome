@@ -144,6 +144,57 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
     expect(ops).toEqual(["list", "list", "update:3", "create"]);
   });
 
+  it("fails when the replacement exists but the old hook cannot be deleted", async () => {
+    const { client, ops } = makeClient([hook(3, RELAY_URL, ["push"])]);
+    client.updateHook = async (hookId) => {
+      ops.push(`update:${hookId}`);
+      throw Object.assign(new Error("validation failed"), { status: 422 });
+    };
+    client.deleteHook = async (hookId) => {
+      ops.push(`delete:${hookId}`);
+      throw new Error("delete refused");
+    };
+    const run = ensureGithubEvent({
+      client,
+      targetName: "acme/widgets",
+      targetField: "repository.full_name",
+      canonicalName: async () => "acme/widgets",
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL],
+      event: "push",
+      dryRun: false,
+      secret: async () => "s3cret",
+    });
+    await expect(run).rejects.toThrow("delete refused");
+    expect(ops).toEqual(["list", "list", "update:3", "create:push", "delete:3", "delete:3"]);
+  });
+
+  it("deletes the old hook on a second try after one failure", async () => {
+    const { client, ops } = makeClient([hook(3, RELAY_URL, ["push"])]);
+    client.updateHook = async () => {
+      throw Object.assign(new Error("validation failed"), { status: 422 });
+    };
+    let deletes = 0;
+    client.deleteHook = async (hookId) => {
+      ops.push(`delete:${hookId}`);
+      deletes += 1;
+      if (deletes === 1) throw new Error("try again");
+    };
+    const state = await ensureGithubEvent({
+      client,
+      targetName: "acme/widgets",
+      targetField: "repository.full_name",
+      canonicalName: async () => "acme/widgets",
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL],
+      event: "push",
+      dryRun: false,
+      secret: async () => "s3cret",
+    });
+    expect(state).toBe("existing");
+    expect(ops).toEqual(["list", "list", "create:push", "delete:3", "delete:3"]);
+  });
+
   it("keeps one hook when both URLs have one, so no event is delivered twice", async () => {
     const { run, ops } = ensure(
       [hook(1, HOOK_URL, ["push"]), hook(3, RELAY_URL, ["issues"])],

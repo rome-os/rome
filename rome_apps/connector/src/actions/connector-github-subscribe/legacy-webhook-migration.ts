@@ -45,6 +45,22 @@ export interface LegacyWebhookMigrationResult {
   deletedDuplicates: number;
 }
 
+/**
+ * The move to `hookUrl` failed before it changed any hook, so the legacy hook
+ * still delivers what it did. Any other error from {@link migrateLegacyWebhook}
+ * may have left hooks changed.
+ */
+export class LegacyHookKeptError extends Error {
+  readonly status: unknown;
+
+  constructor(hookId: number, cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    super(`GitHub webhook migration kept legacy hook ${hookId}: ${message}`, { cause });
+    this.status =
+      typeof cause === "object" && cause !== null ? (cause as { status?: unknown }).status : null;
+  }
+}
+
 export function hasLegacyWebhook(input: {
   hooks: LegacyGithubHook[];
   legacyUrls: string[];
@@ -78,7 +94,7 @@ export async function migrateLegacyWebhook(
       const updated = await input.client.updateHook(canonical.id, mutation);
       hookId = updated.id;
     } catch (err) {
-      if (!isNonRetryableUpdateFailure(err)) throw err;
+      if (!isNonRetryableUpdateFailure(err)) throw new LegacyHookKeptError(canonical.id, err);
       // The replacement posts to a different URL, so it can exist beside the legacy hook.
       // Creating it first means a refusal leaves the legacy hook delivering as before.
       try {
@@ -86,16 +102,18 @@ export async function migrateLegacyWebhook(
         hookId = replacement.id;
         created = true;
       } catch (createErr) {
-        const message = createErr instanceof Error ? createErr.message : String(createErr);
-        throw new Error(
-          `GitHub webhook migration kept legacy hook ${canonical.id} because creating the relay hook failed: ${message}`,
-        );
+        throw new LegacyHookKeptError(canonical.id, createErr);
       }
-      await input.client.deleteHook(canonical.id);
+      // From here both hooks deliver, so a failure must surface: every event would arrive twice.
+      await deleteWithRetry(input.client, canonical.id);
     }
   } else {
-    const updated = await input.client.updateHook(canonical.id, mutation);
-    hookId = updated.id;
+    try {
+      const updated = await input.client.updateHook(canonical.id, mutation);
+      hookId = updated.id;
+    } catch (err) {
+      throw new LegacyHookKeptError(canonical.id, err);
+    }
   }
 
   let deletedDuplicates = 0;
@@ -106,6 +124,14 @@ export async function migrateLegacyWebhook(
   }
 
   return { hookId, events: nextEvents, created, deletedDuplicates };
+}
+
+async function deleteWithRetry(client: LegacyGithubHookClient, hookId: number): Promise<void> {
+  try {
+    await client.deleteHook(hookId);
+  } catch {
+    await client.deleteHook(hookId);
+  }
 }
 
 function findLegacyHooks(hooks: LegacyGithubHook[], legacyUrls: string[]): LegacyGithubHook[] {
