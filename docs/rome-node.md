@@ -999,6 +999,10 @@ for action arguments, examples, and result handling. Each command also accepts
 that listed devices are online. `device describe <id>` invokes `system.info`,
 which returns the computer name, platform, and supported actions.
 
+Use the selected device's `items[].id`. If a later turn no longer has the ID,
+read the list again before building the command. The CLI rejects the literal
+IDs `undefined` and `null` locally. Neither means the device is offline.
+
 `device rename <id> <name>` and `device remove <id>` change the account's device
 list in Cloud. They do not contact the device, so it can be offline. Cloud trims
 names to 1–80 characters without control characters. Names need not be unique.
