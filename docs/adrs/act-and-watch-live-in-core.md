@@ -16,7 +16,7 @@ Everything a connection does, Talk, Act and Watch, lives in core's Connections. 
 
 Each service's differences stay inside its kind, followers read one common event shape, and the event bus keeps the raw event, as the watch decision says. This decision replaces three parts of it:
 
-- No app declares a watch provider for a connection. Following and `defer` ask Connections for what a connection can watch. Apps may still declare `eventSources` for events they produce themselves.
+- No app declares a watch provider for a connection. Following and `defer` ask Connections for what a connection can watch. The manifest fields `watchProvider` and `eventSources` stay in the SDK, deprecated and counted, so an app made outside Rome keeps working, and no app shipped with Rome declares either.
 - The rule "a watch provider names only its own app's actions" retires with the app provider.
 - The watch decision rejected a per-service adapter in core because adding a service would change core. Adding a service now changes core by design, inside the service's kind and nowhere else.
 
