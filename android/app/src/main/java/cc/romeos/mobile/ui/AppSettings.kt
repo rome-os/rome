@@ -89,6 +89,7 @@ import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.settings.Appearance
 import cc.romeos.mobile.settings.ConnectBrowser
 import cc.romeos.mobile.settings.SettingsPage
+import cc.romeos.mobile.update.UpdateCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -199,7 +200,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
                 openCloudPage(context, "terms")
             }
             FormDivider(start = RowTextStart)
-            SettingsRow(RomeIcons.Info, stringResource(R.string.settings_version), value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            VersionRow(app)
         }
         FormSection {
             DestructiveRow(stringResource(R.string.sign_out)) { confirmSignOut = true }
@@ -340,6 +341,47 @@ private fun SettingsRow(
             onClick != null -> Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
+}
+
+/**
+ * The app's version. With updates (a release build), a tap looks for a newer one: the row says
+ * it is looking, then opens the update sheet, or says the app is up to date for a moment. A
+ * known update marks the row.
+ */
+@Composable
+private fun VersionRow(app: AppModel) {
+    val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    val updater = app.update
+    if (updater == null) {
+        SettingsRow(RomeIcons.Info, stringResource(R.string.settings_version), value = version)
+        return
+    }
+    val state by updater.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf<Int?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    SettingsRow(
+        RomeIcons.Info,
+        stringResource(R.string.settings_version),
+        value = note?.let { stringResource(it) } ?: version,
+        trailing = { if (state.offer != null && note == null) UpdatePill() },
+        onClick = {
+            if (!checking) {
+                checking = true
+                note = R.string.update_checking
+                scope.launch {
+                    note = when (updater.check()) {
+                        UpdateCheck.Offered -> null
+                        UpdateCheck.UpToDate -> R.string.update_up_to_date
+                        UpdateCheck.Failed -> R.string.update_check_failed
+                    }
+                    if (note != null) delay(3_000)
+                    note = null
+                    checking = false
+                }
+            }
+        },
+    )
 }
 
 /** Automatic, Light or Dark from a menu at the row's end. A new one starts the screen again in it, as a new system theme does. */

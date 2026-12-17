@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Dictation: audio goes to the instance as it is heard, and is never stored. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Custom Tabs: the browsers that can show Rome Cloud's sign-in page. -->
     <queries>

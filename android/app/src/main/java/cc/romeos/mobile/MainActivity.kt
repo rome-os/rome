@@ -11,12 +11,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.WindowMetricsCalculator
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.settings.Appearance
 import cc.romeos.mobile.ui.RomeApp
 import cc.romeos.mobile.ui.RomeTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
@@ -43,6 +47,20 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
+        // Android's page for an update (its install setting, its confirm) opens once the app is in front,
+        // if it was left while downloading.
+        model.update?.let { update ->
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    update.systemPage.collect { page ->
+                        if (page != null) {
+                            update.systemPageOpened()
+                            startActivity(page)
+                        }
+                    }
+                }
+            }
+        }
         setContent {
             RomeTheme {
                 RomeApp(model, onSignIn = ::signIn)

@@ -150,6 +150,12 @@ jobs:
             echo "::error::The APK is not cc.romeos.mobile"
             exit 1
           fi
+          # The app installs its own updates; without the permission it could never update again.
+          permissions="$("${tools}/aapt2" dump permissions "$apk")"
+          if ! grep -q "name='android.permission.REQUEST_INSTALL_PACKAGES'" <<< "$permissions"; then
+            echo "::error::The APK does not ask for REQUEST_INSTALL_PACKAGES, which its updates need"
+            exit 1
+          fi
           name="$(sed -nE "s/.* versionName='([^']*)'.*/\1/p" <<< "$badging")"
           if [ -n "${VERSION}" ] && [ "$name" != "${VERSION}" ]; then
             echo "::error::Built version ${name} does not match the tag's ${VERSION}"
@@ -216,7 +222,7 @@ jobs:
           )"
 
           {
-            echo "Rome for Android. Open \`Rome-${VERSION}.apk\` on the phone to install it, and allow installs from the browser when Android asks. A newer APK installs over this one and keeps its sign-in. Check the download with \`sha256sum -c SHA256SUMS\`."
+            echo "Rome for Android. Open \`Rome-${VERSION}.apk\` on the phone to install it, and allow installs from the browser when Android asks. A newer APK installs over this one and keeps its sign-in, and the app offers each newer release itself. Check the download with \`sha256sum -c SHA256SUMS\`."
             echo
             echo "Signing certificate SHA-256: \`$(cat dist/CERT_SHA256)\`"
             echo
