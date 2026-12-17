@@ -58,4 +58,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 ## Check
 
-None yet. `AuthScreen` has no test of its own and no specimen in `/dev/layouts`.
+- [`JoinPage.test.tsx`](../../../packages/web/src/pages/JoinPage.test.tsx) checks the reference page's two states: the inviter's title with its sign-in action, and the dead-link title with no action.
+- AUTH-02 in [`auth-shell.yaml`](../../../tests/midscene/cases/auth-shell.yaml) checks the mark, the title, the language picker at the foot and the error under the password field on `/login`.
+
+Neither checks spacing or layout. `AuthScreen` has no test of its own and no specimen in `/dev/layouts`.
