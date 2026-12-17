@@ -3,10 +3,11 @@
 // docs/domains/chats.md#outputs
 
 import type { FileKind } from "@rome/api-types/file-kinds";
-import { type ReactNode, Suspense, useMemo } from "react";
+import { type ReactNode, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "@/components/markdown";
 import { PreviewNeedsReload } from "@/components/file-browser/PreviewNeedsReload";
+import { FileAskRome, FrameAskRome, type QuotedFile } from "@/components/file-ask-rome";
 import {
   getDelimitedSeparator,
   getTextPreviewKind,
@@ -62,10 +63,37 @@ export interface FilePreviewProps {
   runPages: boolean;
   /** What a file with no preview shows. */
   fallback?: ReactNode;
+  /**
+   * The file as a comment on text selected in it names it. Where a chat beside
+   * the preview takes comments (`FileAskRomeContext`), such a selection offers
+   * Ask Rome (docs/domains/chats.md#comment). Absent, it offers none.
+   */
+  quoted?: QuotedFile | null;
 }
 
-/** Fills its parent's height; a host gives it one. */
-export function FilePreview({
+/**
+ * Fills its parent's height; a host gives it one. Text selected in it offers
+ * Ask Rome where `quoted` names the file: its own text, and the page an HTML
+ * file draws without running. A source the host draws in an editor reads its
+ * own selection (`EditorAskRome`).
+ */
+export function FilePreview(props: FilePreviewProps) {
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const { quoted } = props;
+  return (
+    <>
+      {/* Lays out nothing: the preview fills its host as it did without it. */}
+      <div ref={setRoot} className="contents">
+        <FilePreviewContent {...props} frameRef={setFrame} />
+      </div>
+      {quoted ? <FileAskRome file={quoted} root={root} /> : null}
+      {quoted && frame ? <FrameAskRome file={quoted} frame={frame} /> : null}
+    </>
+  );
+}
+
+function FilePreviewContent({
   file,
   title,
   text,
@@ -73,7 +101,8 @@ export function FilePreview({
   source,
   runPages,
   fallback,
-}: FilePreviewProps) {
+  frameRef,
+}: FilePreviewProps & { frameRef: (frame: HTMLIFrameElement | null) => void }) {
   const { t } = useTranslation("files");
   const textPreviewKind =
     file.kind === "text" && textView === "preview"
@@ -90,7 +119,10 @@ export function FilePreview({
   if (textPreviewKind === "markdown") {
     return (
       <div className="h-full overflow-auto bg-surface p-4 md:p-6">
-        <Markdown className="text-foreground">{text}</Markdown>
+        {/* Each block names the lines it was written on, which a quote from it names. */}
+        <Markdown className="text-foreground" sourceLines>
+          {text}
+        </Markdown>
       </div>
     );
   }
@@ -127,13 +159,16 @@ export function FilePreview({
 
   if (textPreviewKind === "html") {
     if (!runPages) {
-      // No allow-* token: the page draws, and no script, form or plugin in it runs.
+      // Only `allow-same-origin`: the page draws, and no script, form or plugin
+      // in it runs, so nothing in it can use the origin it shares with the
+      // dashboard. Sharing it lets Ask Rome read what is selected in the page.
       return (
         <div className="h-full bg-surface-muted p-4">
           <iframe
+            ref={frameRef}
             srcDoc={text}
             title={title}
-            sandbox=""
+            sandbox="allow-same-origin"
             className="h-full w-full rounded-12 border border-border bg-white shadow-1"
           />
         </div>

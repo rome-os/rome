@@ -41,6 +41,18 @@ export interface AppQuoteSource {
   page: string;
 }
 
+/** The file beside the chat that a comment's text was selected in. */
+export interface FileQuoteSource {
+  /** The file's address as a chat links it: `/projects/<path>` or `/memory/<path>`. */
+  path: string;
+  /** The file's name, as its preview shows it. */
+  name: string;
+  /** The lines of the file the selection was written on, 1-based, when the preview tells them. */
+  lines?: { start: number; end: number };
+  /** The quote is the file's text as it is, such as code, and keeps its spacing. */
+  code?: boolean;
+}
+
 /**
  * A comment the composer holds until the message sends
  * (docs/domains/chats.md#comment): what the guardian selected, one quote per
@@ -56,6 +68,8 @@ export interface DraftComment {
    * is sent as part of the message's text.
    */
   app?: AppQuoteSource;
+  /** Set, in place of `app`, when the text was selected in a file's preview beside the chat. */
+  file?: FileQuoteSource;
 }
 
 /**
@@ -109,6 +123,8 @@ export interface ReplyDraft {
   show?: (messageId: string) => void;
   /** Shows an app's tab beside the chat, as a comment's preview goes to the app it quotes. */
   showApp?: (appId: string) => void;
+  /** Opens a file beside the chat, by its `/projects/…` or `/memory/…` path, as a comment's preview goes to the file it quotes. */
+  showFile?: (path: string) => void;
 }
 
 /** The form fields that carry a reply to the server. */
@@ -165,6 +181,7 @@ export function useReplyDraftState({
   jump,
   show,
   showApp,
+  showFile,
   onDismiss,
   focusComposer,
 }: {
@@ -173,6 +190,7 @@ export function useReplyDraftState({
   jump: (messageId: string, from: string) => void;
   show?: (messageId: string) => void;
   showApp?: (appId: string) => void;
+  showFile?: (path: string) => void;
   /** Runs after the reply bar's × drops the reply. */
   onDismiss?: () => void;
   focusComposer: () => void;
@@ -308,6 +326,7 @@ export function useReplyDraftState({
       dismiss,
       show,
       showApp,
+      showFile,
       comments,
       addComment,
       editComment,
@@ -325,6 +344,7 @@ export function useReplyDraftState({
       dismiss,
       show,
       showApp,
+      showFile,
       comments,
       addComment,
       editComment,

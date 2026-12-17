@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { describeFile } from "@rome/api-types/file-kinds";
@@ -7,6 +8,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { MonacoFileEditor } from "@/components/monaco-file-editor";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { FilePreview } from "@/components/file-preview";
+import { type CodeEditor, EditorAskRome, quotedFileOf } from "@/components/file-ask-rome";
 import { useFileBrowserStore, useFileBrowserStoreApi } from "./store/context";
 import { findDirectoryTreeNode } from "./store/utils";
 import { getTextPreviewKind } from "@/lib/file-preview";
@@ -261,6 +263,9 @@ export function FileViewBody() {
   const content = useFileBrowserStore((s) => s.file.content);
   const textViewMode = useFileBrowserStore((s) => s.file.textViewMode);
   const singleFile = useFileBrowserStore((s) => s.config.singleFile ?? false);
+  const [editor, setEditor] = useState<CodeEditor | null>(null);
+  // A project or memory file: text selected in it offers Ask Rome beside a chat.
+  const quoted = quotedFileOf(selectedPath);
 
   if (loadingFile) {
     return (
@@ -294,9 +299,11 @@ export function FileViewBody() {
       text={content}
       textView={textViewMode === "preview" ? "preview" : "source"}
       runPages
+      quoted={quoted}
       source={
         selectedPath ? (
           <div className="h-full w-full bg-surface">
+            {quoted ? <EditorAskRome file={quoted} editor={editor} /> : null}
             <MonacoFileEditor
               path={selectedPath}
               // A single-file browser can sit beside the full browser on the same
@@ -307,6 +314,7 @@ export function FileViewBody() {
               onChange={(next) => store.getState().file.setContent(next)}
               onBlur={() => void store.getState().file.flushAutoSave()}
               readOnly={!selectedFile.editable}
+              onEditor={setEditor}
             />
           </div>
         ) : null

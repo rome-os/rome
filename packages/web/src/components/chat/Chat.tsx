@@ -113,11 +113,10 @@ import {
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import {
-  APP_ASK_ROME_EVENT,
-  type AppAskRomeEvent,
-  appComment,
-  foldAppComments,
-} from "@/components/chat/reply/app-quote";
+  ASK_ROME_COMMENT_EVENT,
+  type AskRomeComment,
+  foldSourcedComments,
+} from "@/components/chat/reply/comment-sources";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
 import { searchJumpOf, withoutSearchJump } from "@/lib/chat-search-jump";
@@ -1180,12 +1179,17 @@ export function Chat({
     },
     [mainSessionId],
   );
+  // A quote from a file opens the file beside the chat, as a link to it does.
+  // Set once the chat's outputs are read, further down.
+  const showFileRef = useRef<((path: string) => void) | null>(null);
+  const showFileQuoted = useCallback((path: string) => showFileRef.current?.(path), []);
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
     jump: concierge ? chain.open : showQuotedMessage,
     show: showInChat,
     showApp: mainSessionId ? showAppQuoted : undefined,
+    showFile: mainSessionId ? showFileQuoted : undefined,
     onDismiss: chain.close,
     focusComposer: () => composerRef.current?.focus(),
   });
@@ -2382,8 +2386,11 @@ export function Chat({
         }
         adoptSession(sendingSessionId, snapshot.agentMention ?? null);
       }
-      // A comment from an app's page goes as part of the text.
-      const { text: sentText, comments } = foldAppComments(snapshot.text, snapshot.comments ?? []);
+      // A comment from an app's page or a file goes as part of the text.
+      const { text: sentText, comments } = foldSourcedComments(
+        snapshot.text,
+        snapshot.comments ?? [],
+      );
       const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
       // Mirror the server's persisted form for a structured skill turn
       // (`/<name> task`) so the optimistic row matches what the reload shows.
@@ -2644,20 +2651,20 @@ export function Chat({
   // field keeps a size and the voice input cannot tell by itself.
   const composerHidden = sharingRef.current || paneCoversChat || inPane?.active === false;
 
-  // Ask Rome on an app's page in the side pane puts its comment in this
-  // chat's composer (docs/domains/chats.md#comment). A pane that covers the
-  // chat steps aside, so the composer shows with it. A task chat in the pane
-  // takes none: the comment is for the chat the app is beside. Nor does a chat
-  // not made yet, whose draft would not keep it.
+  // Ask Rome on an app's page or a file's preview in the side pane puts its
+  // comment in this chat's composer (docs/domains/chats.md#comment). A pane
+  // that covers the chat steps aside, so the composer shows with it. A task
+  // chat in the pane takes none: the comment is for the chat the app or the
+  // file is beside. Nor does a chat not made yet, whose draft would not keep it.
   const paneCoversChatRef = useRef(paneCoversChat);
   paneCoversChatRef.current = paneCoversChat;
   const addComment = replyDraft.addComment;
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
     if (!workspaceEventBus || inPane || !addComment || !mainSessionId) return;
-    return workspaceEventBus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => {
+    return workspaceEventBus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (comment) => {
       if (paneCoversChatRef.current) setPaneCollapsed(true);
-      addComment(appComment(event));
+      addComment(comment);
     });
   }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId]);
   useEffect(() => {
@@ -2883,6 +2890,15 @@ export function Chat({
   // default project is where a chat goes when none was chosen.
   const chosenProject =
     !concierge && projectPath && projectPath !== DEFAULT_PROJECT_NAME ? projectPath : null;
+  // A file a comment quotes: one of the chat's outputs opens in its Outputs
+  // tab, any other project file in the Projects panel, as a link to it does.
+  showFileRef.current = (path: string) => {
+    void outputLinks.open(path).then((opened) => {
+      if (opened || !path.startsWith("/projects/")) return;
+      workspaceEventBus?.emit("projects:opened", { paths: [path], force: true });
+      workspaceStore?.set("followTargetPath", path);
+    });
+  };
   const openProject = (path: string) => {
     const logical = `/projects/${path}`;
     // Where the pane would cover the chat, the Projects page opens instead.

@@ -70,10 +70,9 @@ export function rangeText(range: Range, answerOnly = false): string {
   const fragment = range.cloneContents();
   for (const node of fragment.querySelectorAll(SKIPPED)) node.remove();
   // A selection that starts inside an answer clones none of its wrapper.
-  const start =
-    range.commonAncestorContainer instanceof Element
-      ? range.commonAncestorContainer
-      : range.commonAncestorContainer.parentElement;
+  // By node type, not `instanceof`: a frame's nodes are of its own window.
+  const common = range.commonAncestorContainer;
+  const start = common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement;
   let text = "";
   // The element a node sits in, as the page has it: a selection inside one
   // `code` clones its lines without it.
@@ -82,7 +81,7 @@ export function rangeText(range: Range, answerOnly = false): string {
       if (inAnswer || !answerOnly) text += node.nodeValue ?? "";
       return;
     }
-    const element = node instanceof Element ? node : null;
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : null;
     // A highlighted code block draws each line as a span of its `code`.
     const block = element !== null && (BLOCK.test(element.tagName) || parentTag === "CODE");
     const cell = element !== null && CELL.test(element.tagName);

@@ -501,3 +501,39 @@ describe("Markdown Mermaid theme", () => {
     expect(renders).toBe(mountRenders);
   });
 });
+
+describe("Markdown with sourceLines", () => {
+  it("marks each block with the lines it was written on", () => {
+    const md = [
+      "# Plan",
+      "",
+      "First paragraph",
+      "goes on here.",
+      "",
+      "- one",
+      "- two",
+      "",
+      "| a | b |",
+      "| - | - |",
+      "| 1 | 2 |",
+    ].join("\n");
+    const { container } = render(<Markdown sourceLines>{md}</Markdown>);
+    const lines = (selector: string) =>
+      [...container.querySelectorAll(selector)].map((element) => [
+        element.getAttribute("data-source-start"),
+        element.getAttribute("data-source-end"),
+      ]);
+    expect(lines("h1")).toEqual([["1", "1"]]);
+    expect(lines("p")).toEqual([["3", "4"]]);
+    expect(lines("li")).toEqual([
+      ["6", "6"],
+      ["7", "7"],
+    ]);
+    expect(lines("tbody tr")).toEqual([["11", "11"]]);
+  });
+
+  it("marks nothing without it", () => {
+    const { container } = render(<Markdown>{"# Plan\n\nText"}</Markdown>);
+    expect(container.querySelector("[data-source-start]")).toBeNull();
+  });
+});

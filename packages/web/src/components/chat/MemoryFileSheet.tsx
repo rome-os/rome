@@ -1,9 +1,14 @@
 import { ExternalLink, X } from "lucide-react";
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { FileBrowserPage } from "@/components/file-browser-page";
 import { useResolvedSelection } from "@/components/file-browser/hooks/useResolvedSelection";
+import {
+  FileAskRomeContext,
+  type FileAskRomeTarget,
+  useFileAskRomeTarget,
+} from "@/components/file-ask-rome";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { getMemoryAutoSavePolicy } from "@/lib/memory-autosave";
@@ -37,6 +42,23 @@ export function MemoryFileSheet({
       if (canLeave) onClose();
     });
   };
+  // The sheet covers the chat, so Ask Rome in the file closes it, and the
+  // composer the comment went to shows.
+  const askRome = useFileAskRomeTarget();
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const sheetAskRome = useMemo<FileAskRomeTarget | null>(
+    () =>
+      askRome
+        ? {
+            add: (comment) => {
+              askRome.add(comment);
+              closeRef.current();
+            },
+          }
+        : null,
+    [askRome],
+  );
   return (
     // The sheet is drawn in a portal, but React still passes its clicks up to
     // the message the link sits in, where a tap opens the message's menu.
@@ -72,17 +94,19 @@ export function MemoryFileSheet({
           {/* Mounted once the link resolves, so the root never flashes first. A
               path that is not there lands on the root. */}
           {path !== null && settled && (
-            <FileBrowserPage
-              apiBasePath="/api/memory"
-              autoSave={getMemoryAutoSavePolicy}
-              embedded
-              externalSelection={selection ?? { path: MEMORY_ROOT, type: "directory" }}
-              leaveGuard={leaveGuard}
-              logicalRootPath={MEMORY_ROOT}
-              rootLabel={tFiles("memory.rootLabel")}
-              searchPlaceholder={tFiles("memory.searchPlaceholder")}
-              sidebarHeading={tFiles("memory.sidebarHeading")}
-            />
+            <FileAskRomeContext.Provider value={sheetAskRome}>
+              <FileBrowserPage
+                apiBasePath="/api/memory"
+                autoSave={getMemoryAutoSavePolicy}
+                embedded
+                externalSelection={selection ?? { path: MEMORY_ROOT, type: "directory" }}
+                leaveGuard={leaveGuard}
+                logicalRootPath={MEMORY_ROOT}
+                rootLabel={tFiles("memory.rootLabel")}
+                searchPlaceholder={tFiles("memory.searchPlaceholder")}
+                sidebarHeading={tFiles("memory.sidebarHeading")}
+              />
+            </FileAskRomeContext.Provider>
           )}
         </div>
       </Sheet>

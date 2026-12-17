@@ -244,7 +244,8 @@
     "tooManyComments": "一則訊息最多帶 {{max}} 則評論，先傳送這些吧。",
     "close": "關閉",
     "cancel": "取消",
-    "openApp": "開啟 {{name}}"
+    "openApp": "開啟 {{name}}",
+    "openFile": "開啟 {{name}}"
   },
   "senderGuardian": "守護者",
   "inputState": {

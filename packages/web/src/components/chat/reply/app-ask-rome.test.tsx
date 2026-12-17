@@ -25,16 +25,18 @@ import {
 import { ReplyBar } from "./ReplyBar";
 import {
   APP_ASK_ROME_ADD,
-  APP_ASK_ROME_EVENT,
   APP_ASK_ROME_OFF,
   APP_ASK_ROME_ON,
   APP_ASK_ROME_READY,
-  type AppAskRomeEvent,
   appComment,
   appPageOf,
   appQuoteLabel,
-  foldAppComments,
 } from "./app-quote";
+import {
+  ASK_ROME_COMMENT_EVENT,
+  type AskRomeComment,
+  foldSourcedComments,
+} from "./comment-sources";
 import { ReplyDraftProvider, type DraftComment, type ReplyDraft } from "./reply-draft";
 
 rs.mock("@/hooks/use-apps", () => ({
@@ -85,7 +87,7 @@ describe("a quote from an app's page", () => {
       quotes: [{ messageId: "m1", author: "agent", quote: "Fly to Lisbon." }],
     };
 
-    const sent = foldAppComments("and compare with last week", [fromApp, onMessage]);
+    const sent = foldSourcedComments("and compare with last week", [fromApp, onMessage]);
 
     expect(sent.text).toBe(
       [
@@ -100,7 +102,7 @@ describe("a quote from an app's page", () => {
 
   it("leaves a send without one as it is", () => {
     const comments: DraftComment[] = [];
-    expect(foldAppComments("hi", comments)).toEqual({ text: "hi", comments });
+    expect(foldSourcedComments("hi", comments)).toEqual({ text: "hi", comments });
   });
 
   it("is a chip that names the app, and its quote opens the app", () => {
@@ -232,8 +234,8 @@ describe("Ask Rome on an app's page in the side panel", () => {
 
   it("is passed on by the tab to the chat, named by the app and the page", () => {
     const bus = createWorkspaceEventBus();
-    const heard: AppAskRomeEvent[] = [];
-    bus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => heard.push(event));
+    const heard: AskRomeComment[] = [];
+    bus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (event) => heard.push(event));
     render(
       <WorkspaceEventBusContext.Provider value={bus}>
         <AppWidget appId="mirror" sessionId="s1" dragging={false} />
@@ -252,7 +254,7 @@ describe("Ask Rome on an app's page in the side panel", () => {
     send({ type: APP_ASK_ROME_ADD, quote: "12 this week", note: "why?" });
     expect(heard).toEqual([
       {
-        quote: "12 this week",
+        quotes: [{ messageId: "", author: "guardian", quote: "12 this week" }],
         note: "why?",
         app: { appId: "mirror", name: "Mirror", page: appPageOf(frame.location) },
       },
@@ -261,8 +263,8 @@ describe("Ask Rome on an app's page in the side panel", () => {
 
   it("is offered once the chat's first message makes it, not before", () => {
     const bus = createWorkspaceEventBus();
-    const heard: AppAskRomeEvent[] = [];
-    bus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => heard.push(event));
+    const heard: AskRomeComment[] = [];
+    bus.on<AskRomeComment>(ASK_ROME_COMMENT_EVENT, (event) => heard.push(event));
     const tab = (sessionId?: string) => (
       <WorkspaceEventBusContext.Provider value={bus}>
         <AppWidget appId="mirror" sessionId={sessionId} dragging={false} />
