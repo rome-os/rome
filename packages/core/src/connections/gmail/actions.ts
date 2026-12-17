@@ -221,8 +221,8 @@ export function registerGmailActions(
         fields: [
           { label: "From", value: input.from },
           { label: "To", value: input.to.join(", ") },
-          ...(input.cc ? [{ label: "Cc", value: input.cc.join(", ") }] : []),
-          ...(input.bcc ? [{ label: "Bcc", value: input.bcc.join(", ") }] : []),
+          ...(input.cc?.length ? [{ label: "Cc", value: input.cc.join(", ") }] : []),
+          ...(input.bcc?.length ? [{ label: "Bcc", value: input.bcc.join(", ") }] : []),
           ...(input.attachments ?? []).map((file) => ({
             label: "Attachment",
             value: `${file.filename} (${file.size} bytes)\n${file.path}\nSHA-256: ${file.sha256}`,

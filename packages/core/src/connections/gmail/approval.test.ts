@@ -165,9 +165,9 @@ it("forwards a downloaded Gmail part only once after approval, without putting b
     "GET /gmail/v1/users/me/messages/m1",
     "GET /gmail/v1/users/me/messages/m1/attachments/a1",
     "GET /gmail/v1/users/me/profile",
-    "POST /gmail/v1/users/me/messages/send",
+    "POST /upload/gmail/v1/users/me/messages/send",
   ]);
-  const raw = Buffer.from(JSON.parse(request.mock.calls[3][1].body).raw, "base64url").toString();
+  const raw = request.mock.calls[3][1].body;
   expect(raw).toContain("Cc: copy@example.org\r\nBcc: blind@example.org");
   expect(raw).toContain(bytes.toString("base64"));
   expect(raw).not.toContain(String(path));
