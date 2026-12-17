@@ -1517,6 +1517,44 @@ export const appConnectionAudit = sqliteTable(
   (table) => [index("idx_app_connection_audit_app").on(table.appId, table.seq)],
 );
 
+/**
+ * Each event a connection watched, by the platform's own id for it, so a
+ * delivery the platform repeats is published once and a publish cut short is
+ * made again (docs/adrs/act-and-watch-live-in-core.md). `publishedAt` is null
+ * until the event is on the bus. Only Connections reads or writes it.
+ */
+export const watchedEvents = sqliteTable(
+  "watched_events",
+  {
+    eventId: text("event_id").primaryKey(),
+    /** The bus event's name, such as `provider:event:github.push`. */
+    topic: text("topic").notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp" }).notNull(),
+    payloadJson: text("payload_json").notNull(),
+    publishedAt: integer("published_at", { mode: "timestamp" }),
+  },
+  (table) => [index("idx_watched_events_received_at").on(table.receivedAt)],
+);
+
+/**
+ * What each service's watch keeps between deliveries: the secret its events
+ * are signed with, and where it last read a mailbox. Only Connections reads or
+ * writes it; secrets stay out of `settings`, which the settings API and every
+ * app can write.
+ */
+export const watchState = sqliteTable(
+  "watch_state",
+  {
+    /** The watched service, such as `github` or `google`. */
+    service: text("service").notNull(),
+    /** What the value is, such as `secret` or the mailbox a read position belongs to. */
+    item: text("item").notNull(),
+    value: text("value").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.service, table.item] })],
+);
+
 // One row per minted Connection. A connection kind may hold several. Its one
 // grant lives in `connection_grants` below, keyed by custody (the connectionId).
 

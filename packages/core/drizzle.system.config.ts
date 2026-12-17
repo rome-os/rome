@@ -40,6 +40,8 @@ export default defineConfig({
     "routine_runs",
     "execution_journal",
     "connections",
+    "watched_events",
+    "watch_state",
     "connection_grants",
     "channels",
     "rome_sessions",
