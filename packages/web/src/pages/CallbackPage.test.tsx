@@ -499,13 +499,16 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
 
-  it("keeps the existing error view for a browser that does have a session", async () => {
+  it("tells a signed-in guardian the connection failed and leads back to it", async () => {
     stubFetch({ setupReturn: failedGithubSetup, identity: identity("guardian") });
     renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-web");
 
+    // The guardian is still signed in, so "Sign-in failed" and a link to
+    // /login would both be wrong.
     expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
-    expect(screen.getByText("Return to sign-in")).toBeTruthy();
-    expect(screen.queryByText("Connection failed")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to the connection" })).toBeTruthy();
+    expect(screen.queryByText("Return to sign-in")).toBeNull();
   });
 
   it("never probes identity on the sign-in leg", async () => {

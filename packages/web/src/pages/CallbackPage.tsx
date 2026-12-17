@@ -52,6 +52,10 @@ type ReturnOutcome =
    *  from GitHub returns. */
   | { install: string; redirect: string }
   | { error: string }
+  /** A setup this browser owns came back failed while the guardian is signed
+   *  in: a connection failed, not a sign-in, so the page says so and leads
+   *  back to the connection's page instead of to /login. */
+  | { setupFailed: string; redirect: string }
   /** `returnTo` is the connection's page on the origin the connect started
    *  from, when that is not this one. */
   | { delivered: true; returnTo?: string }
@@ -144,7 +148,7 @@ function handleOAuthReturnOnce(
       if (returned.state?.status === "failed") {
         const reason = returned.state.reason || fallbackError;
         if (!(await hasDashboardSession())) return { connectionFailed: reason };
-        return { error: reason };
+        return { setupFailed: reason, redirect: connectionPath(returned.connectionKind) };
       }
       // Only a MATCHED setup asks. The sign-in leg below must not probe
       // identity: it runs before its own session exists, so the answer would be
@@ -173,7 +177,8 @@ function handleOAuthReturnOnce(
         if (next && "install" in next) return { install: next.install, redirect };
         // The card lists only setups still running, so a redeem that failed
         // while this page waited is shown here, like one that failed at once.
-        if (next && "failed" in next) return { error: next.failed || fallbackError };
+        if (next && "failed" in next)
+          return { setupFailed: next.failed || fallbackError, redirect };
       }
       return {
         redirect,
@@ -243,6 +248,9 @@ export default function CallbackPage() {
   // A failed connection reported to a browser with no dashboard session: the
   // reason to show, with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
+  // A failed connection for a signed-in guardian: the reason and the
+  // connection's page to go back to.
+  const [setupFailed, setSetupFailed] = useState<{ reason: string; redirect: string } | null>(null);
   // The leg reached its setup from a browser with no dashboard session — the
   // system browser the desktop shell handed off to. There is nowhere to
   // navigate it, so the page has to be the ending.
@@ -304,6 +312,10 @@ export default function CallbackPage() {
           setConnectionFailed(outcome.connectionFailed);
           return;
         }
+        if ("setupFailed" in outcome) {
+          setSetupFailed({ reason: outcome.setupFailed, redirect: outcome.redirect });
+          return;
+        }
         if ("install" in outcome) {
           // Back from GitHub lands on the connection's page, not on this
           // callback, whose single-use return leg is spent.
@@ -357,6 +369,19 @@ export default function CallbackPage() {
         <p className="mt-3 self-stretch text-left text-ui text-muted-foreground">
           {t("callback.connectionFailedBody")}
         </p>
+      </AuthScreen>
+    );
+  }
+
+  if (setupFailed) {
+    return (
+      <AuthScreen title={t("callback.connectionFailedTitle")}>
+        <p role="alert" className="mb-6 self-stretch text-left text-ui text-destructive-fg">
+          {readable(setupFailed.reason)}
+        </p>
+        <Button asChild size="lg" className="w-full">
+          <a href={setupFailed.redirect}>{t("callback.backToConnection")}</a>
+        </Button>
       </AuthScreen>
     );
   }

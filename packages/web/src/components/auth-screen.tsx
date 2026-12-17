@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
  */
 export function AuthScreen({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="flex min-h-dvh flex-col bg-app-canvas pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-safe pt-safe">
+    <main className="flex min-h-dvh flex-col bg-app-canvas px-4 pb-safe pt-safe">
       <div className="flex flex-1 items-center justify-center py-12">
         <div className="flex w-full min-w-0 max-w-[320px] [overflow-wrap:anywhere] flex-col items-center text-center">
           <RomeLogo cutoutFace className="h-10 w-10 text-foreground" aria-hidden />
