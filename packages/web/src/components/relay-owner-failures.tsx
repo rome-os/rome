@@ -14,9 +14,9 @@ export interface RelayOwnerFailures {
    *  Connector app still use, for a name Rome cannot read, and for every owner
    *  past the first 32. */
   owner: string | null;
-  /** Requests Rome refused. */
+  /** Requests a receiver rejected. */
   rejected: number;
-  /** Failed tries; one request can count several times. */
+  /** Failed attempts; one request can count several times. */
   failed: number;
   last: { seq: number | null; status: number | null; error: string | null; at: number };
 }
@@ -75,7 +75,7 @@ function useMinuteTick(running: boolean): void {
   }, [running]);
 }
 
-/** Per owner, how many requests Rome refused and how many tries failed. Renders
+/** Per owner, how many requests were rejected and how many attempts failed. Renders
  *  nothing for an empty list. */
 export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailures[] }) {
   const { t, i18n } = useTranslation("settings");
@@ -115,7 +115,7 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
           const name = relayOwnerName(entry.owner, kindEntries, apps);
           const counts = [
             entry.rejected > 0 &&
-              t("advanced.relayHealth.ownerFailures.refused", { count: entry.rejected }),
+              t("advanced.relayHealth.ownerFailures.rejected", { count: entry.rejected }),
             entry.failed > 0 &&
               t("advanced.relayHealth.ownerFailures.failed", { count: entry.failed }),
             latestLabel(entry.last.at),

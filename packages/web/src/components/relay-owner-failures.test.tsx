@@ -90,7 +90,7 @@ function renderList(
 }
 
 describe("RelayOwnerFailuresList", () => {
-  it("shows per owner what was refused and what failed", async () => {
+  it("shows per owner what was rejected and what failed", async () => {
     const at = Date.now() - 5 * 60_000;
     renderList([
       {
@@ -103,9 +103,9 @@ describe("RelayOwnerFailuresList", () => {
     ]);
 
     expect(await screen.findByText("Slack")).toBeTruthy();
-    expect(screen.getByText("2 refused · latest 5 minutes ago")).toBeTruthy();
-    expect(screen.getByText("Deposit URL and other addresses")).toBeTruthy();
-    expect(screen.getByText("1 failed try · latest 5 minutes ago")).toBeTruthy();
+    expect(screen.getByText("2 rejected · latest 5 minutes ago")).toBeTruthy();
+    expect(screen.getByText("Deposit URL and other URLs")).toBeTruthy();
+    expect(screen.getByText("1 failed attempt · latest 5 minutes ago")).toBeTruthy();
   });
 
   it("writes the latest failure's age in the selected language", async () => {
@@ -116,7 +116,7 @@ describe("RelayOwnerFailuresList", () => {
     ]);
 
     expect(await screen.findByText("LINE")).toBeTruthy();
-    expect(screen.getByText("1 个被拒绝 · 最近一次 5分钟前")).toBeTruthy();
+    expect(screen.getByText("1 个被拒绝 · 最近一次：5分钟前")).toBeTruthy();
   });
 
   it("moves the latest failure's age on while the failures stay the same", async () => {
@@ -125,13 +125,13 @@ describe("RelayOwnerFailuresList", () => {
     renderList([
       { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
     ]);
-    expect(await screen.findByText("1 refused · latest 2 minutes ago")).toBeTruthy();
+    expect(await screen.findByText("1 rejected · latest 2 minutes ago")).toBeTruthy();
 
     await act(async () => {
       await rs.advanceTimersByTimeAsync(3 * 60_000);
     });
 
-    expect(screen.getByText("1 refused · latest 5 minutes ago")).toBeTruthy();
+    expect(screen.getByText("1 rejected · latest 5 minutes ago")).toBeTruthy();
   });
 
   it("measures a failure that a poll brings in between ticks from now", async () => {
@@ -143,18 +143,18 @@ describe("RelayOwnerFailuresList", () => {
       last: { seq: 1, status: 401, error: null, at },
     });
     const { update } = renderList([line(Date.now() - 2 * 60_000)]);
-    expect(await screen.findByText("1 refused · latest 2 minutes ago")).toBeTruthy();
+    expect(await screen.findByText("1 rejected · latest 2 minutes ago")).toBeTruthy();
 
     await act(async () => {
       await rs.advanceTimersByTimeAsync(50_000);
     });
     update([line(Date.now() - 1_000)]);
-    expect(screen.getByText("1 refused · latest just now")).toBeTruthy();
+    expect(screen.getByText("1 rejected · latest just now")).toBeTruthy();
 
     await act(async () => {
       await rs.advanceTimersByTimeAsync(70_000);
     });
-    expect(screen.getByText("1 refused · latest 1 minute ago")).toBeTruthy();
+    expect(screen.getByText("1 rejected · latest 1 minute ago")).toBeTruthy();
   });
 
   it("says a failure under a minute old happened just now, in the selected language", async () => {
@@ -164,7 +164,7 @@ describe("RelayOwnerFailuresList", () => {
       { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
     ]);
 
-    expect(await screen.findByText("1 個被拒絕 · 最近一次 剛剛")).toBeTruthy();
+    expect(await screen.findByText("1 個被拒絕 · 最近一次：剛剛")).toBeTruthy();
   });
 
   it("counts elapsed days rather than naming a calendar day", async () => {
@@ -173,7 +173,7 @@ describe("RelayOwnerFailuresList", () => {
       { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
     ]);
 
-    expect(await screen.findByText("1 refused · latest 1 day ago")).toBeTruthy();
+    expect(await screen.findByText("1 rejected · latest 1 day ago")).toBeTruthy();
   });
 
   it("holds back an app's raw id until the apps list loads", async () => {
@@ -190,7 +190,7 @@ describe("RelayOwnerFailuresList", () => {
       { holdApps: true },
     );
 
-    expect(await screen.findByText("1 refused · latest 5 minutes ago")).toBeTruthy();
+    expect(await screen.findByText("1 rejected · latest 5 minutes ago")).toBeTruthy();
     expect(screen.queryByText("connector")).toBeNull();
   });
 

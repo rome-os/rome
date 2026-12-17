@@ -1130,14 +1130,14 @@
       "copy": "Copy",
       "copied": "Copied",
       "ownerFailures": {
-        "title": "Requests not taken",
-        "refused_one": "{{count}} refused",
-        "refused_other": "{{count}} refused",
-        "failed_one": "{{count}} failed try",
-        "failed_other": "{{count}} failed tries",
+        "title": "Webhook delivery problems",
+        "rejected_one": "{{count}} rejected",
+        "rejected_other": "{{count}} rejected",
+        "failed_one": "{{count}} failed attempt",
+        "failed_other": "{{count}} failed attempts",
         "latest": "latest {{time}}",
         "latestJustNow": "latest just now",
-        "unnamedOwner": "Deposit URL and other addresses"
+        "unnamedOwner": "Deposit URL and other URLs"
       }
     },
     "diagnosis": {
