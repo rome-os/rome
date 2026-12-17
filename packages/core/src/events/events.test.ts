@@ -325,6 +325,31 @@ describe("Events", () => {
     expect(keptRows()).toEqual([]);
   });
 
+  it("calls no listener after one calls stop", async () => {
+    const heard: string[] = [];
+    events.listen(MAIL, (e) => {
+      heard.push(`first ${e.id}`);
+      events.stop();
+    });
+    events.listen(MAIL, (e) => {
+      heard.push(`second ${e.id}`);
+    });
+    events.publish(MAIL, mail("1"));
+    events.publish(MAIL, mail("2"));
+    await settle();
+    expect(heard).toEqual(["first 1"]);
+  });
+
+  it("hands on every event of a batch larger than one commit check", async () => {
+    let heard = 0;
+    events.listen(MAIL, () => {
+      heard += 1;
+    });
+    for (let i = 0; i < 1_200; i++) events.publish(MAIL, mail(String(i)));
+    await settle();
+    expect(heard).toBe(1_200);
+  });
+
   it("hands nothing to listeners once stopped", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {

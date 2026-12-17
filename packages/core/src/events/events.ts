@@ -56,6 +56,8 @@ const MAX_ID = 200;
 /** How long a topic remembers an event id. Services repeat a delivery for up to seven days. */
 const REPEAT_WINDOW_MS = 8 * 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
+/** Seqs read per query when checking which publishes were committed. */
+const COMMITTED_CHUNK = 500;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -203,8 +205,21 @@ export class Events {
         // were committed is read before any listener runs: a listener may
         // publish, and that publish can take a rolled-back seq of this batch.
         const last = new Map(batch.map((entry, i) => [entry.seq, i]));
-        const mayHandOn = batch.filter((entry, i) => last.get(entry.seq) === i);
-        const committed = this.committed(mayHandOn.map((entry) => entry.seq));
+        const mayHandOn = batch.filter(
+          (entry, i) => last.get(entry.seq) === i && entry.listeners.length > 0,
+        );
+        let committed: Set<number>;
+        try {
+          committed = this.committed(mayHandOn.map((entry) => entry.seq));
+        } catch (error) {
+          // Listeners get an event at most once, so an unreadable batch is
+          // dropped rather than handed on unchecked.
+          log.error("events not handed on: could not read which were kept", {
+            events: mayHandOn.length,
+            error: messageOf(error),
+          });
+          return;
+        }
         for (const { seq, event, inContext, listeners } of mayHandOn) {
           if (committed.has(seq)) this.handOn(event, inContext, listeners);
         }
@@ -212,20 +227,24 @@ export class Events {
     );
   }
 
+  /** The seqs among these whose publish was committed. */
   private committed(seqs: number[]): Set<number> {
-    if (seqs.length === 0) return new Set();
-    return new Set(
-      this.db
+    const kept = new Set<number>();
+    for (let i = 0; i < seqs.length; i += COMMITTED_CHUNK) {
+      const rows = this.db
         .select({ seq: eventsTable.seq })
         .from(eventsTable)
-        .where(inArray(eventsTable.seq, seqs))
-        .all()
-        .map((row) => row.seq),
-    );
+        .where(inArray(eventsTable.seq, seqs.slice(i, i + COMMITTED_CHUNK)))
+        .all();
+      for (const row of rows) kept.add(row.seq);
+    }
+    return kept;
   }
 
   private handOn(event: Event, inContext: <R>(fn: () => R) => R, listeners: Listener[]): void {
     for (const listener of listeners) {
+      // A listener may call stop; no listener runs after it.
+      if (this.stopped) return;
       try {
         const done = inContext(() => listener(event));
         if (done instanceof Promise) {

@@ -32,9 +32,13 @@ export class EventService implements EventPublisher, EventCatalogReader {
     /** Types apps declare in app.yaml, merged into search results, and the
      * action runner a `match` search probes them with. */
     private readonly declared?: { sources: EventSources; run: RunEnsureAction },
-    /** Core consumers that must answer each event they take: the event is
-     * stored for them before Events keeps it. */
-    private readonly deliveries?: { accept(event: BusEvent): void },
+    /** Core consumers that must answer each event they take. An event Events
+     * keeps is stored for them in the same transaction, so both happen or
+     * neither does. */
+    private readonly deliveries?: {
+      accept(event: BusEvent): void;
+      inTransaction<T>(fn: () => T): T;
+    },
   ) {}
 
   async publish(event: {
@@ -44,19 +48,25 @@ export class EventService implements EventPublisher, EventCatalogReader {
     id?: string;
   }): Promise<{ accepted: true }> {
     const payload = event.payload ?? {};
-    // Stored for its consumers first. When that fails the publish fails,
-    // Events keeps nothing, and the producer publishes the event again.
-    this.deliveries?.accept({
-      name: event.name,
-      source: event.source,
-      payload,
-      emittedAt: new Date().toISOString(),
-    });
-    this.events.publish(event.name, {
-      ...(event.id !== undefined ? { id: event.id } : {}),
-      publisher: event.source,
-      data: payload,
-    });
+    const publish = () => {
+      const result = this.events.publish(event.name, {
+        ...(event.id !== undefined ? { id: event.id } : {}),
+        publisher: event.source,
+        data: payload,
+      });
+      if (result === "kept") {
+        this.deliveries?.accept({
+          name: event.name,
+          source: event.source,
+          payload,
+          emittedAt: new Date().toISOString(),
+        });
+      }
+    };
+    // A repeat or a refused publish is stored for no consumer. When storing
+    // fails, Events keeps nothing either, and the producer publishes again.
+    if (this.deliveries) this.deliveries.inTransaction(publish);
+    else publish();
     // A producer declares a watchable event type by emitting it: record it so
     // routine creation can discover what's subscribable. A namespace collision
     // (two sources claiming one type) must not break the publish — log and move

@@ -1443,7 +1443,10 @@ async function main() {
       sources: eventSources,
       run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
     },
-    eventDeliveries,
+    {
+      accept: (event) => eventDeliveries.accept(event),
+      inTransaction: (fn) => db.transaction(() => fn()),
+    },
   );
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
