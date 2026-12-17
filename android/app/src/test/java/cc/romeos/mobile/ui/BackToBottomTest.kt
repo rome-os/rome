@@ -42,13 +42,27 @@ class BackToBottomTest {
 
     @Test fun onlyWhatArrivesWhileReadingAboveCountsAndComingBackClearsIt() {
         val scroll = TranscriptScroll()
-        scroll.arrived()
-        assertEquals(0, scroll.unseen)
+        // The first count only says where counting starts.
+        scroll.arrivals(4)
         scroll.follow(false)
-        scroll.arrived()
-        scroll.arrived()
+        assertEquals(0, scroll.unseen)
+        scroll.arrivals(5)
+        scroll.arrivals(6)
         assertEquals(2, scroll.unseen)
         scroll.follow(true)
         assertEquals(0, scroll.unseen)
+        scroll.arrivals(7)
+        assertEquals(0, scroll.unseen)
+    }
+
+    /** Read again when the Chat comes back from a task chat: what came meanwhile puts the dot on. */
+    @Test fun whatArrivedWhileTheTranscriptWasOffScreenCounts() {
+        val scroll = TranscriptScroll()
+        scroll.arrivals(0)
+        scroll.follow(false)
+        scroll.arrivals(0)
+        assertEquals(0, scroll.unseen)
+        scroll.arrivals(2)
+        assertEquals(2, scroll.unseen)
     }
 }

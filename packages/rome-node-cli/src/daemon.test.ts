@@ -162,6 +162,27 @@ describe("standalone CLI daemon processes", () => {
       error: { code: "gateway_unavailable" },
     });
   });
+  it.each([
+    ["describe", "undefined"],
+    ["run", "null", "exec"],
+    ["rename", "undefined", "Build server"],
+    ["remove", "null"],
+  ])("rejects device %s %s before starting the daemon", async (...args) => {
+    const f = await fixture();
+    const result = await f.cli(["device", ...args]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`Invalid device ID "${args[1]}"`);
+    expect(result.stderr).toContain("rome-node device");
+    expect(JSON.parse((await f.cli(["daemon", "status"])).stdout)).toEqual({ running: false });
+  });
+  it("keeps the structured refusal for a missing window target", async () => {
+    const f = await fixture();
+    const result = await f.cli(["device", "run", "undefined", "computer.windows"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: { code: "invalid_request", message: expect.stringContaining("rome-node device") },
+    });
+  });
   it("renames and removes a device through Cloud", async () => {
     const f = await fixture();
     await writePrivateJson(join(f.root, "caller.json"), { cloudUrl: f.cloudUrl, token: f.token });

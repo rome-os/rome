@@ -7,6 +7,12 @@
     "savedFlash": "设置已保存",
     "saveFailedFallback": "保存失败"
   },
+  "names": {
+    "title": "名称",
+    "guardian": "你的名字",
+    "agent": "智能体名称",
+    "save": "保存"
+  },
   "tabs": {
     "General": "通用",
     "Team": "团队",

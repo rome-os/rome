@@ -81,9 +81,19 @@ class TranscriptScroll {
     var unseen by mutableIntStateOf(0)
         private set
 
-    fun arrived() {
-        if (!following) unseen += 1
+    /**
+     * The store's running count of replies and cards that arrived ([total]). What came since
+     * the last count goes on the dot while the guardian reads above the newest rows, also what
+     * came while the transcript was off screen under a task chat or the Agent page.
+     */
+    fun arrivals(total: Int) {
+        val before = counted
+        counted = total
+        if (before != null && total > before && !following) unseen += total - before
     }
+
+    /** The count [arrivals] last read; null until the first, which only sets where counting starts. */
+    private var counted: Int? = null
 
     fun follow(on: Boolean) {
         following = on

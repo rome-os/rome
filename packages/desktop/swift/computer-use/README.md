@@ -41,9 +41,11 @@ connection. When the connection ends, its bindings end and the helper exits.
 ### Session
 
 `hello` requires `sessionApi: 8`. It accepts optional `locale`,
-`includeAccess` and `promptCode` fields. When a password prompt blocks access,
+`includeAccess`, `promptCode` and `coverCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
-Other connections receive `console_unavailable`. A successful reply
+When another app's window covers the screen at shield level, it sends `screen_covered`,
+with that window in `occluder`, to connections that set `coverCode` to true.
+Other connections receive `console_unavailable` in both cases, with no `occluder`. A successful reply
 carries `instance`, `helperPid`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`. The app and
 the helper ship together, so they share one protocol version.
@@ -120,6 +122,18 @@ helper has that program's grants. Nobody approves a
 session. System shields and unknown owners
 at shield level or higher block desktop access. The authenticated Window
 Server cursor is exempt.
+
+A window from a third-party executable at shield level or higher does not
+lock the console either, but it can still hide the screen from the person. It blocks
+desktop access with `screen_covered`, which names the window, unless it is small. Small means
+the owner's windows at that level, together, cover at most 16 square points, such as
+the 1×1 window Baidu's input method keeps above the cursor. A window that
+cannot hide anything cannot fake a lock screen or cover the bound window.
+Adding an owner's windows together keeps it from tiling small ones over the screen.
+System executables, owners whose executable cannot be read, and windows
+without bounds never count as small. Keyboard input passes over a small
+window that overlaps the bound window, since keys go to the target's
+process. A pointer location inside the small window still blocks.
 
 The remote-overlay allowlist currently contains UU Remote's server. The
 helper requires a verified Apple Developer ID signature with the exact
@@ -465,6 +479,7 @@ that crossed the final check can still reach its destination.
 | `desktop_disabled` | Compile-only helper |
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
+| `screen_covered` | Another app's window covers the screen at shield level. The session itself may be fine. `occluder` names the window. Sent only to connections whose `hello` set `coverCode`. |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |

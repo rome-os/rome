@@ -1,4 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as memory from "../../profile-memory.js";
+import { registerAgentNameAction } from "../../app-host/agent-name-action.js";
+import { ActionRegistryImpl } from "../../apps/actions/registry.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
 import { Hono } from "hono";
@@ -39,6 +45,49 @@ describe("Settings API", () => {
   });
 
   afterEach(() => testDb.close());
+
+  it("publishes the agent rename and counts Unicode characters like the action", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "settings-name-"));
+    const root = rs.spyOn(memory, "ensureProfileMemoryInitialized").mockReturnValue(dir);
+    const events = registerAgentNameAction(new ActionRegistryImpl(), deps);
+    deps.agentNameEvents = events;
+    const emit = rs.fn();
+    const unsubscribe = events.subscribe(emit);
+    try {
+      const save = (agentName: string) =>
+        app.request("/settings", {
+          method: "PUT",
+          headers: { cookie: GUARDIAN_COOKIE, "Content-Type": "application/json" },
+          body: JSON.stringify({ agentName }),
+        });
+      const name = "🌙".repeat(60);
+      expect((await save(name + "a")).status).toBe(400);
+      expect((await save("Nova\n")).status).toBe(400);
+      expect((await save(name)).status).toBe(200);
+      expect(await deps.settingsRepo.get("agentName")).toBe(name);
+      expect(emit).toHaveBeenCalledExactlyOnceWith("agent_name_changed", { agentName: name });
+    } finally {
+      unsubscribe();
+      root.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reserves both display names for the guardian and validates the entire patch", async () => {
+    for (const key of ["guardianName", "agentName"]) {
+      expect((await putSettings(app, { [key]: "Alex" })).status).toBe(403);
+      for (const invalid of ["   ", "first\nsecond", 42, "x".repeat(101)]) {
+        const res = await app.request("/settings", {
+          method: "PUT",
+          headers: { cookie: GUARDIAN_COOKIE, "Content-Type": "application/json" },
+          body: JSON.stringify({ guardianName: "Alex", agentName: "Nova", [key]: invalid }),
+        });
+        expect(res.status).toBe(400);
+      }
+    }
+    expect(await deps.settingsRepo.get("guardianName")).toBeNull();
+    expect(await deps.settingsRepo.get("agentName")).toBeNull();
+  });
 
   it("writes a legacy model preference as its original fixed target and rejects unknown choices", async () => {
     expect((await putSettings(app, { webchatLargeModel: "claude-opus" })).status).toBe(200);

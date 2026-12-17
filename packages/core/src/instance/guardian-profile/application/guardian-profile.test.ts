@@ -32,6 +32,9 @@ import { GUARDIAN_TIMEZONE_SETTING_KEY } from "../../timezone.js";
 import { createTestDb } from "../../../test/db.js";
 import { guardianAuth } from "../../../db/schema.js";
 import {
+  repairGuardianName,
+  applyGuardianName,
+  applyAgentName,
   applyGuardianProfile,
   applySetupDefaults,
   defaultGuardianName,
@@ -83,6 +86,21 @@ describe("applySetupDefaults", () => {
       .insert(guardianAuth)
       .values({ id: "g1", userId: "u", passwordHash: "x", createdAt: new Date() })
       .run();
+  });
+
+  it("repairs a stored account ID once and leaves later names alone", async () => {
+    testDb.db.update(guardianAuth).set({ accountId: "old-id" }).run();
+    await settingsRepo.set("guardianName", "old-id");
+    writeNotes("relationship/GUARDIAN.md", "# Guardian Profile\n**Name:** old-id\nKeep this");
+    await repairGuardianName(deps());
+    expect(await settingsRepo.get("guardianName")).toBe("Guardian");
+    expect(readFileSync(join(state.memoryDir, "relationship/GUARDIAN.md"), "utf8")).toContain(
+      "**Name:** Guardian\nKeep this",
+    );
+    await settingsRepo.set("guardianName", "Alice");
+    await repairGuardianName(deps());
+    expect(renamed).toEqual(["Guardian"]);
+    expect(await settingsRepo.get("guardianName")).toBe("Alice");
   });
 
   it("gives the agent a random preset's name and purpose by default", async () => {
@@ -287,7 +305,32 @@ describe("applyGuardianProfile", () => {
   });
 });
 
+it("renames the person and agent without replaying the other setup fields", async () => {
+  writeNotes(
+    "relationship/GUARDIAN.md",
+    ["# Guardian Profile", "**Name:** Previous", "Keep my note"].join("\n"),
+  );
+  writeNotes(
+    "IDENTITY.md",
+    ["# Identity", "**Agent Name:** Previous", "Keep my purpose"].join("\n"),
+  );
+  await applyGuardianName("Alex", deps());
+  await applyAgentName("Nova", settingsRepo);
+  expect(renamed).toEqual(["Alex"]);
+  expect(await settingsRepo.get("guardianName")).toBe("Alex");
+  expect(await settingsRepo.get("agentName")).toBe("Nova");
+  expect(readFileSync(join(state.memoryDir, "relationship/GUARDIAN.md"), "utf8")).toContain(
+    "**Name:** Alex\nKeep my note",
+  );
+  expect(readFileSync(join(state.memoryDir, "IDENTITY.md"), "utf8")).toContain(
+    "**Agent Name:** Nova\nKeep my purpose",
+  );
+});
+
 describe("defaultGuardianName", () => {
+  it("never greets a prepared guardian by their placeholder email", () => {
+    expect(defaultGuardianName({ email: "account-id@setup.invalid" })).toBe("Guardian");
+  });
   it("prefers the name claim, then the email local part, then Guardian", () => {
     expect(defaultGuardianName({ name: " Alex Doe ", email: "alex@example.com" })).toBe("Alex Doe");
     expect(defaultGuardianName({ email: "alex.doe@example.com" })).toBe("alex.doe");

@@ -7,6 +7,12 @@
     "savedFlash": "Settings saved",
     "saveFailedFallback": "Failed to save"
   },
+  "names": {
+    "title": "Names",
+    "guardian": "Your name",
+    "agent": "Agent name",
+    "save": "Save"
+  },
   "tabs": {
     "General": "General",
     "Team": "Team",

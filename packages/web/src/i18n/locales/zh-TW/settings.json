@@ -7,6 +7,12 @@
     "savedFlash": "設定已儲存",
     "saveFailedFallback": "儲存失敗"
   },
+  "names": {
+    "title": "名稱",
+    "guardian": "你的名字",
+    "agent": "代理名稱",
+    "save": "儲存"
+  },
   "tabs": {
     "General": "一般",
     "Team": "團隊",

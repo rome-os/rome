@@ -1,3 +1,4 @@
+import { ProfileNames } from "@/components/profile-names";
 import { DevicesSection } from "@/components/devices-section";
 import { TeamSection } from "@/components/team-section";
 import { SettingsGroup, SettingsGroupFooter } from "@/components/settings-group";
@@ -321,6 +322,7 @@ function GeneralSection() {
     <Measure>
       <Section className="gap-8">
         <AiToolsPanel showRomeCredits showUsage={showUsage} />
+        <ProfileNames />
         <SettingsGroup title={t("appearance.title")}>
           <AppearanceRows />
         </SettingsGroup>

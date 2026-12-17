@@ -23,7 +23,7 @@ Commands:
   audit            Read this computer's local log of the remote requests it ran.
 
 Agent workflow:
-  1. Run rome-node device and choose a device ID from items.
+  1. Run rome-node device and use the matching items[].id value.
   2. Run rome-node device describe <device-id> to check its platform and actions.
   3. Run rome-node help device run for argument formats and result handling.
 
