@@ -292,16 +292,23 @@ describe("EmailAdapter.read", () => {
     const provider = makeProvider({
       getMessage: rs
         .fn<MailProvider["getMessage"]>()
+        .mockImplementationOnce(getMessage)
         .mockRejectedValueOnce(new Error("provider down"))
         .mockImplementation(getMessage),
     });
     const adapter = makeAdapter(provider);
     const raw = JSON.stringify(buildEvent({ preview: "" }));
 
+    const older = JSON.stringify(buildEvent({ id: "evt_0", providerMessageId: "msg_0" }));
+    await adapter.read(older, sign(older));
+
     await expect(adapter.read(raw, sign(raw))).rejects.toThrow("provider down");
     expect(await adapter.read(raw, sign(raw))).toMatchObject({
       messages: [{ content: { text: "hello from the full body" } }],
     });
+    // The read that succeeded moves the thread's reply target.
+    await adapter.send("t1" as ChatId, { text: "my reply" });
+    expect(provider.sent[0]?.inReplyToMessageId).toBe("msg_1");
   });
 
   it("keeps the preview when the body cannot be pulled", async () => {

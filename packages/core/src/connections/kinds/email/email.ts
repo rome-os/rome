@@ -604,18 +604,19 @@ export class EmailAdapter {
     if (!this.inboundSecret || !this.verifySignature(rawBody, signature)) return "not_mine";
     const event = parseMailEvent(rawBody);
     if (!event) return "rejected";
-    // A request comes again after a failure or a lost answer; only its first
-    // reading may move the thread's reply target, or a late copy would take
-    // it back from a newer mail.
-    const key = event.providerMessageId || event.id;
-    const firstReading = !this.inboundDedup.checkAndRecord(key);
     // Without its body or preview the message would be empty and not recorded;
     // failing lets the mailbox send the request again.
-    return {
-      messages: [
-        await this.messageOf(event, { rememberReplyTarget: firstReading, needsText: true }),
-      ],
-    };
+    const message = await this.messageOf(event, { rememberReplyTarget: false, needsText: true });
+    // A request comes again after a failure or a lost answer; only its first
+    // reading that succeeds may move the thread's reply target, or a late copy
+    // would take it back from a newer mail.
+    if (!this.inboundDedup.checkAndRecord(event.providerMessageId || event.id)) {
+      this.rememberReplyTarget(event.threadId, {
+        messageId: event.providerMessageId,
+        outbound: false,
+      });
+    }
+    return { messages: [message] };
   }
 
   /**
