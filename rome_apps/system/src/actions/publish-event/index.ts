@@ -39,6 +39,14 @@ export const publishEventInputSchema = z.object({
     .describe(
       "The publisher's id for this happening. Publishing the same id again within eight days does nothing.",
     ),
+  orderingKey: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "Events with one ordering key are handled in the order published, such as one mailbox.",
+    ),
 });
 
 export type PublishEventInput = z.infer<typeof publishEventInputSchema>;
@@ -51,12 +59,13 @@ export function createPublishEventAction(
   return defineAction({
     config,
     schema: publishEventInputSchema,
-    execute: async ({ name, payload, source: inputSource, id }) => {
+    execute: async ({ name, payload, source: inputSource, id, orderingKey }) => {
       const result = await deps.eventBus.publish({
         name,
         source: inputSource ?? source,
         payload: payload ?? {},
         ...(id ? { id } : {}),
+        ...(orderingKey ? { orderingKey } : {}),
       });
       log.info("published event", { name, source: inputSource ?? source });
       return { status: "ok", data: result };

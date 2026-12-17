@@ -1922,8 +1922,9 @@ export const sourceRecords = sqliteTable(
 );
 
 /** Each published event, kept once (docs/design/events.md). It is also the
- * record that catches a repeat, kept eight days. A committed `seq` is never
- * given to another publish. */
+ * record that catches a repeat: kept eight days, and longer while a
+ * subscription still owes it. Its data is kept only while one owes it. A
+ * committed `seq` is never given to another publish. */
 export const events = sqliteTable(
   "events",
   {
@@ -1941,28 +1942,22 @@ export const events = sqliteTable(
   ],
 );
 
-// Events a consumer must acknowledge, one row per consumer that takes the
-// event, kept only until that consumer answers taken or rejected. A row here
-// outlives a restart and is delivered again until the consumer answers
-// (events/deliveries.ts).
+/** What each subscription still owes: one row per subscription and event, no copy of its data. */
 export const eventDeliveries = sqliteTable(
   "event_deliveries",
   {
-    consumer: text("consumer").notNull(),
-    eventId: text("event_id").notNull(),
-    topic: text("topic").notNull(),
-    source: text("source").notNull(),
-    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
-    emittedAt: text("emitted_at").notNull(),
-    // Rows that share a key are delivered one at a time, such as one mailbox's mail.
+    subscription: text("subscription").notNull(),
+    seq: integer("seq").notNull(),
+    // The event's ordering key, or its own key when it has none; copied from
+    // `events` so the next event of a key is found by index.
     deliveryKey: text("delivery_key").notNull(),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }).notNull(),
     lastError: text("last_error"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.consumer, t.eventId] }),
-    index("event_deliveries_due_idx").on(t.consumer, t.deliveryKey, t.nextAttemptAt),
+    primaryKey({ columns: [t.subscription, t.seq] }),
+    index("event_deliveries_key_idx").on(t.subscription, t.deliveryKey, t.seq),
+    index("event_deliveries_seq_idx").on(t.seq),
   ],
 );
