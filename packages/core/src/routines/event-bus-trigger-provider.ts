@@ -72,24 +72,24 @@ export class EventBusTriggerProvider implements TriggerProvider {
         ...(deadline.waitingFor ? { waitingFor: deadline.waitingFor } : {}),
         deadline: deadline.at.toISOString(),
       };
+      registration.deadlineAt = deadline.at;
+      // An event published before the deadline is handed on at the next turn
+      // of the loop; it goes first, and the wait is then over. Only this
+      // activation's wait ends here, not one the routine got from activating
+      // again in between.
+      const endWait = (): void => {
+        setImmediate(() => {
+          if (this.registrations.get(routine.id) === registration) {
+            this.fireOnce(routine.id, payload);
+          }
+        });
+      };
       if (deadline.at.getTime() <= Date.now()) {
-        this.fireOnce(routine.id, payload);
+        endWait();
       } else {
-        registration.deadlineAt = deadline.at;
         // Like a schedule's timer, the deadline's fire acts for no session.
         registration.deadline = withoutSessionActor(
-          () =>
-            new Cron(deadline.at, { maxRuns: 1 }, () => {
-              // An event published before the deadline is handed on at the
-              // next turn of the loop; it goes first, and the wait is then over.
-              // Only this activation's wait ends here, not one the routine got
-              // from activating again in between.
-              setImmediate(() => {
-                if (this.registrations.get(routine.id) === registration) {
-                  this.fireOnce(routine.id, payload);
-                }
-              });
-            }),
+          () => new Cron(deadline.at, { maxRuns: 1 }, endWait),
         );
       }
     }

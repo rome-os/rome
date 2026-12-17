@@ -289,6 +289,7 @@ export class Events {
     set.add(listener);
     return () => {
       set.delete(listener);
+      if (set.size === 0 && this.listeners.get(topic) === set) this.listeners.delete(topic);
     };
   }
 

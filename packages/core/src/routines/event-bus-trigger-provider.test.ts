@@ -153,6 +153,24 @@ describe("EventBusTriggerProvider", () => {
     late.stop();
   });
 
+  it("lets an event published before the deadline win when the routine activates again after it", async () => {
+    // Events whose clock is an hour behind, so its event comes before the deadline.
+    const early = new Events(createTestDb().db, { now: () => Date.now() - 60 * 60_000 });
+    provider = new EventBusTriggerProvider(early, repo);
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      trigger: { type: "event-bus", eventName: "ci.done", once: true },
+      args: { deadline: new Date(Date.now() - 60_000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    early.publish("ci.done", { publisher: "test", data: { ok: 1 } });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    await flush();
+    await flush();
+    expect(fired).toEqual([{ ok: 1 }]);
+    early.stop();
+  });
+
   it("does not end a wait the routine got by activating again after its deadline fired", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({

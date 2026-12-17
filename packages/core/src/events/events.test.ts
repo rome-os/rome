@@ -251,6 +251,14 @@ describe("Events", () => {
     expect(heard).toEqual([]);
   });
 
+  it("forgets a topic once its last listener stops", () => {
+    const stop = events.listen("a", () => {});
+    const listeners = (events as unknown as { listeners: Map<string, Set<unknown>> }).listeners;
+    expect(listeners.has("a")).toBe(true);
+    stop();
+    expect(listeners.has("a")).toBe(false);
+  });
+
   it("hands on only after the caller's transaction commits", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {
