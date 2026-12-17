@@ -241,8 +241,12 @@ private final class HeldAnimators {
             #expect(mainList.panGestureRecognizer.view === surface, "A subsequent list-surface touch restores the existing native input scope")
         }
         let input = try #require(descendants(host.view).compactMap { $0 as? PastingTextView }.first)
+        try await settled("the empty composer") { input.convert(input.bounds, to: nil) }
+        let empty = input.convert(input.bounds, to: nil)
         input.text = "Unsent thread draft"
         input.delegate?.textViewDidChange?(input)
+        // Send takes its place beside the field once there is a draft, so the field narrows.
+        try await until("Send to take its place") { input.convert(input.bounds, to: nil).width < empty.width }
         try await settled("the composer") { input.convert(input.bounds, to: nil) }
         let inputFrame = input.convert(input.bounds, to: nil)
         let row = try #require(store.rows.first { $0.ownMessageId == target })
