@@ -247,6 +247,15 @@ describe("EmailAdapter.ingestInbound", () => {
       JSON.stringify({ ...buildEvent(), from: [{ email: 42 }] }),
       JSON.stringify({ ...buildEvent(), receivedAt: "yesterday" }),
       JSON.stringify({ ...buildEvent(), receivedAt: 0 }),
+      // An event id is no provider message id: the body pull needs the latter.
+      JSON.stringify({ ...buildEvent(), providerMessageId: undefined }),
+      // A verdict whose flags are not booleans can never make a sender trusted.
+      JSON.stringify({ ...buildEvent(), authentication: { authenticated: true, blocked: 0 } }),
+      JSON.stringify({ ...buildEvent(), authentication: undefined }),
+      // An address without an email would dispatch with an empty sender.
+      JSON.stringify({ ...buildEvent(), from: [{}] }),
+      JSON.stringify({ ...buildEvent(), from: [{ name: "Guardian" }] }),
+      JSON.stringify({ ...buildEvent(), from: [{ email: " " }] }),
     ];
 
     for (const raw of bodies) {

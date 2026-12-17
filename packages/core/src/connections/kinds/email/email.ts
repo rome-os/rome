@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { v4 as uuid } from "uuid";
+import { z } from "zod";
 import type {
   Attachment,
   ChannelMessage,
@@ -25,13 +25,7 @@ import {
   REPLY_LOOKUP_BUDGET_MS,
   resolveEmailReplyTarget,
 } from "./email-reply-target.js";
-import type {
-  MailProvider,
-  RomeMailEvent,
-  SendMailResult,
-  EmailAddress,
-  EmailBodyPart,
-} from "./rome-cloud-mail.js";
+import type { MailProvider, SendMailResult, EmailAddress } from "./rome-cloud-mail.js";
 import { MailProviderError } from "./rome-cloud-mail.js";
 import {
   inboundBodyToMarkdown,
@@ -120,13 +114,13 @@ function attachmentTypeFromMime(mime: string | undefined): Attachment["type"] {
 // Real attachments worth surfacing: drop inline parts that the HTML body
 // references by Content-ID (logos, embedded images) — those belong to the
 // rendered body, not the attachment list.
-function downloadableParts(parts: EmailBodyPart[]): EmailBodyPart[] {
+function downloadableParts(parts: MailPart[]): MailPart[] {
   return parts.filter((p) => p.blobId && !(p.cid && (p.disposition ?? "") === "inline"));
 }
 
 // Body bytes are pulled lazily in `saveIncomingAttachments`; here we only
 // carry metadata so the message handler can see what's attached.
-function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
+function attachmentsFromParts(parts: MailPart[]): Attachment[] {
   return parts.map((p) => ({
     type: attachmentTypeFromMime(p.type),
     mimeType: p.type,
@@ -134,66 +128,59 @@ function attachmentsFromParts(parts: EmailBodyPart[]): Attachment[] {
   }));
 }
 
-/** Optional fields Rome Cloud may send as JSON null: null counts as absent. */
-const NULLABLE_FIELDS = new Set(["subject", "preview", "name", "cid", "disposition", "receivedAt"]);
+/** A string with at least one non-space character. */
+const text = z.string().regex(/\S/);
+/** An optional field Rome Cloud may send as JSON null, read as absent. */
+const nullAsAbsent = <T>(schema: z.ZodType<T>) => schema.nullish().transform((v) => v ?? undefined);
+const optionalString = nullAsAbsent(z.string());
+
+const mailAddressSchema = z.looseObject({ email: text, name: optionalString });
+
+const mailPartSchema = z.looseObject({
+  type: z.string().optional(),
+  blobId: z.string().optional(),
+  name: optionalString,
+  cid: optionalString,
+  disposition: optionalString,
+});
+type MailPart = z.infer<typeof mailPartSchema>;
+
+/** The fields of a Rome Cloud mail event that a message is built from. Unknown
+ *  fields pass through, so `raw` carries the event as Rome Cloud sent it. */
+const mailEventSchema = z.looseObject({
+  type: z.literal("message.received"),
+  id: z.string(),
+  providerMessageId: text,
+  threadId: text,
+  from: z.array(mailAddressSchema).optional(),
+  attachments: z.array(mailPartSchema).optional(),
+  preview: optionalString,
+  subject: optionalString,
+  receivedAt: nullAsAbsent(
+    z.string().refine((value) => Number.isFinite(Date.parse(value)), "not a date"),
+  ),
+  authentication: z.looseObject({ authenticated: z.boolean(), blocked: z.boolean() }),
+});
+type MailEvent = z.infer<typeof mailEventSchema>;
 
 /** The mail event a signed body holds, or null when it holds none: no JSON,
  *  or JSON without the fields a message is built from. */
-function parseMailEvent(rawBody: string): RomeMailEvent | null {
+function parseMailEvent(rawBody: string): MailEvent | null {
   let value: unknown;
   try {
-    value = JSON.parse(rawBody, (key, field) =>
-      field === null && NULLABLE_FIELDS.has(key) ? undefined : field,
-    );
+    value = JSON.parse(rawBody);
   } catch (err) {
     log.warn("inbound email dropped: invalid JSON", {
       error: err instanceof Error ? err.message : String(err),
     });
     return null;
   }
-  if (!isMailEvent(value)) {
-    log.warn("inbound email dropped: not a mail event");
+  const parsed = mailEventSchema.safeParse(value);
+  if (!parsed.success) {
+    log.warn("inbound email dropped: not a mail event", { error: parsed.error.message });
     return null;
   }
-  return value;
-}
-
-const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-/** Absent, or a value of the kind `test` checks. */
-const absentOr = (value: unknown, test: (v: unknown) => boolean) =>
-  value === undefined || test(value);
-const isString = (value: unknown) => typeof value === "string";
-const isDate = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
-const listOf = (test: (v: unknown) => boolean) => (value: unknown) =>
-  Array.isArray(value) && value.every(test);
-const isAddress = (value: unknown) =>
-  isObject(value) && absentOr(value.email, isString) && absentOr(value.name, isString);
-const isPart = (value: unknown) =>
-  isObject(value) &&
-  absentOr(value.type, isString) &&
-  absentOr(value.blobId, isString) &&
-  absentOr(value.name, isString) &&
-  absentOr(value.cid, isString) &&
-  absentOr(value.disposition, isString);
-
-/** Whether `value` has every field a message is read from, of the right kind. */
-function isMailEvent(value: unknown): value is RomeMailEvent {
-  if (!isObject(value)) return false;
-  return (
-    value.type === "message.received" &&
-    isText(value.threadId) &&
-    absentOr(value.providerMessageId, isString) &&
-    absentOr(value.id, isString) &&
-    (isText(value.providerMessageId) || isText(value.id)) &&
-    absentOr(value.from, listOf(isAddress)) &&
-    absentOr(value.attachments, listOf(isPart)) &&
-    absentOr(value.preview, isString) &&
-    absentOr(value.subject, isString) &&
-    absentOr(value.receivedAt, isDate) &&
-    absentOr(value.authentication, isObject)
-  );
+  return parsed.data;
 }
 
 /**
@@ -226,7 +213,7 @@ export class EmailAdapter {
   // parts), set in ingestInbound and consumed by saveIncomingAttachments to pull
   // bytes via presigned URLs. Bounded by the number of unsaved inbound emails in
   // flight within one process lifetime.
-  private readonly pendingAttachments = new Map<string, EmailBodyPart[]>();
+  private readonly pendingAttachments = new Map<string, MailPart[]>();
 
   constructor(deps: EmailAdapterDeps) {
     this.provider = deps.provider;
@@ -648,12 +635,9 @@ export class EmailAdapter {
 
     // Idempotency: the relay drainer is at-least-once, so an ack lost across a
     // reconnect redelivers the same deposit. Skip a providerMessageId we've
-    // already handled rather than re-dispatching (and possibly re-replying). Key
-    // on the stable provider/event id — never the random `uuid()` body fallback
-    // used below, which would defeat dedup. With neither id present we can't
-    // dedup, so fall through and process.
-    const dedupKey = event.providerMessageId || event.id;
-    if (dedupKey && this.inboundDedup.checkAndRecord(dedupKey)) {
+    // already handled rather than re-dispatching (and possibly re-replying).
+    const dedupKey = event.providerMessageId;
+    if (this.inboundDedup.checkAndRecord(dedupKey)) {
       log.info("inbound email skipped: duplicate redelivery", { dedupKey });
       return { status: "skipped", reason: "duplicate" };
     }
@@ -669,8 +653,7 @@ export class EmailAdapter {
     // From can never resolve to the guardian or a member and be let in
     // (docs/domains/participation.md#entry). `resolveRecipient` strips the
     // prefix so a reply still addresses the real mailbox.
-    const authenticated =
-      event.authentication?.authenticated === true && !event.authentication.blocked;
+    const authenticated = event.authentication.authenticated && !event.authentication.blocked;
     const claimsGuardian = !!this.guardianEmail && fromAddress === this.guardianEmail;
     const senderId = authenticated ? fromAddress : `unauthenticated:${fromAddress}`;
     if (!authenticated) {
@@ -702,7 +685,7 @@ export class EmailAdapter {
     // attachments so the download step can map each back to its provider blob.
     const parts = downloadableParts(event.attachments ?? []);
     const attachments: Attachment[] = attachmentsFromParts(parts);
-    const messageId = event.providerMessageId || uuid();
+    const messageId = event.providerMessageId;
     if (parts.length > 0) this.pendingAttachments.set(messageId, parts);
 
     const message: connections.Message = {
