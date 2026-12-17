@@ -25,7 +25,7 @@ Events carries word that something happened from the part of Rome that saw it to
 | Data | What an event carries: a JSON object. Data over 256 KB is owed to no subscription. |
 | Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |
 | Event id | The publisher's name for one happening, the same each time it publishes that happening again, such as a mailbox and a message id. An event published without one is new each time, and Events names it. |
-| Repeat | A publish with an event id that the topic already had in the last eight days. It keeps nothing new and reaches nobody. |
+| Repeat | A publish with an event id first published on the topic less than eight days before. It keeps nothing new and reaches nobody. |
 | Ordering key | A name for a group of events on one topic that are handled in the order published, such as one mailbox. It is not tied to the publisher. |
 | Subscription | A kept place on one topic where each event published after it was made waits until a handler takes or rejects it. Only Rome itself makes one; apps listen. |
 | Subscription name | The name that finds a subscription again after a restart. |
@@ -37,7 +37,7 @@ Events carries word that something happened from the part of Rome that saw it to
 ## Constraints
 
 - **Events never drops an owed event.** It is owed until a handler takes or rejects it, however long that takes. Case: mail owed while a Gmail connection is broken for a week is still owed when it is reconnected. Not yet true: W16c makes it true for mail.
-- **One happening is one event, for eight days.** A publish with an id the topic already had in the last eight days keeps nothing new and reaches nobody. After eight days the same id is a new event. Not yet true: W16b makes it true.
+- **One happening is one event, for eight days.** A publish with an id first published on the topic less than eight days before keeps nothing new and reaches nobody. Eight days after that first publish, the same id is a new event. Not yet true: W16b makes it true.
 - **Events of one ordering key reach a subscription one at a time, in the order published.** A later event of the key waits while an earlier one is owed, and while a detached handler is still working on one. Not yet true: W16c makes it true for mail.
 - **A publish that is rolled back reaches nobody.** Nothing of it is kept, and no handler or listener sees it. Not yet true: W16b makes it true.
 - **A listener gets an event at most once, and only if it was listening when the event was published.** Not yet true: W16b makes it true.
@@ -124,5 +124,6 @@ It uses no other part of Rome.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
 - **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change to the form set by the Connector app (see `publish`). A redelivery of such a mail is kept as new.
 - **After a restart, a subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.
-- **At the upgrade, mail owed to the one old `core:mail` consumer moves to the subscription of its topic, `core:mail:<topic>`**, so mail owed while a connection is broken across the upgrade is still owed after it.
+- **At the upgrade, mail owed to the one old `core:mail` consumer moves to the subscription of its topic, `core:mail:<topic>`**, and its ordering key becomes the mailbox, the key new mail gets. So mail owed while a connection is broken across the upgrade is still owed after it, and new mail of its mailbox waits behind it.
+- **A publish time can run a little ahead of the clock**: each is later than the one before, by a millisecond in a burst, or by as much as the clock stepped back. Mail published in that gap could be compared with a new connection's start time as slightly later than it is.
 - **The upgrade is one way.** Rolling back to an older Rome after it without restoring the database is not supported; mail owed then may be collected twice or not at all.
