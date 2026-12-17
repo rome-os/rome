@@ -121,7 +121,10 @@ async function hasSignedInSession(): Promise<boolean> {
 // single-use and the callback page is short-lived (it navigates away on
 // success), so the map holds at most a handful of entries and never grows
 // unbounded.
-const returnHandlers = new Map<string, Promise<ReturnOutcome>>();
+/** One return leg in flight: `lookup` settles once the setup lookup answers,
+ *  `outcome` once the whole leg is handled. */
+type ReturnRun = { lookup: Promise<unknown>; outcome: Promise<ReturnOutcome> };
+const returnHandlers = new Map<string, ReturnRun>();
 
 /**
  * Handle a single OAuth return leg, deduped per `(state, handoff)` so React's
@@ -146,18 +149,19 @@ function handleOAuthReturnOnce(
   state: string,
   providerError: string | null,
   fallbackError: string,
-): Promise<ReturnOutcome> {
+): ReturnRun {
   const key = `${state}:${handoff}:${providerError ?? ""}`;
   const existing = returnHandlers.get(key);
   if (existing) return existing;
 
-  const run = (async (): Promise<ReturnOutcome> => {
-    // Deliver the leg (or the broker error) to a suspended setup, if any.
-    const returned = await submitSetupReturn({
-      state,
-      ...(handoff ? { handoff } : {}),
-      ...(providerError ? { error: providerError } : {}),
-    });
+  // Deliver the leg (or the broker error) to a suspended setup, if any.
+  const lookup = submitSetupReturn({
+    state,
+    ...(handoff ? { handoff } : {}),
+    ...(providerError ? { error: providerError } : {}),
+  });
+  const outcome = (async (): Promise<ReturnOutcome> => {
+    const returned = await lookup;
     if (returned.matched) {
       // Cancellation still owns its redirect state. Stop here so a late browser
       // return cannot fall through to the sign-in redeem and import a credential
@@ -175,7 +179,9 @@ function handleOAuthReturnOnce(
             : providerError
               ? "connection_unfinished"
               : returned.state.reason || fallbackError;
-        if (!(await hasDashboardSession())) return { connectionFailed: reason };
+        // The failure is known, so the session check is time-limited; can't
+        // tell shows the connection failure with no link into the dashboard.
+        if (!(await hasSignedInSession())) return { connectionFailed: reason };
         return { setupFailed: reason, redirect: connectionPath(returned.connectionKind) };
       }
       // Only a MATCHED setup asks. The sign-in leg below must not probe
@@ -241,6 +247,7 @@ function handleOAuthReturnOnce(
     throw error;
   });
 
+  const run = { lookup, outcome };
   returnHandlers.set(key, run);
   return run;
 }
@@ -318,7 +325,7 @@ export default function CallbackPage() {
     const fallbackError = "redeem_failed";
     let cancelled = false;
     // The provider already said it failed. If the setup lookup hangs, say so
-    // rather than wait on it; a later answer about a setup still replaces it.
+    // rather than wait on it; once the lookup answers, the leg decides.
     const showProviderError = brokerError
       ? setTimeout(() => {
           if (!cancelled) setError(brokerError);
@@ -327,12 +334,9 @@ export default function CallbackPage() {
 
     async function finish() {
       try {
-        const outcome = await handleOAuthReturnOnce(
-          handoffCode,
-          oauthState,
-          brokerError,
-          fallbackError,
-        );
+        const run = handleOAuthReturnOnce(handoffCode, oauthState, brokerError, fallbackError);
+        void run.lookup.then(() => clearTimeout(showProviderError));
+        const outcome = await run.outcome;
         if (cancelled) return;
         if ("error" in outcome) {
           setError(outcome.error);

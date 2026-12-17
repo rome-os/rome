@@ -687,6 +687,26 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
 
+  it("keeps a claimed connection failure when the session check hangs", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/api/setups/return")) return Promise.resolve(failedGithubSetup());
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    });
+    renderCallbackAndTrackLanding("?error=access_denied&state=s-claimed-hung");
+
+    // The setup answered at once, so the provider-error fallback never fires;
+    // past the session check's limit the page still says the connection failed.
+    expect(
+      await screen.findByRole("heading", { name: "Connection failed" }, { timeout: 6000 }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Sign-in failed")).toBeNull();
+    expect(screen.queryByText("Return to sign-in")).toBeNull();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+  }, 10000);
+
   it("tells a signed-in guardian the connection failed and leads back to it", async () => {
     stubFetch({ setupReturn: failedGithubSetup, identity: identity("guardian") });
     renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-web");
