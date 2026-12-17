@@ -1,4 +1,3 @@
-import { dailyClockTimes } from "@rome/api-types/daily-clock-times";
 // Changing a routine: renaming it and turning it off or back on, as the
 // Routines page does through `PATCH /routines/:id`, and changing what it runs
 // and when. Agents reach it through `system:change_routine`,
@@ -19,6 +18,7 @@ import {
 } from "./create.js";
 import type { RoutineEngine } from "./engine.js";
 import { isSyncedRoutineKey } from "./synced-routine-key.js";
+import { systemRoutineRefusal } from "./system-routine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
 import type { Routine, Trigger } from "./types.js";
 
@@ -42,7 +42,7 @@ export interface RoutineChanges {
 
 /** Stores a routine's changes and brings its trigger in line. A one-off whose
  * time has passed cannot be turned back on: it would stay on with nothing left
- * to fire. */
+ * to fire. A routine of Rome's own is changed only where its record is. */
 export async function updateRoutine(
   deps: {
     routines: Pick<RoutinesRepository, "findById" | "update">;
@@ -53,6 +53,8 @@ export async function updateRoutine(
 ): Promise<UpdateRoutineResult> {
   const row = await deps.routines.findById(id);
   if (!row) return { status: "not-found" };
+  const refusal = systemRoutineRefusal(row.key);
+  if (refusal) return { status: "refused", error: refusal };
 
   if (changes.enabled === true) {
     const error = cannotResume({ ...toRoutine(row), ...changes });
@@ -78,8 +80,9 @@ export interface RoutineChangeRequest {
 }
 
 /** Changes a routine's name, what it runs or when, each by the rules a new
- * routine meets. A routine an app manages, or one core keeps in line with the
- * Concierge's records, keeps what it runs and when, a routine keeps the chat
+ * routine meets. A routine of Rome's own is changed only where its record is.
+ * A routine an app manages, or one core keeps in line with the Concierge's
+ * records, keeps what it runs and when, a routine keeps the chat
  * it works for, and a task chat's routine keeps an action that names a chat. */
 export async function changeRoutine(
   deps: Parameters<typeof updateRoutine>[0] &
@@ -92,6 +95,8 @@ export async function changeRoutine(
 ): Promise<UpdateRoutineResult> {
   const row = await deps.routines.findById(id);
   if (!row) return { status: "not-found" };
+  const refusal = systemRoutineRefusal(row.key);
+  if (refusal) return { status: "refused", error: refusal };
   const routine = toRoutine(row);
   const changesWhat = request.actionName !== undefined || request.args !== undefined;
   if ((changesWhat || request.trigger) && routine.managedBy) {
@@ -151,18 +156,6 @@ export async function changeRoutine(
 /** Why a routine cannot be turned back on, or null when it can. */
 function cannotResume(routine: Routine): string | null {
   const { trigger } = routine;
-  if (routine.key?.startsWith("concierge-brief:")) {
-    try {
-      const times =
-        trigger.type === "schedule" && !trigger.date && trigger.rrule
-          ? dailyClockTimes(trigger.rrule, trigger.localTime)
-          : null;
-      if (!times?.some((time) => time < "12:00"))
-        return "Change this brief with brief_configure: a daily morning occurrence is required";
-    } catch {
-      return "Change this brief with brief_configure: its daily schedule is invalid";
-    }
-  }
   if (trigger.type !== "schedule") return null;
   // Writers and migration 0076 date every one-off, so only a malformed row
   // reaches here with neither date nor rrule, and the scheduler refuses it.

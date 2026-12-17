@@ -13,7 +13,7 @@ import {
 /**
  * The groups of the task list, in order. Later holds the one-off things to
  * come, and Scheduled the recurring ones: a scheduled task between its runs,
- * a repeating or event routine, and a follow.
+ * a repeating or event routine, a follow, and the owner's daily briefs.
  */
 export const TASK_PANEL_GROUPS = ["needs_you", "active", "later", "scheduled", "ended"] as const;
 
@@ -122,11 +122,27 @@ export interface TaskListRoutineItem {
   fromTask?: { id: string; title: string };
 }
 
+/**
+ * The owner's daily briefs, in their main chat's list and only for them: when
+ * they come and whether they are paused. One pause covers every time.
+ * Absent from servers before it; a client that cannot read it leaves it out.
+ */
+export interface TaskListBriefItem {
+  kind: "brief";
+  /** Local times in the owner's zone, `HH:mm`, sorted: a morning one, then at most one more. */
+  times: string[];
+  /** Off while paused. */
+  enabled: boolean;
+  /** When the next brief comes, epoch milliseconds; null while paused. */
+  nextAt: number | null;
+}
+
 export type TaskListItem =
   | TaskListTaskItem
   | TaskListCheckItem
   | TaskListFollowItem
-  | TaskListRoutineItem;
+  | TaskListRoutineItem
+  | TaskListBriefItem;
 
 export interface TaskListGroup {
   key: TaskListGroupKey;
@@ -200,6 +216,8 @@ export interface TaskListParts {
   checks: TaskListCheckItem[];
   follows: TaskListFollowItem[];
   routines: TaskListRoutineItem[];
+  /** The owner's daily briefs, when the list is their own main chat's and they read it. */
+  briefs?: TaskListBriefItem[];
 }
 
 const GROUP_OF_STATUS: Record<ConciergeTaskStatus, TaskListGroupKey> = {
@@ -224,6 +242,7 @@ const laterOf = (item: TaskListItem): number | null => {
 /** When a row that is no task chat, or a scheduled task, runs next. */
 const nextOf = (item: TaskListItem): number | null => {
   if (item.kind === "follow") return item.nextAt ?? null;
+  if (item.kind === "brief") return item.nextAt;
   if (item.kind === "routine") return item.nextRunAt;
   if (item.kind === "check") return item.check.at;
   return item.check?.at ?? null;
@@ -235,6 +254,7 @@ const byNext = (a: TaskListItem, b: TaskListItem) =>
 
 const nameOf = (item: TaskListItem): string => {
   if (item.kind === "follow") return `${item.label} ${item.target}`;
+  if (item.kind === "brief") return "Daily briefs";
   if (item.kind === "routine") return item.name;
   if (item.kind === "check") return item.check.name;
   return item.task.title;
@@ -313,7 +333,8 @@ export function pageTaskList(groups: TaskListGroup[], endedBefore?: string): Tas
  * The rows in their groups, in order, with empty groups left out.
  * A task chat is in the group of its status, except a scheduled task between
  * its runs, which is Scheduled. A one-off check or routine is Later; a
- * repeating or event routine, a repeating check and a follow are Scheduled.
+ * repeating or event routine, a repeating check, a follow and the daily
+ * briefs are Scheduled.
  * An archived task is in none.
  */
 export function groupTaskPanel(parts: TaskListParts): TaskListGroup[] {
@@ -328,6 +349,7 @@ export function groupTaskPanel(parts: TaskListParts): TaskListGroup[] {
       case "routine":
         return isOneOff(item.trigger) ? "later" : "scheduled";
       case "follow":
+      case "brief":
         return "scheduled";
     }
   });
@@ -351,6 +373,7 @@ function grouped(
     ...parts.checks,
     ...parts.follows,
     ...parts.routines,
+    ...(parts.briefs ?? []),
   ];
   for (const item of items) {
     const key = groupOf(item);

@@ -6,7 +6,7 @@ const closes: (() => void)[] = [];
 afterEach(() => {
   for (const close of closes.splice(0)) close();
 });
-it("shares brief trigger/action and resume rules across generic API and agent paths", async () => {
+it("refuses every generic change to a brief routine, on the API and agent paths alike", async () => {
   const test = createTestDb();
   closes.push(test.close);
   const routines = new RoutinesRepository(test.db);
@@ -25,9 +25,14 @@ it("shares brief trigger/action and resume rules across generic API and agent pa
     },
   });
   const deps = { routines, engine: { activate: async () => {}, deactivate: async () => {} } };
+  // Pausing and resuming go through the brief's own rule (brief_configure,
+  // or the Daily briefs row in Tasks), which keeps the owner's saved choice.
   expect(await updateRoutine(deps, id, { enabled: true })).toMatchObject({ status: "refused" });
   expect((await routines.findById(id))?.enabled).toBe(false);
-  expect(await updateRoutine(deps, id, { enabled: false })).toMatchObject({ status: "updated" });
+  expect(await updateRoutine(deps, id, { enabled: false })).toMatchObject({ status: "refused" });
+  expect(await changeRoutine(deps as never, id, { name: "Mine" })).toMatchObject({
+    status: "refused",
+  });
   expect(
     await changeRoutine(deps as never, id, {
       trigger: {

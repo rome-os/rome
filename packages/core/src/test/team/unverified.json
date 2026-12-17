@@ -162,6 +162,8 @@
     "POST /api/chat/widgets/:id/events",
     "POST /api/chats/:chatId/tasks/:taskId/done",
     "POST /api/chats/:chatId/tasks/:taskId/stop",
+    "POST /api/chats/:chatId/tasks/brief/pause",
+    "POST /api/chats/:chatId/tasks/brief/resume",
     "POST /api/chats/:chatId/tasks/checks/:checkId/cancel",
     "POST /api/chats/:chatId/tasks/follows/unfollow",
     "POST /api/chats/:chatId/tasks/routines/:routineId/pause",

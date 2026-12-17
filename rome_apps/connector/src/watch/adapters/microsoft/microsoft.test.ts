@@ -81,7 +81,11 @@ const ctx = () =>
     },
   }) as never;
 const env = (relay: string | null = MAILBOX): WatchEnv =>
-  ({ app: { appContext: ctx() }, relayDepositUrl: async () => relay }) as unknown as WatchEnv;
+  ({
+    app: { appContext: ctx() },
+    relayDepositUrl: async () => relay,
+    relayEndpointUrl: async (service: string) => relay && `${relay}/apps/connector/${service}`,
+  }) as unknown as WatchEnv;
 const stored = async () =>
   (await db.connection.select().from(emittedEvents)).map((row) => ({
     eventId: row.eventId,
@@ -579,7 +583,7 @@ describe("the microsoft adapter", () => {
     expect(secret).toMatch(/^[0-9a-f]{64}$/);
     expect(calls[0]).toEqual({
       name: "core:outlook_watch",
-      args: { depositUrl: MAILBOX, depositSecret: secret },
+      args: { depositUrl: `${MAILBOX}/apps/connector/microsoft`, depositSecret: secret },
     });
     // Mail that arrives while the follow arms its routines waits in the first round.
     expect(calls.map((call) => call.name)).toEqual(["core:outlook_watch"]);
