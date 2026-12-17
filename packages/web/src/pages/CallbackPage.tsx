@@ -414,9 +414,9 @@ export default function CallbackPage() {
     if (reason === "access_denied") return t("callback.errorAccessDenied");
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
     if (reason === "connection_unfinished") return t("callback.errorConnectionUnfinished");
-    // Any other bare code (redeem_failed, server_error, …) means nothing to
-    // the reader.
-    if (/^[a-z_]*$/.test(reason))
+    // Any other code (redeem_failed, server_error, oauth2_error, …) means
+    // nothing to the reader. A sentence has a space; a code has none.
+    if (/^\S*$/.test(reason))
       return t(connection ? "callback.errorConnectionUnfinished" : "callback.errorRedeemFailed");
     return reason;
   }

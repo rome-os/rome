@@ -134,6 +134,13 @@ describe("CallbackPage error display", () => {
     expect(screen.queryByText("temporarily_unavailable")).toBeNull();
   });
 
+  it("turns a provider code with digits into a sentence", async () => {
+    renderCallback("?error=oauth2_error");
+
+    expect(await screen.findByText("Sign-in did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText("oauth2_error")).toBeNull();
+  });
+
   it("calls an unclaimed failure in a signed-in browser a connection, not a sign-in", async () => {
     stubFetch({
       setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 200 }),
