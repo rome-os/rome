@@ -424,7 +424,8 @@ export default function CallbackPage() {
   // of its own reads as a connection that did not finish, not a sign-in.
   function readable(reason: string, connection = false) {
     if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
-    if (reason === "access_denied") return t("callback.errorAccessDenied");
+    if (reason === "access_denied")
+      return t(connection ? "callback.errorConsentDeclined" : "callback.errorAccessDenied");
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
     if (reason === "connection_unfinished") return t("callback.errorConnectionUnfinished");
     // Any other code (redeem_failed, server_error, oauth2_error, …) means
