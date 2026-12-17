@@ -10,16 +10,13 @@ import { createGunzip, createGzip } from "node:zlib";
 import Database from "better-sqlite3";
 import type { ArchiveManifest } from "../db/repositories/trace-archives.js";
 
-// A block's content as an archive keeps it: a session_init block's
-// systemPromptRef swapped back for the prompt, so the file needs no other
-// table. The same as traceBlockContentSql("b") in webchat/repository.ts,
-// repeated because this worker imports no other module.
-const blockContentSql = `CASE WHEN b.content LIKE '{"type":"session_init"%'
-    AND json_extract(b.content, '$.systemPromptRef') IS NOT NULL
-  THEN json_set(json_remove(b.content, '$.systemPromptRef'), '$.systemPrompt',
-    (SELECT p.content FROM rome_system_prompts p
-      WHERE p.hash = json_extract(b.content, '$.systemPromptRef')))
-  ELSE b.content END`;
+// A block's content as an archive keeps it: a block that names a stored
+// system prompt gets it back, so the file needs no other table. The same as
+// traceBlockContentSql("b") in webchat/repository.ts, repeated because this
+// worker imports no other module.
+const blockContentSql = `CASE WHEN b.system_prompt_ref IS NULL THEN b.content
+  ELSE json_set(b.content, '$.systemPrompt',
+    (SELECT p.content FROM rome_system_prompts p WHERE p.hash = b.system_prompt_ref)) END`;
 
 export interface ArchiveFile {
   manifest: ArchiveManifest;

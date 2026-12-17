@@ -272,16 +272,21 @@ describe("trace archives (real SQLite and worker)", () => {
     expect(archiveRows()).toHaveLength(1);
   });
 
-  it("writes a session_init block with its system prompt, not the reference to it", async () => {
+  it("writes a session_init block with its system prompt, then lets the stored prompt go", async () => {
     sqlite
       .prepare(
         "INSERT INTO rome_system_prompts(hash, content, created_at) VALUES ('prompt-hash', 'You are Rome.', 0)",
       )
       .run();
-    seed("session", [
-      { type: "session_init", sessionId: "agent", systemPromptRef: "prompt-hash" },
+    const messageId = seed("session", [
+      { type: "session_init", sessionId: "agent" },
       ...ARCHIVE_KEEP_BLOCK_TYPES.map((type) => ({ type })),
     ]);
+    sqlite
+      .prepare(
+        "UPDATE rome_agent_trace_blocks SET system_prompt_ref = 'prompt-hash' WHERE message_id = ? AND seq = 0",
+      )
+      .run(messageId);
 
     await archiver().runPass();
 
@@ -295,6 +300,8 @@ describe("trace archives (real SQLite and worker)", () => {
       sessionId: "agent",
       systemPrompt: "You are Rome.",
     });
+    // Pruning dropped the only block that named it, and the archive holds it now.
+    expect(sqlite.prepare("SELECT hash FROM rome_system_prompts").all()).toEqual([]);
   });
 
   it("streams more data than the worker heap without blocking the main event loop", async () => {

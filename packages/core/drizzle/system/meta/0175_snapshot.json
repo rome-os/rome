@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2a04bc09-943f-4720-a2ba-fe4ec0300561",
+  "id": "99b0fd6d-32d2-4353-af39-682cda4c7598",
   "prevId": "0a2c0852-5b77-47d3-a003-05b806b81da1",
   "tables": {
     "account_codes": {
@@ -4191,6 +4191,13 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "system_prompt_ref": {
+          "name": "system_prompt_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -4200,6 +4207,14 @@
             "session_id"
           ],
           "isUnique": false
+        },
+        "idx_rome_agent_trace_blocks_system_prompt_ref": {
+          "name": "idx_rome_agent_trace_blocks_system_prompt_ref",
+          "columns": [
+            "system_prompt_ref"
+          ],
+          "isUnique": false,
+          "where": "\"rome_agent_trace_blocks\".\"system_prompt_ref\" IS NOT NULL"
         },
         "idx_rome_agent_trace_blocks_terminal_message": {
           "name": "idx_rome_agent_trace_blocks_terminal_message",
