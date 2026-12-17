@@ -16,7 +16,7 @@ import { EventBusTriggerProvider } from "../../routines/event-bus-trigger-provid
 // confusingly also named ManualTriggerProvider). Registered so a `manual`
 // routine passes the create route's hasProvider check.
 import { ManualTriggerProvider as RealManualTriggerProvider } from "../../routines/manual-trigger-provider.js";
-import { EventBus } from "../../events/event-bus.js";
+import { testEvents, type TestEvents } from "../../test/events.js";
 import type { TriggerProvider } from "../../routines/trigger-provider.js";
 import type { Action } from "../../apps/actions/types.js";
 import type { ApiDeps } from "../deps.js";
@@ -1051,7 +1051,7 @@ interface FireHarness {
   actionRegistry: ActionRegistryImpl;
   actionEngine: ActionEngine;
   routineEngine: RoutineEngine;
-  eventBus: EventBus;
+  eventBus: TestEvents;
   clock: FakeClock;
   routinesRepo: Awaited<ReturnType<typeof buildTestDeps>>["routinesRepo"];
   routineRunsRepo: RoutineRunsRepository;
@@ -1088,10 +1088,10 @@ async function buildFireHarness(testDb: TestDb, retryDelayMs = 0): Promise<FireH
     clock,
   );
   routineEngine.registerProvider("schedule", manualProvider);
-  const eventBus = new EventBus();
+  const eventBus = testEvents(testDb.db);
   routineEngine.registerProvider(
     "event-bus",
-    new EventBusTriggerProvider(eventBus, baseDeps.routinesRepo),
+    new EventBusTriggerProvider(eventBus.events, baseDeps.routinesRepo),
   );
   routineEngine.registerProvider("manual", new RealManualTriggerProvider());
 
@@ -1824,7 +1824,6 @@ describe("Routines fire path", () => {
       name: "order.created",
       source: "connector.shop",
       payload: { orderId: 7 },
-      emittedAt: new Date().toISOString(),
     });
 
     const runs = await waitForRuns(harness.app, id, 1);
@@ -1852,7 +1851,6 @@ describe("Routines fire path", () => {
       name: "order.shipped",
       source: "connector.shop",
       payload: {},
-      emittedAt: new Date().toISOString(),
     });
 
     // Give any erroneous fire a chance to run before asserting it didn't.
@@ -1893,7 +1891,6 @@ describe("Routines fire path", () => {
         name: "order.created",
         source: "connector.shop",
         payload: { orderId },
-        emittedAt: new Date().toISOString(),
       });
     }
 

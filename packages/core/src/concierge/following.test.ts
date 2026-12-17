@@ -18,8 +18,7 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
-import type { BusEvent } from "../events/event-bus.js";
-import type { DeliveryConsumer } from "../events/deliveries.js";
+import type { BusEvent, DeliveryConsumer } from "../events/deliveries.js";
 
 const repoTrigger = (type: string) => ({
   eventName: `provider:event:github.${type}`,

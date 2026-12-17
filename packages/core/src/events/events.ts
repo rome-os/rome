@@ -1,0 +1,278 @@
+import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { and, eq, gt, lt } from "drizzle-orm";
+import { z } from "zod";
+import type { DrizzleDb } from "../db/index.js";
+import { events as eventsTable } from "../db/schema.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("events");
+
+// ---- Vocabulary (docs/design/events.md, Concepts) ----
+
+export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+export type EventData = { [k: string]: Json };
+
+export type NewEvent = {
+  /** Leave it out for an event that is new each time it is published. */
+  id?: string;
+  orderingKey?: string;
+  /** Who publishes it: an app's id or the name of a part of Rome. Not checked. */
+  publisher: string;
+  /** Kept as JSON writes it: a `Date` becomes its string, an `undefined` field is left out. */
+  data: Record<string, unknown>;
+};
+
+export type Event = {
+  id: string;
+  topic: string;
+  publisher: string;
+  publishedAt: Date;
+  orderingKey?: string;
+  data: EventData;
+};
+
+export type Listener = (event: Event) => void | Promise<void>;
+
+export type EventsErrorCode = "invalid_name" | "invalid_event";
+
+export class EventsError extends Error {
+  constructor(
+    readonly code: EventsErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "EventsError";
+  }
+}
+
+const jsonObject = z.record(z.string(), z.json());
+
+// ---- Fixed numbers (events.md, Decisions) ----
+
+/** At least one character, and no control characters. */
+const NAME = /^[^\x00-\x1f\x7f]+$/;
+const MAX_ID = 200;
+/** The most an event's data can hold, written as JSON. */
+const MAX_DATA_BYTES = 256 * 1024;
+/** How long a topic remembers an event id. Services repeat a delivery for up to seven days. */
+const REPEAT_WINDOW_MS = 8 * 24 * 60 * 60_000;
+const PRUNE_EVERY_MS = 60 * 60_000;
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+function checkName(name: string, what: string): void {
+  if (!NAME.test(name)) throw new EventsError("invalid_name", `invalid ${what} name: ${name}`);
+}
+
+/**
+ * Events (docs/design/events.md): keeps each published event once, catches
+ * repeats for eight days, and hands each event to listeners at most once.
+ * Publishing is synchronous, so it joins a transaction the caller has open.
+ */
+export class Events {
+  private readonly listeners = new Map<string, Set<Listener>>();
+  /** Published events not yet handed to listeners, in publish order. */
+  private pending: {
+    seq: number;
+    event: Event;
+    inContext: <R>(fn: () => R) => R;
+    listeners: Listener[];
+  }[] = [];
+  private flushing = false;
+  private readonly outside = AsyncLocalStorage.snapshot();
+  private stopped = false;
+  private readonly pruneTimer: ReturnType<typeof setInterval>;
+
+  constructor(
+    private readonly db: DrizzleDb,
+    private readonly options: { now?: () => number } = {},
+  ) {
+    this.prune();
+    this.pruneTimer = setInterval(() => this.prune(), PRUNE_EVERY_MS);
+    this.pruneTimer.unref?.();
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  /**
+   * Keeps an event on a topic; answers "repeat", and keeps nothing, when the
+   * topic had this id first published less than eight days ago. Inside a
+   * caller's transaction it is kept, and reaches listeners, only when that
+   * commits. Throws an EventsError for a bad name, id, key, publisher or data.
+   */
+  publish(topic: string, event: NewEvent): "kept" | "repeat" {
+    checkName(topic, "topic");
+    if (
+      event.id !== undefined &&
+      (typeof event.id !== "string" || event.id.length < 1 || event.id.length > MAX_ID)
+    ) {
+      throw new EventsError("invalid_event", `event id must be 1–${MAX_ID} characters`);
+    }
+    const { orderingKey, publisher } = event;
+    if (
+      orderingKey !== undefined &&
+      (typeof orderingKey !== "string" ||
+        orderingKey.length < 1 ||
+        orderingKey.length > MAX_ID ||
+        !NAME.test(orderingKey))
+    ) {
+      throw new EventsError(
+        "invalid_event",
+        `ordering key must be 1–${MAX_ID} characters with no control characters`,
+      );
+    }
+    if (typeof publisher !== "string" || publisher.length < 1 || publisher.length > MAX_ID) {
+      throw new EventsError("invalid_event", `publisher must be 1–${MAX_ID} characters`);
+    }
+    let written: string;
+    let data: EventData;
+    try {
+      written = JSON.stringify(event.data);
+      data = jsonObject.parse(JSON.parse(written)) as EventData;
+    } catch (error) {
+      throw new EventsError("invalid_event", `data must be a JSON object: ${messageOf(error)}`);
+    }
+    // Listeners still get data too big to keep, from memory.
+    const tooBig = Buffer.byteLength(written) > MAX_DATA_BYTES;
+    const id = event.id ?? randomUUID();
+    const at = new Date(this.now());
+    const result = this.db.transaction((tx) => {
+      const first = tx
+        .select({ seq: eventsTable.seq })
+        .from(eventsTable)
+        .where(
+          and(
+            eq(eventsTable.topic, topic),
+            eq(eventsTable.eventId, id),
+            gt(eventsTable.publishedAt, new Date(at.getTime() - REPEAT_WINDOW_MS)),
+          ),
+        )
+        .limit(1)
+        .get();
+      if (first) return "repeat" as const;
+      return tx
+        .insert(eventsTable)
+        .values({
+          topic,
+          eventId: id,
+          publisher,
+          orderingKey: orderingKey ?? null,
+          data: tooBig ? {} : data,
+          publishedAt: at,
+        })
+        .returning({ seq: eventsTable.seq })
+        .get().seq;
+    });
+    if (result === "repeat") return result;
+    this.pending.push({
+      seq: result,
+      // Only listeners there at publish time get the event.
+      listeners: [...(this.listeners.get(topic) ?? [])],
+      // Listeners run in the publisher's context, so a trace started by the
+      // publish carries on into what they start.
+      inContext: AsyncLocalStorage.snapshot(),
+      event: {
+        id,
+        topic,
+        publisher,
+        publishedAt: at,
+        ...(orderingKey ? { orderingKey } : {}),
+        data,
+      },
+    });
+    this.flushSoon();
+    return "kept";
+  }
+
+  /**
+   * Hands published events on after the caller's code returns. A publish
+   * inside a caller's transaction is committed or rolled back by then, since
+   * a better-sqlite3 transaction cannot wait.
+   */
+  private flushSoon(): void {
+    if (this.flushing) return;
+    this.flushing = true;
+    this.outside(() =>
+      setImmediate(() => {
+        this.flushing = false;
+        const batch = this.pending;
+        this.pending = [];
+        if (this.stopped) return;
+        // A seq is given again only after the publish that had it was rolled
+        // back, and every publish since the last flush is in this batch, so
+        // only the last publish with a seq can be the one kept. handOn then
+        // checks that it was committed.
+        const last = new Map(batch.map((entry, i) => [entry.seq, i]));
+        batch.forEach(({ seq, event, inContext, listeners }, i) => {
+          if (last.get(seq) === i) this.handOn(seq, event, inContext, listeners);
+        });
+      }),
+    );
+  }
+
+  private handOn(
+    seq: number,
+    event: Event,
+    inContext: <R>(fn: () => R) => R,
+    listeners: Listener[],
+  ): void {
+    const kept = this.db
+      .select({ seq: eventsTable.seq })
+      .from(eventsTable)
+      .where(eq(eventsTable.seq, seq))
+      .get();
+    if (!kept) return;
+    const current = this.listeners.get(event.topic);
+    for (const listener of listeners) {
+      if (!current?.has(listener)) continue;
+      try {
+        const done = inContext(() => listener(event));
+        if (done instanceof Promise) {
+          done.catch((error: unknown) =>
+            log.error("event listener failed", {
+              topic: event.topic,
+              error: messageOf(error),
+            }),
+          );
+        }
+      } catch (error) {
+        log.error("event listener failed", {
+          topic: event.topic,
+          error: messageOf(error),
+        });
+      }
+    }
+  }
+
+  /**
+   * Hands the listener each event published on the topic from now until the
+   * returned function is called. Nothing is kept for it: an event published
+   * while Rome is down, or before this call, never reaches it.
+   */
+  listen(topic: string, listener: Listener): () => void {
+    checkName(topic, "topic");
+    let set = this.listeners.get(topic);
+    if (!set) this.listeners.set(topic, (set = new Set()));
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+    };
+  }
+
+  /** Stops handing events on, also those already published. */
+  stop(): void {
+    this.stopped = true;
+    clearInterval(this.pruneTimer);
+  }
+
+  /** Deletes events whose eight days are over. */
+  private prune(): void {
+    this.db
+      .delete(eventsTable)
+      .where(lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)))
+      .run();
+  }
+}

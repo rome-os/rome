@@ -5,7 +5,7 @@ import {
   matchesSource,
   matchesFilter,
 } from "./event-bus-trigger-provider.js";
-import { EventBus, type BusEvent } from "../events/event-bus.js";
+import { eventsHandedOn, testEvents, type TestEvents } from "../test/events.js";
 import type { Routine, Trigger } from "./types.js";
 
 function buildRoutine(overrides: Partial<Routine> & { trigger: Trigger }): Routine {
@@ -20,12 +20,14 @@ function buildRoutine(overrides: Partial<Routine> & { trigger: Trigger }): Routi
   };
 }
 
-function publish(bus: EventBus, overrides: Partial<BusEvent> = {}): void {
+function publish(
+  bus: TestEvents,
+  overrides: { name?: string; source?: string; payload?: Record<string, unknown> } = {},
+): void {
   bus.publish({
     name: overrides.name ?? "evt",
     source: overrides.source ?? "src",
     payload: overrides.payload ?? {},
-    emittedAt: overrides.emittedAt ?? new Date().toISOString(),
   });
 }
 
@@ -55,18 +57,19 @@ function deadlineTimerFor(provider: EventBusTriggerProvider, routineId: string):
 
 /** Let the provider's fire-and-forget chain (disable, then fire) settle. */
 async function flush(): Promise<void> {
+  await eventsHandedOn();
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
 describe("EventBusTriggerProvider", () => {
-  let bus: EventBus;
+  let bus: TestEvents;
   let repo: ReturnType<typeof fakeRepo>;
   let provider: EventBusTriggerProvider;
 
   beforeEach(() => {
-    bus = new EventBus();
+    bus = testEvents();
     repo = fakeRepo();
-    provider = new EventBusTriggerProvider(bus, repo);
+    provider = new EventBusTriggerProvider(bus.events, repo);
   });
 
   it("ends a once wait at its deadline when no event came, and never fires it twice", async () => {
@@ -139,6 +142,7 @@ describe("EventBusTriggerProvider", () => {
 
     publish(bus, { name: "order.created", payload: { orderId: 42 } });
 
+    await flush();
     expect(fired).toEqual([{ orderId: 42 }]);
   });
 
@@ -153,6 +157,7 @@ describe("EventBusTriggerProvider", () => {
 
     publish(bus, { name: "order.shipped" });
 
+    await flush();
     expect(fired).toHaveLength(0);
   });
 
@@ -167,10 +172,23 @@ describe("EventBusTriggerProvider", () => {
       },
     );
 
+    const missed: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({
+        id: "r-2",
+        trigger: { type: "event-bus", eventName: "evt", sourcePattern: "other-app" },
+      }),
+      async (p) => {
+        missed.push(p);
+      },
+    );
+
+    // A topic has one publisher, so the pattern matches all of its events or none.
     publish(bus, { name: "evt", source: "connector.gmail", payload: { ok: true } });
-    publish(bus, { name: "evt", source: "other-app", payload: { ok: false } });
+    await flush();
 
     expect(fired).toEqual([{ ok: true }]);
+    expect(missed).toEqual([]);
   });
 
   it("fires only when every payload filter condition matches", async () => {
@@ -197,6 +215,7 @@ describe("EventBusTriggerProvider", () => {
       payload: { from: { email: "spam@example.com" }, subject: "sale" },
     });
 
+    await flush();
     expect(fired).toEqual([{ from: { email: "dana@example.com" }, subject: "rent" }]);
   });
 
@@ -220,10 +239,47 @@ describe("EventBusTriggerProvider", () => {
 
     // Right sender, wrong label — must not fire.
     publish(bus, { name: "evt", payload: { from: "dana", label: "promo" } });
+    await flush();
     expect(fired).toHaveLength(0);
 
     publish(bus, { name: "evt", payload: { from: "dana", label: "important" } });
+    await flush();
     expect(fired).toHaveLength(1);
+  });
+
+  it("never fires on an event published before it was activated", async () => {
+    const early: Record<string, unknown>[] = [];
+    const late: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({ id: "early", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void early.push(p),
+    );
+    // Published, not yet handed on, when the second routine is activated.
+    publish(bus, { name: "evt", payload: { n: 1 } });
+    await provider.activate(
+      buildRoutine({ id: "late", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void late.push(p),
+    );
+    await flush();
+    expect(early).toEqual([{ n: 1 }]);
+    expect(late).toEqual([]);
+  });
+
+  it("fires on an event published while it was active", async () => {
+    const fired: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({ id: "r-1", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void fired.push(p),
+    );
+    publish(bus, { name: "evt", payload: { n: 1 } });
+    // Another routine on the topic coming and going does not take its event.
+    await provider.activate(
+      buildRoutine({ id: "r-2", trigger: { type: "event-bus", eventName: "evt" } }),
+      async () => {},
+    );
+    provider.deactivate("r-2");
+    await flush();
+    expect(fired).toEqual([{ n: 1 }]);
   });
 
   it("stops firing after deactivate and reflects isActive", async () => {
@@ -240,6 +296,7 @@ describe("EventBusTriggerProvider", () => {
     expect(provider.isActive("r-9")).toBe(false);
 
     publish(bus, { name: "evt" });
+    await flush();
     expect(fired).toHaveLength(0);
   });
 
@@ -255,19 +312,20 @@ describe("EventBusTriggerProvider", () => {
     provider.stop();
     publish(bus, { name: "evt" });
 
+    await flush();
     expect(fired).toHaveLength(0);
   });
 });
 
 describe("EventBusTriggerProvider once routines", () => {
-  let bus: EventBus;
+  let bus: TestEvents;
   let repo: ReturnType<typeof fakeRepo>;
   let provider: EventBusTriggerProvider;
 
   beforeEach(() => {
-    bus = new EventBus();
+    bus = testEvents();
     repo = fakeRepo();
-    provider = new EventBusTriggerProvider(bus, repo);
+    provider = new EventBusTriggerProvider(bus.events, repo);
   });
 
   afterEach(() => {

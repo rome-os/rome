@@ -3305,6 +3305,10 @@ export interface EventPublisher {
     name: string;
     source: string;
     payload?: Record<string, unknown>;
+    /** The publisher's name for this happening, the same each time it is
+     * published again; a repeat within eight days is not kept again. Without
+     * one, each publish is a new event. */
+    id?: string;
   }): Promise<{ accepted: true }>;
 }
 
