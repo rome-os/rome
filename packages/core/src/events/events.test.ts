@@ -72,7 +72,7 @@ describe("Events", () => {
     expect(heard[0].data).toEqual({ at: "2026-12-17T00:00:00.000Z" });
   });
 
-  it("refuses an empty id or publisher, a key with control characters, data over 256 KB and a name with control characters", () => {
+  it("refuses an empty id or publisher, a key with control characters and a name with control characters", () => {
     const data = { mailbox: "a" };
     expect(codeOf(() => events.publish(MAIL, { id: "", publisher: "gmail", data }))).toBe(
       "invalid_event",
@@ -81,15 +81,24 @@ describe("Events", () => {
     expect(
       codeOf(() => events.publish(MAIL, { orderingKey: "\0x", publisher: "gmail", data })),
     ).toBe("invalid_event");
-    expect(
-      codeOf(() =>
-        events.publish(MAIL, { publisher: "shop", data: { text: "x".repeat(256 * 1024) } }),
-      ),
-    ).toBe("invalid_event");
     expect(codeOf(() => events.publish("a\nb", { publisher: "shop", data }))).toBe("invalid_name");
     expect(events.publish("Shop Orders/created".repeat(20), { publisher: "shop", data })).toBe(
       "kept",
     );
+  });
+
+  it("hands data over 256 KB to listeners and owes it to no subscription", async () => {
+    const heard: string[] = [];
+    events.listen(MAIL, (e) => {
+      heard.push(e.id);
+    });
+    events.subscribe(MAIL, "mail:store").attach(async () => "taken");
+    const big = { id: "1", publisher: "gmail", data: { text: "x".repeat(256 * 1024) } };
+    expect(events.publish(MAIL, big)).toBe("kept");
+    expect(events.publish(MAIL, big)).toBe("repeat");
+    await settle();
+    expect(heard).toEqual(["1"]);
+    expect(owedRows()).toEqual([]);
   });
 
   it("owes events published before a handler is attached", async () => {
@@ -322,6 +331,16 @@ describe("Events", () => {
     await rs.advanceTimersByTimeAsync(9 * 24 * 60 * 60_000);
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
     expect(owedRows()).toHaveLength(1);
+  });
+
+  it("keeps an id published again after eight days as new, before the hourly prune runs", async () => {
+    let now = Date.now();
+    await events.stop();
+    events = new Events(testDb.db, { now: () => now, random: () => 0.5 });
+    events.publish(MAIL, mail("1"));
+    await settle();
+    now += 8 * 24 * 60 * 60_000 + 10 * 60_000;
+    expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
   it("owes a repeat to a subscription made after the first publish, and only to it", async () => {

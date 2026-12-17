@@ -3766,7 +3766,9 @@ async function main() {
     shutdownLog.info("shutting down", { signal });
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
-    await events.stop();
+    // Waits up to 30 seconds for running event handlers; awaited last so it
+    // does not hold back the usage and telemetry flushes below.
+    const eventsStopped = events.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 
@@ -3853,6 +3855,7 @@ async function main() {
     await shutdownTelemetry();
     shutdownLog.info("telemetry shut down");
 
+    await eventsStopped;
     process.exit(0);
   }
 

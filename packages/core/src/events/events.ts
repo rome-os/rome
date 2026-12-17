@@ -202,9 +202,9 @@ export class Events {
     } catch (error) {
       throw new EventsError("invalid_event", `data must be a JSON object: ${messageOf(error)}`);
     }
-    if (Buffer.byteLength(written) > MAX_DATA_BYTES) {
-      throw new EventsError("invalid_event", `data over ${MAX_DATA_BYTES} bytes on topic ${topic}`);
-    }
+    // Too big to keep for every subscription, but listeners still hear it:
+    // the mail store skipped large mail the same way before Events.
+    const tooBig = Buffer.byteLength(written) > MAX_DATA_BYTES;
     const id = event.id ?? randomUUID();
     const at = this.publishTime();
     const subscriptions = [...(this.subscriptionsByTopic.get(topic) ?? [])];
@@ -232,18 +232,24 @@ export class Events {
         eq(eventDeliveries.eventId, id),
         eq(eventDeliveries.consumer, RECORD),
       );
-      const record = tx
-        .select({ payload: eventDeliveries.payload })
+      let record = tx
+        .select({ payload: eventDeliveries.payload, createdAt: eventDeliveries.createdAt })
         .from(eventDeliveries)
         .where(where)
         .get();
+      if (record && record.createdAt.getTime() < this.now() - REPEAT_WINDOW_MS) {
+        // The hourly prune has not reached it yet, but the topic no longer
+        // remembers the id.
+        tx.delete(eventDeliveries).where(where).run();
+        record = undefined;
+      }
       if (record) {
         // A repeat. A subscription made since the first publish has not had
         // the event, so it is owed now: a mailbox's first mail, published
         // before its topic had a subscription, comes again with Gmail's retry.
         const had = new Set((record.payload.subscriptions as string[] | undefined) ?? []);
         const late = subscriptions.filter((name) => !had.has(name));
-        for (const name of late) owe(tx, name);
+        if (!tooBig) for (const name of late) owe(tx, name);
         if (late.length > 0) {
           tx.update(eventDeliveries)
             .set({ payload: { subscriptions: [...had, ...late] } })
@@ -268,10 +274,19 @@ export class Events {
           createdAt: at,
         })
         .run();
-      for (const name of subscriptions) owe(tx, name);
+      if (!tooBig) for (const name of subscriptions) owe(tx, name);
       return { result: "kept" as const, late: [] };
     });
-    if (late.length > 0) {
+    if (tooBig) {
+      const skipped = result === "kept" ? subscriptions : late;
+      if (skipped.length > 0) {
+        log.warn("event data over 256 KB, owed to no subscription", {
+          topic,
+          eventId: id,
+          skipped,
+        });
+      }
+    } else if (late.length > 0) {
       const key = orderingKey ?? ownKey(id);
       this.outside(() => setImmediate(() => late.forEach((name) => this.pump(name, key))));
     }
@@ -386,7 +401,7 @@ export class Events {
       throw new EventsError("already_attached", `subscription ${name} already has a handler`);
     }
     this.attached.set(name, { handler, running: new Set(), waiting: new Set() });
-    this.resume(name);
+    this.resumeSoon(name);
   }
 
   private detach(name: string): void {
@@ -409,7 +424,16 @@ export class Events {
     for (const [id, state] of this.keys) {
       if (id.startsWith(`${name}\0`) && state.running) state.retry = true;
     }
-    this.resume(name);
+    this.resumeSoon(name);
+  }
+
+  /**
+   * Resumes on the next turn, outside the caller's context: called inside a
+   * caller's transaction, a resume now would hand over rows that may yet be
+   * rolled back.
+   */
+  private resumeSoon(name: string): void {
+    this.outside(() => setImmediate(() => this.resume(name)));
   }
 
   listen(topic: string, listener: Listener): () => void {
