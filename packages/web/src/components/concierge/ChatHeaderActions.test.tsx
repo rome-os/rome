@@ -35,7 +35,6 @@ function renderActions({
   };
   const { container } = render(
     <ChatHeaderActions
-      floating
       tasks={tasks ? { needsYou, open: () => ran.push("tasks") } : undefined}
       menu={menu}
     />,
@@ -57,6 +56,15 @@ describe("ChatHeaderActions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     expect(ran).toEqual(["tasks"]);
     expect(items()).toEqual([]);
+  });
+
+  it("leaves the buttons bare in the side pane's tab row", () => {
+    const { container } = render(<ChatHeaderActions plain menu={{ sections: [] }} />);
+    const actions = container.querySelector<HTMLElement>("[data-chat-header-actions]")!;
+    expect(actions.className).not.toContain("rounded-full");
+    expect(screen.getByRole("button", { name: "More actions" }).className).not.toContain(
+      "rounded-full",
+    );
   });
 
   it("keeps the needs-you dot on the Tasks button, and says it in the button's name", () => {
@@ -108,7 +116,6 @@ describe("ChatHeaderActions", () => {
       <>
         <textarea aria-label="Message" />
         <ChatHeaderActions
-          floating
           menu={{ sections: [[{ key: "outputs", icon: null, label: "Outputs", run: () => {} }]] }}
         />
       </>,

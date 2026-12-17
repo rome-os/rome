@@ -39,28 +39,29 @@ export interface HeaderMenu {
 /**
  * The right of a chat's header: one capsule holding Tasks and ⋯. Tasks opens
  * the chat's task list in the side pane, with a dot while a task needs the
- * guardian; a chat with no task list has ⋯ alone, a round button. Floating,
- * the capsule takes the header's translucent surface; in the Mac app's title
- * bar the buttons are any window's.
+ * guardian; a chat with no task list has ⋯ alone, a round button. The capsule
+ * takes the header's translucent surface, floating or in the Mac app's title
+ * bar alike; in the side pane's tab row, where the tabs sit bare, `plain`
+ * leaves the buttons bare too.
  */
 export function ChatHeaderActions({
   tasks,
   menu,
-  floating,
+  plain = false,
 }: {
   tasks?: { needsYou: boolean; open: () => void };
   menu: HeaderMenu;
-  floating: boolean;
+  plain?: boolean;
 }) {
   const { t } = useTranslation("chat");
-  const size = floating ? "md" : "sm";
-  const button = floating
-    ? "rounded-full text-foreground"
-    : "text-muted-foreground hover:text-foreground";
+  const size = plain ? "sm" : "md";
+  const button = plain
+    ? "text-muted-foreground hover:text-foreground"
+    : "rounded-full text-foreground";
   return (
     <div
       data-chat-header-actions
-      className={cn("flex items-center", floating && cn("rounded-full", FLOATING_SURFACE))}
+      className={cn("flex items-center", !plain && cn("rounded-full", FLOATING_SURFACE))}
     >
       {tasks ? (
         <>

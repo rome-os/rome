@@ -163,11 +163,7 @@ export function ConnectionChat({
   // No model picker: the chat runs the model Rome chooses for it, as a topic
   // chat does before its owner picks one.
   const actions: ReactNode = (
-    <ChatHeaderActions
-      floating={!navbarSlot}
-      tasks={{ needsYou: false, open: () => taskList.open() }}
-      menu={menu}
-    />
+    <ChatHeaderActions tasks={{ needsYou: false, open: () => taskList.open() }} menu={menu} />
   );
 
   const header = navbarSlot ? (
