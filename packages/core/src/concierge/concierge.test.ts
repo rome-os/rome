@@ -1082,9 +1082,13 @@ describe("Concierge tools", () => {
       s.deps.webchatRepo.getTurnChatMessages = (async () => [
         { id: "800000000000000001", role: "user" },
       ]) as never;
-      const result = await run(there(s, chatId), s, "react", { emoji: "👍" });
+      const tools = await buildConciergeTools(s.service, there(s, chatId));
+      expect(tools.find((t) => t.name === "react")?.inputSchema).toMatchObject({
+        properties: { emoji: { enum: [...CONCIERGE_REACTIONS] } },
+      });
+      const result = await run(there(s, chatId), s, "react", { emoji: "👌" });
       expect(result.isError).toBeFalsy();
-      expect(reacted).toEqual([["discord_app", "900", "800000000000000001", "👍"]]);
+      expect(reacted).toEqual([["discord_app", "900", "800000000000000001", "👌"]]);
       // The model sees no message ids there: an id it guessed, such as the
       // channel's, reacts to the turn's message all the same.
       await run(there(s, chatId), s, "react", { emoji: "❤️", message_id: "900" });
@@ -9679,16 +9683,18 @@ describe("Concierge react", () => {
     const emoji = (tool?.inputSchema as { properties: { emoji: { enum: unknown[] } } }).properties
       .emoji;
     expect(emoji.enum).toEqual([...CONCIERGE_REACTIONS, null]);
-    expect(CONCIERGE_REACTIONS).toEqual(["👍", "✅", "❤️", "🙏", "😂", "🎉", "🤔"]);
+    expect(CONCIERGE_REACTIONS).toEqual(["👍", "✅", "❤️", "🙏", "😂", "🎉", "🤔", "👌"]);
     expect((tool?.inputSchema as { required: string[] }).required).toEqual(["emoji"]);
   });
 
   it("reacts to the turn's only guardian message when none is named", async () => {
     const s = setup({ said: false });
     guardianSays(s, "g1");
-    const result = await react(s, { emoji: "👍" });
-    expect(result.isError).toBeFalsy();
-    expect([...s.reactions]).toEqual([[`${CONCIERGE_CHAT}:g1`, "👍"]]);
+    for (const emoji of CONCIERGE_REACTIONS) {
+      const result = await react(s, { emoji });
+      expect(result.isError).toBeFalsy();
+      expect([...s.reactions]).toEqual([[`${CONCIERGE_CHAT}:g1`, emoji]]);
+    }
   });
 
   it("reacts in a topic chat too", async () => {

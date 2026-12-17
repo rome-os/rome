@@ -136,7 +136,7 @@ A chat forked from one turn of another chat, carrying that chat's history up to 
 
 An emoji the Concierge puts on its owner's message in a [Concierge chat](#concierge-chat), as a reaction in a messaging app does. The Concierge sets it with its `react` tool. It takes the place of an acknowledgement message, and it is a quiet signal: the Concierge uses it only for what its owner need not notice.
 
-- The Concierge picks one of a fixed set: 👍 ✅ ❤️ 🙏 😂 🎉 🤔. 👀 is not one: it is the working [status](#status), which Rome sets. It names the message with the `message_id` of its `<chat_thread>` line, and may leave it out when the turn holds one owner message. A message that is not its owner's, or is in another chat, is refused. It also clears a reaction.
+- The Concierge picks one of a fixed set: 👍 ✅ ❤️ 🙏 😂 🎉 🤔 👌. 👀 is not one: it is the working [status](#status), which Rome sets. It names the message with the `message_id` of its `<chat_thread>` line, and may leave it out when the turn holds one owner message. A message that is not its owner's, or is in another chat, is refused. It also clears a reaction.
 - A message has at most one reaction. A new one replaces it.
 - It stays, like a reaction in a messaging app. The Concierge changes it only when that helps.
 - The Concierge handles each message in one way. It answers with a message, or it starts a task, or it only reacts. 👍 (a plain yes, or an instruction noted), ❤️ and 🙏 (thanks) and the like answer a message that needs no answer. A thanks or an OK gets ❤️ or 👍, or one short sentence, and never a task. ✅ alone says a small thing the Concierge did itself is done.
