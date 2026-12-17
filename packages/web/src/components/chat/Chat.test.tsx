@@ -3261,10 +3261,13 @@ describe("Chat Concierge empty state", () => {
       ),
     ).toBeTruthy();
     expect(document.querySelector("[data-concierge-header]")).toBeNull();
-    // The buttons are any chat's, in the bar.
+    // The buttons are in the bar, on the same badges as the floating header's.
     const more = within(bar).getByRole("button", { name: "navbar.more" });
-    expect(more.className).not.toContain("rounded-full");
-    expect(within(bar).getByRole("button", { name: "chat.expandTools" })).toBeTruthy();
+    expect(more.className).toContain("rounded-full");
+    expect(bar.querySelector("[data-chat-header-actions]")!.className).toContain("rounded-full");
+    expect(within(bar).getByRole("button", { name: "chat.expandTools" }).className).toContain(
+      "rounded-full",
+    );
     expect(
       document.querySelector(".concierge-header-clear")!.hasAttribute("data-chat-scroller"),
     ).toBe(true);

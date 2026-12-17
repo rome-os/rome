@@ -2873,12 +2873,9 @@ export function Chat({
     }),
     [queryClient],
   );
-  // The header's buttons sit on round badges like its name tag, except in the
-  // Mac app's title bar, where they are any window's.
-  const floating = !navbarSlot;
-  const actionBadge = floating
-    ? cn("rounded-full text-foreground", FLOATING_SURFACE)
-    : "text-muted-foreground hover:text-foreground";
+  // The header's buttons sit on round badges like its name tag, floating or in
+  // the Mac app's title bar.
+  const actionBadge = cn("rounded-full text-foreground", FLOATING_SURFACE);
   // The name the header shows for the Concierge, which a share of this chat
   // labels its turns by too.
   const conciergeDisplayName = resolveMainAgentDisplayName(conciergeName);
@@ -3049,7 +3046,6 @@ export function Chat({
     <>
       {mainSessionId && (
         <ChatHeaderActions
-          floating={floating}
           // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
           // before its first message, has none.
           tasks={
@@ -3062,8 +3058,8 @@ export function Chat({
       )}
       {!toolTrace.paneOpen && (
         <IconButton
-          size={floating ? "md" : "sm"}
-          className={floating ? actionBadge : undefined}
+          size="md"
+          className={actionBadge}
           data-coach="add-widget"
           aria-expanded={false}
           onClick={() => toolTrace.setPaneCollapsed(false)}
@@ -3138,7 +3134,7 @@ export function Chat({
     </div>
   );
   // In the Mac app the title bar takes the header apart: the buttons go into
-  // the bar like any chat's, and the badge and pill hang from its lower edge.
+  // the bar on their badges, and the badge and pill hang from its lower edge.
   // Not while the tool pane covers the chat, whose mascot it would be.
   const conciergeHeaderWith = navbarSlot
     ? (trailing: ReactNode) => (
@@ -3159,7 +3155,7 @@ export function Chat({
   // names it, and its ⋯ menu sits in the pane's tab row while the tab shows.
   const chatHeader = inPane ? (
     inPane.actions && mainSessionId ? (
-      createPortal(<ChatHeaderActions floating={false} menu={headerMenu} />, inPane.actions)
+      createPortal(<ChatHeaderActions plain menu={headerMenu} />, inPane.actions)
     ) : null
   ) : (
     <>
