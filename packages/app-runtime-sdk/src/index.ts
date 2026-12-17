@@ -3302,7 +3302,7 @@ export interface RoutineEngine {
 
 /** An event to publish on a topic. */
 export interface EventToPublish {
-  /** What kind of happening this is, such as `gmail:message:received`. */
+  /** What kind of happening this is, such as `provider:event:google.gmail_new_message`. */
   topic: string;
   /** Who published it; a routine's `sourcePattern` is matched against it. */
   publisher: string;
