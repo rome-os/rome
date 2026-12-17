@@ -156,6 +156,8 @@ enum SnapshotRunner {
             await capture("01-login", style: styleName, in: directory) { model.debugSetPhase(.signedOut) }
             await capture("02-login-connecting", style: styleName, in: directory) { model.debugSetPhase(.connecting(host: "me.romeos.cc")) }
             await capture("03-login-stopped", style: styleName, in: directory) { model.debugSetPhase(.stopped(instanceName: String(localized: "My Rome"))) }
+            await capture("03d-login-setting-up", style: styleName, in: directory) { model.debugSetPhase(.settingUp(instanceName: String(localized: "My Rome"))) }
+            await capture("03e-login-setup-failed", style: styleName, in: directory) { model.debugSetPhase(.setupFailed(instanceName: String(localized: "My Rome"))) }
 
             model.openDemo()
             try? await Task.sleep(for: .seconds(2))

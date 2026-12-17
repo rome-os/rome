@@ -14,6 +14,10 @@ struct LoginView: View {
     /// The browser sign-in running: its button shows progress.
     @State private var signingInWith: CloudSignInEntry?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// How often a Rome being set up is looked up again, while its page shows.
+    static let setupCheckEvery: Duration = .seconds(5)
 
     var body: some View {
         Group {
@@ -21,7 +25,7 @@ struct LoginView: View {
                 // Large text: the page scrolls, and the button keeps its own room.
                 ScrollView {
                     VStack(spacing: 20) {
-                        Mascot(blinks: true).frame(width: 64)
+                        Mascot(alive: settingUp, blinks: true).frame(width: 64)
                         center
                     }
                     .padding(.horizontal, 24)
@@ -43,7 +47,7 @@ struct LoginView: View {
                 ZStack {
                     Palette.bg
                     // Where the launch and opening screens draw it, so the logo never moves.
-                    Mascot(blinks: true)
+                    Mascot(alive: settingUp, blinks: true)
                         .frame(width: Mascot.width)
                         .overlay(alignment: .top) {
                             center
@@ -64,12 +68,31 @@ struct LoginView: View {
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: model.phase)
         .animation(.easeOut(duration: 0.2), value: model.signInError)
+        // Only on this page, and only in the foreground: Rome Cloud's list
+        // again every few seconds, with no opening screen. A Rome that runs
+        // now opens.
+        .task(id: checksSetup) {
+            guard checksSetup else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.setupCheckEvery)
+                guard !Task.isCancelled else { return }
+                await model.checkQuietly()
+            }
+        }
         #if DEBUG
         .confirmationDialog("Debug", isPresented: $showDebugMenu) {
             Button("Open demo data") { model.openDemo() }
         }
         #endif
     }
+
+    /// Rome Cloud is setting up the Rome this page waits on.
+    private var settingUp: Bool {
+        if case .settingUp = model.phase { return true }
+        return false
+    }
+
+    private var checksSetup: Bool { settingUp && scenePhase == .active }
 
     @ViewBuilder
     private var center: some View {
@@ -80,6 +103,28 @@ struct LoginView: View {
                 Text("Your Rome is updating")
                     .romeFont(20, .semibold)
                 Text("It opens here once the update finishes.")
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+            }
+            .multilineTextAlignment(.center)
+            .transition(.opacity)
+        case .settingUp:
+            VStack(spacing: 6) {
+                Text("Setting up your Rome")
+                    .romeFont(20, .semibold)
+                Text("It opens here once it is ready.")
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+                ProgressView()
+                    .padding(.top, 14)
+            }
+            .multilineTextAlignment(.center)
+            .transition(.opacity)
+        case .setupFailed:
+            VStack(spacing: 6) {
+                Text("Could not set up your Rome")
+                    .romeFont(20, .semibold)
+                Text("Try again in Rome Cloud.")
                     .romeFont(15)
                     .foregroundStyle(Palette.sub)
             }
@@ -168,7 +213,7 @@ struct LoginView: View {
                         signOutButton
                     }
                 }
-            case .stopped, .noInstance:
+            case .stopped, .noInstance, .settingUp, .setupFailed:
                 // Why the list is short now: taken off a Rome's allow-list.
                 if let error = model.signInError {
                     HStack(spacing: 6) {
@@ -180,7 +225,12 @@ struct LoginView: View {
                     .padding(.vertical, 7)
                     .background(Palette.dangerSoft, in: Capsule())
                 }
-                SecondaryButton(title: "Try again") { Task { await model.retry() } }
+                switch model.phase {
+                // It opens by itself: nothing to try again.
+                case .settingUp: EmptyView()
+                case .setupFailed: SecondaryButton(title: "Open Rome Cloud") { openRomeCloud() }
+                default: SecondaryButton(title: "Try again") { Task { await model.retry() } }
+                }
                 // Signed in with no Rome to open: Settings is out of reach, so
                 // the account can be deleted from here. Side by side when they
                 // fit, stacked at large text sizes.
@@ -201,6 +251,20 @@ struct LoginView: View {
     /// sign out to use another account.
     static func signedOutActions(browserSignIn: URL?) -> [SignedOutAction] {
         browserSignIn == nil ? [.signIn] : [.openInBrowser, .tryAgain, .signOut]
+    }
+
+    /// The dashboard, in the browser session the sign-in used, so it opens
+    /// signed in. Coming back looks the Rome up again.
+    private func openRomeCloud() {
+        Task {
+            // The page never calls back: the guardian closes it either way.
+            _ = try? await webAuthenticationSession.authenticate(
+                using: CloudPages.dashboard(origin: model.cloud.origin),
+                callbackURLScheme: CloudAuth.callbackScheme,
+                preferredBrowserSession: .shared
+            )
+            await model.checkQuietly()
+        }
     }
 
     private var deleteAccountButton: some View {
