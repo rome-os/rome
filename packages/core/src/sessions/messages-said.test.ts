@@ -116,6 +116,10 @@ describe("messagesSaid", () => {
       wakes?: Pick<TurnLinks, "wakeUndecided" | "wakeDecided">;
       /** More channels to record, such as an account's new one. */
       channels?: readonly Channel[];
+      /** Whether a channel speaks as one of Rome's own accounts; all do unless given. */
+      ownAccount?: (channel: string) => boolean;
+      /** Where a message's chat is found, for its kind. */
+      chats?: Parameters<typeof messagesSaid>[0]["chats"];
     } = {},
   ) {
     events = new ChatEvents();
@@ -135,11 +139,12 @@ describe("messagesSaid", () => {
     );
     recorder = recording;
     return messagesSaid({
-      chats: wiring.chats,
+      chats: overrides.chats ?? wiring.chats,
       sessions: overrides.sessions ?? new ChatsWebChatRepository(testDb.db),
       recording,
       events,
       wakes,
+      ownAccount: overrides.ownAccount ?? (() => true),
     });
   }
 
@@ -226,6 +231,114 @@ describe("messagesSaid", () => {
     // Decided at once, so the next turn there may read it.
     const session = heard[0]?.recorded.chatRecordId ?? "";
     expect(wiring.links.unseen(session).map((line) => line.text)).toContain("Hello");
+  });
+
+  /** The owner the row a message was heard through records. */
+  const ownerOfHeard = (event: SaidInboundEvent | undefined) =>
+    testDb.db
+      .select({ ownerKey: romeSessions.ownerKey })
+      .from(romeSessions)
+      .where(eq(romeSessions.id, event?.recorded.chatRecordId ?? ""))
+      .get()?.ownerKey;
+
+  it("gives a direct message the first person heard in it as its owner", async () => {
+    const heard: SaidInboundEvent[] = [];
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
+    const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
+    // A community account is nobody: the chat waits for a person.
+    const community: SessionActor = {
+      kind: "community",
+      account: { platform: "telegram", id: "alice-tg" },
+      installationId: "team-1",
+      role: "member",
+    };
+    await telegram.deliver(message({ ...dm, messageId: "tg-0" }), community);
+    await settled();
+    expect(ownerOfHeard(heard[0])).toBeNull();
+
+    await telegram.deliver(message({ ...dm, messageId: "tg-1" }));
+    await settled();
+    expect(ownerOfHeard(heard[1])).toBe("visitor:cloud-alice");
+
+    // The first person keeps it, whoever is heard there next.
+    await telegram.deliver(message({ ...dm, messageId: "tg-2" }), guardian);
+    await settled();
+    expect(heard[2]?.recorded.chatRecordId).toBe(heard[1]?.recorded.chatRecordId);
+    expect(ownerOfHeard(heard[2])).toBe("visitor:cloud-alice");
+  });
+
+  it("leaves a thread of a direct message without an owner", async () => {
+    const heard: SaidInboundEvent[] = [];
+    // Whatever the platform stored, the chat the thread is in reads as a direct message.
+    said = build({
+      chats: {
+        find: (id) => {
+          const found = wiring.chats.find(id);
+          return found ? { ...found, kind: "dm" } : found;
+        },
+      },
+    });
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
+    await telegram.deliver(message({ ...dm, messageId: "tg-1" }));
+    await settled();
+    expect(ownerOfHeard(heard[0])).toBe("visitor:cloud-alice");
+    await telegram.deliver(
+      message({
+        ...dm,
+        messageId: "tg-2",
+        chatId: "alice-tg:5" as ChatId,
+        parentChatId: "alice-tg" as ChatId,
+      }),
+    );
+    await settled();
+    expect(heard).toHaveLength(2);
+    expect(heard[1]?.recorded.chatRecordId).not.toBe(heard[0]?.recorded.chatRecordId);
+    expect(ownerOfHeard(heard[1])).toBeNull();
+  });
+
+  it("leaves a direct message on a person's own account without an owner", async () => {
+    const heard: SaidInboundEvent[] = [];
+    // The second account speaks as a person's own account, as a delegate does.
+    said = build({ ownAccount: (channel) => channel === "telegram" });
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    await second.deliver(
+      message({
+        chatId: "alice-tg" as ChatId,
+        thread: { kind: "dm" },
+        account: SECOND,
+        channel: "telegram-2",
+        messageId: "tg-2",
+      }),
+    );
+    await settled();
+    expect(heard).toHaveLength(1);
+    expect(ownerOfHeard(heard[0])).toBeNull();
+  });
+
+  it("leaves a group and its threads the guardian's, whoever speaks", async () => {
+    const heard: SaidInboundEvent[] = [];
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    await telegram.deliver(message());
+    await telegram.deliver(
+      message({ messageId: "tg-2", chatId: "-100200:7" as ChatId, parentChatId: GROUP }),
+    );
+    await settled();
+    expect(heard).toHaveLength(2);
+    expect(heard[1]?.recorded.chatRecordId).not.toBe(heard[0]?.recorded.chatRecordId);
+    // The group's row, the thread's, and any other Rome made for them.
+    const owners = testDb.db.select({ ownerKey: romeSessions.ownerKey }).from(romeSessions).all();
+    expect(owners.length).toBeGreaterThanOrEqual(2);
+    expect(owners.every((row) => row.ownerKey === null)).toBe(true);
   });
 
   it("hands a message to a hook as the work of who said it", async () => {

@@ -923,6 +923,32 @@ describe("chats on connections", () => {
     ).toMatchObject({ owner: "guardian" });
   });
 
+  it("lists a member's direct message in their own chats, and in the guardian's All", async () => {
+    const routes = mount(testDb, service(), webchatRepo);
+    const annDm = (
+      await webchatRepo.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "101",
+        threadType: "private",
+        agentName: "main",
+        owner: "visitor:acct-ann",
+      })
+    ).id;
+    ranConcierge(annDm, "discord_app:101");
+    const list = async (query: string, actor = guardian) =>
+      (
+        (await (await routes.request(`/concierge/chats${query}`, actor)).json()) as {
+          chats: { id: string; owner?: string; connection?: unknown }[];
+        }
+      ).chats;
+    const own = (await list("?includeChannelChats=1", ann)).filter((chat) => chat.connection);
+    expect(own.map((chat) => chat.id)).toEqual([annDm]);
+    expect((await list("?includeChannelChats=1")).some((chat) => chat.id === annDm)).toBe(false);
+    expect(
+      (await list("?includeChannelChats=1&scope=all")).find((chat) => chat.id === annDm),
+    ).toMatchObject({ owner: "visitor:acct-ann" });
+  });
+
   it("puts every one in Channels unless it is pinned", async () => {
     const routes = mount(testDb, service(), webchatRepo);
     await webchatRepo.setConnectionChatPinned(thread, true);

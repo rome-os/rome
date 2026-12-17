@@ -2387,6 +2387,13 @@ export async function buildConciergeTools(
           const { chatId: here } = currentTurn();
           const chatId = optionalString(args, "chatId") ?? here;
           const owner = await ownerHere();
+          // A chat on a connection is the guardian's Concierge's, whoever
+          // keeps it and wherever the turn runs.
+          const targetOnConnection =
+            chatId === here
+              ? onConnection
+              : (await webchatRepo.getSession(chatId))?.type === "channel";
+          const recorder = targetOnConnection ? GUARDIAN_OWNER : owner;
           // A chat's instructions are its own person's words: only a turn
           // their own message started changes them, whatever a decision's
           // scope. A task event's, an automation's or another person's turn
@@ -2395,7 +2402,7 @@ export async function buildConciergeTools(
             (args.notes !== undefined ||
               args.addDecisions !== undefined ||
               args.removeDecisions !== undefined) &&
-            !(isPerson(actor) && sessionOwnerKey(actor) === owner)
+            !(isPerson(actor) && sessionOwnerKey(actor) === recorder)
           ) {
             throw new Error(
               "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
@@ -2426,12 +2433,21 @@ export async function buildConciergeTools(
               "Pass notes, addDecisions, removeDecisions, addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
             );
           }
-          if (!(await service.chatSettings(chatId, owner))) {
+          // A direct message on a connection is kept by the person who wrote
+          // there, while the guardian's Concierge answers in it: its settings
+          // are found by its keeper. From another chat, the guardian reaches
+          // any chat on a connection, and a member only one they keep.
+          const kept = targetOnConnection ? await service.ownerOfConciergeChat(chatId) : null;
+          const keeper =
+            kept !== null && (chatId === here || owner === GUARDIAN_OWNER || kept === owner)
+              ? kept
+              : owner;
+          if (!(await service.chatSettings(chatId, keeper))) {
             throw new Error(
               `No Concierge chat ${chatId} of yours. chat_list lists your main chat and topic chats.`,
             );
           }
-          const updated = await service.updateChatSettings(chatId, owner, {
+          const updated = await service.updateChatSettings(chatId, keeper, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,
