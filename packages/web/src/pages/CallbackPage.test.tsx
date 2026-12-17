@@ -381,12 +381,31 @@ describe("CallbackPage return-leg routing", () => {
           { status: 200 },
         ),
     });
-    renderCallback("?error=server_error&state=s-denied");
+    renderCallback("?handoff=h-failed&state=s-denied");
 
     expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/oauth/redeem"))).toBe(
       false,
     );
+  });
+
+  it("says any other provider code on a matched setup as a connection that did not finish", async () => {
+    stubFetch({
+      setupReturn: () =>
+        new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-4",
+            accepted: true,
+            state: { status: "failed", reason: "Authorization failed: server_error" },
+          }),
+          { status: 200 },
+        ),
+    });
+    renderCallback("?error=server_error&state=s-provider");
+
+    expect(await screen.findByText("The connection did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/server_error/)).toBeNull();
   });
 
   it("says a declined consent on a matched setup in the reader's language", async () => {

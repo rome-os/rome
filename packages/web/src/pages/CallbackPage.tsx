@@ -147,14 +147,17 @@ function handleOAuthReturnOnce(
       // after the guardian explicitly cancelled the connection in Rome.
       if (returned.state?.status === "cancelled") return { cancelled: true };
       if (returned.state?.status === "failed") {
-        // A declined consent is the provider's own code: say it in the
-        // reader's language, as a decision they can undo by connecting
-        // again, not as an account without access. Any other reason is the
-        // server's sentence and shows as it is.
+        // A provider's code is said in the reader's language: a declined
+        // consent as a decision they can undo by connecting again, any other
+        // code as a connection that did not finish (the server only wraps the
+        // raw code). A failure the provider did not report is the server's
+        // sentence and shows as it is.
         const reason =
           providerError === "access_denied"
             ? "consent_declined"
-            : returned.state.reason || fallbackError;
+            : providerError
+              ? "connection_unfinished"
+              : returned.state.reason || fallbackError;
         if (!(await hasDashboardSession())) return { connectionFailed: reason };
         return { setupFailed: reason, redirect: connectionPath(returned.connectionKind) };
       }
@@ -369,6 +372,7 @@ export default function CallbackPage() {
     if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
     if (reason === "access_denied") return t("callback.errorAccessDenied");
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
+    if (reason === "connection_unfinished") return t("callback.errorConnectionUnfinished");
     // Any other bare code (server_error, temporarily_unavailable, …) means
     // nothing to the reader; a server's own sentence still shows as sent.
     if (/^[a-z_]+$/.test(reason)) return t("callback.errorRedeemFailed");
