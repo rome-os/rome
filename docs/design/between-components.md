@@ -20,7 +20,7 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 
 Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, which reaches the Connector app.
 
-A LINE account set up before LINE had paths moves once, when its connection starts, from `…/h/abc/line` to `…/h/abc/line/U1`. A request still posted to `…/h/abc/line` goes to each LINE connection in turn. Not yet true: the code gives every LINE connection `…/h/abc/line` with no path, and moves none.
+A LINE account set up before LINE had paths moves once, when its connection starts, from `…/h/abc/line` to `…/h/abc/line/U1`. A request still posted to `…/h/abc/line` goes to each LINE connection in turn. On that path Connections answers not yet only while a connection starts, and rejects a message for a connection that waits for the guardian to reconnect, so an account that has not moved holds the others only while its connection starts. Not yet true: the code gives every LINE connection `…/h/abc/line` with no path, and moves none.
 
 1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook.
 2. The outside service posts a request to that URL `mailbox.post`.
@@ -31,7 +31,7 @@ True only of the whole:
 
 - A message sent while Rome is stopped reaches its connection once Rome runs again.
 - A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/U1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature.
-- A LINE account that waits, as while its connection starts, delays no other LINE account. Not yet true: every LINE account shares one path.
+- A LINE account on its own path that waits, as while its connection starts, delays no other LINE account. On `…/h/abc/line`, an account whose connection starts holds the others until it has started. Not yet true: every LINE account shares one path.
 - A Slack workspace that waits for the guardian's approval delays no other workspace. Not yet true: one hold covers every workspace.
 - Rome's own email reaches the email kind of connection whether or not the Connector app is installed. Not yet true.
 
