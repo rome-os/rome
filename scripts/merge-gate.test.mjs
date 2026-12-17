@@ -60,6 +60,8 @@ test("each risky group holds the PR for its owner", () => {
     "scripts/merge-gate.mjs",
     "packages/web/AGENTS.md",
     "docs/authoring/prs.md",
+    "Dockerfile",
+    "package.json",
     "packages/web/index.html",
   ]) {
     assert.equal(verdictOf({ files: [file(path)] }), "human", path);

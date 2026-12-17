@@ -43,6 +43,10 @@ export const RISKY_PATHS = {
     /^docs\/authoring\//,
     /^lint\//,
     /^infra\//,
+    // What builds and runs the production image, and the root scripts and
+    // dependencies every check runs through.
+    /^(Dockerfile|(docker-)?compose[^/]*|sshd_config|Caddyfile|package\.json)$/,
+    /^scripts\/docker\//,
     /^scripts\/merge-gate/,
     // CI runs the branch's copy of these to choose which tests run.
     /^scripts\/(ci-changed-areas|test-env)/,

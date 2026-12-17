@@ -119,7 +119,7 @@ One-way only for the old email-only records, which a revert does not restore. Th
 
 ## Merging
 
-GitHub merges a PR, not the agent that wrote it. `main` requires CI and the `merge-gate` check, and a PR with auto-merge turned on merges when both are green. The gate starts from "do not merge", so that a PR nobody looked at cannot reach `main` by default.
+GitHub merges a PR, not the agent that wrote it. Once `main` requires CI and the `merge-gate` check, a PR with auto-merge turned on merges when both are green. Until then the check only reports, and each owner merges their own PRs. The gate starts from "do not merge", so that a PR nobody looked at cannot reach `main` by default.
 
 The gate is green only when all of these hold:
 
