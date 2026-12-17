@@ -20,6 +20,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
+import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
@@ -34,6 +35,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -93,6 +95,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The app's language, as last told to each Rome; kept with the sign-in, so sign-out forgets it. */
     private val language = LanguageSync(store)
 
+    /**
+     * Whether the account agreed to send its data to the AI companies: until it does, the consent
+     * page shows instead of Chat, and Chat sends nothing.
+     */
+    val aiConsent = AiConsent(store)
+
     /** Rome Cloud's account page is open in a Custom Tab, from a signed-in account: coming back checks it still exists. */
     private var accountPageOpen = false
 
@@ -149,11 +157,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // One from the drawer refreshes the Chat on screen in place; one from the page, or one that
         // landed while no Chat could open, opens the Rome again.
         romeUpdate.onFinished = { background -> if (background && _phase.value is Phase.Ready) refreshAfterUpgrade() else reopen?.invoke() }
-        // While the update page covers Chat, nothing in it is marked read.
+        // While the update page or the consent page covers Chat, nothing in it is marked read.
         viewModelScope.launch {
-            romeUpdate.status.map { it.blocking }.distinctUntilChanged().collect { blocking ->
-                (_phase.value as? Phase.Ready)?.workspace?.cover(blocking)
-            }
+            combine(romeUpdate.status.map { it.blocking }, aiConsent.given) { blocking, given -> blocking || !given }
+                .distinctUntilChanged()
+                .collect { covered -> (_phase.value as? Phase.Ready)?.workspace?.cover(covered) }
         }
         if (auth.hasCredential) loadInstances() else _phase.value = Phase.SignedOut()
         update?.checkAtStart()
@@ -197,6 +205,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         romeUpdate.reset()
         // The upgrades and answers kept were that guardian's.
         romeUpdatePrefs.edit { clear() }
+        // The consent was this account's: the next one agrees again.
+        aiConsent.forget()
         local = null
         DraftStore.removeAll(draftRoot, draftPictures)
         _phase.value = Phase.SignedOut()
@@ -287,13 +297,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Debug: a local Rome
 
-    data class LocalLogin(val origin: String, val user: String, val password: String)
+    /** `askConsent`: show the AI data consent page; otherwise the test guardian starts agreed. */
+    data class LocalLogin(val origin: String, val user: String, val password: String, val askConsent: Boolean = false)
 
     /** Debug builds only: signs in to a local Rome with its test guardian, past Rome Cloud. */
     fun openLocal(login: LocalLogin, keepUpdate: Boolean = false) {
         if (!BuildConfig.DEBUG) return
         if (!keepUpdate) romeUpdate.reset()
         local = login
+        if (!keepUpdate) aiConsent.assume(!login.askConsent)
         _phase.value = Phase.Connecting
         opening {
             val token = localSession(login)
@@ -341,7 +353,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             romeUpdate.waitForFirstAnswer(UPDATE_CHECK_HOLD_MILLIS)
             // Replaced meanwhile (a sign-out, another Rome, a reopen): this one never shows.
             currentCoroutineContext().ensureActive()
-            workspace.cover(romeUpdate.status.value.blocking)
+            workspace.cover(romeUpdate.status.value.blocking || !aiConsent.given.value)
             _phase.value = Phase.Ready(workspace)
             shown = true
             syncLanguage()

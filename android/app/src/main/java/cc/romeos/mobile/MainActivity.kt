@@ -125,12 +125,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         // Debug builds: `adb shell am start ... --es localOrigin <url> --es localUser <id> --es localPassword <pw>`
-        // opens a local Rome with its test guardian.
+        // opens a local Rome with its test guardian, agreed to the AI data consent unless `--es aiConsent ask`.
         if (BuildConfig.DEBUG) {
             val origin = intent?.getStringExtra("localOrigin")
             val user = intent?.getStringExtra("localUser")
             val password = intent?.getStringExtra("localPassword")
-            if (origin != null && user != null && password != null) model.openLocal(AppModel.LocalLogin(origin.trimEnd('/'), user, password))
+            if (origin != null && user != null && password != null) model.openLocal(AppModel.LocalLogin(origin.trimEnd('/'), user, password, askConsent = intent.getStringExtra("aiConsent") == "ask"))
         }
     }
 }

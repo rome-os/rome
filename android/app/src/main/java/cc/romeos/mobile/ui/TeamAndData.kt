@@ -46,8 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.AiAccount
-import cc.romeos.mobile.net.ROME_CREDITS
 import cc.romeos.mobile.net.VoiceInputInfo
+import cc.romeos.mobile.settings.AiDataSharing
 import cc.romeos.mobile.settings.TeamMember
 import cc.romeos.mobile.settings.TeamStore
 import kotlinx.coroutines.launch
@@ -162,37 +162,41 @@ private fun MemberRow(member: TeamMember, removing: Boolean, busy: Boolean, onRe
 }
 
 /**
- * Settings › AI and your data: what the app sends to the AI companies behind Rome, and to whom,
- * as iOS's page says it. The AI model is the one the Rome runs; speech goes through Rome Cloud
- * to its speech provider. The Android app sends no health, calendar or location data, so that
- * row of iOS's card is not here.
+ * Settings › AI and your data: the consent page's text ([AiDataSharingBody]), to read again, as
+ * iOS's `AIDataSharingScreen`.
  */
 @Composable
 internal fun AiDataPage(workspace: Workspace) {
+    SettingsPageScaffold(title = stringResource(R.string.settings_ai_data), onBack = workspace::settingsBack) {
+        AiDataSharingBody(workspace)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * What the app sends to the AI companies behind Rome, and to whom, as iOS's page says it: the
+ * intro, the card, then the terms. The consent page before Chat and Settings › AI and your data
+ * both show it. The AI model is the one the Rome runs; speech goes through Rome Cloud to its
+ * speech provider. The Android app sends no health, calendar or location data, so that row of
+ * iOS's card is not here.
+ */
+@Composable
+internal fun AiDataSharingBody(workspace: Workspace) {
     val ai by workspace.aiModel.state.collectAsStateWithLifecycle()
     var voice by remember { mutableStateOf<VoiceInputInfo?>(null) }
     val context = LocalContext.current
     LaunchedEffect(Unit) { workspace.aiModel.refresh() }
     LaunchedEffect(Unit) { voice = runCatching { workspace.api.voiceInput() }.getOrNull() }
+    val sharing = AiDataSharing.of(ai.status, voice)
     val anthropic = stringResource(R.string.ai_data_anthropic)
     val openai = stringResource(R.string.ai_data_openai)
-    // The companies this Rome uses now, the default first; Rome credits run on OpenAI's models.
-    val companies = buildList {
-        when (ai.status?.defaultProvider?.provider) {
-            AiAccount.Claude.wire -> add(anthropic)
-            AiAccount.ChatGpt.wire, ROME_CREDITS -> add(openai)
-        }
-        // A chat can stay on the other logged-in account, so it receives data too.
-        if (ai.status?.claude?.loggedIn == true && anthropic !in this) add(anthropic)
-        if (ai.status?.codex?.loggedIn == true && openai !in this) add(openai)
-    }
+    val companies = sharing.models.map { if (it == AiAccount.Claude) anthropic else openai }
     val models = when (companies.size) {
         0 -> stringResource(R.string.ai_data_either, anthropic, openai)
         1 -> companies[0]
         else -> stringResource(R.string.ai_data_both, companies[0], companies[1])
     }
-    val speech = voice?.place?.provider?.trim()?.takeIf { it.isNotEmpty() }
-    SettingsPageScaffold(title = stringResource(R.string.settings_ai_data), onBack = workspace::settingsBack) {
+    Column {
         Text(
             stringResource(R.string.ai_data_intro),
             style = MaterialTheme.typography.bodyLarge,
@@ -207,7 +211,7 @@ internal fun AiDataPage(workspace: Workspace) {
                 DataRow(
                     RomeIcons.Voice,
                     stringResource(R.string.ai_data_voice),
-                    speech?.let { stringResource(R.string.ai_data_voice_line_named, it, models) } ?: stringResource(R.string.ai_data_voice_line, models),
+                    sharing.speech?.let { stringResource(R.string.ai_data_voice_line_named, it, models) } ?: stringResource(R.string.ai_data_voice_line, models),
                 )
             }
         }
@@ -220,7 +224,6 @@ internal fun AiDataPage(workspace: Workspace) {
                 modifier = Modifier.padding(top = 4.dp).clickable(role = Role.Button) { openCloudPage(context, "privacy") },
             )
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
