@@ -999,7 +999,7 @@ for action arguments, examples, and result handling. Each command also accepts
 that listed devices are online. `device describe <id>` invokes `system.info`,
 which returns the computer name, platform, and supported actions.
 
-Use the selected device's `items[].id`. If a later turn no longer has the ID,
+Use the selected device's `items[].id`. If the ID is missing in a later turn,
 read the list again before building the command. The CLI rejects the literal
 IDs `undefined` and `null` locally. Neither means the device is offline.
 
