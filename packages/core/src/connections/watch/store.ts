@@ -2,7 +2,7 @@
 // and each service's signing secret and read positions. Both tables belong to
 // Connections alone. Contract: docs/adrs/act-and-watch-live-in-core.md.
 
-import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../../db/index.js";
 import { watchedEvents, watchState } from "../../db/schema/system.js";
 
@@ -111,7 +111,7 @@ export class WatchedEvents {
     const owed = this.db
       .select()
       .from(watchedEvents)
-      .where(and(isNull(watchedEvents.publishedAt), gt(watchedEvents.receivedAt, since)))
+      .where(and(isNull(watchedEvents.publishedAt), gte(watchedEvents.receivedAt, since)))
       .orderBy(watchedEvents.receivedAt, sql`rowid`)
       .all();
     const refused: unknown[] = [];
@@ -175,11 +175,11 @@ export class WatchedEvents {
       WHERE ${watchedEvents.receivedAt} <= ${tooOld}
         AND (
           ${watchedEvents.publishedAt} IS NULL
-          OR ${watchedEvents.eventId} IN (
+          OR ${watchedEvents.eventId} NOT IN (
             SELECT ${watchedEvents.eventId} FROM ${watchedEvents}
             WHERE ${watchedEvents.publishedAt} IS NOT NULL
             ORDER BY ${watchedEvents.receivedAt} DESC, rowid DESC
-            LIMIT -1 OFFSET ${WATCHED_EVENTS_KEPT}
+            LIMIT ${WATCHED_EVENTS_KEPT}
           )
         )
     `);

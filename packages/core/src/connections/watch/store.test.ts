@@ -104,6 +104,18 @@ describe("WatchedEvents", () => {
     expect(bus).toEqual([]);
   });
 
+  it("publishes an event exactly a day old, on start as on delivery", () => {
+    const { bus, refusing, clock, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("at-start"))).toThrow();
+    expect(() => events.deliver(push("on-delivery"))).toThrow();
+    refusing.on = false;
+    clock.at += DAY_MS;
+    expect(events.deliver(push("on-delivery"))).toBe("published");
+    expect(events.publishOwed()).toBe(1);
+    expect(bus.map((e) => e.payload.id)).toEqual(["on-delivery", "at-start"]);
+  });
+
   it("still sees a repeat a week later as expired", () => {
     const { bus, refusing, clock, events } = setup();
     refusing.on = true;
