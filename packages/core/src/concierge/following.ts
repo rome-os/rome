@@ -37,7 +37,7 @@ import type {
   WatchNormalized,
   WatchProvider,
   WatchTrigger,
-} from "../connections/watch/providers.js";
+} from "../connections/index.js";
 
 export type { ProviderSources, RetiredSource };
 import type {

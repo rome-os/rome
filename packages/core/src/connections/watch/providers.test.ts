@@ -122,7 +122,10 @@ describe("appWatchProviders", () => {
       )[0]!.sources();
     await expect(sources({ watch: [null] })).rejects.toThrow("a watch section without");
     await expect(sources({ services: [{ label: "x" }] })).rejects.toThrow("a service without");
-    await expect(sources(undefined)).resolves.toEqual({});
+    await expect(sources(undefined)).resolves.toEqual({ services: [], watch: [] });
+    await expect(
+      sources({ watch: [{ service: "github", label: "GitHub", kinds: [], options: null }] }),
+    ).rejects.toThrow("a watch section without");
   });
 
   it("ignores a provider that names an action it does not own", () => {

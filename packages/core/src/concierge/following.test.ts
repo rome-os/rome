@@ -14,11 +14,7 @@ import {
   type WatchSource,
 } from "./following.js";
 import type { ConnectionView } from "../api/routes/connections.js";
-import {
-  appWatchProvider,
-  type RunWatchAction,
-  type WatchProvider,
-} from "../connections/watch/providers.js";
+import { appWatchProvider, type RunWatchAction, type WatchProvider } from "../connections/index.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
@@ -1351,6 +1347,24 @@ describe("watch providers", () => {
     });
     const { connectors } = await s.following().list();
     expect(connectors.map((c) => c.service)).toContain("linear");
+  });
+
+  it("lists the rest when a followed source's provider answers options of the wrong shape", async () => {
+    const catalogRef = { current: sources() };
+    const s = setup({
+      catalogRef,
+      second: { services: [composio("linear", "Linear", true)], watch: [] },
+    });
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    catalogRef.current = {
+      ...sources(),
+      watch: sources().watch.map((w) => ({ ...w, options: null })),
+    } as unknown as ProviderSources;
+    rs.useFakeTimers();
+    rs.advanceTimersByTime(60_000);
+    const { connectors } = await s.following().list();
+    expect(connectors.map((c) => c.service)).toContain("linear");
+    rs.useRealTimers();
   });
 
   it("merges two providers, the first winning a shared service", async () => {

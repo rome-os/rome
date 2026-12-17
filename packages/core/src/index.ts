@@ -344,7 +344,7 @@ import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startConciergeFollowing } from "./concierge/following.js";
-import { appWatchProviders } from "./connections/watch/providers.js";
+import { appWatchProviders } from "./connections/index.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
 import { ConnectOrigins } from "./connections/connect-origins.js";
 import type { GrantAccount } from "./connections/grant.js";

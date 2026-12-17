@@ -17,7 +17,7 @@ import type {
 } from "@rome/api-types/concierge";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { ConnectionView } from "../api/routes/connections.js";
-import type { ProviderService, ProviderWatchSection } from "../connections/watch/providers.js";
+import type { ProviderService, ProviderWatchSection } from "../connections/index.js";
 
 export type { ProviderService, ProviderWatchSection };
 

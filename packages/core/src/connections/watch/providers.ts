@@ -264,13 +264,22 @@ function sourcesOf(name: string, data: unknown): ProviderSources {
         Array.isArray(w.kinds) &&
         w.kinds.every(
           (k) => isObject(k) && typeof k.kind === "string" && Array.isArray(k.triggers),
-        ),
+        ) &&
+        Array.isArray(w.options) &&
+        w.options.every((o) => isObject(o) && typeof o.key === "string"),
     )
   ) {
-    throw refuse("a watch section without a service, a label or kinds");
+    throw refuse("a watch section without a service, a label, kinds or options");
   }
-  if (retires !== undefined && (!Array.isArray(retires) || !retires.every(isObject))) {
-    throw refuse("retired sources that are not a list");
+  if (
+    retires !== undefined &&
+    (!Array.isArray(retires) || !retires.every((r) => isObject(r) && typeof r.source === "string"))
+  ) {
+    throw refuse("retired sources without a name");
   }
-  return answer as unknown as ProviderSources;
+  return {
+    services,
+    watch,
+    ...(retires !== undefined ? { retires } : {}),
+  } as ProviderSources;
 }
