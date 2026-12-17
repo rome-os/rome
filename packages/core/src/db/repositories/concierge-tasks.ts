@@ -812,38 +812,9 @@ export class ConciergeTasksRepository {
   }
 
   /**
-   * Whether guardian message `messageKey` of chat `chatId` ever showed
-   * working: its turn showed it so, or a task was made for it.
-   */
-  async showedWorking(chatId: string, messageKey: string): Promise<boolean> {
-    const [turn] = await this.db
-      .select({ key: conciergeMessageTurns.messageKey })
-      .from(conciergeMessageTurns)
-      .where(
-        and(
-          eq(conciergeMessageTurns.chatId, chatId),
-          eq(conciergeMessageTurns.messageKey, messageKey),
-          isNotNull(conciergeMessageTurns.workingAt),
-        ),
-      )
-      .limit(1);
-    if (turn) return true;
-    const [task] = await this.db
-      .select({ key: conciergeMessageTasks.messageKey })
-      .from(conciergeMessageTasks)
-      .where(
-        and(
-          eq(conciergeMessageTasks.chatId, chatId),
-          eq(conciergeMessageTasks.messageKey, messageKey),
-        ),
-      )
-      .limit(1);
-    return task !== undefined;
-  }
-
-  /**
    * The open messages of Concierge chat `chatId` that turn `turnId` took and
-   * gave no sign: no reaction, no working shown and no task made for them.
+   * left with no reaction and no task made for them. A 👀 the turn showed is
+   * no answer: it goes once the turn ends.
    */
   async unansweredOf(chatId: string, turnId: string): Promise<string[]> {
     const rows = await this.db
@@ -862,7 +833,7 @@ export class ConciergeTasksRepository {
     );
   }
 
-  /** Which of `messageKeys` of chat `chatId` have no reaction, never showed working and have no task. */
+  /** Which of `messageKeys` of chat `chatId` have no reaction and no task, whether or not they showed working. */
   async silentAmong(chatId: string, messageKeys: readonly string[]): Promise<string[]> {
     if (messageKeys.length === 0) return [];
     const keys = [...messageKeys];
@@ -873,7 +844,6 @@ export class ConciergeTasksRepository {
         and(
           eq(conciergeMessageTurns.chatId, chatId),
           inArray(conciergeMessageTurns.messageKey, keys),
-          isNull(conciergeMessageTurns.workingAt),
           eq(conciergeMessageTurns.reacted, false),
         ),
       );
