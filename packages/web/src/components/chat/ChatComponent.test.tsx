@@ -856,6 +856,21 @@ describe("ChatComponent Concierge", () => {
     expect(screen.queryByText("What's on your mind?")).toBeNull();
     expect(screen.queryByRole("button", { name: /working folder/i })).toBeNull();
   });
+
+  it("greets another person's blank main chat as a main chat, by the kind its read says", async () => {
+    const id = "concierge-v-ann";
+    renderChatComponent(
+      { sessionId: id },
+      {
+        sessions: [],
+        projects: [],
+        sessionReads: { [id]: { id, name: "Main chat", kind: "main" } },
+      },
+      `/chat/${id}`,
+    );
+    expect(await screen.findByRole("heading", { name: "What should we get done?" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "What's this topic about?" })).toBeNull();
+  });
 });
 
 describe("ChatComponent empty home", () => {

@@ -10,7 +10,7 @@ import {
   CONCIERGE_CHAT_ID,
   CONCIERGE_CHATS_QUERY_KEY,
   useConciergeChat,
-  useConciergeChats,
+  useConciergeChatsQuery,
 } from "@/hooks/use-concierge";
 import { getSession } from "@/lib/chat-api";
 import type { ChatSession } from "@/lib/chat-types";
@@ -60,13 +60,14 @@ function cachedKind(queryClient: QueryClient, id: string): KnownChatKind | null 
 /**
  * What kind chat `id` is: from the lists this tab has loaded, else from the
  * chat's own read. Every chat surface asks here, so the dashboard never works
- * a chat's kind out for itself. `undefined` while it is not known yet, null
- * for no chat and for one that is gone.
+ * a chat's kind out for itself. It reads the lists without asking for them,
+ * so its only request is that one read. `undefined` while it is not known
+ * yet, null for no chat and for one that is gone.
  */
 export function useChatKind(id: string | null | undefined): KnownChatKind | null | undefined {
   const queryClient = useQueryClient();
-  const { chatId: mainChatId } = useConciergeChat();
-  const listed = useConciergeChats().find((chat) => chat.id === id);
+  const { chatId: mainChatId } = useConciergeChat(false);
+  const listed = useConciergeChatsQuery("mine", false).data?.chats?.find((chat) => chat.id === id);
   const known = !id
     ? null
     : id === mainChatId || (mainChatId === null && id === CONCIERGE_CHAT_ID)

@@ -120,6 +120,7 @@ What a dashboard chat is: a [main chat](#main-chat), a [topic chat](#topic-chat)
 
 - Core decides a chat's kind from what the chat records: its agent, its owner, what started it and the chat it was forked from. Every client reads the kind off the chat, as `kind` in `GET /chat/sessions`, `GET /chat/sessions/:id` and search, and never works it out again. `appMain` marks an [app main chat](#app-main-chat).
 - A chat keeps its kind whoever opens it and whether or not it is archived. Another owner's main chat is a main chat and an archived topic chat is a topic chat, so the dashboard shows each as the Concierge chat it is.
+- A [chat on a connection](#chat-on-a-connection) is a topic chat, whatever agent its row records and whatever platform thread it sits in.
 - `GET /concierge/chats` lists Concierge chats by the same decision, each marked `main` when it is its owner's main chat.
 - The iOS app, reading an older server that sends no `kind`, works the kind out as that server's dashboard did.
 

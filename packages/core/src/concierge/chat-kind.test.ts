@@ -23,6 +23,15 @@ describe("chatKindOf", () => {
     expect(chatKindOf({ id: "fork-1", parentSessionId: "topic-1", ...concierge })).toBe("topic");
   });
 
+  it("counts a chat on a connection as a topic chat, whatever its agent or thread", () => {
+    expect(chatKindOf({ id: "ch1", type: "channel", agentName: "main" })).toBe("topic");
+    expect(
+      chatKindOf({ id: "ch2", type: "channel", agentName: "main", parentSessionId: "ch1" }),
+    ).toBe("topic");
+    // A dashboard chat reads its kind as `webchat`.
+    expect(chatKindOf({ id: "c3", type: "webchat", agentName: null })).toBe("common");
+  });
+
   it("tells task, visitor, fork and common chats apart", () => {
     expect(chatKindOf({ id: "t1", ...concierge, triggerKind: "concierge" })).toBe("task");
     expect(chatKindOf({ id: "t2", agentName: null, triggerKind: "concierge" })).toBe("task");

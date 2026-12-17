@@ -113,9 +113,13 @@ export function toWebchatSessionResponse(
     projectPath?: string | null;
     deviceFolder?: StoredDeviceFolder | null;
     agentName?: string | null;
-    // Required, so every caller hands the owner `kind` needs for a member's main chat.
+    // Required, as `parentSessionId` is, so every caller hands what `kind`
+    // needs: the owner for a member's main chat, the parent for a fork.
     ownerKey: string | null;
-    parentSessionId?: string | null;
+    // The session's kind as `sessionKindOf` reads it. A list row leaves it
+    // out: every list holds dashboard chats only.
+    type?: string;
+    parentSessionId: string | null;
     triggerKind?: string | null;
     archivedAt?: Date | null;
     pinnedAt?: Date | null;

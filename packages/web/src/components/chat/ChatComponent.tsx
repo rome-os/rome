@@ -111,8 +111,6 @@ export function ChatComponent({
   const concierge = useConciergeChat();
   const conciergeChats = useConciergeChats();
   const conciergeName = useConciergeName();
-  const isMainConcierge =
-    sessionId != null && sessionId === (concierge.chatId ?? CONCIERGE_CHAT_ID);
   const coarsePointer = useCoarsePointer();
   const { data: identity } = useDashboardIdentity();
   const signedInName =
@@ -493,7 +491,7 @@ export function ChatComponent({
               headline={
                 openKind?.appMain
                   ? t("empty.appMainHeadline", { name: appName })
-                  : t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")
+                  : t(openKind?.kind === "main" ? "empty.mainHeadline" : "empty.topicHeadline")
               }
               {...(openKind?.appMain ? { iconUrl: appIcon ?? null } : {})}
             />

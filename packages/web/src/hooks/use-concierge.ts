@@ -155,8 +155,9 @@ export function conciergeChatsQueryKey(
  * The query behind {@link useConciergeChats}, for a reader that tells a list
  * still loading (`data` undefined) from an empty one.
  */
-export function useConciergeChatsQuery(scope: "mine" | "all" = "mine") {
+export function useConciergeChatsQuery(scope: "mine" | "all" = "mine", enabled = true) {
   return useQuery({
+    enabled,
     queryKey: conciergeChatsQueryKey("active", scope),
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>(

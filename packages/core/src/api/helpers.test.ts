@@ -91,6 +91,7 @@ describe("a pinned chat always reports it is pinned, in the chat API", () => {
     name: "Chat",
     projectName: "default",
     ownerKey: null,
+    parentSessionId: null,
     createdAt: new Date("2026-11-22T00:00:00.000Z"),
     activityAt: new Date("2026-11-22T00:00:00.000Z"),
   };
@@ -173,6 +174,7 @@ describe("every chat in the chat API says what kind it is", () => {
     name: "Chat",
     projectName: "default",
     ownerKey: null,
+    parentSessionId: null,
     createdAt: new Date("2026-12-17T00:00:00.000Z"),
     activityAt: new Date("2026-12-17T00:00:00.000Z"),
   };
