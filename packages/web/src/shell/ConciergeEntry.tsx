@@ -412,10 +412,11 @@ function ConciergeTopicEntry({
           ) : null}
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
         </span>
-        {/* The menu button floats over the row's end, so the name keeps clear
-            of it. */}
+        {/* The name runs to the row's end, and the menu button covers it there
+            while it shows. Only where the button always shows does the name
+            keep clear of it. */}
         <span
-          className={`flex-1 truncate pr-[var(--control-h-sm)] ${chat.archived || connection?.reachable === false ? "text-subtle-foreground" : ""}`}
+          className={`flex-1 truncate [@media(hover:none)]:pr-[var(--control-h-sm)] ${chat.archived || connection?.reachable === false ? "text-subtle-foreground" : ""}`}
         >
           {name}
         </span>
@@ -426,7 +427,8 @@ function ConciergeTopicEntry({
             size="sm"
             label={t("recentChats.topicChatActions", { name })}
             icon={<Ellipsis aria-hidden />}
-            className="touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/topic:opacity-100"
+            // Filled with the row's own fill, so it hides the name under it.
+            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="end" className="min-w-[180px]">
