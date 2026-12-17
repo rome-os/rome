@@ -117,6 +117,22 @@ One-way only for the old email-only records, which a revert does not restore. Th
 - Old email-only record: counts once, then the field is gone. Fails without the fix.
 ````
 
+## Merging
+
+GitHub merges a PR, not the agent that wrote it. `main` requires CI and the `merge-gate` check, and a PR with auto-merge turned on merges when both are green. The gate starts from "do not merge", so that a PR nobody looked at cannot reach `main` by default.
+
+The gate is green only when all of these hold:
+
+- The PR touches no risky path: a database schema or migration, a design or domain doc, a view a person sees, an app SDK or the API types, or the gate's own files. The list is `RISKY_PATHS` in [`scripts/merge-gate.mjs`](../../scripts/merge-gate.mjs).
+- The PR adds at most 400 lines, not counting lockfiles and snapshots.
+- The author is a member of the repository.
+- A `Code Review` from an account other than the author's approves the head commit, and no reviewer's latest verdict is short of APPROVE.
+- The PR does not carry the `needs-human` label.
+
+A PR that breaks one of the first three rules gets `needs-human` and waits for its owner, the person whose account opened it. The owner releases it by adding `human-approved`, which turns the gate green whatever else it found. A new push removes `human-approved`, because the owner approved the commits they saw. Anyone may add `needs-human` to hold a PR, and the gate never removes it.
+
+An agent never adds `human-approved` unless its owner said to merge that PR. GitHub cannot tell an owner from their agent, since both use one account, so this rule holds only because agents keep it.
+
 ## Tone
 
 A PR title and description follow the prose rules in [WRITING.md](WRITING.md) — word choice, verbs, sentences, punctuation, structure.
