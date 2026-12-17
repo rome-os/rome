@@ -1128,7 +1128,16 @@
       "nextAttempt": "下次嘗試",
       "failure": "最近失敗",
       "copy": "複製",
-      "copied": "已複製"
+      "copied": "已複製",
+      "ownerFailures": {
+        "title": "未接收的請求",
+        "refused_one": "{{count}} 個被拒絕",
+        "refused_other": "{{count}} 個被拒絕",
+        "failed_one": "{{count}} 次嘗試失敗",
+        "failed_other": "{{count}} 次嘗試失敗",
+        "latest": "最近一次 {{time}}",
+        "unknownOwner": "未知地址"
+      }
     },
     "diagnosis": {
       "title": "診斷",

@@ -1128,7 +1128,16 @@
       "nextAttempt": "Next attempt",
       "failure": "Last failure",
       "copy": "Copy",
-      "copied": "Copied"
+      "copied": "Copied",
+      "ownerFailures": {
+        "title": "Requests not taken",
+        "refused_one": "{{count}} refused",
+        "refused_other": "{{count}} refused",
+        "failed_one": "{{count}} failed try",
+        "failed_other": "{{count}} failed tries",
+        "latest": "latest {{time}}",
+        "unknownOwner": "Unknown address"
+      }
     },
     "diagnosis": {
       "title": "Diagnosis",

@@ -664,6 +664,41 @@ export const settingsHandlers = [
   http.get("/api/voice-input", () =>
     HttpResponse.json({ available: false, place: null } satisfies VoiceInputInfo),
   ),
+  http.get("/api/integrations/relay", () => {
+    const now = Date.now();
+    return HttpResponse.json({
+      relay: {
+        configured: true,
+        drainUrl: "wss://relay.romeos.dev/c/mock-mailbox",
+        depositUrl: "https://relay.romeos.dev/h/mock-mailbox",
+        targetApp: "connector",
+        backlog: 0,
+        state: "connected",
+        nextAttemptAt: null,
+        failure: { seq: 418, status: 401, error: null },
+        ownerFailures: [
+          {
+            owner: "slack_app",
+            rejected: 3,
+            failed: 0,
+            last: { seq: 418, status: 401, error: null, at: now - 4 * 60_000 },
+          },
+          {
+            owner: "apps/code-review",
+            rejected: 0,
+            failed: 2,
+            last: { seq: 402, status: 500, error: null, at: now - 2 * 3_600_000 },
+          },
+          {
+            owner: null,
+            rejected: 1,
+            failed: 1,
+            last: { seq: 377, status: null, error: "timed out", at: now - 26 * 3_600_000 },
+          },
+        ],
+      },
+    });
+  }),
   http.get("/api/computer-use", () =>
     HttpResponse.json({
       daemon: { status: "running", version: "1.8.8" },
