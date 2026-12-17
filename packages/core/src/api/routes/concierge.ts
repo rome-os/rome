@@ -14,7 +14,8 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { enteredOwnerKey } from "../../access/require-entry.js";
+import { enteredOwnerKey, enteredPerson } from "../../access/require-entry.js";
+import { bySignedInSession } from "../../access/team.js";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { timestampToMillis } from "../../lib/timestamp.js";
 import { timestampToIso } from "../helpers.js";
@@ -258,10 +259,15 @@ export function conciergeRoutes(
     concierge.owners.profileOf(key).then((profile) => profile.name || profile.email || key);
 
   // Who edits a chat's Settings, every one of them alike: everyone on the
-  // team who opens the chat, the guardian and every member, whoever owns it
+  // team who opens the chat, the guardian and every member, whoever owns it,
+  // from their own signed-in session; never Rome's loopback work, such as an
+  // agent's shell, so no text a task read becomes a chat's rule
   // (docs/domains/chats.md#chat-settings). One field for clients to follow;
   // the old one carries the same for app builds from before `canEdit`.
-  const EDIT_RIGHTS = { canEdit: true, canChangeInstructions: true } as const;
+  const editRights = (c: Context) => {
+    const canEdit = bySignedInSession(enteredPerson(c));
+    return { canEdit, canChangeInstructions: canEdit };
+  };
 
   // A Concierge chat's settings, the main chat's, a topic chat's or a chat on
   // a connection's: its name, working folders and instructions (notes and
@@ -279,7 +285,7 @@ export function conciergeRoutes(
       workingFolders: settings.workingFolders,
       notes: settings.notes ?? "",
       decisions: settings.decisions ?? [],
-      ...EDIT_RIGHTS,
+      ...editRights(c),
       ...(owner !== enteredOwnerKey(c) ? { owner: await ownerLabel(concierge, owner) } : {}),
       ...(fixedName(settings) ? { fixedName: true as const } : {}),
     } satisfies ConciergeChatSettings);
@@ -287,8 +293,8 @@ export function conciergeRoutes(
 
   // Changes a Concierge chat's settings, as the Concierge's topic_update does:
   // fields left out stay, workingFolders replaces the whole list, notes
-  // replaces the notes and removeDecisions takes decisions out by id. 409
-  // while it is archived, or when expectedWorkingFolders or
+  // replaces the notes and removeDecisions takes decisions out by id. 403
+  // (code "forbidden") for Rome's loopback work; 409 while it is archived, or when expectedWorkingFolders or
   // expectedNotes is no longer what is stored (code "conflict"); 400 with the
   // reason for a value that fails its check, a new name for the main chat
   // included.
@@ -303,6 +309,13 @@ export function conciergeRoutes(
     const chatId = c.req.param("chatId");
     const owner = await concierge.ownerOfConciergeChat(chatId);
     if (owner === null) return c.json({ error: "No such Concierge chat" }, 404);
+    const rights = editRights(c);
+    if (!rights.canEdit) {
+      return c.json(
+        { error: "Settings change only from a person's own session", code: "forbidden" },
+        403,
+      );
+    }
     try {
       const settings = await concierge.updateChatSettings(chatId, owner, {
         name: update.name,
@@ -314,7 +327,7 @@ export function conciergeRoutes(
       });
       return c.json({
         ...settings,
-        ...EDIT_RIGHTS,
+        ...rights,
         ...(owner !== enteredOwnerKey(c) ? { owner: await ownerLabel(concierge, owner) } : {}),
       } satisfies ConciergeChatSettings);
     } catch (error) {

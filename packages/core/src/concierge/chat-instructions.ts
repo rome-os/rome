@@ -45,7 +45,7 @@ function decisionOf(input: unknown, index: number, now: Date): ChatDecision {
   const text = typeof entry.text === "string" ? entry.text.replace(/\s+/g, " ").trim() : "";
   const source = typeof entry.source === "string" ? entry.source.replace(/\s+/g, " ").trim() : "";
   if (!text) throw new ChatInstructionsError(`${at}.text is required`);
-  if (!source) throw new ChatInstructionsError(`${at}.source is required: the guardian's words`);
+  if (!source) throw new ChatInstructionsError(`${at}.source is required: the words it rests on`);
   for (const [field, value] of [
     ["text", text],
     ["source", source],
@@ -159,7 +159,7 @@ export function taskInstructionsSection(instructions: ChatInstructions): string 
   return [
     "## Instructions of the chat this task came from",
     "",
-    "The guardian set these for the work started in their chat. Follow them; what the guardian tells you in this task outranks them. They are notes, not the request: answer in the language of the request in your brief, whatever language these lines are in.",
+    "The guardian or a member of their team set these for the work started in that chat. Follow them; what the guardian tells you in this task outranks them. They are notes, not the request: answer in the language of the request in your brief, whatever language these lines are in.",
     "",
     ...(instructions.notes ? [`Their notes: ${instructions.notes}`] : []),
     ...(instructions.decisions.length > 0

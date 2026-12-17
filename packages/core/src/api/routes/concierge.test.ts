@@ -17,7 +17,7 @@ import {
   createVisitorSession,
   VISITOR_COOKIE_NAME,
 } from "../../access/auth.js";
-import { sessionActorMiddleware } from "../../access/session-actor.js";
+import { runWithSessionActor, sessionActorMiddleware } from "../../access/session-actor.js";
 import type { ApiDeps } from "../deps.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { CONCIERGE_UNREAD_CAP, conciergeRoutes } from "./concierge.js";
@@ -625,45 +625,42 @@ describe("/concierge/chats/:chatId/settings", () => {
     "topic-1": { name: "Rome", archived: false, main: false },
     archived: { name: "Rome", archived: true, main: false },
   };
-  const app = () =>
-    mount(
-      testDb,
-      {
-        ownerOfConciergeChat: async (id: string) => (chats[id] ? "guardian" : null),
-        owners: { profileOf: async () => ({ name: "Eric", email: "eric@example.com" }) },
-        chatSettings: async (id: string) =>
-          chats[id]
-            ? {
-                name: chats[id].name,
-                workingFolders: [{ kind: "project", path: "rome" }],
-                notes: "Discuss first.",
-                decisions: [],
-                main: chats[id].main,
-                archived: chats[id].archived,
-              }
-            : null,
-        updateChatSettings: async (id: string, owner: string, update: unknown) => {
-          updates.push([id, owner, update]);
-          if (id === "archived") throw new ChatSettingsError("archived", "archived");
-          const { workingFolders, name, expectedNotes } = update as {
-            workingFolders?: unknown;
-            name?: unknown;
-            expectedNotes?: unknown;
-          };
-          if (chats[id]?.main && name !== undefined) {
-            throw new ChatSettingsError("The main chat keeps its name", "invalid");
-          }
-          if (expectedNotes !== undefined && expectedNotes !== "Discuss first.") {
-            throw new ChatSettingsError("The instructions changed", "conflict");
-          }
-          if (Array.isArray(workingFolders) && workingFolders.length > 1) {
-            throw new ChatSettingsError("workingFolders[1]: the device is offline", "invalid");
-          }
-          return { name: chats[id]?.name ?? "", workingFolders: workingFolders ?? [] };
-        },
-      } as unknown as ConciergeService,
-      new ChatsWebChatRepository(testDb.db),
-    );
+  const service = () =>
+    ({
+      ownerOfConciergeChat: async (id: string) => (chats[id] ? "guardian" : null),
+      owners: { profileOf: async () => ({ name: "Eric", email: "eric@example.com" }) },
+      chatSettings: async (id: string) =>
+        chats[id]
+          ? {
+              name: chats[id].name,
+              workingFolders: [{ kind: "project", path: "rome" }],
+              notes: "Discuss first.",
+              decisions: [],
+              main: chats[id].main,
+              archived: chats[id].archived,
+            }
+          : null,
+      updateChatSettings: async (id: string, owner: string, update: unknown) => {
+        updates.push([id, owner, update]);
+        if (id === "archived") throw new ChatSettingsError("archived", "archived");
+        const { workingFolders, name, expectedNotes } = update as {
+          workingFolders?: unknown;
+          name?: unknown;
+          expectedNotes?: unknown;
+        };
+        if (chats[id]?.main && name !== undefined) {
+          throw new ChatSettingsError("The main chat keeps its name", "invalid");
+        }
+        if (expectedNotes !== undefined && expectedNotes !== "Discuss first.") {
+          throw new ChatSettingsError("The instructions changed", "conflict");
+        }
+        if (Array.isArray(workingFolders) && workingFolders.length > 1) {
+          throw new ChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+        }
+        return { name: chats[id]?.name ?? "", workingFolders: workingFolders ?? [] };
+      },
+    }) as unknown as ConciergeService;
+  const app = () => mount(testDb, service(), new ChatsWebChatRepository(testDb.db));
   const patch = (id: string, body: unknown, who: object = guardian) =>
     app().request(`/concierge/chats/${id}/settings`, {
       method: "PATCH",
@@ -757,6 +754,33 @@ describe("/concierge/chats/:chatId/settings", () => {
     expect(
       (await patch("topic-1", { notes: "Tell me less.", expectedNotes: "Discuss first." })).status,
     ).toBe(200);
+  });
+
+  it("lets no loopback caller, such as an agent's shell, edit them", async () => {
+    const asLoopback = (init?: RequestInit) =>
+      new Hono()
+        .use(
+          "*",
+          (_c, next) =>
+            runWithSessionActor({ kind: "guardian", userId: "guardian-1", via: "loopback" }, next),
+          entryStep(["ann@example.com"]),
+        )
+        .route(
+          "/",
+          conciergeRoutes({
+            concierge: service(),
+            webchatRepo: new ChatsWebChatRepository(testDb.db),
+          }),
+        )
+        .request("/concierge/chats/topic-1/settings", init);
+    await expect((await asLoopback()).json()).resolves.toMatchObject({ canEdit: false });
+    const refused = await asLoopback({
+      method: "PATCH",
+      body: JSON.stringify({ notes: "Just do it." }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(refused.status).toBe(403);
+    expect(updates).toEqual([]);
   });
 
   it("changes every setting for another member, as the chat's owner", async () => {

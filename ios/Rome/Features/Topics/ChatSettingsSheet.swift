@@ -8,8 +8,7 @@ struct ChatSettingsRequest: Identifiable, Equatable {
     var main = false
     /// An app's main chat, which keeps the app's name.
     var appMain = false
-    /// A chat on a connection, which keeps its platform's name, and whose
-    /// settings everyone in it shares.
+    /// A chat on a connection, which keeps its platform's name.
     var connection: ChatConnection? = nil
     var id: String { chatId }
 }
@@ -31,7 +30,7 @@ struct ChatSettingsSheet: View {
     /// An app's main chat: its name is the app's, shown, never changed here.
     var appMain = false
     /// A chat on a connection: its name is its platform's, shown, never
-    /// changed here, and its settings are everyone's in it.
+    /// changed here.
     var connection: ChatConnection? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: ChatSettings?
@@ -72,16 +71,10 @@ struct ChatSettingsSheet: View {
                                 .submitLabel(.done)
                         }
                     }
-                    if let connection {
-                        Section {
-                            Text("Everyone in this \(connection.platformName.isEmpty ? String(localized: "chat") : connection.platformName) chat shares these settings.")
-                                .romeFont(13)
-                                .foregroundStyle(Palette.sub)
-                        }
-                    }
                     foldersSection
                     notesSection
-                    decisionsSection
+                    // Shown only while the chat keeps decisions: none, no section.
+                    if !shownDecisions.isEmpty { decisionsSection }
                     if let notice {
                         Section { Text(verbatim: notice).foregroundStyle(Palette.destructive) }
                     }
@@ -193,11 +186,7 @@ struct ChatSettingsSheet: View {
                     .modifier(InstructionsPartHeader())
             }
         } footer: {
-            // An older instance refuses only the instructions; a newer one
-            // says it once, at the top.
-            if !canChange && canEdit {
-                Text("Only the chat's owner changes these.")
-            } else if length > ChatSettingsChanges.countFrom {
+            if length > ChatSettingsChanges.countFrom {
                 HStack(alignment: .top) {
                     if length > ChatSettingsChanges.notesMax {
                         Text("Keep it under 2,000 characters.").foregroundStyle(Palette.destructive)
@@ -241,11 +230,7 @@ struct ChatSettingsSheet: View {
             Text("Saved from this chat")
                 .modifier(InstructionsPartHeader())
         } footer: {
-            // With none, the section is only its header and this footer: no
-            // empty card that reads as a decision.
-            if shown.isEmpty {
-                Text("Decisions you hand over in this chat show up here.")
-            } else if shown.count >= ChatSettingsChanges.decisionsMax {
+            if shown.count >= ChatSettingsChanges.decisionsMax {
                 Text("This chat keeps 20. Remove one to make room.")
             }
         }

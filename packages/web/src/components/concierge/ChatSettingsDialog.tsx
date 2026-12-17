@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { platformName } from "@/lib/connection-chat";
 import { useTranslation } from "react-i18next";
 import { Folder, Laptop, Plus, UserRound, X } from "lucide-react";
 import {
@@ -367,13 +366,6 @@ export function ChatSettingsDialog({
               disabled={!loaded || keepsName || !canEdit}
               onChange={(event) => setName(event.target.value)}
             />
-            {connectionPlatform ? (
-              <p className="text-aux text-subtle-foreground" data-connection-settings-note>
-                {t("chatSettings.connectionShared", {
-                  platform: platformName(connectionPlatform),
-                })}
-              </p>
-            ) : null}
           </Field>
           {/* The same picker as a topic chat's composer, and the same pick. */}
           <Field>
@@ -535,15 +527,12 @@ export function ChatSettingsDialog({
                 </div>
               ) : null}
             </Field>
-            <div className="flex flex-col gap-1">
-              <h4 id={`${errorId}-decisions`} className="text-ui text-foreground">
-                {t("chatSettings.decisions")}
-              </h4>
-              {!loaded && !error ? (
-                <Skeleton className="h-[var(--control-h-md)] w-full" />
-              ) : shown.length === 0 ? (
-                <FieldDescription>{t("chatSettings.noDecisions")}</FieldDescription>
-              ) : (
+            {/* Shown only while the chat keeps decisions: none, no block. */}
+            {loaded && shown.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <h4 id={`${errorId}-decisions`} className="text-ui text-foreground">
+                  {t("chatSettings.decisions")}
+                </h4>
                 <ul
                   aria-labelledby={`${errorId}-decisions`}
                   className="flex flex-col border-y border-border divide-y divide-border"
@@ -571,13 +560,13 @@ export function ChatSettingsDialog({
                     </li>
                   ))}
                 </ul>
-              )}
-              {shown.length >= CHAT_DECISIONS_MAX ? (
-                <FieldDescription>
-                  {t("chatSettings.decisionsFull", { max: CHAT_DECISIONS_MAX })}
-                </FieldDescription>
-              ) : null}
-            </div>
+                {shown.length >= CHAT_DECISIONS_MAX ? (
+                  <FieldDescription>
+                    {t("chatSettings.decisionsFull", { max: CHAT_DECISIONS_MAX })}
+                  </FieldDescription>
+                ) : null}
+              </div>
+            ) : null}
           </section>
           {error ? (
             <p id={errorId} role="alert" className="text-ui text-destructive-fg">

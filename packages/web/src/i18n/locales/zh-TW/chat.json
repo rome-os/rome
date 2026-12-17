@@ -1022,18 +1022,16 @@
     "nameRequired": "請輸入名稱。",
     "mainTitle": "設定",
     "instructions": "指令",
-    "readOnly": "只有這個對話的擁有者能改這些設定。",
-    "ownerName": "擁有者：{{owner}}",
+    "readOnly": "只有這個對話的所有者能改這些設定。",
+    "ownerName": "所有者：{{owner}}",
     "notes": "你的指令",
     "notesPlaceholder": "改程式碼前先和我確認。",
     "notesTooLong": "請控制在 {{max}} 字以內。",
     "decisions": "記下的決定",
-    "noDecisions": "你在這個對話裡交給 Rome 決定的事會顯示在這裡。",
     "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "刪除“{{decision}}”",
-    "model": "模型",
-    "connectionShared": "這些設定對這個 {{platform}} 對話裡的所有人生效。名稱跟隨 {{platform}}，不能在這裡修改。"
+    "model": "模型"
   },
   "connectionChat": {
     "loadFailed": "無法載入這個對話。",

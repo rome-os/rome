@@ -1028,12 +1028,10 @@
     "notesPlaceholder": "Check with me before changing code.",
     "notesTooLong": "Keep it under {{max}} characters.",
     "decisions": "Saved from this chat",
-    "noDecisions": "Decisions you hand over in this chat show up here.",
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”",
-    "model": "Model",
-    "connectionShared": "Everyone in this {{platform}} chat shares these settings. Its name stays as {{platform}} has it."
+    "model": "Model"
   },
   "connectionChat": {
     "loadFailed": "Couldn't load this chat.",

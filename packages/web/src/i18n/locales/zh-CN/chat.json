@@ -1028,12 +1028,10 @@
     "notesPlaceholder": "改代码前先和我确认。",
     "notesTooLong": "请控制在 {{max}} 字以内。",
     "decisions": "记下的决定",
-    "noDecisions": "你在这个对话里交给 Rome 决定的事会显示在这里。",
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”",
-    "model": "模型",
-    "connectionShared": "这些设置对这个 {{platform}} 对话里的所有人生效。名称跟随 {{platform}}，不能在这里修改。"
+    "model": "模型"
   },
   "connectionChat": {
     "loadFailed": "无法加载这个对话。",

@@ -3360,7 +3360,7 @@ describe("Concierge tools", () => {
       await s.tool("topic_update", { notes: "" });
       await s.tool("chat_send", { chatId, text: "And the docs" });
       expect(s.send.mock.lastCall?.[1].text).toBe(
-        "And the docs\n\n## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.",
+        "And the docs\n\n## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
       );
       await s.tool("chat_send", { chatId, text: "And the changelog" });
       expect(s.send.mock.lastCall?.[1].text).toBe("And the changelog");
@@ -3383,7 +3383,7 @@ describe("Concierge tools", () => {
       await s.tool("topic_update", { notes: "" });
       await s.tool("chat_send", { chatId, text: "One more thing" });
       expect(s.send.mock.lastCall?.[1].text).toBe(
-        "One more thing\n\n## Instructions of the chat this task came from\n\nThe guardian cleared them: none apply now.",
+        "One more thing\n\n## Instructions of the chat this task came from\n\nThey were cleared: none apply now.",
       );
     });
 

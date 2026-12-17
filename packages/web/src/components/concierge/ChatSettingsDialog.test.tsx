@@ -106,12 +106,12 @@ describe("ChatSettingsDialog", () => {
     ]);
   });
 
-  it("says where decisions show up when there are none", async () => {
+  it("shows no decisions block when the chat keeps none", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ decisions: [] }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
-    expect(
-      await screen.findByText("Decisions you hand over in this chat show up here."),
-    ).toBeTruthy();
+    const notes = (await notesField()) as HTMLTextAreaElement;
+    await waitFor(() => expect(notes.value).not.toBe(""));
+    expect(screen.queryByText("Saved from this chat")).toBeNull();
   });
 
   it("takes a decision out at once and removes it only on Save", async () => {
@@ -258,7 +258,7 @@ describe("ChatSettingsDialog", () => {
     await waitFor(() => expect(picker()?.textContent).toBe("Auto"));
   });
 
-  it("keeps a chat on a connection's name, and says its settings are everyone's in it", async () => {
+  it("keeps a chat on a connection's name", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ name: "plans", fixedName: true }));
     render(
       <ChatSettingsDialog
@@ -271,11 +271,6 @@ describe("ChatSettingsDialog", () => {
     const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     await waitFor(() => expect(name.value).toBe("plans"));
     expect(name.disabled).toBe(true);
-    expect(
-      screen.getByText(
-        "Everyone in this Discord chat shares these settings. Its name stays as Discord has it.",
-      ),
-    ).toBeTruthy();
     // A save sends no name.
     fireEvent.change(await notesField(), { target: { value: "Tell me less." } });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
