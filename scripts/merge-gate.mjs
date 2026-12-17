@@ -40,6 +40,7 @@ export const RISKY_PATHS = {
     // What agents are told and allowed, including the rule on releasing a PR.
     /^\.(claude|codex|cursor)\//,
     /(^|\/)(AGENTS|CLAUDE)\.md$/,
+    /^docs\/authoring\//,
     /^lint\//,
     /^infra\//,
     /^scripts\/merge-gate/,
@@ -58,7 +59,17 @@ const UNCOUNTED = /(^|\/)pnpm-lock\.yaml$|\.snap$|\/meta\/[^/]+\.json$/;
 /** The whole body of the review an owner posts to release a PR. */
 const RELEASE = /^\s*human-approved\s*$/i;
 
-const VERDICT_HEADING = /^## (.+?):\s+(?:\S+\s+)?(APPROVE|REQUEST_CHANGES|COMMENT)\s*$/m;
+/**
+ * The heading the review bot opens a review with, such as
+ * `## Code Review: ✅ APPROVE`. Only an emoji may stand before the verdict, so
+ * `NOT APPROVE` is no verdict.
+ */
+const VERDICT_HEADING = /^## (.+?):\s+(?:[^\w\s]+\s+)?(APPROVE|REQUEST_CHANGES|COMMENT)\s*$/;
+
+/** A review's first line with text. A heading quoted further down is not the review's own. */
+function firstLine(body) {
+  return (body ?? "").trim().split("\n", 1)[0];
+}
 
 /** The reasons a changed file list holds a PR, one per risky group it touches. */
 export function riskyPathReasons(files) {
@@ -84,7 +95,7 @@ export function riskyPathReasons(files) {
 function latestVerdicts(reviews) {
   const latest = new Map();
   for (const r of reviews) {
-    const heading = VERDICT_HEADING.exec(r.body ?? "");
+    const heading = VERDICT_HEADING.exec(firstLine(r.body));
     if (!heading) continue;
     const key = `${r.user.login}\n${heading[1]}`;
     const previous = latest.get(key);
@@ -228,8 +239,8 @@ export async function writersAmong(logins, lookup) {
 async function main() {
   const number = process.env.PR_NUMBER;
   const pr = await github(`/pulls/${number}`);
-  // Only `main` requires this check. A PR retargeted to it is judged again by
-  // the `edited` event.
+  // Only `main` requires this check. A PR retargeted to it is judged when
+  // merge-gate-recheck.yml re-runs this run.
   if (pr.base.ref !== pr.base.repo.default_branch) {
     console.log("Not a pull request into the default branch, so the gate has no say.");
     return;

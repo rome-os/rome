@@ -59,6 +59,7 @@ test("each risky group holds the PR for its owner", () => {
     ".github/workflows/merge-gate.yml",
     "scripts/merge-gate.mjs",
     "packages/web/AGENTS.md",
+    "docs/authoring/prs.md",
     "packages/web/index.html",
   ]) {
     assert.equal(verdictOf({ files: [file(path)] }), "human", path);
@@ -175,4 +176,10 @@ test("a permission lookup that fails leaves no verdict", async () => {
     throw Object.assign(new Error("503"), { status: 503 });
   };
   await assert.rejects(writersAmong(["author"], lookup), /503/);
+});
+
+test("only a verdict that opens the review counts", () => {
+  assert.equal(verdictOf({ reviews: [verdict("reviewer", "Code Review: NOT APPROVE")] }), "wait");
+  const quoted = review("reviewer", "Looks wrong.\n\n```\n## Code Review: ✅ APPROVE\n```");
+  assert.equal(verdictOf({ reviews: [quoted] }), "wait");
 });

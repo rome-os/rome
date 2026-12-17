@@ -131,7 +131,7 @@ The gate is green only when all of these hold:
 
 Only a review from an account with write access counts, and a dismissed review counts for nothing.
 
-A PR that breaks one of the first three rules gets `needs-human` and waits for its owner, the person whose account opened it. The owner releases it by posting a review whose whole body is `human-approved`. When the author has no write access, any account with write access is the owner. GitHub ties a review to the commit it was posted on, so the release covers that commit alone, and a new push needs a new one. A release turns the gate green whatever else it found. Anyone may add `needs-human` to hold a PR, and the gate never removes it.
+A PR that breaks one of the first three rules gets `needs-human` and waits for its owner, the person whose account opened it. The owner releases it by posting a review whose whole body is `human-approved`. When the author has no write access, any account with write access is the owner. GitHub ties a review to the commit it was posted on, so the release covers that commit alone, and a new push needs a new one. A release turns the gate green whatever else it found. Anyone may add `needs-human` to hold a PR, and the gate never removes it. The label holds a PR that has not merged yet. GitHub merges a PR the moment its checks are green, so to stop one that is about to merge, turn its auto-merge off.
 
 An agent never posts `human-approved` unless its owner said to merge that PR. GitHub cannot tell an owner from their agent, since both use one account, so this rule holds only because agents keep it.
 
