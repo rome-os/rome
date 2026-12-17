@@ -117,6 +117,7 @@ It uses no other part of Rome.
 - **Two publishers that use the same ordering key on one topic are ordered together**, and one's stuck event holds back the other's.
 - **Any app can publish on any topic under any publisher name**, as before Events.
 - **A topic with no subscription and an event with no id still cost a record row each, for eight days.**
+- **Mail on a topic that core does not know at boot is lost until the topic is learned.** Core subscribes at boot to the Connector's mail topics and to those it saw before; a new mail topic from another app is subscribed when the mail reader learns it, as before Events.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
 - **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change (an Outlook id over 200 characters is now hashed; mail with no message id or no mailbox now uses its delivery id). A redelivery of such a mail is kept as new.
 - **A subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.
