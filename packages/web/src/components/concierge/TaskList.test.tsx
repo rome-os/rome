@@ -477,11 +477,15 @@ describe("TaskList", () => {
     await waitFor(() => expect(screen.queryByText("Stopping…")).toBeNull());
   });
 
-  it("stops a scheduled task between runs, pending until it ends", async () => {
+  it("stops a scheduled task between runs once confirmed, pending until it ends", async () => {
     renderList();
     await screen.findByRole("region", { name: "Scheduled" });
     await openMenu("Morning brief");
     choose("Stop");
+    // Its schedule ends with it, so it asks first and sends nothing before.
+    const dialog = await screen.findByRole("dialog", { name: "Stop “Morning brief”?" });
+    expect(requests.filter((request) => request.method === "POST")).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
     expect(within(rowOf("Morning brief")).getByText("Stopping…")).toBeTruthy();
     expect(
       requests.filter((request) => request.method === "POST").map((request) => request.url),
@@ -642,7 +646,7 @@ describe("TaskList", () => {
     expect(await screen.findByText("No tasks yet.")).toBeTruthy();
   });
 
-  it("cancels a reminder at once, and unfollows once confirmed, each pending until the list reads again", async () => {
+  it("cancels a reminder and unfollows, each once confirmed and pending until the list reads again", async () => {
     parts.checks = [
       {
         kind: "check",
@@ -667,6 +671,17 @@ describe("TaskList", () => {
     });
     await openMenu("Remind me");
     choose("Cancel");
+    // Cancel asks first, with Keep beside it: nothing is sent until it is confirmed.
+    const cancel = await screen.findByRole("dialog", { name: "Cancel the reminder “Remind me”?" });
+    expect(posts()).toEqual([]);
+    fireEvent.click(within(cancel).getByRole("button", { name: "Keep" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toEqual([]);
+    await openMenu("Remind me");
+    choose("Cancel");
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel reminder" }),
+    );
     expect(within(rowOf("Remind me")).getByText("Cancelling…")).toBeTruthy();
     expect(within(rowOf("Remind me")).getByRole("button").hasAttribute("disabled")).toBe(true);
     parts.checks = [];

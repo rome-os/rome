@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Stop “%@”?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止“%@”？"
+          }
+        }
+      }
+    },
+    "Cancel the reminder “%@”?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消提醒“%@”？"
+          }
+        }
+      }
+    },
+    "The task stops now and its schedule ends, so it does not run again. This cannot be undone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务会立刻停止，它的定时也会结束，之后不会再运行。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "It is removed and never comes. This cannot be undone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它会被移除，到时也不会再提醒。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "Cancel reminder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消提醒"
+          }
+        }
+      }
+    },
+    "Keep" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留"
+          }
+        }
+      }
+    },
+    "Stop sharing this link?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止分享这个链接？"
+          }
+        }
+      }
+    },
+    "The link stops opening for everyone who has it. This cannot be undone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有拿到这个链接的人都将无法再打开它。此操作无法撤销。"
+          }
+        }
+      }
+    },
     "Channels" : {
       "localizations" : {
         "zh-Hans" : {

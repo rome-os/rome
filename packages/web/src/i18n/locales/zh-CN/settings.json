@@ -248,7 +248,9 @@
       }
     },
     "composio": {
-      "unavailable": "此主机上无法使用 Composio。"
+      "unavailable": "此主机上无法使用 Composio。",
+      "disconnectTitle": "断开 Composio？",
+      "disconnectBody": "Rome 会退出 Composio，在重新连接之前，无法再使用通过它连接的服务。"
     },
     "cards": {
       "telegram": {
@@ -743,7 +745,9 @@
         "days_one": "{{count}} 天",
         "days_other": "{{count}} 天"
       },
-      "allListed": "这里的聊天都已有单独的规则。"
+      "allListed": "这里的聊天都已有单独的规则。",
+      "resetTitle": "将 {{name}} 恢复默认？",
+      "resetBody": "这个聊天改过的每条规则都会恢复为默认值。要再改，需要在这里重新设置。"
     },
     "restartNeededFallback": "后端不可达 — 需要重启以应用更改",
     "disconnectFailedFallback": "断开失败。",
@@ -788,7 +792,9 @@
       "servers": "服务器",
       "empty": "加到服务器后，就能在频道里 @Rome。",
       "manage": "更多",
-      "disconnect": "断开 Discord"
+      "disconnect": "断开 Discord",
+      "removeTitle": "从 {{name}} 移除 Rome？",
+      "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。"
     },
     "community": {
       "trust": {
@@ -844,7 +850,8 @@
     "feishu": {
       "title": "飞书",
       "guardianLinked": "你的飞书账号已绑定为守护者。"
-    }
+    },
+    "disconnectConfirmBodyAccess": "Rome 将无法再使用这个账号。用到它的聊天、任务和关注都会停止，直到重新连接。"
   },
   "favors": {
     "payingApprovalRequest": "正在支付审批请求",
@@ -896,7 +903,9 @@
       "noEmail": "这个 Rome 不能发邮件",
       "handOverBody": "对方可以用受邀邮箱直接登录此 Rome，也可以使用下面的链接。",
       "undeliveredMeta": "邮件未送达 · 可用受邀邮箱直接登录",
-      "retryAction": "重发邮件"
+      "retryAction": "重发邮件",
+      "revokeTitle": "撤销给 {{name}} 的邀请？",
+      "revokeBody": "邀请链接会立刻失效。要重新邀请，请发送新的邀请。"
     },
     "discord": {
       "connect": "连接 Discord",
@@ -908,7 +917,9 @@
       "notConnected": "未连接",
       "guardian": "守护者",
       "morePlatforms": "连接更多平台",
-      "comingSoonAll": "更多平台敬请期待。"
+      "comingSoonAll": "更多平台敬请期待。",
+      "disconnectTitle": "断开你的 Discord 账号？",
+      "disconnectBody": "你在 Discord 上给 Rome 的私信将不再发到这个 Rome，Rome 也不再认得这个 Discord 账号是你的。之后可以重新连接。"
     },
     "slack": {
       "connect": "连接 Slack",
@@ -918,7 +929,10 @@
       "connectFailed": "无法打开 Slack，请重试。",
       "disconnectFailed": "无法断开 Slack，请重试。",
       "notConnected": "未连接",
-      "notConnectedIn": "未连接 · {{workspace}}"
+      "notConnectedIn": "未连接 · {{workspace}}",
+      "disconnectTitle": "断开你的 Slack 账号？",
+      "disconnectBody": "Rome 将不再认得这个 Slack 账号是你的。之后可以重新连接。",
+      "disconnectBodyIn": "Rome 将不再认得你在 {{workspace}} 的 Slack 账号是你的。之后可以重新连接。"
     }
   },
   "aiTools": {
@@ -1602,6 +1616,7 @@
       "pending": "待批准",
       "approved": "已批准",
       "rejected": "已拒绝"
-    }
+    },
+    "revokeAllBody": "{{app}} 将无法再使用这个账号。要恢复，需要逐项重新授权。"
   }
 }

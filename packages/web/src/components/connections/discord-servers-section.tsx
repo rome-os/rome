@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { openReservedPage, reservePageTab } from "@/lib/external-page";
 
 /** A server bound to this Rome, as the Discord bot's Worker lists it. */
@@ -148,6 +149,7 @@ export function DiscordServersSection({
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
+  const { confirm, dialog } = useConfirm();
   const load = useCallback(async () => {
     try {
       const response = await fetch(`${BASE}/servers`);
@@ -223,7 +225,17 @@ export function DiscordServersSection({
       item={t("channels.discordApp.remove")}
       icon={<Trash2 className="size-4" aria-hidden />}
       disabled={removing !== null}
-      onSelect={() => void remove(server)}
+      onSelect={() => {
+        const name = server.serverName || server.serverId;
+        confirm(
+          {
+            title: t("channels.discordApp.removeTitle", { name }),
+            description: t("channels.discordApp.removeBody"),
+            confirmLabel: t("channels.discordApp.remove"),
+          },
+          () => void remove(server),
+        );
+      }}
     />
   );
   const loadFailed = loadError && (
@@ -297,6 +309,7 @@ export function DiscordServersSection({
           onSelect={onDisconnect}
         />
       </DetailPaneActions>
+      {dialog}
     </Section>
   );
 }

@@ -595,6 +595,12 @@ describe("ChatRulesSection", () => {
     const user = userEvent.setup();
     const card = await findCard();
     await user.click(within(card).getByRole("button", { name: "Reset to defaults" }));
+    // It asks first, naming the chat, and nothing goes before the answer.
+    const dialog = await screen.findByRole("dialog", {
+      name: /^Reset .*engineering.* to the defaults\?$/,
+    });
+    expect(resets).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Reset to defaults" }));
 
     await waitFor(() => expect(screen.queryByRole("heading", { name: /engineering/ })).toBeNull());
     expect(resets).toEqual([{ ref: { connectionId: "discord-1", chatId: "engineering" } }]);
@@ -673,6 +679,9 @@ describe("ChatRulesSection", () => {
     const user = userEvent.setup();
     const card = await findCard();
     await user.click(within(card).getByRole("button", { name: "Reset to defaults" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Reset to defaults" }),
+    );
 
     // While the reset is out, no control takes an edit that would land after it.
     const toggle = within(card).getByRole("switch", { name: "Rome in this chat" });

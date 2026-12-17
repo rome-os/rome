@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { RomeLogo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
-interface RomeConfirmDialogProps {
+export interface RomeConfirmDialogProps {
   cancelLabel?: string;
   // Content between the description and the buttons, such as a choice the
   // confirmed action takes.
@@ -95,4 +95,40 @@ export function RomeConfirmDialog({
       </div>
     </Dialog>
   );
+}
+
+/** What a confirm asks: the dialog's words and look, without its answers. */
+export type ConfirmRequest = Omit<RomeConfirmDialogProps, "open" | "onCancel" | "onConfirm">;
+
+/**
+ * One confirm dialog for the actions of a component that cannot be undone.
+ * `confirm(request, run)` opens it with `request`'s words, and only Confirm
+ * runs `run`. Render `dialog` once in the component.
+ */
+export function useConfirm(): {
+  confirm: (request: ConfirmRequest, run: () => void) => void;
+  dialog: ReactNode;
+} {
+  const [asked, setAsked] = useState<{ request: ConfirmRequest; run: () => void } | null>(null);
+  // The words stay while the dialog closes, so it never shows empty.
+  const [open, setOpen] = useState(false);
+  const confirm = useCallback((request: ConfirmRequest, run: () => void) => {
+    setAsked({ request, run });
+    setOpen(true);
+  }, []);
+  const dialog = asked ? (
+    <RomeConfirmDialog
+      destructive
+      {...asked.request}
+      open={open}
+      onCancel={() => setOpen(false)}
+      onConfirm={() => {
+        // A second click while the dialog closes runs nothing again.
+        if (!open) return;
+        setOpen(false);
+        asked.run();
+      }}
+    />
+  ) : null;
+  return { confirm, dialog };
 }

@@ -687,6 +687,10 @@
     "zhCN": "你在 Shopify 上授权访问，随时可以在这里断开。",
     "zhTW": "你在 Shopify 上授權存取，隨時可以在這裡中斷連線。"
   },
+  "settings:connections.composio.disconnectTitle": {
+    "zhCN": "断开 Composio？",
+    "zhTW": "中斷 Composio 連線？"
+  },
   "settings:connections.oauth.advanced.github": {
     "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
     "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
@@ -751,6 +755,10 @@
     "zhCN": "无法断开 Discord，请重试。",
     "zhTW": "無法中斷與 Discord 的連線，請重試。"
   },
+  "settings:team.discord.disconnectTitle": {
+    "zhCN": "断开你的 Discord 账号？",
+    "zhTW": "中斷你的 Discord 帳號連線？"
+  },
   "settings:team.slack.disconnect": {
     "zhCN": "断开你的账号",
     "zhTW": "中斷帳號連線"
@@ -762,6 +770,10 @@
   "settings:team.slack.disconnectIn": {
     "zhCN": "断开你在 {{workspace}} 的账号",
     "zhTW": "中斷你在 {{workspace}} 的帳號連線"
+  },
+  "settings:team.slack.disconnectTitle": {
+    "zhCN": "断开你的 Slack 账号？",
+    "zhTW": "中斷你的 Slack 帳號連線？"
   },
   "settings:thisMac.rows.shareSelection.description": {
     "zhCN": "需要 Rome 的「辅助功能」权限。",

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { SlackIcon } from "@/components/brand-icons/slack-icon";
 import { AccountPanel } from "@/components/team-platforms";
 import { IconButton } from "@/components/ui/icon-button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { openReservedPage, reservePageTab } from "@/lib/external-page";
 import { fetchJson } from "@/lib/fetch-json";
 
@@ -117,6 +118,7 @@ function SlackPanel({
   const { t } = useTranslation("settings");
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirm();
   const where = named && workspace.teamName ? workspace.teamName : null;
 
   async function connect() {
@@ -168,26 +170,42 @@ function SlackPanel({
         icon={<Unlink />}
         className="text-muted-foreground hover:text-foreground"
         disabled={busy}
-        onClick={() => void disconnect()}
+        onClick={() =>
+          confirm(
+            {
+              title: t("team.slack.disconnectTitle"),
+              description: where
+                ? t("team.slack.disconnectBodyIn", { workspace: where })
+                : t("team.slack.disconnectBody"),
+              confirmLabel: t("common.disconnect"),
+            },
+            () => void disconnect(),
+          )
+        }
       />
     );
   }
   const name = shown ? (shown.name ?? shown.userId) : null;
 
   return (
-    <AccountPanel
-      icon={<SlackIcon className="size-4 shrink-0" />}
-      platform={where ? `Slack, ${where}` : "Slack"}
-      shown={
-        shown && name
-          ? { name: where ? `${name} · ${where}` : name, avatarUrl: shown.avatarUrl }
-          : null
-      }
-      empty={
-        where ? t("team.slack.notConnectedIn", { workspace: where }) : t("team.slack.notConnected")
-      }
-      tone={mine && !shown ? "open" : "filled"}
-      actions={actions}
-    />
+    <>
+      <AccountPanel
+        icon={<SlackIcon className="size-4 shrink-0" />}
+        platform={where ? `Slack, ${where}` : "Slack"}
+        shown={
+          shown && name
+            ? { name: where ? `${name} · ${where}` : name, avatarUrl: shown.avatarUrl }
+            : null
+        }
+        empty={
+          where
+            ? t("team.slack.notConnectedIn", { workspace: where })
+            : t("team.slack.notConnected")
+        }
+        tone={mine && !shown ? "open" : "filled"}
+        actions={actions}
+      />
+      {dialog}
+    </>
   );
 }

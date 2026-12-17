@@ -69,6 +69,10 @@ export function ChangedFilesDialog({
   const [error, setError] = useState<string | null>(null);
   const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
+  // The Undo waiting for its confirmation: "all", or one file's path. Undo
+  // discards edits for good, so the row asks in place first; this is already
+  // a dialog, and no dialog opens from one.
+  const [asking, setAsking] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<ChangedFile | null>(null);
   const [diff, setDiff] = useState<ChangeDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -133,6 +137,7 @@ export function ChangedFilesDialog({
   const total = files?.length ?? 0;
 
   async function restore(file: ChangedFile): Promise<void> {
+    setAsking(null);
     setRestoringPath(file.path);
     setError(null);
     try {
@@ -146,6 +151,7 @@ export function ChangedFilesDialog({
   }
 
   async function restoreAll(): Promise<void> {
+    setAsking(null);
     setRestoringAll(true);
     setError(null);
     try {
@@ -249,37 +255,64 @@ export function ChangedFilesDialog({
 
             {files && files.length > 0 ? (
               <>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-aux text-muted-foreground">
-                    <span className="text-foreground">
-                      {total} file{total === 1 ? "" : "s"} changed
-                    </span>
-                    {summary.map(({ change, count }) => (
-                      <span key={change} className="inline-flex items-center gap-2">
-                        <span
-                          className={cn("size-1.5 rounded-full", CHANGE_META[change].dot)}
-                          aria-hidden
-                        />
-                        {count} {CHANGE_META[change].label}
-                      </span>
-                    ))}
+                {asking === "all" ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-aux text-destructive-fg">
+                      Every file goes back to how it was at the last sync, and files added since
+                      then are deleted. Discarded changes cannot be recovered.
+                    </p>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setAsking(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="xs"
+                        onClick={() => void restoreAll()}
+                      >
+                        Discard all
+                      </Button>
+                    </div>
                   </div>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="xs"
-                    disabled={restoringPath !== null || restoringAll}
-                    aria-label={restoringAll ? "Undoing all changes" : undefined}
-                    onClick={() => void restoreAll()}
-                  >
-                    {restoringAll ? (
-                      <Spinner size="xs" label="Undoing all changes" />
-                    ) : (
-                      <Undo2 aria-hidden />
-                    )}
-                    Undo all
-                  </Button>
-                </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-aux text-muted-foreground">
+                      <span className="text-foreground">
+                        {total} file{total === 1 ? "" : "s"} changed
+                      </span>
+                      {summary.map(({ change, count }) => (
+                        <span key={change} className="inline-flex items-center gap-2">
+                          <span
+                            className={cn("size-1.5 rounded-full", CHANGE_META[change].dot)}
+                            aria-hidden
+                          />
+                          {count} {CHANGE_META[change].label}
+                        </span>
+                      ))}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="xs"
+                      disabled={restoringPath !== null || restoringAll}
+                      aria-label={restoringAll ? "Undoing all changes" : undefined}
+                      onClick={() => setAsking("all")}
+                    >
+                      {restoringAll ? (
+                        <Spinner size="xs" label="Undoing all changes" />
+                      ) : (
+                        <Undo2 aria-hidden />
+                      )}
+                      Undo all
+                    </Button>
+                  </div>
+                )}
 
                 <ul className="space-y-1">
                   {files.map((file) => {
@@ -316,27 +349,59 @@ export function ChangedFilesDialog({
                               <span className="shrink-0 text-foreground">{name}</span>
                             </span>
                           </button>
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="xs"
-                            className="mr-1"
-                            title={`Undo ${file.path}`}
-                            disabled={restoringPath !== null || restoringAll}
-                            aria-label={
-                              restoringPath === file.path
-                                ? `Undoing changes to ${file.path}`
-                                : `Undo ${file.path}`
-                            }
-                            onClick={() => void restore(file)}
-                          >
-                            {restoringPath === file.path ? (
-                              <Spinner size="xs" label={`Undoing changes to ${file.path}`} />
-                            ) : (
-                              <Undo2 aria-hidden />
-                            )}
-                            Undo
-                          </Button>
+                          {asking === file.path ? (
+                            <div className="mr-1 flex shrink-0 items-center gap-1">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() => setAsking(null)}
+                              >
+                                Cancel
+                              </Button>
+                              {/* An added file has no synced copy: undoing deletes it. */}
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="xs"
+                                title={
+                                  file.change === "added"
+                                    ? `${file.path} is deleted. It cannot be recovered.`
+                                    : `${file.path} goes back to how it was at the last sync. Discarded changes cannot be recovered.`
+                                }
+                                aria-label={
+                                  file.change === "added"
+                                    ? `Delete ${file.path}`
+                                    : `Discard the changes to ${file.path}`
+                                }
+                                onClick={() => void restore(file)}
+                              >
+                                {file.change === "added" ? "Delete" : "Discard"}
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="xs"
+                              className="mr-1"
+                              title={`Undo ${file.path}`}
+                              disabled={restoringPath !== null || restoringAll}
+                              aria-label={
+                                restoringPath === file.path
+                                  ? `Undoing changes to ${file.path}`
+                                  : `Undo ${file.path}`
+                              }
+                              onClick={() => setAsking(file.path)}
+                            >
+                              {restoringPath === file.path ? (
+                                <Spinner size="xs" label={`Undoing changes to ${file.path}`} />
+                              ) : (
+                                <Undo2 aria-hidden />
+                              )}
+                              Undo
+                            </Button>
+                          )}
                         </div>
                       </li>
                     );

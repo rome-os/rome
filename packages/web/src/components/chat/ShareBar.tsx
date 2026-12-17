@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Copy, Folder, Link2, Trash2, TriangleAlert, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
@@ -48,6 +49,7 @@ export function ShareBar({
   onExit: () => void;
 }) {
   const { t } = useTranslation("chat");
+  const { confirm, dialog } = useConfirm();
   const { placements } = useFreeCells();
   const { apps } = useAppsList();
   const widgets = useMemo(() => shareableWidgets(placements), [placements]);
@@ -325,7 +327,16 @@ export function ShareBar({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    onClick={() => void handleRevoke(share.id)}
+                    onClick={() =>
+                      confirm(
+                        {
+                          title: t("share.revokeTitle"),
+                          description: t("share.revokeBody"),
+                          confirmLabel: t("share.revoke", "Revoke"),
+                        },
+                        () => void handleRevoke(share.id),
+                      )
+                    }
                     className="text-subtle-foreground hover:text-destructive"
                     aria-label={t("share.revoke", "Revoke")}
                     title={t("share.revoke", "Revoke")}
@@ -338,6 +349,7 @@ export function ShareBar({
           </div>
         </>
       )}
+      {dialog}
     </div>
   );
 }

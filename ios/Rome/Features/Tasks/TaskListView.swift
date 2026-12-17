@@ -36,7 +36,7 @@ struct TaskListView: View {
             presenting: confirming
         ) { asked in
             Button(asked.button, role: .destructive) { store?.perform(asked.action, on: asked.item) }
-            Button("Cancel", role: .cancel) {}
+            Button(asked.keep, role: .cancel) {}
         } message: { asked in
             Text(verbatim: asked.message)
         }
@@ -44,7 +44,7 @@ struct TaskListView: View {
 
     /// Runs `action` from `item`'s menu, or asks first where it cannot be undone.
     private func run(_ action: TaskListAction, on item: TaskListItem) {
-        if action.confirms {
+        if action.confirms(on: item) {
             confirming = TaskListConfirm(action: action, item: item)
         } else {
             store?.perform(action, on: item)
@@ -275,17 +275,32 @@ struct TaskListConfirm: Identifiable {
         switch item {
         case .routine(let routine): return String(localized: "Delete “\(routine.name)”?")
         case .follow(let follow): return String(localized: "Unfollow \(follow.target)?")
-        default: return ""
+        case .task(let task): return String(localized: "Stop “\(task.task.title)”?")
+        case .check(let check): return String(localized: "Cancel the reminder “\(check.check.name)”?")
+        case .brief: return ""
         }
     }
 
     var message: String {
-        action == .delete
-            ? String(localized: "It stops running and is removed. This cannot be undone.")
-            : String(localized: "Its alerts and digest entries stop coming here. To follow it again, ask Chat.")
+        switch action {
+        case .delete: return String(localized: "It stops running and is removed. This cannot be undone.")
+        case .stop: return String(localized: "The task stops now and its schedule ends, so it does not run again. This cannot be undone.")
+        case .cancel: return String(localized: "It is removed and never comes. This cannot be undone.")
+        default: return String(localized: "Its alerts and digest entries stop coming here. To follow it again, ask Chat.")
+        }
     }
 
-    var button: LocalizedStringKey { action == .delete ? "Delete" : "Unfollow" }
+    var button: LocalizedStringKey {
+        switch action {
+        case .delete: return "Delete"
+        case .stop: return "Stop"
+        case .cancel: return "Cancel reminder"
+        default: return "Unfollow"
+        }
+    }
+
+    /// The alert's other button. A reminder's says Keep, beside its Cancel reminder.
+    var keep: LocalizedStringKey { action == .cancel ? "Keep" : "Cancel" }
 }
 
 /// The long-press menu every row shares: titled with when its work was made,
@@ -394,7 +409,7 @@ struct TaskListPlainRow: View {
 
 /// A task chat's row: its status mark, its name and one line of state and
 /// time. Tapping it opens the task chat; Mark as done and Stop are in the
-/// long-press menu, and nothing asks to confirm.
+/// long-press menu, and only a scheduled task's Stop asks to confirm.
 struct TaskListRow: View {
     let item: TaskListItem.Task
 

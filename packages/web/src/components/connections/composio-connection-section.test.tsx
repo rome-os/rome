@@ -224,7 +224,7 @@ describe("ComposioConnectionSection", () => {
     expect(await screen.findByRole("combobox", { name: "Composio project" })).toBeTruthy();
   });
 
-  it("Disconnect posts to the composio logout endpoint and refreshes", async () => {
+  it("Disconnect asks first, then posts to the composio logout endpoint and refreshes", async () => {
     const fetchMock = rs
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}", { status: 200 }));
@@ -234,6 +234,12 @@ describe("ComposioConnectionSection", () => {
       onRefresh,
     });
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("dialog", { name: "Disconnect Composio?" });
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/integrations/composio/logout",
+      expect.anything(),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/integrations/composio/logout",

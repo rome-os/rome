@@ -58,11 +58,13 @@ final class SharedLinksStore {
 }
 
 /// Settings' Shared links page: tap a link to send it again, swipe to stop
-/// sharing. A page pushed in Settings, not a sheet over it, so nothing of
-/// Settings shows around it.
+/// sharing, which asks first. A page pushed in Settings, not a sheet over
+/// it, so nothing of Settings shows around it.
 struct SharedLinksScreen: View {
     let store: SharedLinksStore
     @State private var outgoing: ShareOutgoing?
+    /// The link whose Stop sharing waits for its confirmation.
+    @State private var stopping: ChatShareLink?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,6 +92,18 @@ struct SharedLinksScreen: View {
             ActivitySheet(items: outgoing.items)
                 .presentationDetents([.medium, .large])
         }
+        // An alert, not an action sheet, as Sign out: on current iOS an action
+        // sheet opens as a popover at the button and drops Cancel.
+        .alert(
+            "Stop sharing this link?",
+            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+            presenting: stopping
+        ) { link in
+            Button("Stop sharing", role: .destructive) { Task { await store.revoke(link) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The link stops opening for everyone who has it. This cannot be undone.")
+        }
     }
 
     private func list(_ links: [ChatShareLink]) -> some View {
@@ -110,12 +124,15 @@ struct SharedLinksScreen: View {
                 .buttonStyle(RowPressStyle())
                 .listRowBackground(Palette.elevated)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                // Not a destructive role: that one slides the row away before
+                // the alert is answered.
                 .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        Task { await store.revoke(link) }
+                    Button {
+                        stopping = link
                     } label: {
                         Label("Stop sharing", systemImage: "xmark.circle")
                     }
+                    .tint(Palette.destructive)
                 }
                 .contextMenu {
                     Button {
@@ -124,7 +141,7 @@ struct SharedLinksScreen: View {
                         Label("Copy link", systemImage: "link")
                     }
                     Button(role: .destructive) {
-                        Task { await store.revoke(link) }
+                        stopping = link
                     } label: {
                         Label("Stop sharing", systemImage: "xmark.circle")
                     }

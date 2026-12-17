@@ -150,6 +150,11 @@ describe("ChangedFilesDialog", () => {
     );
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo src/modified.ts" }));
+    // Undo discards edits for good, so the row asks in place first.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard the changes to src/modified.ts" }),
+    );
 
     expect(await screen.findByText(/No local changes/i)).toBeTruthy();
     expect(onChangesRestored).toHaveBeenCalledOnce();
@@ -172,6 +177,7 @@ describe("ChangedFilesDialog", () => {
 
     render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Undo kept.ts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard the changes to kept.ts" }));
 
     expect(await screen.findByText("Could not restore file")).toBeTruthy();
     expect(screen.getByText("kept.ts")).toBeTruthy();
@@ -206,10 +212,34 @@ describe("ChangedFilesDialog", () => {
     );
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
+    // It asks in place first; Cancel keeps every change.
+    expect(screen.getByText(/Discarded changes cannot be recovered/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard all" }));
 
     expect(await screen.findByText(/No local changes/i)).toBeTruthy();
     expect(onChangesRestored).toHaveBeenCalledOnce();
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before an added file is deleted by its Undo", async () => {
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+    ) => {
+      if (String(input).startsWith("/api/sync/changes")) {
+        return Response.json({ files: [{ path: "new.ts", change: "added" }] });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch);
+
+    render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo new.ts" }));
+    expect(screen.getByRole("button", { name: "Delete new.ts" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Undo new.ts" })).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("clears the previous file list when loading a different project", async () => {

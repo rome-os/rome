@@ -198,6 +198,16 @@
       "unfollowConfirm": {
         "title": "取消关注 {{target}}？",
         "description": "它的提醒和汇总将不再发到这里。要重新关注，请让 Concierge 帮你关注。"
+      },
+      "stopScheduled": {
+        "title": "停止「{{name}}」？",
+        "description": "任务会立刻停止，它的定时也会结束，之后不会再运行。此操作无法撤销。"
+      },
+      "cancelReminder": {
+        "title": "取消提醒「{{name}}」？",
+        "description": "它会被移除，到时也不会再提醒。此操作无法撤销。",
+        "confirm": "取消提醒",
+        "keep": "保留"
       }
     },
     "menu": {
@@ -300,7 +310,9 @@
     "creating": "创建中…",
     "tagline": "专业的个人助手",
     "unavailableTitle": "该分享对话不可用",
-    "unavailableBody": "链接可能已被撤销或失效。"
+    "unavailableBody": "链接可能已被撤销或失效。",
+    "revokeTitle": "撤销这个链接？",
+    "revokeBody": "所有拿到这个链接的人都将无法再打开它。为这个对话新建的链接会是一个新地址。"
   },
   "timeline": {
     "label": "提问时间线"

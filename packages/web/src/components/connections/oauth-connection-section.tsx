@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-slot-card";
 import { SetupRenderer } from "@/components/setup/setup-renderer";
@@ -84,6 +85,7 @@ export function OAuthConnectionSection({
 }) {
   const { t } = useTranslation("settings");
   const [disconnecting, setDisconnecting] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   const label = card.label;
   const shopifyInstallUrl = card.service === "shopify" ? (card.connect?.url ?? null) : null;
@@ -313,7 +315,16 @@ export function OAuthConnectionSection({
       size="sm"
       disabled={disconnecting}
       aria-label={disconnecting ? t("common.disconnecting") : undefined}
-      onClick={() => void handleDisconnect()}
+      onClick={() =>
+        confirm(
+          {
+            title: t("channels.disconnectConfirmTitle", { name: accountLine }),
+            description: t("channels.disconnectConfirmBodyAccess"),
+            confirmLabel: t("common.disconnect"),
+          },
+          () => void handleDisconnect(),
+        )
+      }
     >
       {disconnecting && (
         <Spinner data-icon="inline-start" size="sm" label={t("common.disconnecting")} />
@@ -366,6 +377,7 @@ export function OAuthConnectionSection({
         )
       }
     >
+      {dialog}
       {expired && unavailableReason === null && (
         <p className="text-ui text-warning-fg">{t("connections.oauth.accessExpired")}</p>
       )}

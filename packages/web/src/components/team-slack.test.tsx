@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import { DiscordPanel } from "@/components/team-discord";
 import { PlatformPanels } from "@/components/team-platforms";
@@ -115,6 +115,12 @@ describe("the Slack panels under each person's line on Settings → Team", () =>
     panels({ workspaces: [{ ...lab, you: mei }] }, true);
     expect(screen.getByText("Mei")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect your account" }));
+    // It asks first, and nothing goes before the answer.
+    const dialog = await screen.findByRole("dialog", { name: "Disconnect your Slack account?" });
+    expect(calls.map((call) => call.key)).not.toContain(
+      "DELETE /api/connections/slack-app/account/T1",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() =>
       expect(calls.map((call) => call.key)).toContain(
         "DELETE /api/connections/slack-app/account/T1",

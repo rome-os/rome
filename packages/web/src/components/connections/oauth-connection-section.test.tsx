@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
@@ -409,7 +409,7 @@ describe("OAuthConnectionSection", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it("Disconnect revokes the grant via the registry-native DELETE and refreshes", async () => {
+  it("Disconnect asks first, then revokes the grant via the registry-native DELETE and refreshes", async () => {
     const fetchMock = rs
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}", { status: 200 }));
@@ -421,6 +421,12 @@ describe("OAuthConnectionSection", () => {
       { onRefresh },
     );
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      "/api/connections/conn-github/grants/user",
+      expect.anything(),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/connections/conn-github/grants/user",

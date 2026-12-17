@@ -198,6 +198,16 @@
       "unfollowConfirm": {
         "title": "取消追蹤 {{target}}？",
         "description": "它的提醒和彙總將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
+      },
+      "stopScheduled": {
+        "title": "停止「{{name}}」？",
+        "description": "任務會立刻停止，它的定時也會結束，之後不會再執行。此操作無法撤銷。"
+      },
+      "cancelReminder": {
+        "title": "取消提醒「{{name}}」？",
+        "description": "它會被移除，到時也不會再提醒。此操作無法撤銷。",
+        "confirm": "取消提醒",
+        "keep": "保留"
       }
     },
     "menu": {
@@ -300,7 +310,9 @@
     "creating": "建立中…",
     "tagline": "專業的個人助手",
     "unavailableTitle": "該分享對話不可用",
-    "unavailableBody": "連結可能已被撤銷或失效。"
+    "unavailableBody": "連結可能已被撤銷或失效。",
+    "revokeTitle": "撤銷這個連結？",
+    "revokeBody": "所有拿到這個連結的人都將無法再開啟它。為這個對話新增的連結會是一個新地址。"
   },
   "timeline": {
     "label": "提問時間線"

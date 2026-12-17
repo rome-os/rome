@@ -373,6 +373,10 @@ describe("FreeGrid mobile header", () => {
     const { container } = renderAt("/chat/some-other-chat");
     await user.click(await moreButton(container));
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    // It asks first, as the navbar's Delete does, and stays until answered.
+    const dialog = await screen.findByRole("dialog", { name: "Delete" });
+    expect(screen.getByTestId("location-path").textContent).toBe("/chat/some-other-chat");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.getByTestId("location-path").textContent).toBe(path));
   });
 });

@@ -372,7 +372,7 @@ describe("SettingsPage Team tab", () => {
     expect(screen.getByText("lin@example.com")).toBeTruthy();
   });
 
-  it("revokes a link", async () => {
+  it("revokes a link once confirmed", async () => {
     const { calls } = mockBackend({
       team: {
         invites: [
@@ -392,6 +392,11 @@ describe("SettingsPage Team tab", () => {
     await user.click(
       await screen.findByRole("button", { name: "Revoke the invite for Invite link" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Revoke the invite for Invite link?",
+    });
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
 
     await waitFor(() =>
       expect(calls.filter((call) => call.method === "DELETE")).toEqual([
