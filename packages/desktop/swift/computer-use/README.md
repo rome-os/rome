@@ -491,7 +491,7 @@ that crossed the final check can still reach its destination.
 | `desktop_disabled` | Compile-only helper |
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
-| `screen_capture_prompt_active` | macOS's ScreenCaptureKit consent alert holds a capture until the person clicks Allow. Sent only to connections whose `hello` set `capturePromptCode`; others get `capture_failed`. |
+| `screen_capture_prompt_active` | A timed-out ScreenCaptureKit capture sees a raised `UserNotificationCenter` alert, likely macOS's screen-access consent prompt. Sent only to connections whose `hello` set `capturePromptCode`, while older hosts get `capture_failed`. |
 | `screen_covered` | Another app's window covers the screen at shield level. The session itself may be fine. `occluder` names the window. Sent only to connections whose `hello` set `coverCode`. |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |

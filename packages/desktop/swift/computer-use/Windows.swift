@@ -1879,7 +1879,7 @@ final class Windows: @unchecked Sendable {
                     image = try captureCall(check: { try live() }, until: deadline) {
                         SCScreenshotManager.captureImage(contentFilter: value.context.filter, configuration: config, completionHandler: $0)
                     }
-                } catch let failure as Failure where failure.code == "capture_failed" { return nil }
+                } catch let failure as Failure where Self.settleIgnoresCaptureFailure(failure) { return nil }
                 try live()
                 return image.dataProvider?.data as Data?
             }
@@ -1945,6 +1945,14 @@ final class Windows: @unchecked Sendable {
         return try Wire.Image(png: png as Data, width: image.width, height: image.height)
     }
 
+    static func settleIgnoresCaptureFailure(_ failure: Failure) -> Bool {
+        failure.code == "capture_failed" || failure.code == "screen_capture_prompt_active"
+    }
+
+    static func captureTimeoutFailure(alertVisible: Bool) -> Failure {
+        Failure(alertVisible ? "screen_capture_prompt_active" : "capture_failed")
+    }
+
     func captureCall<T>(check: () throws -> Void, until limit: TimeInterval = .infinity,
                         _ start: (@escaping @Sendable (T?, Error?) -> Void) -> Void) throws -> T {
         let result = CaptureResult<T>()
@@ -1954,20 +1962,16 @@ final class Windows: @unchecked Sendable {
             try checkDeadline()
             start { value, _ in result.complete(value) }
         }
-        let started = ProcessInfo.processInfo.systemUptime
-        let deadline = min(requestDeadline, limit, started + 3)
-        // macOS 15 and later hold ScreenCaptureKit while its one-time consent alert waits for the person.
-        var alertCheck: TimeInterval? = min(started + 0.5, deadline - 0.1)
+        let deadline = min(requestDeadline, limit, ProcessInfo.processInfo.systemUptime + 3)
         while result.ready.wait(timeout: .now() + min(0.05, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .timedOut {
-            if let at = alertCheck, ProcessInfo.processInfo.systemUptime >= at {
-                alertCheck = nil
-                if Self.onScreen().map({ hasScreenCaptureConsentAlert(in: $0, executablePath: WindowServerRows.executablePath) }) == true {
-                    throw Failure("screen_capture_prompt_active")
-                }
-            }
             try check()
             try checkDeadline()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("capture_failed") }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                // macOS 15 and later hold ScreenCaptureKit while its one-time consent alert waits for the person.
+                throw Self.captureTimeoutFailure(alertVisible: Self.onScreen().map {
+                    hasScreenCaptureConsentAlert(in: $0, executablePath: WindowServerRows.executablePath)
+                } == true)
+            }
         }
         guard let value = result.value else { throw Failure("capture_failed") }
         return value

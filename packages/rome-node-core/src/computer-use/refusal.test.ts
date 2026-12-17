@@ -9,7 +9,7 @@ it.each([
   ["window_unavailable", "stale", "computer.refresh"],
   ["process_identity_changed", "stale", "bind"],
   ["security_prompt_active", "blocked", "password prompt"],
-  ["screen_capture_prompt_active", "blocked", "click Allow"],
+  ["screen_capture_prompt_active", "blocked", "clicking Allow"],
   ["console_unavailable", "unavailable", "unlock"],
   ["screen_covered", "blocked", "is not locked"],
   ["app_blocked", "blocked", "allowed window"],
@@ -46,6 +46,22 @@ it("explains how to recover when no window was ready at bind time", () => {
   const failure = classifyComputerResponse("computer.bind", actionError("window_unavailable", ""));
   expect(failure).toMatchObject({
     error: { message: expect.stringMatching(/computer\.getApps.*computer\.bind/) },
+  });
+});
+
+it("keeps screen capture prompt guidance conditional and covers bind and refresh", () => {
+  const failure = classifyComputerResponse(
+    "computer.bind",
+    actionError("screen_capture_prompt_active", ""),
+  );
+  expect(failure).toMatchObject({
+    error: {
+      code: "screen_capture_prompt_active",
+      kind: "blocked",
+      message: expect.stringMatching(
+        /may be waiting.*verify the alert names Rome.*clicking Allow.*computer\.bind.*computer\.refresh/,
+      ),
+    },
   });
 });
 

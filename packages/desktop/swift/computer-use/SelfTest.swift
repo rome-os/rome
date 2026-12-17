@@ -3187,6 +3187,15 @@ final class SelfTest {
             try expect(prewarm.takeCapturePrewarm(screenRecording: true), "Screen Recording turns on the pre-warm")
             try expect(!prewarm.takeCapturePrewarm(screenRecording: true), "the guide pre-warms only once")
 
+            try expect(Windows.captureTimeoutFailure(alertVisible: true).code == "screen_capture_prompt_active",
+                       "a timed-out capture with a consent alert reports screen_capture_prompt_active")
+            try expect(Windows.captureTimeoutFailure(alertVisible: false).code == "capture_failed",
+                       "a timed-out capture without a consent alert stays capture_failed")
+            try expect(Windows.settleIgnoresCaptureFailure(Failure("capture_failed")) &&
+                       Windows.settleIgnoresCaptureFailure(Failure("screen_capture_prompt_active")) &&
+                       !Windows.settleIgnoresCaptureFailure(Failure("window_unavailable")),
+                       "the act settle sampler ignores both capture_failed and screen_capture_prompt_active")
+
             let files = FileManager.default
             let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try files.createDirectory(at: root, withIntermediateDirectories: false)
