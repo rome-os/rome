@@ -159,7 +159,7 @@ export function ModelSelectorMenu({
           className={cn(
             "touch-target",
             appearance === "field" &&
-              "w-full justify-between border-input bg-transparent px-[var(--control-px-start-md)] font-normal hover:border-border-strong hover:bg-transparent aria-expanded:bg-transparent dark:bg-input/30",
+              "w-full justify-between border-input bg-transparent px-[var(--control-px-start-md)] hover:border-border-strong hover:bg-transparent aria-expanded:bg-transparent dark:bg-input/30",
           )}
         >
           <span>{selected.label}</span>

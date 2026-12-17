@@ -37,6 +37,7 @@ import {
   updateSessionModel,
 } from "@/lib/chat-api";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
+import { shownSelection } from "@/components/chat/use-session-identity";
 import { useSignedInProviders } from "@/hooks/use-default-provider";
 import { deviceFolderName } from "@/lib/device-folder";
 import { emitSessionsChanged } from "@/lib/session-events";
@@ -163,7 +164,9 @@ export function ChatSettingsDialog({
     getSession(chatId)
       .then((session) => {
         if (cancelled) return;
-        const picked = session?.largeModelSelection ?? DEFAULT_LARGE_MODEL_SELECTION;
+        // As the composer shows it: Auto while the chat follows the default,
+        // even when Rome stored the model it runs.
+        const picked = shownSelection(session) ?? DEFAULT_LARGE_MODEL_SELECTION;
         modelReadRef.current = picked;
         setModel(picked);
       })

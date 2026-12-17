@@ -22,7 +22,7 @@ import {
   type ModelAccounts,
   type ModelSelectionId,
 } from "../agent/index.js";
-import { webchatSessionKey } from "../core/agent-session-key.js";
+import { chatSessionKey, webchatSessionKey } from "../core/agent-session-key.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import type { WebChatRepository } from "./repository.js";
@@ -399,7 +399,8 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
       serial(async () => {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return null;
-        const key = webchatSessionKey(chatId);
+        // A chat on a connection is held under its platform address.
+        const key = chatSessionKey(chat);
         const heldOn = await changeHeld((map) => {
           const was = map.get(key);
           map.delete(key);
@@ -443,7 +444,8 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         if (!chat) return;
         await deps.webchatRepo.updateSessionLargeModelSelection(chatId, selection, "owner");
         deps.selectModel(chatId, chat.agentName ?? null, selection);
-        const key = webchatSessionKey(chatId);
+        // A chat on a connection is held under its platform address.
+        const key = chatSessionKey(chat);
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;
         await changeHeld((map) => {
           if (provider === null) map.delete(key);

@@ -720,6 +720,7 @@
       "stopFallback": "停止生成失敗。",
       "stopStatus": "停止失敗({{status}})。",
       "reconnecting": "暫時連不上 Rome，正在重新連線…",
+      "unreachable": "暫時連不上 Rome，稍後再試。",
       "updating": "正在升級，稍後再試。",
       "updatingReconnecting": "正在更新，正在重新連線…"
     }

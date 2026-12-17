@@ -227,6 +227,17 @@ describe("ChatSettingsDialog", () => {
     expect(picker()?.disabled).toBe(true);
   });
 
+  it("shows Auto while the chat follows the default, though Rome stored the model it runs", async () => {
+    rs.mocked(getSession).mockResolvedValue({
+      followsDefault: true,
+      largeModelSelection: "claude-sonnet",
+    } as never);
+    render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
+    const picker = () =>
+      document.querySelector("[data-chat-settings-model] button") as HTMLButtonElement | null;
+    await waitFor(() => expect(picker()?.textContent).toBe("Auto"));
+  });
+
   it("keeps a chat on a connection's name, and says its settings are everyone's in it", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ name: "plans", fixedName: true }));
     render(
