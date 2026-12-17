@@ -14,6 +14,7 @@ import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.KeystoreStore
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.chat.DraftStore
+import cc.romeos.mobile.chat.TranscriptCache
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.Http
@@ -26,6 +27,7 @@ import cc.romeos.mobile.settings.LanguageSync
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
+import coil3.SingletonImageLoader
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +116,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Each chat's draft, by Rome; never backed up. Restored pictures are copied to `draftPictures` to be drawn. */
     private val draftRoot = File(application.noBackupFilesDir, "Drafts")
     private val draftPictures = File(application.cacheDir, "draft-pictures")
+    /** The newest messages of each Rome's main Chat and topic chats, beside the drafts; never backed up. */
+    private val transcriptRoot = File(application.noBackupFilesDir, "Transcripts")
 
     /** Debug builds: a local Rome's test guardian, kept so a 401 signs in again. */
     private var local: LocalLogin? = null
@@ -178,6 +182,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // Before anything draws a picture: the one loader, which signs pictures in with the open Rome.
+        SingletonImageLoader.setSafe { ImageAuth.loader(application) }
         // Rome Cloud's word on a Rome an upgrade waits on: one it no longer holds as upgrading, still
         // on the old release, did not update. A local Rome has no Rome Cloud.
         romeUpdate.cloudStatus = { id ->
@@ -217,7 +223,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // A new sign-in may be another account's: nothing of the last one stays. That
                 // includes the AI data consent, as on iOS: a sign-in Rome Cloud ended with a 401
                 // never went through signOut().
-                DraftStore.removeAll(draftRoot, draftPictures)
+                forgetAccountFiles()
                 aiConsent.forget()
                 loadInstances()
             } catch (e: AuthException) {
@@ -240,9 +246,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // The consent was this account's: the next one agrees again.
         aiConsent.forget()
         local = null
-        DraftStore.removeAll(draftRoot, draftPictures)
+        forgetAccountFiles()
         _phase.value = Phase.SignedOut()
         viewModelScope.launch { auth.signOut() }
+    }
+
+    /**
+     * What the account left on this phone: its drafts, its chats' newest messages, the pictures
+     * it saw and the files it opened. Queued after the writes of the Rome just closed.
+     */
+    private fun forgetAccountFiles() {
+        DraftStore.removeAll(draftRoot, draftPictures)
+        TranscriptCache.removeAll(transcriptRoot)
+        val app = getApplication<Application>()
+        val images = SingletonImageLoader.get(app)
+        viewModelScope.launch(Dispatchers.IO) { ImageAuth.forget(app, images) }
     }
 
     // Instances
@@ -285,7 +303,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Opens a Rome from Rome Cloud's list, or shows what the account waits on. */
     private fun take(instances: List<CloudInstance>) {
         // Drafts of a Rome that is gone go with it.
-        DraftStore.removeInstances(draftRoot, keeping = instances.mapNotNull { hostOf(it.origin) }.toSet())
+        val hosts = instances.mapNotNull { hostOf(it.origin) }.toSet()
+        DraftStore.removeInstances(draftRoot, keeping = hosts)
+        TranscriptCache.removeInstances(transcriptRoot, keeping = hosts)
         // Down for the upgrade this phone started: its wait shows, and it opens once it runs.
         instances.firstOrNull { it.id == lastInstanceId && !it.isRunning }?.let { if (waitForUpgrade(it)) return }
         val running = instances.filter { it.isRunning && !it.isVisitor }
@@ -387,7 +407,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Workspace
 
-    /** `drafts`: the name the Rome's drafts are kept under. `instanceId`: the name its update is kept under. */
+    /** `drafts`: the name the Rome's drafts and kept messages are kept under. `instanceId`: the name its update is kept under. */
     private suspend fun start(name: String, session: InstanceSession, drafts: String, instanceId: String) {
         closeWorkspace()
         ImageAuth.session = session
@@ -398,8 +418,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { romeUpdate.attach(api, instanceId) }
         val voice = runCatching { api.voiceInput().available }.getOrDefault(false)
         val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
+        val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
-        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore, covered = true)
+        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore, transcripts = transcripts, covered = true)
         var shown = false
         try {
             workspace.load()

@@ -76,10 +76,6 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ConciergeChat
-import cc.romeos.mobile.net.Http
-import coil3.ImageLoader
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -95,12 +91,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
 fun ChatShell(workspace: Workspace, app: AppModel) {
-    // Pictures in replies load with the open Rome's session (ImageAuth).
-    setSingletonImageLoaderFactory { context ->
-        ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { Http.pictures })) }
-            .build()
-    }
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val store by workspace.current.collectAsStateWithLifecycle()
     val task by workspace.task.collectAsStateWithLifecycle()

@@ -89,6 +89,9 @@ data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: S
  * `make`: a new topic chat's blank page, as on iOS. Nothing exists on the server until the
  * first send: it makes the chat and hands what was sent to the chat's own store, which it
  * answers. Until then the page reads nothing and its sends wait as pending bubbles.
+ *
+ * `cache`: where the chat's newest messages are kept across launches (the main Chat and topic
+ * chats). They show at once when the store starts, and its first read replaces them.
  */
 class ChatStore(
     val sessionId: String,
@@ -99,6 +102,7 @@ class ChatStore(
     /** Where the chat's draft is kept: a send stays there until the server takes it. */
     private val drafts: DraftStore? = null,
     private val make: (suspend (ChatStore) -> ChatStore)? = null,
+    private val cache: TranscriptCache? = null,
 ) {
     /** A new topic chat's blank page: no chat on the server yet. */
     val blank: Boolean get() = make != null
@@ -122,6 +126,12 @@ class ChatStore(
     private var thread: ThreadFocus? = null
     /** The blank page's chat being made; the sends meanwhile go to it too. */
     private var making: Job? = null
+    /** The read of the kept messages [showCached] started, until it lands. */
+    private var cacheRead: Job? = null
+    /** The messages shown came from [cache]: the first read sets the paging and replaces what it covers. */
+    private var fromCache = false
+    /** The messages last handed to [cache], so only a change is kept again. */
+    private var kept: List<ChatMessage> = messages
 
     /** The ids of the guardian's messages held now: a kept send among them got through. */
     val sentIds: Set<String> get() = messages.filter { it.isUser }.map { it.id }.toSet()
@@ -163,9 +173,35 @@ class ChatStore(
     fun start(empty: Boolean = false) {
         if (blank || empty) publish { it.copy(loaded = true) }
         if (blank) return
+        showCached()
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
         beginOpen()
         refresh()
+    }
+
+    /**
+     * Shows the messages kept from last time, before anything is read. They are read off the main
+     * thread and land a moment later, unless a read or a live message landed first. The first read
+     * merges into them by id, so nothing moves that is still there.
+     */
+    private fun showCached() {
+        val cache = cache ?: return
+        if (_state.value.loaded || messages.isNotEmpty() || cacheRead != null) return
+        cacheRead = scope.launch {
+            val found = cache.messages(sessionId)
+            cacheRead = null
+            if (found == null || stopped || _state.value.loaded || messages.isNotEmpty()) return@launch
+            messages = found
+            kept = found
+            cursor = null
+            fromCache = true
+            publish { it.copy(loaded = true, failed = false, hasOlder = false) }
+        }
+    }
+
+    /** Waits until the messages [showCached] reads have landed, or were not used. */
+    suspend fun cachedShown() {
+        cacheRead?.join()
     }
 
     fun stop() {
@@ -279,8 +315,10 @@ class ChatStore(
                     val known = messages.map { it.id }.toSet()
                     // Replies a read brings count like live ones; the first read only shows the chat.
                     val arrived = _state.value.loaded && page.messages.any { it.id !in known && !it.isUser && !it.isTrace }
-                    val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null)
-                    if (merged.restarted || !_state.value.loaded) cursor = page.nextCursor
+                    // The server wins over the copy kept on the phone: a kept message the page does not hold was deleted.
+                    val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null, dropsUnlisted = fromCache)
+                    if (merged.restarted || !_state.value.loaded || fromCache) cursor = page.nextCursor
+                    fromCache = false
                     messages = merged.messages
                     if (thread?.catchUp(page.messages) == true) loadThread(ThreadFocus.Side.After, reconcile = true)
                     if (openRead != null && !openFetched) {
@@ -723,6 +761,10 @@ class ChatStore(
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
         _state.update { change(it).copy(rows = rows, unread = unread, thread = threadView(rows)) }
+        if (cache != null && !blank && messages !== kept) {
+            kept = messages
+            cache.save(sessionId, messages)
+        }
     }
 
     /**

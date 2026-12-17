@@ -259,8 +259,10 @@ object Transcript {
      * above it stays, and a held message after it that the page does not carry (a live one
      * the server read too early) stays after it. A page that shares nothing with the held
      * messages while older ones remain starts the history over from the page.
+     * `dropsUnlisted`: the held messages are the copy kept on the phone, and the server wins over
+     * it: a kept message after the page's first that the page does not carry was deleted.
      */
-    fun mergeLatest(held: List<ChatMessage>, page: List<ChatMessage>, pageHasOlder: Boolean): MergeResult {
+    fun mergeLatest(held: List<ChatMessage>, page: List<ChatMessage>, pageHasOlder: Boolean, dropsUnlisted: Boolean = false): MergeResult {
         val ids = page.map { it.id }.toSet()
         val heldIds = held.map { it.id }.toSet()
         val anchor = page.firstOrNull { !it.isTrace && it.id in heldIds }
@@ -269,11 +271,11 @@ object Transcript {
             return if (held.isNotEmpty() && pageHasOlder) {
                 MergeResult(page, restarted = true)
             } else {
-                MergeResult(page + held.filter { it.id !in ids }, restarted = false)
+                MergeResult(page + if (dropsUnlisted) emptyList() else held.filter { it.id !in ids }, restarted = false)
             }
         }
         val above = held.subList(0, at).filter { it.id !in ids }
-        val below = held.subList(at, held.size).filter { it.id !in ids }
+        val below = if (dropsUnlisted) emptyList() else held.subList(at, held.size).filter { it.id !in ids }
         return MergeResult(above + page + below, restarted = false)
     }
 
