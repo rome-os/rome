@@ -109,6 +109,7 @@ describe("slotCardCopy", () => {
       ["email", slot("bot"), false],
       ["github", slot("user"), false],
       ["google", slot("user"), false],
+      ["microsoft", slot("user"), false],
       ["shopify", slot("user"), false],
       ["composio", slot("user"), false],
     ];

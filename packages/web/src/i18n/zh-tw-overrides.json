@@ -676,8 +676,8 @@
     "zhTW": "你的LinkedIn"
   },
   "settings:connections.cards.microsoft.user.privacyNote": {
-    "zhCN": "你在 Microsoft 上授权访问，随时可以在这里断开。",
-    "zhTW": "你在 Microsoft 上授權存取，隨時可以在這裡中斷連線。"
+    "zhCN": "你在 Microsoft 上授权访问。Rome 不会修改、移动或删除你的邮件，你随时可以在这里断开。",
+    "zhTW": "你在 Microsoft 上授權存取。Rome 不會修改、移動或刪除你的郵件，你隨時可以在這裡中斷連線。"
   },
   "settings:connections.cards.shopify.user.privacyNote": {
     "zhCN": "你在 Shopify 上授权访问，随时可以在这里断开。",
