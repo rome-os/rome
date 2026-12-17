@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Suspense } from "react";
+import { flushSync } from "react-dom";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { LAST_CHAT_KEY, MODE_KEY, seedChatListMode } from "@/test/chat-list-mode";
 import i18n from "@/i18n";
@@ -512,6 +513,41 @@ describe("RecentChats", () => {
       expect(opened.getAttribute("aria-current")).toBe("page");
       expect(opened.querySelector("[data-concierge-unread]")).toBeNull();
       expect(opened.firstElementChild?.querySelector("svg.lucide-hash")).toBeTruthy();
+    });
+
+    it("opens a chat from Older or Channels in the page, though opening moves its row", async () => {
+      concierge.chats = [
+        ...concierge.chats,
+        { id: "topic-old", name: "Old trip", main: false, unread: 0, older: true },
+        { id: "channel-chat", name: "plans", main: false, unread: 0, channels: true },
+      ];
+      localStorage.setItem("rome-older-topic-chats-open", "true");
+      localStorage.setItem("rome-channel-chats-open", "true");
+      mockTopics();
+      renderRecentChats("/message");
+      for (const [name, id] of [
+        ["Old trip", "topic-old"],
+        ["plans", "channel-chat"],
+      ]) {
+        const link = await screen.findByRole("link", { name, exact: true });
+        // The browser renders what a listener marked before the click goes on
+        // to the next one; flushSync stands in for that here. A row marked
+        // open before its link handled the click would move out of its group
+        // here, and the link with it.
+        link.addEventListener("click", () => flushSync(() => {}));
+        let prevented = false;
+        const watch = (event: Event) => {
+          prevented = event.defaultPrevented;
+        };
+        window.addEventListener("click", watch);
+        await userEvent.setup().click(link);
+        window.removeEventListener("click", watch);
+        // The router took the click, so the browser loads no page.
+        expect(prevented).toBe(true);
+        await waitFor(() =>
+          expect(screen.getByTestId("location-path").textContent).toBe(`/chat/${id}`),
+        );
+      }
     });
 
     it("opens a blank topic chat from the New topic row, creating nothing yet", async () => {
