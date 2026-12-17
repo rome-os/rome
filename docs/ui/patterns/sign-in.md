@@ -23,7 +23,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 | Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
 | Other ways | text button | Optional. `text-ui` in `primary-text`, centered, underline on hover, under the action. |
 | Body | `p` | Optional. `text-ui` in `muted-foreground`, centered, as the lead under the title. |
-| Error | `FieldError` or `AuthError` | `text-ui` in `destructive-fg`, next to what failed: an error about a field under that field from the left edge; any other 8px under the button, centered. |
+| Error | `FieldError` or `AuthError` | `text-aux` in `destructive-fg`, the same for every error, next to what failed: an error about a field under that field from the left edge; any other 8px under the button, centered. |
 | Foot | `LanguageSwitcher` | At the bottom of the screen, centered. |
 
 ## Decisions
@@ -42,7 +42,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 **Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a border and the same fill as the page. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
-**An error sits next to what failed, with a way to recover when there is one.** On `/login` a refused password reads "Wrong username or password." under the password field, which turns red; a lockout or a lost connection is not about the password, so it sits under the button and the field stays as typed; a failed Rome Cloud start reads "Sign-in failed. Please try again." centered right under its button; on `/callback` the reason is the lead under "Sign-in failed". An error far from its cause reads as part of the page, not as an answer to what the reader just did. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
+**An error sits next to what failed, with a way to recover when there is one.** On `/login` a refused password reads "Wrong username or password." under the password field, which turns red; a lockout or a lost connection is not about the password, so it sits under the button and the field stays as typed; a failed Rome Cloud start reads "Sign-in failed. Please try again." centered right under its button; on `/callback` the reason sits centered under "Sign-in failed". Every error has one size and one red, the field error's, so a grey line never reads as a failure and a red one always does. An error far from its cause reads as part of the page, not as an answer to what the reader just did. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
 
 **Before the reader lets something act for them, the screen names their account and what is asking.** On Rome Cloud's `/device` an account row shows the email with "Switch account" as a link, and then the computer's name, above Approve and Deny. A browser often holds an old session, and approving with the wrong account binds the computer to someone else.
 
