@@ -18,6 +18,8 @@ import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.settings.LanguageSync
+import cc.romeos.mobile.update.AppUpdater
+import cc.romeos.mobile.update.ReleaseFeed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,8 +81,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Rome Cloud's account page is open in a Custom Tab, from a signed-in account: coming back checks it still exists. */
     private var accountPageOpen = false
 
+    /**
+     * Updates of the app from its GitHub releases. Not in a debug build: it is another app
+     * (`cc.romeos.mobile.dev`), which a release would install beside, not over.
+     */
+    val update: AppUpdater? = if (BuildConfig.DEBUG) null else AppUpdater(application, viewModelScope, ReleaseFeed(InstanceApi.defaultClient()), BuildConfig.VERSION_CODE)
+
     init {
         if (auth.hasCredential) loadInstances() else _phase.value = Phase.SignedOut()
+        update?.checkAtStart()
     }
 
     // Sign-in
@@ -232,6 +241,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun foreground(on: Boolean) {
         (_phase.value as? Phase.Ready)?.workspace?.foreground(on)
         if (!on) return
+        update?.foreground()
         syncLanguage()
         if (accountPageOpen) {
             accountPageOpen = false
@@ -266,7 +276,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         ImageAuth.session = null
     }
 
-    override fun onCleared() = closeWorkspace()
+    override fun onCleared() {
+        closeWorkspace()
+        update?.close()
+    }
 
     private fun hostOf(origin: String): String? = origin.toHttpUrlOrNull()?.host
 

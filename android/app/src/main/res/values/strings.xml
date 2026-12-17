@@ -481,4 +481,20 @@
     <string name="shared_links_load_failed">Could not load the links.</string>
     <string name="shared_chat">Shared chat</string>
     <string name="shared_links_actions">Actions for %1$s</string>
+
+    <!-- The app's update from its GitHub releases (ui/UpdateSheet.kt). -->
+    <string name="update_title">Rome %1$s</string>
+    <string name="update_detail">A new version of this app is available. This phone has %1$s.</string>
+    <string name="update_whats_new">What\'s new</string>
+    <string name="update_action">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_downloading_of">%1$s of %2$s</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_failed_download">Download failed</string>
+    <string name="update_failed_damaged">The download is damaged</string>
+    <string name="update_failed_install">Update not installed</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">Up to date</string>
+    <string name="update_check_failed">Could not check</string>
 </resources>

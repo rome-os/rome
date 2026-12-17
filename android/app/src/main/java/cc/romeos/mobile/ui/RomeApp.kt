@@ -68,6 +68,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
             }
         }
+        model.update?.let { UpdateSheet(it) }
     }
 }
 
