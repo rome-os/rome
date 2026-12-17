@@ -1263,10 +1263,17 @@ export const romeAgentTraceBlocks = sqliteTable(
     // through rome_agent_messages.
     sessionId: text("session_id").notNull(),
     content: text("content").notNull(), // JSON of a single trace block
+    // A session_init block's system prompt, kept in rome_system_prompts by
+    // this hash and left out of `content`. Reads put it back.
+    systemPromptRef: text("system_prompt_ref"),
   },
   (table) => [
     primaryKey({ columns: [table.messageId, table.seq] }),
     index("idx_rome_agent_trace_blocks_session_id").on(table.sessionId),
+    // Whether a block still names a stored prompt, when blocks are deleted.
+    index("idx_rome_agent_trace_blocks_system_prompt_ref")
+      .on(table.systemPromptRef)
+      .where(sql`${table.systemPromptRef} IS NOT NULL`),
     // Terminal result/error blocks are the canonical source for actual model
     // attribution. A trace message may contain terminal blocks from both the
     // owning Agent and its subagents, so this index must not enforce uniqueness.
@@ -1278,6 +1285,18 @@ export const romeAgentTraceBlocks = sqliteTable(
       .where(sql`json_extract(${table.content}, '$.type') = 'turn_end'`),
   ],
 );
+
+// Each system prompt a trace's session_init block carried, once per content.
+// A turn's prompt is about 100 KB and most turns repeat one their chat already
+// ran with, so a block names it by `system_prompt_ref` (this row's hash), and
+// reads of the block put the prompt back. A prompt goes once no block names
+// it, as when its chats are deleted. Not a FK, as with the blocks.
+export const romeSystemPrompts = sqliteTable("rome_system_prompts", {
+  // sha256 hex of `content`.
+  hash: text("hash").primaryKey(),
+  content: text("content").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
 
 // A chat's outputs: the files its agent wrote or showed, one row each time it
 // did. Vocabulary: docs/domains/chats.md#outputs. Not a FK, as with the trace

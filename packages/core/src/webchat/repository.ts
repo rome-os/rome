@@ -48,6 +48,7 @@ import {
   romeAgentMessagePlatformIds,
   romeAgentMessages,
   romeAgentTraceBlocks,
+  romeSystemPrompts,
   sessions,
   webchatTurnFeedback,
   webchatWorkspaceLayouts,
@@ -774,6 +775,63 @@ function groupTraceBlocks(rows: readonly { messageId: string; content: string }[
   return byMessage;
 }
 
+/**
+ * `block` as it is stored, and the hash its system prompt is stored by. A
+ * session_init block's prompt goes to rome_system_prompts, once per content,
+ * added to `prompts` by its hash, and the block keeps the rest.
+ */
+function storedTraceBlock(
+  block: unknown,
+  prompts: Map<string, string>,
+): { block: unknown; systemPromptRef: string | null } {
+  if (!block || typeof block !== "object") return { block, systemPromptRef: null };
+  const { systemPrompt, ...rest } = block as Record<string, unknown>;
+  if (rest.type !== "session_init" || typeof systemPrompt !== "string") {
+    return { block, systemPromptRef: null };
+  }
+  const hash = createHash("sha256").update(systemPrompt).digest("hex");
+  prompts.set(hash, systemPrompt);
+  return { block: rest, systemPromptRef: hash };
+}
+
+/**
+ * The SQL for the content of a block row of `table`, as readers see it: a
+ * block that names a stored system prompt gets it back as `systemPrompt`.
+ * trace-archive-worker.ts repeats this, as the worker imports no other module.
+ */
+export function traceBlockContentSql(table: string): string {
+  return `CASE WHEN ${table}.system_prompt_ref IS NULL THEN ${table}.content
+    ELSE json_set(${table}.content, '$.systemPrompt',
+      (SELECT p.content FROM rome_system_prompts p WHERE p.hash = ${table}.system_prompt_ref)) END`;
+}
+
+/** {@link traceBlockContentSql} for a select from `romeAgentTraceBlocks`. */
+const traceBlockContent = sql<string>`${sql.raw(traceBlockContentSql('"rome_agent_trace_blocks"'))}`;
+
+/**
+ * Deletes, inside `tx`, the stored system prompts among `hashes` that no
+ * trace block names any more. Run after deleting blocks that named them.
+ */
+export function forgetUnusedSystemPrompts(tx: DrizzleTx, hashes: readonly string[]): void {
+  for (const hash of new Set(hashes)) {
+    tx.run(sql`
+      DELETE FROM ${romeSystemPrompts} WHERE hash = ${hash}
+        AND NOT EXISTS (SELECT 1 FROM ${romeAgentTraceBlocks} WHERE system_prompt_ref = ${hash})
+    `);
+  }
+}
+
+/** The system prompts the blocks of sessions `ids` name. */
+function systemPromptRefsOf(tx: DrizzleTx, ids: readonly string[]): string[] {
+  return tx
+    .all<{ ref: string }>(sql`
+      SELECT DISTINCT system_prompt_ref AS ref FROM ${romeAgentTraceBlocks}
+      WHERE session_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+        AND system_prompt_ref IS NOT NULL
+    `)
+    .map((row) => row.ref);
+}
+
 /** Max rows per INSERT batch, keeping bound parameters well under SQLite limits. */
 const TRACE_BLOCK_INSERT_CHUNK = 200;
 export interface InterruptedTurn {
@@ -1431,7 +1489,9 @@ export class WebChatRepository {
    * here too, so they go in the same transaction.
    */
   protected deleteSessionRows(tx: DrizzleTx, ids: string[]): void {
+    const prompts = systemPromptRefsOf(tx, ids);
     tx.delete(romeAgentTraceBlocks).where(inArray(romeAgentTraceBlocks.sessionId, ids)).run();
+    forgetUnusedSystemPrompts(tx, prompts);
     tx.delete(romeAgentMessages).where(inArray(romeAgentMessages.sessionId, ids)).run();
     tx.delete(romeAgentMessagePlatformIds)
       .where(inArray(romeAgentMessagePlatformIds.sessionId, ids))
@@ -2776,13 +2836,16 @@ export class WebChatRepository {
    */
   protected writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const totals = emptyTraceAccountingTotals();
+    const prompts = new Map<string, string>();
     const blockRows = input.blocks.map((block, i) => {
       accumulateBlockAccounting(totals, block);
+      const stored = storedTraceBlock(block, prompts);
       return {
         messageId: input.messageId,
         seq: input.startSeq + i,
         sessionId: input.sessionId,
-        content: JSON.stringify(block),
+        content: JSON.stringify(stored.block),
+        systemPromptRef: stored.systemPromptRef,
       };
     });
     const hasProjectionDelta = totals.hasAccounting;
@@ -2846,6 +2909,12 @@ export class WebChatRepository {
             createdAt: new Date(now.getTime() + 1),
           })
           .onConflictDoNothing({ target: romeAgentMessages.id })
+          .run();
+      }
+      for (const [hash, content] of prompts) {
+        tx.insert(romeSystemPrompts)
+          .values({ hash, content, createdAt: now })
+          .onConflictDoNothing({ target: romeSystemPrompts.hash })
           .run();
       }
       for (let i = 0; i < blockRows.length; i += TRACE_BLOCK_INSERT_CHUNK) {
@@ -3237,7 +3306,7 @@ export class WebChatRepository {
     if (unread.length === 0) return result(new Map());
     const readIds = onlyIds || withSummaries ? unread.map((stub) => stub.id) : undefined;
     const blockRows = await this.db
-      .select({ messageId: romeAgentTraceBlocks.messageId, content: romeAgentTraceBlocks.content })
+      .select({ messageId: romeAgentTraceBlocks.messageId, content: traceBlockContent })
       .from(romeAgentTraceBlocks)
       .innerJoin(romeAgentMessages, eq(romeAgentMessages.id, romeAgentTraceBlocks.messageId))
       .where(
@@ -3326,7 +3395,7 @@ export class WebChatRepository {
         : await this.db
             .select({
               messageId: romeAgentTraceBlocks.messageId,
-              content: romeAgentTraceBlocks.content,
+              content: traceBlockContent,
             })
             .from(romeAgentTraceBlocks)
             .where(
@@ -3380,7 +3449,7 @@ export class WebChatRepository {
   /** Ordered block contents for one trace message; empty for legacy traces. */
   private async getTraceBlockContents(messageId: string): Promise<string[]> {
     const rows = await this.db
-      .select({ content: romeAgentTraceBlocks.content })
+      .select({ content: traceBlockContent })
       .from(romeAgentTraceBlocks)
       .where(eq(romeAgentTraceBlocks.messageId, messageId))
       .orderBy(asc(romeAgentTraceBlocks.seq));
@@ -3832,7 +3901,9 @@ export class WebChatRepository {
     // One transaction so trace block rows can't outlive (or orphan) their
     // stub message rows — same crash-safety contract as deleteSession.
     await this.db.transaction((tx) => {
+      const prompts = systemPromptRefsOf(tx, [sessionId]);
       tx.delete(romeAgentTraceBlocks).where(eq(romeAgentTraceBlocks.sessionId, sessionId)).run();
+      forgetUnusedSystemPrompts(tx, prompts);
       tx.delete(romeAgentMessages).where(eq(romeAgentMessages.sessionId, sessionId)).run();
       tx.delete(romeAgentMessagePlatformIds)
         .where(eq(romeAgentMessagePlatformIds.sessionId, sessionId))

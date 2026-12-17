@@ -1219,6 +1219,13 @@
       "when": 1797487279398,
       "tag": "0174_fixed_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "6",
+      "when": 1797497431380,
+      "tag": "0175_material_tyrannus",
+      "breakpoints": true
     }
   ]
 }

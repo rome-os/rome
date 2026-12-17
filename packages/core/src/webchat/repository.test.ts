@@ -2252,6 +2252,75 @@ describe("WebChatRepository", () => {
       ]);
     });
 
+    it("stores each system prompt once and gives every read the whole block back", async () => {
+      await repo.createSession("sess-prompt", "Prompt");
+      const prompt = "You are Rome. ".repeat(1000);
+      const init = (n: number) => ({
+        type: "session_init",
+        sessionId: `agent-${n}`,
+        systemPrompt: prompt,
+        userPrompt: `question ${n}`,
+      });
+      for (const n of [1, 2]) {
+        await repo.appendTraceBlocks({
+          messageId: `msg-prompt-${n}`,
+          sessionId: "sess-prompt",
+          turnId: `turn-prompt-${n}`,
+          startSeq: 0,
+          blocks: [init(n), resultBlock],
+        });
+      }
+
+      // One stored prompt, and blocks that only name it.
+      const prompts = testDb.db.all<{ hash: string; content: string }>(
+        sql`SELECT hash, content FROM rome_system_prompts`,
+      );
+      expect(prompts).toEqual([{ hash: expect.any(String), content: prompt }]);
+      const stored = testDb.db.all<{ content: string; ref: string | null }>(sql`
+        SELECT content, system_prompt_ref AS ref FROM rome_agent_trace_blocks
+        WHERE session_id = 'sess-prompt' AND seq = 0 ORDER BY message_id`);
+      expect(stored).toHaveLength(2);
+      for (const row of stored) {
+        expect(row.content).not.toContain("You are Rome.");
+        expect(row.ref).toBe(prompts[0]?.hash);
+      }
+
+      // Every read sees the block as it was written.
+      const whole = (n: number) => [init(n), resultBlock];
+      const contents = await repo.getTraceContents("sess-prompt");
+      expect(contents.map((trace) => JSON.parse(trace.content))).toEqual([whole(1), whole(2)]);
+      expect(JSON.parse((await repo.getMessageContent("msg-prompt-1"))!)).toEqual(whole(1));
+      const [byTurn] = await repo.getTraceContentsByTurns([
+        { sessionId: "sess-prompt", turnId: "turn-prompt-2" },
+      ]);
+      expect(JSON.parse(byTurn!.content)).toEqual(whole(2));
+    });
+
+    it("forgets a stored system prompt once no chat's blocks name it", async () => {
+      const prompt = "You are Rome, for two chats.";
+      for (const id of ["sess-shared-a", "sess-shared-b"]) {
+        await repo.createSession(id, id);
+        await repo.appendTraceBlocks({
+          messageId: `msg-${id}`,
+          sessionId: id,
+          turnId: `turn-${id}`,
+          startSeq: 0,
+          blocks: [{ type: "session_init", sessionId: id, systemPrompt: prompt }, resultBlock],
+        });
+      }
+      const stored = () =>
+        testDb.db.all<{ content: string }>(sql`SELECT content FROM rome_system_prompts`).length;
+
+      await repo.deleteSession("sess-shared-a");
+      expect(stored()).toBe(1);
+      expect(JSON.parse((await repo.getMessageContent("msg-sess-shared-b"))!)[0]).toMatchObject({
+        systemPrompt: prompt,
+      });
+
+      await repo.deleteSession("sess-shared-b");
+      expect(stored()).toBe(0);
+    });
+
     it("updates accounting columns when the terminal block arrives in a later batch", async () => {
       await repo.createSession("sess-append-accounting", "Append Accounting");
       await repo.appendTraceBlocks({
