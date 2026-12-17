@@ -15,7 +15,13 @@ const concierge = rs.hoisted(() => ({
   chatId: "concierge" as string | null,
   // The Concierge's availability is still being asked.
   loading: false,
-  chats: [] as Array<{ id: string; name: string; main: boolean; unread: number }>,
+  chats: [] as Array<{
+    id: string;
+    name: string;
+    main: boolean;
+    unread: number;
+    connection?: { platform: string; reachable: boolean };
+  }>,
   // Reads the Concierge's chats from the server, so a refetch shows.
   fromServer: false,
 }));
@@ -653,6 +659,28 @@ describe("the dots on the switch", () => {
       expect(dot.className).toContain("bg-destructive");
       view.unmount();
     }
+  });
+
+  it("leaves the dot off for unread messages in a chat on a connection", async () => {
+    seedChatListMode({ mode: "chat" });
+    concierge.chats = [
+      ...unreadChats(0, 0),
+      {
+        id: "channel:discord_app:301",
+        name: "plans",
+        main: false,
+        unread: 4,
+        connection: { platform: "discord", reachable: true },
+      },
+    ];
+    serve([chat("mine", "My chat")]);
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    expect(
+      within(radio("Agent")).queryByRole("img", {
+        name: "Unread Agent messages or a task waiting for you",
+      }),
+    ).toBeNull();
   });
 
   it("puts the red dot on Concierge in Chat mode while a task chat waits for the guardian", async () => {

@@ -521,8 +521,12 @@ export function RecentChats({
   );
   // The chat on screen reads what arrives, so its unread count is stale. A task
   // chat is Concierge's too, and one that waits for the guardian needs a look.
+  // A chat on a connection's count shows on its own row only, as the unread
+  // total leaves it out (docs/domains/chats.md#chat-list).
   const conciergeUnread =
-    conciergeChats.some((chat) => chat.unread > 0 && chat.id !== activeSessionId) ||
+    conciergeChats.some(
+      (chat) => chat.unread > 0 && !chat.connection && chat.id !== activeSessionId,
+    ) ||
     sessions.some(
       (s) =>
         chatKind(s, conciergeChatId) === "task" &&
