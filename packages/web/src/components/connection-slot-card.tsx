@@ -83,6 +83,9 @@ export interface ConnectionSlotCardProps {
   action?: ReactNode;
   /** Leaves the copy title and bullets out, for a card whose own body says it. */
   plain?: boolean;
+  /** Leaves the header out, so the card says only what the connection lets
+   *  the agent do, for a connected view that names its accounts itself. */
+  headerless?: boolean;
   /** The service-specific connect ceremony (controls + inline instructions). */
   children?: ReactNode;
 }
@@ -97,6 +100,7 @@ export function ConnectionSlotCard({
   connectedSubtitle,
   action,
   plain = false,
+  headerless = false,
   children,
 }: ConnectionSlotCardProps) {
   const { t } = useTranslation("settings");
@@ -126,7 +130,7 @@ export function ConnectionSlotCard({
 
   const headingRole = connected ? "connected" : role;
   const avatarUrl = slot.display?.avatarUrl?.trim() || null;
-  const header = (connected || title || subtitle || action) && (
+  const header = !headerless && (connected || title || subtitle || action) && (
     <div className={cn("flex items-start gap-3", connected && "flex-wrap")}>
       <div
         className={cn(

@@ -1,17 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ellipsis, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
+import type { ConnectedViewProps } from "@/components/channels/channel-connect-card";
+import { CommunityCard } from "@/components/connections/community-card";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { IconButton } from "@/components/ui/icon-button";
-import { List, ListRow, ListRowTitle } from "@/components/ui/list-row";
+import { Skeleton } from "@/components/ui/skeleton";
 import { openReservedPage, reservePageTab } from "@/lib/external-page";
 
 /** A server bound to this Rome, as the Discord bot's Worker lists it. */
@@ -69,69 +64,24 @@ export async function openDiscordPage(
   });
 }
 
-/** The first letters of a name's first two words, as Discord marks a server
- *  that has no icon. */
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return words
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
-    .join("")
-    .toUpperCase();
-}
-
-/** A server's mark: its icon, or its initials until one loads. */
-function Mark({ name, icon }: { name: string; icon: string | null }) {
-  return (
-    <Avatar className="rounded-8 after:rounded-8">
-      {icon && <AvatarImage src={icon} alt="" className="rounded-8" />}
-      <AvatarFallback className="rounded-8 text-aux">{initials(name)}</AvatarFallback>
-    </Avatar>
-  );
-}
-
-/** A "…" menu holding one destructive item. */
-function RowMenu({
-  label,
-  item,
-  icon,
-  disabled,
-  onSelect,
-}: {
-  label: string;
-  item: string;
-  icon: ReactNode;
-  disabled?: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <IconButton label={label} icon={<Ellipsis />} size="sm" disabled={disabled} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem variant="destructive" onSelect={onSelect}>
-          {icon}
-          {item}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 /**
- * The servers Rome's Discord bot was added to, one tile each with Remove in
- * its menu, under the bot's account and what it lets the agent do on its
- * Connections page. Adding happens on Discord's own page, in a new tab; the
- * list reads again when the guardian comes back to this one.
+ * The page of Rome's working Discord bot: one card per server it was added
+ * to, each with Remove and whether everyone there can use Rome; then what
+ * the connection lets the agent do; then Add to server, and last a quiet
+ * Disconnect Discord for the whole connection. Removing the last server
+ * keeps the connection, so direct messages still reach Rome. Adding happens
+ * on Discord's own page, in a new tab; the list reads again when the
+ * guardian comes back to this one.
  */
-export function DiscordServersSection() {
+export function DiscordAppView({ intro, onDisconnect, disconnecting }: ConnectedViewProps) {
   const { t } = useTranslation("settings");
   const [servers, setServers] = useState<DiscordServer[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  // The server whose Remove waits for the guardian to confirm it.
+  const [confirming, setConfirming] = useState<DiscordServer | null>(null);
   const [reads, setReads] = useState(0);
   const load = useCallback(async () => {
     try {
@@ -196,27 +146,7 @@ export function DiscordServersSection() {
     }
   }
 
-  const addButton = (
-    <Button
-      variant="outline"
-      size="sm"
-      className="self-start"
-      onClick={() => void addToServer()}
-      disabled={adding}
-    >
-      <Plus data-icon="inline-start" aria-hidden />
-      {t("channels.discordApp.add")}
-    </Button>
-  );
-  const serverMenu = (server: DiscordServer) => (
-    <RowMenu
-      label={t("channels.discordApp.manage")}
-      item={t("channels.discordApp.remove")}
-      icon={<Trash2 className="size-4" aria-hidden />}
-      disabled={removing !== null}
-      onSelect={() => void remove(server)}
-    />
-  );
+  const listed = servers ?? [];
   const loadFailed = loadError && (
     <div className="flex items-center gap-2">
       <p className="text-aux text-destructive-fg">{t("channels.discordApp.loadFailed")}</p>
@@ -225,54 +155,97 @@ export function DiscordServersSection() {
       </Button>
     </div>
   );
-  const errorLine = actionError && <p className="text-aux text-destructive-fg">{actionError}</p>;
 
-  // Laid out as Slack's page lays out its workspaces: one list, each server
-  // with the switch Slack shows for its workspace, then the add button.
+  let cards: ReactNode;
+  if (servers === null) {
+    cards = loadError ? null : <Skeleton className="h-28 w-full max-w-md rounded-12" />;
+  } else if (listed.length === 0) {
+    cards = loadError ? null : (
+      <div className="w-full max-w-md rounded-12 border border-dashed border-border-strong px-4 py-6 text-center text-ui text-muted-foreground">
+        {t("channels.discordApp.empty")}
+      </div>
+    );
+  } else {
+    cards = listed.map((server) => {
+      const name = server.serverName || server.serverId;
+      return (
+        <CommunityCard
+          key={server.serverId}
+          name={name}
+          icon={server.serverIcon}
+          action={
+            removing === server.serverId ? (
+              <span className="text-aux text-muted-foreground">
+                {t("channels.discordApp.removing")}
+              </span>
+            ) : (
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={removing !== null}
+                onClick={() => setConfirming(server)}
+                aria-label={t("channels.discordApp.removeNamed", { name })}
+              >
+                {t("channels.discordApp.remove")}
+              </Button>
+            )
+          }
+        >
+          {server.installationId && (
+            <CommunityTrustSwitch
+              community="server"
+              installationId={server.installationId}
+              trusted={server.trusted}
+              readAt={reads}
+              disabled={removing === server.serverId}
+              onChanged={load}
+            />
+          )}
+        </CommunityCard>
+      );
+    });
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      {servers !== null && servers.length === 0 && !loadError ? (
-        <div className="rounded-12 border border-dashed border-border-strong px-4 py-8 text-center text-ui text-muted-foreground">
-          {t("channels.discordApp.empty")}
-        </div>
-      ) : servers !== null && servers.length > 0 ? (
-        <List asChild className="overflow-hidden rounded-12 border border-border-subtle">
-          <ul>
-            {servers.map((server) => (
-              <ListRow key={server.serverId} asChild className="flex-col items-stretch gap-3">
-                <li>
-                  <div className="flex items-center gap-3">
-                    <Mark name={server.serverName || "?"} icon={server.serverIcon} />
-                    <ListRowTitle className="min-w-0 flex-1 truncate">
-                      {server.serverName || server.serverId}
-                    </ListRowTitle>
-                    {removing === server.serverId ? (
-                      <span className="text-aux text-muted-foreground">
-                        {t("channels.discordApp.removing")}
-                      </span>
-                    ) : (
-                      serverMenu(server)
-                    )}
-                  </div>
-                  {server.installationId && (
-                    <CommunityTrustSwitch
-                      community="server"
-                      installationId={server.installationId}
-                      trusted={server.trusted}
-                      readAt={reads}
-                      disabled={removing === server.serverId}
-                      onChanged={load}
-                    />
-                  )}
-                </li>
-              </ListRow>
-            ))}
-          </ul>
-        </List>
-      ) : null}
+      {cards}
       {loadFailed}
-      {errorLine}
-      {addButton}
+      {actionError && <p className="text-aux text-destructive-fg">{actionError}</p>}
+      {intro}
+      <Button
+        variant="outline"
+        size="sm"
+        className="self-start"
+        onClick={() => void addToServer()}
+        disabled={adding}
+      >
+        <Plus data-icon="inline-start" aria-hidden />
+        {t("channels.discordApp.add")}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="-ml-2 self-start text-muted-foreground"
+        onClick={onDisconnect}
+        disabled={disconnecting}
+      >
+        {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
+      </Button>
+      <RomeConfirmDialog
+        open={confirming !== null}
+        destructive
+        title={t("channels.discordApp.removeConfirmTitle", {
+          name: confirming?.serverName || confirming?.serverId,
+        })}
+        description={t("channels.discordApp.removeConfirmBody")}
+        confirmLabel={t("channels.discordApp.remove")}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          const server = confirming;
+          setConfirming(null);
+          if (server) void remove(server);
+        }}
+      />
     </div>
   );
 }

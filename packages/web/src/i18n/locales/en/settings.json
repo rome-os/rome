@@ -783,7 +783,10 @@
       "addFailed": "Couldn't open Discord. Try again.",
       "removeFailed": "Couldn't remove {{name}}. Try again.",
       "empty": "Add Rome to a server to @mention it in channels.",
-      "manage": "More"
+      "removeNamed": "Remove {{name}}",
+      "removeConfirmTitle": "Remove Rome from {{name}}?",
+      "removeConfirmBody": "Rome stops answering in this server. Direct messages to Rome keep working.",
+      "disconnect": "Disconnect Discord"
     },
     "community": {
       "trust": {

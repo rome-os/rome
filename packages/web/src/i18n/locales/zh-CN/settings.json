@@ -783,7 +783,10 @@
       "addFailed": "无法打开 Discord，请重试。",
       "removeFailed": "无法移除 {{name}}，请重试。",
       "empty": "加到服务器后，就能在频道里 @Rome。",
-      "manage": "更多"
+      "removeNamed": "移除 {{name}}",
+      "removeConfirmTitle": "要把 Rome 从 {{name}} 移除吗？",
+      "removeConfirmBody": "Rome 不再在这个服务器里回复。私信 Rome 不受影响。",
+      "disconnect": "断开 Discord"
     },
     "community": {
       "trust": {

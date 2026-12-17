@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
-import { DiscordServersSection } from "@/components/connections/discord-servers-section";
+import { DiscordAppView } from "@/components/connections/discord-app-view";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import { statusOfState } from "@/test/connection-state";
 
@@ -61,8 +61,29 @@ const discordServers = (trusted: Set<string>) => ({
   users: [],
 });
 
+/** Rome's Discord page with its servers, as a working connection shows it. */
+const renderServers = () =>
+  render(
+    <DiscordAppView
+      slot={{
+        key: "bot",
+        connectionId: "discord-app-1",
+        grant: "bot",
+        state: "working",
+        status: statusOfState("working"),
+        identity: null,
+        display: null,
+        activeSetupCid: null,
+        link: null,
+      }}
+      intro={null}
+      onDisconnect={() => {}}
+      disconnecting={false}
+    />,
+  );
+
 const switchOf = async (name: string) => {
-  const tile = (await screen.findByText(name)).closest("[data-slot=list-row]") as HTMLElement;
+  const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
   return within(tile).queryByRole("switch", { name: TRUST_SERVER });
 };
 
@@ -71,7 +92,7 @@ describe("the switch on each Discord server", () => {
     const { trusted, calls } = server({
       "/api/connections/discord-app/servers": discordServers,
     });
-    render(<DiscordServersSection />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -97,7 +118,7 @@ describe("the switch on each Discord server", () => {
         return discordServers(each);
       },
     });
-    render(<DiscordServersSection />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -123,7 +144,7 @@ describe("the switch on each Discord server", () => {
       if (refuseNext && init?.method === "DELETE") throw new Error("Rome is unreachable");
       return answer(input, init);
     }) as typeof fetch);
-    render(<DiscordServersSection />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -148,7 +169,7 @@ describe("the switch on each Discord server", () => {
       null,
       held,
     );
-    render(<DiscordServersSection />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -164,7 +185,7 @@ describe("the switch on each Discord server", () => {
 
   it("offers no switch on a server whose installation Rome Cloud did not name", async () => {
     server({ "/api/connections/discord-app/servers": discordServers });
-    render(<DiscordServersSection />);
+    renderServers();
 
     expect(await switchOf("Old Hikes")).toBeNull();
   });
@@ -174,7 +195,7 @@ describe("the switch on each Discord server", () => {
       { "/api/connections/discord-app/servers": discordServers },
       "Rome can't tell which communities it is in right now. Try again later.",
     );
-    render(<DiscordServersSection />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);

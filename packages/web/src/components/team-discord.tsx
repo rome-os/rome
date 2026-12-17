@@ -2,10 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import {
-  discordAccountLink,
-  openDiscordPage,
-} from "@/components/connections/discord-servers-section";
+import { discordAccountLink, openDiscordPage } from "@/components/connections/discord-app-view";
 import { ArrowLeftRight, Link2, Unlink } from "lucide-react";
 import { DiscordIcon } from "@/components/brand-icons/connection-badges";
 import { AccountPanel } from "@/components/team-platforms";
