@@ -536,7 +536,6 @@
     <string name="rome_update_rome_updating">你的 Rome 正在更新</string>
     <string name="rome_update_rome_updating_hint">更新完成后会在这里打开。</string>
 
-
     <string name="pick_app">应用</string>
     <string name="pick_window">窗口</string>
     <string name="pick_page">页面</string>
@@ -551,4 +550,25 @@
     <string name="pick_show_more">展开</string>
     <string name="pick_show_less">收起</string>
     <string name="pick_open_picture">全屏查看照片</string>
+
+    <!-- Build Rome: the stacking game -->
+    <string name="game_play">玩个小游戏</string>
+    <string name="game_back_to_update">回到更新</string>
+    <string name="game_back_to">回到 %1$s</string>
+    <string name="game_back_to_chat">回到 Chat</string>
+    <string name="game_tap_to_start">点我开始</string>
+    <string name="game_play_again">再来一局</string>
+    <string name="game_end_line">罗马不是一天建成的。</string>
+    <string name="game_best">最高 %1$d</string>
+    <string name="game_new_best">新纪录</string>
+    <string name="game_perfect">完美</string>
+    <string name="game_perfect_combo">完美 ×%1$d</string>
+    <string name="game_merge_skill">5 个 action → 1 个 skill</string>
+    <string name="game_merge_app">5 个 skill → 1 个 app</string>
+    <string name="game_title">建造 Rome</string>
+    <string name="game_hint">点一下放下方块</string>
+    <string name="game_rome_on">你的 Rome 已是 %1$s。</string>
+    <plurals name="game_blocks">
+        <item quantity="other">%1$d 块</item>
+    </plurals>
 </resources>

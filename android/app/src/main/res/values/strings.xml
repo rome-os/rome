@@ -540,7 +540,6 @@
     <string name="rome_update_rome_updating">Your Rome is updating</string>
     <string name="rome_update_rome_updating_hint">It opens here once the update finishes.</string>
 
-
     <!-- Point and Chat: an element picked on the sender's screen, and the names of its fields. -->
     <string name="pick_app">App</string>
     <string name="pick_window">Window</string>
@@ -556,4 +555,26 @@
     <string name="pick_show_more">Show more</string>
     <string name="pick_show_less">Show less</string>
     <string name="pick_open_picture">Opens the photo full screen</string>
+
+    <!-- Build Rome: the stacking game -->
+    <string name="game_play">Play a game</string>
+    <string name="game_back_to_update">Back to update</string>
+    <string name="game_back_to">Back to %1$s</string>
+    <string name="game_back_to_chat">Back to chat</string>
+    <string name="game_tap_to_start">Tap me to start</string>
+    <string name="game_play_again">Play again</string>
+    <string name="game_end_line">Rome wasn\'t built in a day.</string>
+    <string name="game_best">Best %1$d</string>
+    <string name="game_new_best">New best</string>
+    <string name="game_perfect">Perfect</string>
+    <string name="game_perfect_combo">Perfect ×%1$d</string>
+    <string name="game_merge_skill">5 actions → 1 skill</string>
+    <string name="game_merge_app">5 skills → 1 app</string>
+    <string name="game_title">Build Rome</string>
+    <string name="game_hint">Tap to drop the block</string>
+    <string name="game_rome_on">Your Rome is on %1$s.</string>
+    <plurals name="game_blocks">
+        <item quantity="one">%1$d block</item>
+        <item quantity="other">%1$d blocks</item>
+    </plurals>
 </resources>
