@@ -47,10 +47,10 @@ device's name, platform, and status. The status is the dot on the device's icon,
 with no words beside it. A device that is not connected also shows when it was
 last active, from the `last_used_at` of Cloud's device list, which moves each
 time the device signs in to Cloud. It tells apart devices with the same name.
-**Link device** sits under the cards and opens a menu of platforms. macOS and iOS
-open the Rome download page, Linux opens the
-[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Windows
-and Android show as coming soon. Each card's menu renames the device or removes
+**Link device** sits under the cards and opens a menu of platforms. macOS, iOS
+and Windows open the Rome download page, Linux opens the
+[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Android
+shows as coming soon. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard

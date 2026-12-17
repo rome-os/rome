@@ -33,7 +33,7 @@ const platforms: Platform[] = [
   { name: "macOS", icon: AppleIcon, href: DOWNLOAD_URL },
   { name: "iOS", icon: AppleIcon, href: DOWNLOAD_URL },
   { name: "Linux", icon: LinuxIcon, href: ROME_NODE_DOCS_URL },
-  { name: "Windows", icon: WindowsIcon, href: null },
+  { name: "Windows", icon: WindowsIcon, href: DOWNLOAD_URL },
   { name: "Android", icon: AndroidIcon, href: null },
 ];
 
