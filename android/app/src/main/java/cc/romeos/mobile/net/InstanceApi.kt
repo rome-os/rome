@@ -1,5 +1,8 @@
 package cc.romeos.mobile.net
 
+import cc.romeos.mobile.romeupdate.UpgradeBackend
+import cc.romeos.mobile.romeupdate.UpgradeCheck
+import cc.romeos.mobile.romeupdate.UpgradeStarted
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +65,7 @@ class InstanceSession(
 class InstanceApi(
     val session: InstanceSession,
     val http: OkHttpClient = defaultClient(),
-) {
+) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
 
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
@@ -385,9 +388,16 @@ class InstanceApi(
     suspend fun apps(): List<InstalledApp> = RomeJson.decodeFromString<AppList>(call("/apps")).apps
 
     /** The release the instance runs (`GET /build-info`), such as "1.1.238"; null for a build that names none. */
-    suspend fun release(): String? =
+    override suspend fun release(): String? =
         ((RomeJson.parseToJsonElement(call("/build-info")) as? JsonObject)?.get("version") as? JsonPrimitive)
             ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Rome Cloud's word on the instance's release, relayed by the instance (`GET /system/upgrade/check`). */
+    override suspend fun upgradeCheck(): UpgradeCheck = RomeJson.decodeFromString(call("/system/upgrade/check"))
+
+    /** Asks Rome Cloud, through the instance, to upgrade it to `target` (`POST /system/upgrade`). */
+    override suspend fun startUpgrade(target: String): UpgradeStarted =
+        RomeJson.decodeFromString(call("/system/upgrade", "POST", JsonObject(mapOf("target" to JsonPrimitive(target)))))
 
     /** Settings' Send feedback: the text, with the app and its version as the client's own context. */
     suspend fun sendFeedback(text: String, appVersion: String) {

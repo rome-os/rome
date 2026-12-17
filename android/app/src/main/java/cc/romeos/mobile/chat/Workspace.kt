@@ -349,7 +349,22 @@ class Workspace(
         if (_task.value != null) closeTask() else closeAgentPage()
     }
 
+    /** The app is in front: the live socket runs. */
+    private var inFront = true
+
+    /**
+     * The Rome restarted on a new release, after an upgrade from this phone: every store reads again
+     * from the new process, and the live socket starts over. Settings' version is read again.
+     */
+    fun restarted() {
+        if (inFront) live.resume()
+        refreshChats()
+        refreshArchived()
+        scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
+    }
+
     fun foreground(on: Boolean) {
+        inFront = on
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()

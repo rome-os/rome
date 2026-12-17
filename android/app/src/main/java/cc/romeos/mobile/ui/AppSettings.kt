@@ -514,7 +514,7 @@ private fun InstancesPage(workspace: Workspace, app: AppModel) {
 }
 
 @Composable
-private fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () -> Unit) {
+internal fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () -> Unit) {
     val host = instance.origin.toHttpUrlOrNull()?.host ?: instance.origin
     Row(
         verticalAlignment = Alignment.CenterVertically,
