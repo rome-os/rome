@@ -185,13 +185,6 @@ internal fun AiToolsPage(workspace: Workspace) {
     }
 }
 
-/**
- * A two-line row's title and the line under it, set close as iOS sets them (2 pt apart, each line
- * its own height): a 13 sp line would otherwise take the body style's 24 sp line height.
- */
-private val RowTitle @Composable get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp)
-private val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
-
 /** Where an account row's name starts, after its mark: the hairlines between rows start there. */
 private val AccountTextStart = 58.dp
 

@@ -31,10 +31,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 // The grouped form a settings page is drawn as, as iOS's inset-grouped lists: a header over
 // each group, its rows on one rounded card with hairlines between them, a footer under it.
 // A chat's Settings and the app's Settings share them.
+
+/**
+ * A two-line row's title and the line under it, set close as iOS sets them (2 pt apart, each line
+ * its own height): a 13 sp line would otherwise take the body style's 24 sp line height.
+ */
+internal val RowTitle @Composable get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp)
+internal val RowLine @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
 
 /** A header over a section, as a grouped list has it; [part] is a part of a group, a size smaller. */
 @Composable
