@@ -145,6 +145,8 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
                     is SettingsPage.Service -> ServicePage(workspace, page.key)
                     SettingsPage.Team -> TeamPage(workspace)
                     SettingsPage.AiData -> AiDataPage(workspace)
+                    SettingsPage.ClaudeLogin -> ClaudeLoginPage(workspace)
+                    SettingsPage.SharedLinks -> SharedLinksPage(workspace)
                 }
             }
         },
@@ -180,6 +182,9 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             }
         }
         FormSection(header = stringResource(R.string.settings_data_privacy)) {
+            // Every link the guardian shared, from all their chats: no chat screen lists them.
+            SettingsRow(RomeIcons.Link, stringResource(R.string.shared_links)) { workspace.openSettingsPage(SettingsPage.SharedLinks) }
+            FormDivider(start = RowTextStart)
             // What goes to the AI companies, as iOS's consent page says it.
             SettingsRow(RomeIcons.Shield, stringResource(R.string.settings_ai_data)) { workspace.openSettingsPage(SettingsPage.AiData) }
             FormDivider(start = RowTextStart)

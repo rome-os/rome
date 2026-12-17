@@ -45,6 +45,7 @@ object RomeIcons {
     val Home @Composable get() = icon(R.drawable.ic_home)
     val Info @Composable get() = icon(R.drawable.ic_info)
     val Language @Composable get() = icon(R.drawable.ic_language)
+    val Link @Composable get() = icon(R.drawable.ic_link)
     val Lock @Composable get() = icon(R.drawable.ic_lock)
     val Logout @Composable get() = icon(R.drawable.ic_logout)
     val Menu @Composable get() = icon(R.drawable.ic_menu)
