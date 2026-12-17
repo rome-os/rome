@@ -819,13 +819,13 @@ final class SelfTest {
     }
 
     private func textWriteReadback() throws {
-        func run(_ requested: String, before: String?, subrole: String? = nil, limit: TimeInterval = 10,
+        func run(_ requested: String, before: String?, limit: TimeInterval = 10,
                  reads: [String?]) throws -> (applied: Bool, sleeps: [TimeInterval]) {
             var time: TimeInterval = 0
             var sleeps: [TimeInterval] = []
             var index = 0
             let applied = try Windows.confirmTextWrite(
-                requested, before: before, subrole: subrole, until: limit,
+                requested, before: before, until: limit,
                 now: { time },
                 sleep: { interval in sleeps.append(interval); time += interval },
                 live: {},
@@ -853,8 +853,6 @@ final class SelfTest {
                    "polling stops early at the request deadline")
         let same = try run("same", before: "same", reads: ["same"])
         try expect(same.applied && same.sleeps.isEmpty, "writing the current value passes without polling")
-        let secure = try run("x", before: "", subrole: kAXSecureTextFieldSubrole, reads: [""])
-        try expect(secure.applied && secure.sleeps.isEmpty, "secure text fields are exempt")
         let unreadableBefore = try run("x", before: nil, reads: [""])
         let unreadableAfter = try run("x", before: "", reads: [nil])
         try expect(unreadableBefore.applied && unreadableAfter.applied && unreadableAfter.sleeps.count == 10,
@@ -865,6 +863,32 @@ final class SelfTest {
         let transientNilThenApplied = try run("EXP-212", before: "", reads: [nil, "EXP-212"])
         try expect(transientNilThenApplied.applied && transientNilThenApplied.sleeps.count == 1,
                    "a transient nil followed by the new value passes")
+        // A transient .cannotComplete on the baseline read retries once so unchanged writes are still caught.
+        var baselineCalls = 0
+        let baseline = Windows.readTextBaseline {
+            baselineCalls += 1
+            return baselineCalls == 1 ? (.cannotComplete, nil) : (.success, "")
+        }
+        try expect(baselineCalls == 2 && baseline == "", "baseline read retries once on cannotComplete")
+        let rejectedAfterRetry = try run("EXP-212", before: baseline, reads: [""])
+        try expect(!rejectedAfterRetry.applied, "a recovered empty baseline still catches an unchanged readback")
+        var nonRetryCalls = 0
+        let unsupported = Windows.readTextBaseline {
+            nonRetryCalls += 1
+            return (.attributeUnsupported, nil)
+        }
+        try expect(nonRetryCalls == 1 && unsupported == nil, "unsupported attributes do not retry baseline reads")
+        // If a blocking AX poll pushes time past the request deadline, live() throws instead of rejecting.
+        var blockingTime: TimeInterval = 0
+        try rejects("action_outcome_unknown") {
+            _ = try Windows.confirmTextWrite(
+                "EXP-212", before: "", until: 0.01,
+                now: { blockingTime },
+                sleep: { blockingTime += $0 },
+                live: { if blockingTime >= 0.01 { throw Failure("action_outcome_unknown") } },
+                read: { blockingTime += 0.02; return "" }
+            )
+        }
     }
 
     private func accessibilityDispatch() throws {

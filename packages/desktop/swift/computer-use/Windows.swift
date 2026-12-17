@@ -1564,7 +1564,6 @@ final class Windows: @unchecked Sendable {
 
         // Read the frame before the final checks because AX can block and the action can move or dismiss the element.
         let elementBounds = boundsOfElement(node)
-        let subrole = requestedText == nil ? nil : attribute(node, kAXSubroleAttribute) as? String
         var before: String?
         let result = try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
@@ -1577,7 +1576,13 @@ final class Windows: @unchecked Sendable {
             guard value.context.elements.expires > ProcessInfo.processInfo.systemUptime,
                   actionable(node, in: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
-            if requestedText != nil { before = attribute(node, kAXValueAttribute) as? String }
+            if requestedText != nil {
+                before = Self.readTextBaseline {
+                    var raw: CFTypeRef?
+                    let status = AXUIElementCopyAttributeValue(node, kAXValueAttribute as CFString, &raw)
+                    return (status, raw as? String)
+                }
+            }
             try access.check()
             return latest.row
         }) {
@@ -1591,7 +1596,7 @@ final class Windows: @unchecked Sendable {
         if let requestedText {
             // Safari web inputs accept the AX write but can leave the page's value unchanged.
             let applied = try Self.confirmTextWrite(
-                requestedText, before: before, subrole: subrole, until: requestDeadline,
+                requestedText, before: before, until: requestDeadline,
                 now: { ProcessInfo.processInfo.systemUptime },
                 sleep: Thread.sleep(forTimeInterval:),
                 live: live,
@@ -1602,15 +1607,25 @@ final class Windows: @unchecked Sendable {
         return result
     }
 
+    /// Reads the baseline text value before writing, retrying once on a transient `.cannotComplete`.
+    static func readTextBaseline(_ read: () -> (AXError, String?)) -> String? {
+        let (status, value) = read()
+        if status == .cannotComplete {
+            let (retryStatus, retryValue) = read()
+            return retryStatus == .success ? retryValue : nil
+        }
+        return status == .success ? value : nil
+    }
+
     /// Polls `read` until a text write applies or the short readback window ends.
     /// Fast native fields pass on the first read; async AX trees get up to 200 ms.
-    static func confirmTextWrite(_ requested: String, before: String?, subrole: String?,
+    static func confirmTextWrite(_ requested: String, before: String?,
                                  until limit: TimeInterval,
                                  now: () -> TimeInterval,
                                  sleep: (TimeInterval) -> Void,
                                  live: () throws -> Void,
                                  read: () -> String?) throws -> Bool {
-        guard subrole != kAXSecureTextFieldSubrole, let before, requested != before else { return true }
+        guard let before, requested != before else { return true }
         let deadline = min(limit, now() + 0.2)
         var sawValue = false
         while true {
@@ -1620,7 +1635,10 @@ final class Windows: @unchecked Sendable {
                 if after != before { return true }
             }
             let remaining = deadline - now()
-            guard remaining > 1e-6 else { return !sawValue }
+            guard remaining > 1e-6 else {
+                try live()
+                return !sawValue
+            }
             sleep(min(0.02, remaining))
         }
     }
