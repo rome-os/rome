@@ -69,6 +69,8 @@ type ReturnOutcome =
    *  the existing handling rather than guessing. */
   | { connectionFailed: string };
 
+const SESSION_PROBE_TIMEOUT_MS = 3000;
+
 /**
  * Whether this browser holds a dashboard session, or null when it can't tell.
  *
@@ -84,8 +86,6 @@ type ReturnOutcome =
  * a dashboard session as a `guardian`, so this reads as a negative rather than
  * an enumeration of the kinds that count.
  */
-const SESSION_PROBE_TIMEOUT_MS = 3000;
-
 async function sessionProbe(): Promise<boolean | null> {
   try {
     // The page waits on this answer, so a hung request must not hold it.
@@ -398,11 +398,6 @@ export default function CallbackPage() {
   // sent. On a "Connection failed" page (`connection`) a code with no sentence
   // of its own reads as a connection that did not finish, not a sign-in.
   function readable(reason: string, connection = false) {
-    // These two describe a sign-in link; a connection only did not finish.
-    if (connection && (reason === "missing_state" || reason === "missing_handoff"))
-      return t("callback.errorConnectionUnfinished");
-    if (reason === "missing_state") return t("callback.errorMissingState");
-    if (reason === "missing_handoff") return t("callback.errorMissingHandoff");
     if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
     if (reason === "access_denied") return t("callback.errorAccessDenied");
     if (reason === "consent_declined") return t("callback.errorConsentDeclined");
