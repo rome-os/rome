@@ -42,9 +42,7 @@ export function orderTopicChats<T>(
         ...chat,
         channels,
         older:
-          place.pinnedAt === null &&
-          place.unread === 0 &&
-          place.activityAt <= now - OLDER_AFTER_MS,
+          place.pinnedAt === null && place.unread === 0 && place.activityAt <= now - OLDER_AFTER_MS,
       };
     });
 }
