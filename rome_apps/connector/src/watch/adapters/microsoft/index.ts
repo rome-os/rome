@@ -63,7 +63,7 @@ async function ensureWatch(
   env: WatchEnv,
   dryRun: boolean,
 ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }> {
-  const depositUrl = await env.relayDepositUrl();
+  const depositUrl = await env.relayEndpointUrl("microsoft");
   if (!depositUrl) return { ok: false, error: NO_RELAY_REASON };
   if (dryRun) {
     const check = await run(env, OUTLOOK_WATCH_ACTION, { dryRun: true });
