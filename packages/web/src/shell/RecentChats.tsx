@@ -495,7 +495,11 @@ export function RecentChats({
   // The router renders a navigation as a transition, so the location stays
   // on the old chat until the new one has rendered, which takes a moment
   // when the old one is long. The row a click opens is marked at once, as an
-  // urgent update, and gives way when the location arrives.
+  // urgent update, and gives way when the location arrives. It is set once
+  // the link has taken the click, as the click bubbles: the browser draws a
+  // mark at once, so one set on the click's way down could draw the row
+  // elsewhere, such as out of Older, before its link's handler ran, and the
+  // browser then loaded the whole page.
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
   useEffect(() => setOpeningSessionId(null), [routeSessionId]);
   const activeSessionId = openingSessionId ?? routeSessionId;
@@ -1183,7 +1187,7 @@ export function RecentChats({
           <ScrollArea
             className="min-h-0 flex-1"
             viewportClassName={`px-2 pb-3 ${compactHeader ? "pt-0" : "pt-2"}`}
-            viewportProps={{ onClickCapture: markOpening }}
+            viewportProps={{ onClick: markOpening }}
           >
             <NewChatRow
               kind={mode === "concierge" ? "topic" : "chat"}
