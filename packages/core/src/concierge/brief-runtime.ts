@@ -1,6 +1,5 @@
 import { createLogger } from "../logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { MAX_IMPORTANT_LINES } from "./alerts.js";
 import { randomUUID } from "node:crypto";
 import type { ConciergeBriefsRepository, BriefLease } from "../db/repositories/concierge-briefs.js";
 import {
@@ -142,11 +141,12 @@ export class ConciergeBriefRuntime {
         await this.deps.repository.stage(lease, [], chatId, "", at);
         return { items: 0, ran: false };
       }
-      scope = { lease, context, chatId, candidates: bounded, published: false, itemCount: 0 };
+      const referenced = bounded.map((item, index) => ({ ...item, ref: `item:${index + 1}` }));
+      scope = { lease, context, chatId, candidates: referenced, published: false, itemCount: 0 };
       this.scopes.set(lease.id, scope);
       const ran = await this.deps.turn(
         chatId,
-        briefPrompt(bounded, context, context.slot === "now" ? [] : evidence),
+        briefPrompt(referenced, context, context.slot === "now" ? [] : evidence),
         lease.id,
         context,
       );
@@ -232,8 +232,7 @@ export class ConciergeBriefRuntime {
         throw new Error("Publication already attempted; run-level recovery required");
       if (scope.published) throw new Error("This brief already published or chose silence");
       if (scope.superseded) throw new Error("Source facts changed; restart this proactive run");
-      const limit = scope.context.slot === "now" ? MAX_IMPORTANT_LINES : 6;
-      const selected = validateBriefDraft(draft, scope.candidates, limit);
+      const selected = validateBriefDraft(draft, scope.candidates);
       const context = { ...scope.context, now: this.now() };
       if (this.deps.canPublish && !(await this.deps.canPublish(context)))
         throw new Error("Proactive publication paused or quiet");
@@ -256,12 +255,19 @@ export class ConciergeBriefRuntime {
       }
       const keys = new Set(allowed.map(briefFactKey));
       const items = validateDeadlineRisks(
-        selected.filter((item) => keys.has(briefFactKey(item))),
+        selected.items.filter((item) => keys.has(briefFactKey(item))),
         briefCandidates(fresh, context, new Set(), true, true),
         context,
         told,
       );
-      const text = renderBrief(items, allowed, limit);
+      // The message is the Concierge's own words, so an item cannot be cut
+      // out of it: one that was told or changed meanwhile sends it back.
+      const gone = selected.items.filter((item) => !items.some((kept) => kept.id === item.id));
+      if (gone.length)
+        throw new Error(
+          `Already told, or changed since this brief started: ${gone.map((item) => item.id).join(", ")}. Write the message again without them, or publish no items.`,
+        );
+      const text = renderBrief({ text: selected.text, items }, scope.candidates, allowed);
       const messageId = `brief:${randomUUID()}`;
       if (
         !(await this.deps.repository.stage(

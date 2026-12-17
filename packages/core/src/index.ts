@@ -2260,6 +2260,7 @@ async function main() {
         ...context,
         timeZone: context.timeZone ?? (await ownerTimezone(context.owner)),
       }),
+    stoppedChats: () => providerFailures.cards(),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
   startConciergeFollowing(concierge, {

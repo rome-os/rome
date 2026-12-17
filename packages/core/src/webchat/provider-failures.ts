@@ -66,7 +66,7 @@ const PROVIDER_NAMES: Record<DefaultModelProvider, string> = {
   rome_credits: "Rome credits",
 };
 
-function providerName(provider: DefaultModelProvider): string {
+export function providerName(provider: DefaultModelProvider): string {
   return PROVIDER_NAMES[provider];
 }
 

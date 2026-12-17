@@ -7,6 +7,7 @@
 // passes on a task chat's card as it is.
 
 import { randomUUID } from "node:crypto";
+import { BRIEF_TEXT_LIMIT } from "./brief.js";
 import { pushBody } from "./push.js";
 import { ownPrompts, turnPrompts as turnPromptsOf } from "./reply-target.js";
 import { approvalLine, taskCardLine } from "./task-cards.js";
@@ -1374,21 +1375,22 @@ export async function buildConciergeTools(
     {
       name: "brief_publish",
       description:
-        "Publish this proactive selection: at most six items for a scheduled brief, or the supplied important-mail batch. This works only in a code-started brief turn. Use the ids and fingerprints supplied, and plain factual text without URLs. The code adds source links and checks permissions, duplicate facts and the six-item limit. Empty items means silence.",
+        "Publish this proactive brief or important-mail batch as one message in your own words. This works only in a code-started brief turn. " +
+        "text is the whole message, in Markdown. Mark the words that tell each item as [words](item:N), using its ref: the code links them to its source, or leaves them plain when it has no link. Write no other links or URLs. " +
+        "items lists every candidate the message tells, with the id and fingerprint supplied. The code checks permissions and that each is still new before sending, and records them as told. No items and no text means silence.",
       inputSchema: {
         type: "object",
         required: ["items"],
         properties: {
+          text: { type: "string", maxLength: BRIEF_TEXT_LIMIT },
           items: {
             type: "array",
-            maxItems: 40,
             items: {
               type: "object",
-              required: ["id", "fingerprint", "text"],
+              required: ["id", "fingerprint"],
               properties: {
                 id: { type: "string" },
                 fingerprint: { type: "string" },
-                text: { type: "string", maxLength: 1000 },
                 deadlineRisk: {
                   type: "object",
                   additionalProperties: false,
