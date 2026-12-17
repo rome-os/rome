@@ -95,7 +95,7 @@ export async function migrateLegacyWebhook(
   let deletedDuplicates = 0;
   for (const hook of [...relayHooks, ...legacyHooks]) {
     if (hook.id === canonical.id) continue;
-    await input.client.deleteHook(hook.id);
+    await deleteIfPresent(input.client, hook.id);
     deletedDuplicates += 1;
   }
 
@@ -104,9 +104,20 @@ export async function migrateLegacyWebhook(
 
 async function deleteWithRetry(client: LegacyGithubHookClient, hookId: number): Promise<void> {
   try {
-    await client.deleteHook(hookId);
+    await deleteIfPresent(client, hookId);
   } catch {
+    await deleteIfPresent(client, hookId);
+  }
+}
+
+/** Deletes a hook of Rome's; one GitHub no longer has is already what the caller wants. */
+async function deleteIfPresent(client: LegacyGithubHookClient, hookId: number): Promise<void> {
+  try {
     await client.deleteHook(hookId);
+  } catch (err) {
+    const status =
+      typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+    if (status !== 404 && status !== 410) throw err;
   }
 }
 

@@ -41,7 +41,7 @@ function ensure(
   names: { asked: string; github: string } = { asked: "acme/widgets", github: "acme/widgets" },
 ) {
   const { client, ops } = makeClient(hooks);
-  const secret = rs.fn(async () => "s3cret");
+  const secret = rs.fn(async () => ({ value: "s3cret", minted: false }));
   const run = ensureGithubEvent({
     client,
     targetName: names.asked,
@@ -145,10 +145,35 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       legacyUrls: [RELAY_URL],
       event: "push",
       dryRun: false,
-      secret: async () => "s3cret",
+      secret: async () => ({ value: "s3cret", minted: false }),
     });
     expect(state).toBe("existing");
     expect(ops).toEqual(["list", "list", "update:3", "create", "list"]);
+  });
+
+  it("fails when GitHub refuses the move and the secret was just minted", async () => {
+    const { client, ops } = makeClient([hook(3, RELAY_URL, ["push", "issues"])]);
+    client.updateHook = async (hookId) => {
+      ops.push(`update:${hookId}`);
+      throw Object.assign(new Error("validation failed"), { status: 422 });
+    };
+    client.createHook = async () => {
+      ops.push("create");
+      throw new Error("create refused");
+    };
+    const run = ensureGithubEvent({
+      client,
+      targetName: "acme/widgets",
+      targetField: "repository.full_name",
+      canonicalName: async () => "acme/widgets",
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL],
+      event: "push",
+      dryRun: false,
+      secret: async () => ({ value: "fresh", minted: true }),
+    });
+    await expect(run).rejects.toThrow("create refused");
+    expect(ops).toEqual(["list", "list", "update:3", "create"]);
   });
 
   it("fails when GitHub made the replacement but its answer was lost", async () => {
@@ -177,7 +202,7 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       legacyUrls: [RELAY_URL],
       event: "push",
       dryRun: false,
-      secret: async () => "s3cret",
+      secret: async () => ({ value: "s3cret", minted: false }),
     });
     await expect(run).rejects.toThrow("connection reset");
     expect(ops).toEqual(["list", "list", "update:3", "create", "list"]);
@@ -209,7 +234,7 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       legacyUrls: [RELAY_URL],
       event: "push",
       dryRun: false,
-      secret: async () => "s3cret",
+      secret: async () => ({ value: "s3cret", minted: false }),
     });
     await expect(run).rejects.toThrow("create refused");
     expect(ops).toEqual(["list", "list", "update:3", "create", "list"]);
@@ -234,7 +259,7 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       legacyUrls: [RELAY_URL],
       event: "push",
       dryRun: false,
-      secret: async () => "s3cret",
+      secret: async () => ({ value: "s3cret", minted: false }),
     });
     await expect(run).rejects.toThrow("delete refused");
     expect(ops).toEqual([
@@ -246,6 +271,31 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       "delete:3",
       "list",
     ]);
+  });
+
+  it("counts an old hook that is already gone as deleted", async () => {
+    const { client, ops } = makeClient([hook(3, RELAY_URL, ["push"])]);
+    client.updateHook = async (hookId) => {
+      ops.push(`update:${hookId}`);
+      throw Object.assign(new Error("not found"), { status: 404 });
+    };
+    client.deleteHook = async (hookId) => {
+      ops.push(`delete:${hookId}`);
+      throw Object.assign(new Error("not found"), { status: 404 });
+    };
+    const state = await ensureGithubEvent({
+      client,
+      targetName: "acme/widgets",
+      targetField: "repository.full_name",
+      canonicalName: async () => "acme/widgets",
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL],
+      event: "push",
+      dryRun: false,
+      secret: async () => ({ value: "s3cret", minted: false }),
+    });
+    expect(state).toBe("existing");
+    expect(ops).toEqual(["list", "list", "update:3", "create:push", "delete:3"]);
   });
 
   it("deletes the old hook on a second try after one failure", async () => {
@@ -268,7 +318,7 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       legacyUrls: [RELAY_URL],
       event: "push",
       dryRun: false,
-      secret: async () => "s3cret",
+      secret: async () => ({ value: "s3cret", minted: false }),
     });
     expect(state).toBe("existing");
     expect(ops).toEqual(["list", "list", "create:push", "delete:3", "delete:3"]);
@@ -289,7 +339,7 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
       legacyUrls: [RELAY_URL],
       event: "push",
       dryRun: false,
-      secret: async () => "s3cret",
+      secret: async () => ({ value: "s3cret", minted: false }),
     });
     await expect(run).rejects.toThrow("server error");
     expect(ops).toEqual(["list", "list", "update:1", "list"]);
