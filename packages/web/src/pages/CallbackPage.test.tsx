@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
@@ -374,12 +374,51 @@ describe("CallbackPage return-leg routing", () => {
           { status: 200 },
         ),
     });
-    renderCallback("?error=access_denied&state=s-denied");
+    renderCallback("?error=server_error&state=s-denied");
 
     expect(await screen.findByText(/Authorization was declined/i)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/oauth/redeem"))).toBe(
       false,
     );
+  });
+
+  it("says a declined consent on a matched setup in the reader's language", async () => {
+    stubFetch({
+      setupReturn: () =>
+        new Response(
+          JSON.stringify({
+            matched: true,
+            cid: "setup-3",
+            accepted: true,
+            state: { status: "failed", reason: "Authorization was declined." },
+          }),
+          { status: 200 },
+        ),
+      identity: () => new Response(null, { status: 401 }),
+    });
+    await i18n.changeLanguage("zh-CN");
+    try {
+      renderCallback("?error=access_denied&state=s-denied-zh");
+      expect(await screen.findByText(/访问被拒绝/)).toBeTruthy();
+      expect(screen.queryByText(/Authorization was declined/i)).toBeNull();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it("does not replay a failed return leg when the language changes", async () => {
+    const fetchMock = stubRedeemFailure("invalid_grant");
+    renderCallback("?handoff=h-lang&state=s-lang");
+    expect(await screen.findByText(/Rome Cloud rejected this sign-in link/i)).toBeTruthy();
+    const callsBefore = fetchMock.mock.calls.length;
+
+    try {
+      await act(() => i18n.changeLanguage("zh-CN"));
+      expect(await screen.findByText(/Rome Cloud 拒绝了此登录链接/)).toBeTruthy();
+      expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 });
 

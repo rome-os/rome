@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Spinner } from "@rome-os/ui/spinner";
 import { AuthScreen } from "@/components/auth-screen";
@@ -146,7 +147,13 @@ function handleOAuthReturnOnce(
       // after the guardian explicitly cancelled the connection in Rome.
       if (returned.state?.status === "cancelled") return { cancelled: true };
       if (returned.state?.status === "failed") {
-        const reason = returned.state.reason || fallbackError;
+        // A declined consent is the provider's own code; keep it so the page
+        // can say it in the reader's language. Any other reason is the
+        // server's sentence and shows as it is.
+        const reason =
+          providerError === "access_denied"
+            ? providerError
+            : returned.state.reason || fallbackError;
         if (!(await hasDashboardSession())) return { connectionFailed: reason };
         return { setupFailed: reason, redirect: connectionPath(returned.connectionKind) };
       }
@@ -237,7 +244,7 @@ async function redeemOAuthHandoff(
 }
 
 export default function CallbackPage() {
-  const { t, i18n } = useTranslation("auth");
+  const { t } = useTranslation("auth");
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const handoff = searchParams.get("handoff");
@@ -334,6 +341,9 @@ export default function CallbackPage() {
         }
         // The detail page cannot re-attach to a finished setup, so the
         // callback tells the guardian a fix ended the connection it fixed.
+        // The singleton, not the hook's: the hook hands back a new wrapper on
+        // each language change, and a dependency on it would replay this
+        // single-use return leg.
         const endedNotice = i18n.t("connections.accounts.endedAnother", { ns: "settings" });
         if (outcome.ended) toast(endedNotice);
         navigate(outcome.redirect, { replace: true });
@@ -349,7 +359,7 @@ export default function CallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [handoff, state, providerError, navigate, i18n]);
+  }, [handoff, state, providerError, navigate]);
 
   function readable(reason: string) {
     if (reason === "missing_state") return t("callback.errorMissingState");
