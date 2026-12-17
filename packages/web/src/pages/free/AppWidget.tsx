@@ -48,6 +48,11 @@ interface AppWidgetProps {
    * resolution via the app-web-sdk bridge.
    */
   interaction?: boolean;
+  /**
+   * False when the chat takes no comments, as a chat on a connection, which is
+   * read only: the app's page then offers no Ask Rome.
+   */
+  takesComments?: boolean;
   /** In-app route — rides the src path (`/full/apps/<appId>/<route>`). */
   route?: string;
   /** Flat scalar params appended to the src as query keys (e.g. `orderId`). */
@@ -60,6 +65,7 @@ export function AppWidget({
   placementId,
   sessionId,
   interaction,
+  takesComments: chatTakesComments = true,
   route,
   params,
   dragging,
@@ -138,7 +144,7 @@ export function AppWidget({
   // chat not made yet takes none: its draft would not keep them. Its first
   // message makes it, and the page is told then.
   const eventBus = useWorkspaceEventBus();
-  const takesComments = eventBus !== null && Boolean(sessionId);
+  const takesComments = eventBus !== null && Boolean(sessionId) && chatTakesComments;
   const takesRef = useRef(takesComments);
   takesRef.current = takesComments;
   const nameRef = useRef(frameTitle);

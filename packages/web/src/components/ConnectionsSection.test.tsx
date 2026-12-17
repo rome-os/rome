@@ -524,9 +524,19 @@ describe("ConnectionsSection — search", () => {
     expect(kindsIn(connectedList())).toEqual(["telegram"]);
     expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
 
-    // Email's detail says its agent replies to email.
+    // Email's detail says its agent replies to email, and Gmail's that it
+    // sends replies.
     fireEvent.change(input, { target: { value: "replies" } });
-    expect(kindsIn(addList())).toEqual(["email"]);
+    expect(kindsIn(addList()).sort()).toEqual(["email", "google"]);
+  });
+
+  it("matches every line of what a kind does, not only the first", () => {
+    renderSection(mixed());
+    // Gmail's first line is about reading; sending is on its second.
+    fireEvent.change(screen.getByLabelText("Search connections"), {
+      target: { value: "approve each exact message" },
+    });
+    expect(kindsIn(addList())).toEqual(["google"]);
   });
 
   it("says when nothing matches, and clears on Escape", () => {

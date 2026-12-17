@@ -2,6 +2,7 @@ import { SourceLabel } from "@/components/chat/reply/SourceLabel";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
 import type { ReplyDrawing } from "@/components/chat/reply/reply-drawing";
 import { memo, useMemo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { ConciergeBubble } from "@/components/chat/ConciergeBubble";
@@ -31,8 +32,18 @@ const GUARDIAN_BUBBLE_GAP = "mt-4";
 
 // The same bubble reparses nothing while the transcript re-renders around it;
 // a message's identity changes on every reload, so compare what it shows.
+// `own` is false for a message someone said on a chat on a connection's
+// platform: it reads as received, on the start side.
 const GuardianBubble = memo(
-  function GuardianBubble({ msg, arrival }: { msg: ChatMessage; arrival?: number }) {
+  function GuardianBubble({
+    msg,
+    arrival,
+    own = true,
+  }: {
+    msg: ChatMessage;
+    arrival?: number;
+    own?: boolean;
+  }) {
     const text = useMemo(() => userMessageText(msg.content), [msg.content]);
     const reaction = useReaction(msg);
     const status = useMessageStatus(msg);
@@ -40,7 +51,7 @@ const GuardianBubble = memo(
     // of the column, as the agent's is.
     return (
       <ConciergeBubble
-        side="end"
+        side={own ? "end" : "start"}
         copyText={text}
         createdAt={msg.createdAt}
         feedbackTurn={null}
@@ -65,7 +76,7 @@ const GuardianBubble = memo(
         <UserMessageBubble
           msg={msg}
           text={text}
-          own
+          own={own}
           badge={<ReactionBadge reaction={reaction} status={status} />}
         />
       </ConciergeBubble>
@@ -77,7 +88,8 @@ const GuardianBubble = memo(
     prev.msg.inputState === next.msg.inputState &&
     prev.msg.reaction === next.msg.reaction &&
     prev.msg.status === next.msg.status &&
-    prev.arrival === next.arrival,
+    prev.arrival === next.arrival &&
+    prev.own === next.own,
 );
 
 // Each `say` call is its own message, so each text part is its own bubble,
@@ -225,6 +237,7 @@ export const ConciergeGroup = memo(function ConciergeGroup({
   /** How the group's messages draw their replies, by message id. */
   drawings?: ReadonlyMap<string, ReplyDrawing>;
 }) {
+  const { t } = useTranslation("chat");
   return (
     <div
       className={cn(
@@ -234,16 +247,26 @@ export const ConciergeGroup = memo(function ConciergeGroup({
         group.sender === "guardian" ? "items-end" : "items-start",
       )}
     >
+      {/* Someone on the platform is named over their messages, as on iOS. */}
+      {group.sender === "participant" ? (
+        <span
+          data-participant-name
+          className="-mb-3 max-w-full truncate px-1 text-aux text-muted-foreground"
+        >
+          {group.entries[0]?.message.sender?.name?.trim() || t("senderParticipant")}
+        </span>
+      ) : null}
       {group.entries.map((entry) => {
         const side = group.sender === "guardian" ? "items-end" : "items-start";
         const drawing = drawings?.get(entry.message.id);
         const box = { "data-join": drawing?.join };
         const bubble = (
           <>
-            {group.sender === "guardian" ? (
+            {group.sender !== "agent" ? (
               <GuardianBubble
                 key={entry.message.id}
                 msg={entry.message}
+                own={group.sender === "guardian"}
                 arrival={arrival(entry.message.id)["data-arrival"]}
               />
             ) : (

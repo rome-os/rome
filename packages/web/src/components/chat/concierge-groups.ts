@@ -63,10 +63,17 @@ export type ConciergeItem =
   | {
       kind: "group";
       key: string;
-      sender: "guardian" | "agent";
+      /**
+       * `participant` is someone who said it on a chat on a connection's
+       * platform: their messages read as received, by name, as iOS draws them.
+       */
+      sender: ConciergeSender;
       entries: ConciergeEntry[];
       typing: boolean;
     };
+
+/** Who a group of a Concierge transcript is from. */
+export type ConciergeSender = "guardian" | "agent" | "participant";
 
 const UNREAD_DIVIDER: ConciergeItem = { kind: "unread", key: "unread-divider" };
 
@@ -223,13 +230,14 @@ export function buildConciergeItems(
         outage?: ProviderOutagePart;
       }
     | { kind: "unread" }
-    | { kind: "group"; sender: "guardian" | "agent"; messages: ChatMessage[] };
+    | { kind: "group"; sender: ConciergeSender; who?: string; messages: ChatMessage[] };
   const slots: Slot[] = [];
   let group: Extract<Slot, { kind: "group" }> | null = null;
   let previous: ChatMessage | null = null;
-  let previousSender: "guardian" | "agent" | null = null;
+  let previousSender: ConciergeSender | null = null;
 
-  const add = (message: ChatMessage, sender: "guardian" | "agent") => {
+  // `who` tells one person on a platform from another.
+  const add = (message: ChatMessage, sender: ConciergeSender, who?: string) => {
     const at = Date.parse(message.createdAt);
     const before = previous ? Date.parse(previous.createdAt) : Number.NaN;
     const known = !Number.isNaN(at) && !Number.isNaN(before);
@@ -257,8 +265,14 @@ export function buildConciergeItems(
       previous !== null &&
       previousSender === "agent" &&
       replyTarget(previous) === target;
-    if (!group || separate || group.sender !== sender || (gap >= GROUP_GAP_MS && !sameReply)) {
-      group = { kind: "group", sender, messages: [] };
+    if (
+      !group ||
+      separate ||
+      group.sender !== sender ||
+      group.who !== who ||
+      (gap >= GROUP_GAP_MS && !sameReply)
+    ) {
+      group = { kind: "group", sender, who, messages: [] };
       slots.push(group);
     }
     group.messages.push(message);
@@ -288,7 +302,11 @@ export function buildConciergeItems(
             name: sender.name,
           });
         }
-      } else if (isRenderable(row.message)) add(row.message, "guardian");
+      } else if (isRenderable(row.message)) {
+        // Someone on a chat on a connection's platform said it, not its owner.
+        if (sender?.kind === "participant") add(row.message, "participant", sender.accountId);
+        else add(row.message, "guardian");
+      }
     } else if (row.kind === "agent") {
       for (const message of row.messages) {
         // Only a Concierge chat's transcript is grouped here, and any of them may switch.

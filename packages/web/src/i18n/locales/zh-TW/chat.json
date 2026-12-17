@@ -247,6 +247,7 @@
     "openApp": "開啟 {{name}}",
     "openFile": "開啟 {{name}}"
   },
+  "senderParticipant": "某人",
   "senderGuardian": "守護者",
   "inputState": {
     "queued": "等待加入對話",
@@ -1034,7 +1035,6 @@
     "model": "模型"
   },
   "connectionChat": {
-    "loadFailed": "無法載入這個對話。",
     "platform": "原平台",
     "readOnly": "大家在 {{platform}} 上和 Rome 對話。請在那裡回覆：這個頁面不會傳送任何訊息。",
     "readOnlyUnreachable": "這個對話的帳號已不再連線，仍可閱讀記錄。"

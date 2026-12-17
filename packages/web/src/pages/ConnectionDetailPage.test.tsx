@@ -387,7 +387,9 @@ describe("ConnectionDetailPage — enablement bullets", () => {
     renderDetail("google");
 
     expect(
-      await screen.findByText("Read your Gmail, and send messages only after you approve each one"),
+      await screen.findByText(
+        "Send new mail and replies, with Cc, Bcc and attachments, only after you approve each exact message",
+      ),
     ).toBeTruthy();
   });
 });

@@ -59,6 +59,7 @@ function StubChat({
   onSessionNotFound,
   variant,
   conciergeName,
+  connection,
 }: ChatProps) {
   return (
     <>
@@ -66,6 +67,7 @@ function StubChat({
         data-testid="session-chat"
         data-variant={variant ?? "default"}
         data-concierge-name={conciergeName}
+        data-connection={connection?.platform}
       >
         {mainAgentDisplayName}
       </div>
@@ -437,7 +439,7 @@ describe("ChatComponent Concierge chats", () => {
     }
   });
 
-  it("opens a chat on a connection read only, with no composer", async () => {
+  it("opens a chat on a connection as a topic chat, with where it is", async () => {
     const chatId = "channel:discord_app:301";
     renderChatComponent(
       { sessionId: chatId },
@@ -457,14 +459,9 @@ describe("ChatComponent Concierge chats", () => {
       `/chat/${chatId}`,
     );
     await waitFor(() =>
-      expect(document.querySelector(`[data-connection-chat="${chatId}"]`)).toBeTruthy(),
+      expect(screen.getByTestId("session-chat").getAttribute("data-variant")).toBe("concierge"),
     );
-    expect(screen.queryByTestId("session-chat")).toBeNull();
-    expect(
-      screen.getByText(
-        "People talk with Rome here on Discord. Reply there: Rome doesn't send anything from this page.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByTestId("session-chat").getAttribute("data-connection")).toBe("discord");
   });
 });
 

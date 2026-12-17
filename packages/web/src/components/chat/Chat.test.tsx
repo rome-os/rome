@@ -1,11 +1,11 @@
 // @rstest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { forwardRef, memo, useImperativeHandle, type ReactNode } from "react";
+import { forwardRef, memo, useContext, useImperativeHandle, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ChatSession } from "@/lib/chat-types";
+import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
@@ -15,7 +15,8 @@ import { requestConciergeJump } from "@/components/concierge/concierge-jump";
 import { searchJumpState } from "@/lib/chat-search-jump";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
 import { useReplyDraft } from "@/components/chat/reply/reply-draft";
-import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
+import { MessageSharingContext, ShareMessageButton } from "@/components/chat/ShareMessageButton";
+import { WidgetHostContext } from "@/components/chat/entries/widget-ui/turn-fields";
 import type { ConciergeActivity } from "@rome/api-types/concierge-activity";
 import { taskLink } from "@rome/api-types/task-link";
 import { SlotOutlet, SlotProvider, useSlotOutlet } from "@/components/slot";
@@ -260,8 +261,10 @@ rs.mock("@/components/chat/MessageList", () => ({
     unreadFrom,
     contentRef,
     tail,
+    feedback,
   }: {
     tail?: ReactNode;
+    feedback?: boolean;
     unreadFrom?: string | null;
     contentRef: (node: HTMLElement | null) => void;
     onOpenStoredTrace: (target: unknown) => void;
@@ -287,6 +290,10 @@ rs.mock("@/components/chat/MessageList", () => ({
         data-output-links={useOutputLinks() ? "true" : ""}
         data-unread-from={unreadFrom ?? ""}
         data-writing={live.writing?.writing ? "true" : ""}
+        data-feedback={feedback ? "true" : ""}
+        data-reply={useReplyDraft() ? "true" : ""}
+        data-sharing={useContext(MessageSharingContext) ? "true" : ""}
+        data-widgets-read-only={useContext(WidgetHostContext)?.readOnly ? "true" : ""}
       >
         {live.identity.name}
       </div>
@@ -875,6 +882,48 @@ describe("Chat trace in the tool pane", () => {
 });
 
 describe("Chat read marking", () => {
+  it("reads a chat on a connection again every 15 s, and marks it read only when a message came", async () => {
+    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { listSessionMessages, markSessionRead } = await import("@/lib/chat-api");
+    const said = (id: string, at: string) =>
+      ({
+        id,
+        sessionId: "channel-1",
+        role: "user",
+        content: JSON.stringify([{ type: "text", content: id }]),
+        createdAt: at,
+      }) as ChatMessage;
+    const first = said("m1", "2026-12-17T10:00:00.000Z");
+    rs.mocked(listSessionMessages).mockResolvedValue([first]);
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("channel-1"));
+    const reads = () => rs.mocked(listSessionMessages).mock.calls.length;
+    const marks = () => rs.mocked(markSessionRead).mock.calls.length;
+    const before = { reads: reads(), marks: marks() };
+    // Nothing new was said: it reads, and sends no read.
+    await act(async () => {
+      rs.advanceTimersByTime(15_000);
+    });
+    await waitFor(() => expect(reads()).toBe(before.reads + 1));
+    expect(marks()).toBe(before.marks);
+    // Someone said something on the platform: it is read.
+    rs.mocked(listSessionMessages).mockResolvedValue([
+      first,
+      said("m2", "2026-12-17T10:01:00.000Z"),
+    ]);
+    await act(async () => {
+      rs.advanceTimersByTime(15_000);
+    });
+    await waitFor(() => expect(marks()).toBe(before.marks + 1));
+  });
+
   it("clears the chat's unread mark in the cached lists, and refetches none of them for a pinned chat", async () => {
     const { markSessionRead } = await import("@/lib/chat-api");
     const client = queries();
@@ -3434,6 +3483,69 @@ describe("Chat Concierge empty state", () => {
       "navbar.archive",
       "navbar.delete",
     ]);
+  });
+
+  it("opens a chat on a connection as a topic chat, read only, with only Settings and Pin", async () => {
+    const user = userEvent.setup();
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "plans",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      canChangeSettings: true,
+    });
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    // The transcript, its jump to latest and the header are a topic chat's.
+    const list = await screen.findByTestId("message-list");
+    // Nothing in it writes to the chat.
+    expect(list.getAttribute("data-feedback")).toBe("");
+    expect(list.getAttribute("data-reply")).toBe("");
+    expect(list.getAttribute("data-sharing")).toBe("");
+    expect(list.getAttribute("data-widgets-read-only")).toBe("true");
+    expect(screen.getByRole("button", { name: "jumpToLatest" })).toBeTruthy();
+    // Its people speak on their platform: a line stands where the composer would be.
+    expect(document.querySelector("[data-connection-chat-note]")?.textContent).toBe(
+      "connectionChat.readOnly",
+    );
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "navbar.more" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "concierge.menu.outputs",
+      "recentChats.topicSettings",
+      "recentChats.pin",
+    ]);
+  });
+
+  it("offers a chat on a connection's pin only to the owner who keeps it", async () => {
+    const user = userEvent.setup();
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "plans",
+      pinnedAgentMention: null,
+      archivedAt: null,
+      canChangeSettings: false,
+    });
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: false }}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "navbar.more" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "concierge.menu.outputs",
+      "recentChats.topicSettings",
+    ]);
+    expect(document.querySelector("[data-connection-chat-note]")?.textContent).toBe(
+      "connectionChat.readOnlyUnreachable",
+    );
   });
 
   it("offers Settings and Share chat but no Archive or Delete for the main chat, and all of them for a topic chat", async () => {
