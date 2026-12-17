@@ -12,6 +12,8 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 ## Regions
 
+The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision below says so: a wide column for approvals, two buttons for a yes-or-no decision, and a theme toggle at the foot in place of the language picker until Cloud is translated.
+
 | Region | Component | Choices |
 |---|---|---|
 | Frame | `AuthScreen` | `app-canvas` ground, no sidebar, no card. One 320px column, centered on both axes. |
@@ -30,7 +32,7 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 **Only the mark, the title, buttons and one-line links are centered.** On `/callback` the title "Sign-in failed" is centered, and the two-line reason under it starts at the left edge. Centered lines that wrap each start somewhere else, so paragraphs, fields and errors start left.
 
-**A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device` use a 448px column with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
+**A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device`, once amantru/rome-cloud#450 lands, use a 448px column with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
 
 **The title takes the Display role.** On `/join` it names the person who sent the invite. The title is the only heading on the screen, so it is the screen's one hero moment. Title and Section are for headings inside a page or a card.
 
@@ -40,11 +42,13 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 **Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a white fill and a border. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
-**An error is one sentence under the action it belongs to.** On `/login` a failed Rome Cloud sign-in reads "Sign-in failed. Please try again." under the button. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
+**An error is a short message under the action it belongs to, with a way to recover when there is one.** On `/login` a failed Rome Cloud sign-in reads "Sign-in failed. Please try again." under the button. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
 
 **Before the reader lets something act for them, the screen names their account and what is asking.** On Rome Cloud's `/device` an account row shows the email with "Switch account" as a link, and then the computer's name, above Approve and Deny. A browser often holds an old session, and approving with the wrong account binds the computer to someone else.
 
 **While the step starts, the button keeps its color and shows a spinner.** On `/connect` it reads "Opening Rome Cloud…". A faded primary button reads as broken, not as working.
+
+**A yes-or-no decision puts its two buttons side by side, the refusal first in outline.** On Rome Cloud's `/device`, Deny and Approve computer share one row, so neither answer hides below the other.
 
 **The language picker sits at the foot.** The reader is not signed in yet, so Settings, where the language normally changes, is out of reach.
 
