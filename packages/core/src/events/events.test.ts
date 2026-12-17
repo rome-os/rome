@@ -100,7 +100,32 @@ describe("Events", () => {
     expect(keptRows()).toHaveLength(1);
   });
 
-  it("hands data over 256 KB to listeners, keeps it as {}, and still catches its repeat", async () => {
+  it("keeps no data for an event no subscription owes, and hands the data to listeners", async () => {
+    const heard: Event[] = [];
+    events.listen(MAIL, (e) => {
+      heard.push(e);
+    });
+    events.publish(MAIL, mail("1"));
+    await settle();
+    expect(heard.map((e) => e.data)).toEqual([{ mailbox: "a@x", subject: "1" }]);
+    expect(keptRows().map((row) => [row.eventId, row.data])).toEqual([["1", {}]]);
+  });
+
+  it("hands on an event to a listener removed after its publish, but not to one added after it", async () => {
+    const heard: string[] = [];
+    const stopFirst = events.listen(MAIL, (e) => {
+      heard.push(`first ${e.id}`);
+    });
+    events.publish(MAIL, mail("1"));
+    stopFirst();
+    events.listen(MAIL, (e) => {
+      heard.push(`second ${e.id}`);
+    });
+    await settle();
+    expect(heard).toEqual(["first 1"]);
+  });
+
+  it("hands data over 256 KB to listeners, and still catches its repeat", async () => {
     const heard: Event[] = [];
     events.listen(MAIL, (e) => {
       heard.push(e);
@@ -183,7 +208,7 @@ describe("Events", () => {
     });
     await settle();
     expect(heard).toEqual(["committed"]);
-    expect(keptRows()).toMatchObject([{ seq: 1, data: { subject: "committed" } }]);
+    expect(keptRows()).toMatchObject([{ seq: 1 }]);
   });
 
   it("hands on only after the caller's transaction commits", async () => {

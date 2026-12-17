@@ -53,8 +53,6 @@ const jsonObject = z.record(z.string(), z.json());
 /** At least one character, and no control characters. */
 const NAME = /^[^\x00-\x1f\x7f]+$/;
 const MAX_ID = 200;
-/** The most an event's data can hold, written as JSON. */
-const MAX_DATA_BYTES = 256 * 1024;
 /** How long a topic remembers an event id. Services repeat a delivery for up to seven days. */
 const REPEAT_WINDOW_MS = 8 * 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
@@ -127,16 +125,12 @@ export class Events {
     if (typeof publisher !== "string" || publisher.length < 1 || publisher.length > MAX_ID) {
       throw new EventsError("invalid_event", `publisher must be 1–${MAX_ID} characters`);
     }
-    let written: string;
     let data: EventData;
     try {
-      written = JSON.stringify(event.data);
-      data = jsonObject.parse(JSON.parse(written)) as EventData;
+      data = jsonObject.parse(JSON.parse(JSON.stringify(event.data))) as EventData;
     } catch (error) {
       throw new EventsError("invalid_event", `data must be a JSON object: ${messageOf(error)}`);
     }
-    // Listeners still get data too big to keep, from memory.
-    const tooBig = Buffer.byteLength(written) > MAX_DATA_BYTES;
     const id = event.id ?? randomUUID();
     const at = new Date(this.now());
     const result = this.db.transaction((tx) => {
@@ -160,7 +154,9 @@ export class Events {
           eventId: id,
           publisher,
           orderingKey: orderingKey ?? null,
-          data: tooBig ? {} : data,
+          // Data is kept only while a subscription owes the event, and none
+          // does yet. Listeners get it from memory.
+          data: {},
           publishedAt: at,
         })
         .returning({ seq: eventsTable.seq })
@@ -225,9 +221,7 @@ export class Events {
       .where(eq(eventsTable.seq, seq))
       .get();
     if (!kept) return;
-    const current = this.listeners.get(event.topic);
     for (const listener of listeners) {
-      if (!current?.has(listener)) continue;
       try {
         const done = inContext(() => listener(event));
         if (done instanceof Promise) {
@@ -249,8 +243,9 @@ export class Events {
 
   /**
    * Hands the listener each event published on the topic from now until the
-   * returned function is called. Nothing is kept for it: an event published
-   * while Rome is down, or before this call, never reaches it.
+   * returned function is called, including one published before that call
+   * and handed on after it. Nothing is kept for it: an event published while
+   * Rome is down, or before this call, never reaches it.
    */
   listen(topic: string, listener: Listener): () => void {
     checkName(topic, "topic");

@@ -282,6 +282,63 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toEqual([{ n: 1 }]);
   });
 
+  it("fires once, with the new activation, on an event published just before it activated again", async () => {
+    const fired: string[] = [];
+    const routine = buildRoutine({ id: "r-1", trigger: { type: "event-bus", eventName: "evt" } });
+    await provider.activate(routine, async () => void fired.push("old"));
+    publish(bus, { name: "evt" });
+    provider.deactivate("r-1");
+    await provider.activate(routine, async () => void fired.push("new"));
+    await flush();
+    expect(fired).toEqual(["new"]);
+  });
+
+  it("does not fire on an event published just before it was deactivated", async () => {
+    const fired: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({ id: "r-1", trigger: { type: "event-bus", eventName: "evt" } }),
+      async (p) => void fired.push(p),
+    );
+    publish(bus, { name: "evt" });
+    provider.deactivate("r-1");
+    await flush();
+    expect(fired).toEqual([]);
+  });
+
+  it("does not fire on its old topic's event once it activated again on another topic", async () => {
+    const fired: Record<string, unknown>[] = [];
+    await provider.activate(
+      buildRoutine({ id: "r-1", trigger: { type: "event-bus", eventName: "old" } }),
+      async (p) => void fired.push(p),
+    );
+    publish(bus, { name: "old" });
+    await provider.activate(
+      buildRoutine({ id: "r-1", trigger: { type: "event-bus", eventName: "new" } }),
+      async (p) => void fired.push(p),
+    );
+    await flush();
+    expect(fired).toEqual([]);
+  });
+
+  it("activates a routine whose event name no event can have, and never fires it", async () => {
+    const fired: Record<string, unknown>[] = [];
+    for (const [id, eventName] of [
+      ["tab", "order\tcreated"],
+      ["newline", "order.created\n"],
+      ["empty", ""],
+    ]) {
+      await provider.activate(
+        buildRoutine({ id, trigger: { type: "event-bus", eventName } }),
+        async (p) => void fired.push(p),
+      );
+      expect(provider.isActive(id)).toBe(true);
+      provider.deactivate(id);
+    }
+    publish(bus, { name: "order.created" });
+    await flush();
+    expect(fired).toEqual([]);
+  });
+
   it("stops firing after deactivate and reflects isActive", async () => {
     const fired: Record<string, unknown>[] = [];
     await provider.activate(

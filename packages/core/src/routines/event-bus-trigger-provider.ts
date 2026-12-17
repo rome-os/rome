@@ -3,7 +3,7 @@ import { withoutSessionActor } from "../access/session-actor.js";
 import type { TriggerProvider } from "./trigger-provider.js";
 import type { EventBusTrigger, EventFilterCondition, Routine } from "./types.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
-import type { Event, Events } from "../events/events.js";
+import { EventsError, type Event, type Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("event-bus-trigger");
@@ -60,9 +60,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     const registration: Registration = {
       routine,
       fire,
-      stopListening: this.events.listen(trigger.eventName, (event) =>
-        this.onEvent(routine.id, event),
-      ),
+      stopListening: this.listen(routine, trigger.eventName),
     };
     this.registrations.set(routine.id, registration);
     const deadline = trigger.once ? deadlineOf(routine) : null;
@@ -92,6 +90,27 @@ export class EventBusTriggerProvider implements TriggerProvider {
     });
   }
 
+  /**
+   * The listener reads the routine's registration when the event comes, so an
+   * event published just before the routine activates again fires the new
+   * activation once.
+   */
+  private listen(routine: Routine, eventName: string): () => void {
+    try {
+      return this.events.listen(eventName, (event) => this.onEvent(routine.id, event));
+    } catch (error) {
+      if (!(error instanceof EventsError) || error.code !== "invalid_name") throw error;
+      // Routine creation lets such a name through, and no event can have it,
+      // so the routine stays active and never matches.
+      log.warn("event-bus routine waits for an event name no event can have", {
+        routineId: routine.id,
+        name: routine.name,
+        eventName,
+      });
+      return () => {};
+    }
+  }
+
   deactivate(routineId: string): void {
     const registration = this.registrations.get(routineId);
     registration?.deadline?.stop();
@@ -116,6 +135,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     if (!registration) return;
     const { routine, fire } = registration;
     const trigger = routine.trigger as EventBusTrigger;
+    if (trigger.eventName !== event.topic) return;
     if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) return;
     if (trigger.filter && !matchesFilter(trigger.filter, event.data)) return;
     if (trigger.once) {
