@@ -267,8 +267,10 @@ export class Events {
     clearInterval(this.pruneTimer);
   }
 
-  /** Deletes events whose eight days are over. */
-  /** A failed prune is tried again at the next hour; it must not end the process. */
+  /**
+   * Deletes events whose eight days are over. A failed prune is tried again
+   * at the next hour; it must not end the process.
+   */
   private prune(): void {
     try {
       this.db
