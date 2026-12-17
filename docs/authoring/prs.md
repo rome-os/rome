@@ -125,13 +125,15 @@ The gate is green only when all of these hold:
 
 - The PR touches no risky path: a database schema or migration, a design or domain doc, a view a person sees, an app SDK or the API types, or the gate's own files. The list is `RISKY_PATHS` in [`scripts/merge-gate.mjs`](../../scripts/merge-gate.mjs).
 - The PR adds at most 400 lines, not counting lockfiles and snapshots.
-- The author is a member of the repository.
-- A `Code Review` from an account other than the author's approves the head commit, and no reviewer's latest verdict is short of APPROVE.
+- The author has write access to the repository.
+- A `Code Review` from an account other than the author's approves the head commit. No reviewer's latest verdict is short of APPROVE, and no person's request for changes is open.
 - The PR does not carry the `needs-human` label.
 
-A PR that breaks one of the first three rules gets `needs-human` and waits for its owner, the person whose account opened it. The owner releases it by adding `human-approved`, which turns the gate green whatever else it found. A new push removes `human-approved`, because the owner approved the commits they saw. Anyone may add `needs-human` to hold a PR, and the gate never removes it.
+Only a review from an account with write access counts, and a dismissed review counts for nothing.
 
-An agent never adds `human-approved` unless its owner said to merge that PR. GitHub cannot tell an owner from their agent, since both use one account, so this rule holds only because agents keep it.
+A PR that breaks one of the first three rules gets `needs-human` and waits for its owner, the person whose account opened it. The owner releases it by posting a review whose whole body is `human-approved`. GitHub ties a review to the commit it was posted on, so the release covers that commit alone, and a new push needs a new one. A release turns the gate green whatever else it found. Anyone may add `needs-human` to hold a PR, and the gate never removes it.
+
+An agent never posts `human-approved` unless its owner said to merge that PR. GitHub cannot tell an owner from their agent, since both use one account, so this rule holds only because agents keep it.
 
 ## Tone
 

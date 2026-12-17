@@ -3,40 +3,48 @@ import test from "node:test";
 import { judge, MAX_ADDED_LINES, riskyPathReasons } from "./merge-gate.mjs";
 
 const HEAD = "abc123";
+const WRITERS = new Set(["author", "reviewer"]);
 
-function file(filename, additions = 10) {
-  return { filename, additions };
+function file(filename, additions = 10, previous_filename) {
+  return { filename, additions, previous_filename };
 }
 
 function review(
   login,
-  heading,
-  { commit = HEAD, at = "2026-01-01T00:00:00Z", association = "MEMBER" } = {},
+  body,
+  { commit = HEAD, at = "2026-01-01T00:00:00Z", state = "COMMENTED" } = {},
 ) {
-  return {
-    user: { login },
-    body: `## ${heading}\n\nSummary.`,
-    commit_id: commit,
-    submitted_at: at,
-    author_association: association,
-  };
+  return { user: { login }, body, commit_id: commit, submitted_at: at, state };
 }
 
-function pr({ labels = [], association = "MEMBER", draft = false } = {}) {
+function verdict(login, heading, options) {
+  return review(login, `## ${heading}\n\nSummary.`, options);
+}
+
+function pr({ labels = [], author = "author", draft = false, changedFiles } = {}) {
   return {
-    user: { login: "author" },
-    author_association: association,
+    user: { login: author },
     draft,
     head: { sha: HEAD },
     labels: labels.map((name) => ({ name })),
+    changed_files: changedFiles,
   };
 }
 
-const ORDINARY_FILES = [file("packages/core/src/chats/list.ts")];
-const APPROVED = [review("reviewer", "Code Review: ✅ APPROVE")];
+const ORDINARY = [file("packages/core/src/chats/list.ts")];
+const APPROVED = [verdict("reviewer", "Code Review: ✅ APPROVE")];
+
+function verdictOf({ files = ORDINARY, reviews = APPROVED, ...prFields } = {}) {
+  return judge({
+    pr: pr({ changedFiles: files.length, ...prFields }),
+    files,
+    reviews,
+    writers: WRITERS,
+  }).verdict;
+}
 
 test("an ordinary change another account approved merges by itself", () => {
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews: APPROVED }).verdict, "merge");
+  assert.equal(verdictOf(), "merge");
 });
 
 test("each risky group holds the PR for its owner", () => {
@@ -45,94 +53,101 @@ test("each risky group holds the PR for its owner", () => {
     "rome_apps/dream/src/db/schema.ts",
     "docs/design/connections.md",
     "packages/web/src/components/chat/Composer.tsx",
+    "rome_apps/connector/src/web/login-card.tsx",
     "ios/Rome/Views/ChatView.swift",
     "packages/app-runtime-sdk/src/index.ts",
     ".github/workflows/merge-gate.yml",
     "scripts/merge-gate.mjs",
   ]) {
-    const result = judge({ pr: pr(), files: [file(path)], reviews: APPROVED });
-    assert.equal(result.verdict, "human", path);
+    assert.equal(verdictOf({ files: [file(path)] }), "human", path);
   }
 });
 
+test("a file renamed out of a risky tree still holds the PR", () => {
+  const files = [file("scripts/old-ci.yml", 0, ".github/workflows/ci.yml")];
+  assert.equal(verdictOf({ files }), "human");
+});
+
 test("a test or story beside a view is not a view", () => {
-  assert.deepEqual(
-    riskyPathReasons([file("packages/web/src/components/chat/Composer.test.tsx")]),
-    [],
-  );
+  assert.deepEqual(riskyPathReasons([file("packages/web/src/chat/Composer.test.tsx")]), []);
   assert.deepEqual(riskyPathReasons([file("packages/ui/src/Button.stories.tsx")]), []);
 });
 
 test("a PR over the size limit waits for its owner, and lockfile lines do not count", () => {
   const big = [file("packages/core/src/a.ts", MAX_ADDED_LINES + 1)];
-  assert.equal(judge({ pr: pr(), files: big, reviews: APPROVED }).verdict, "human");
+  assert.equal(verdictOf({ files: big }), "human");
   const locked = [file("packages/core/src/a.ts", MAX_ADDED_LINES), file("pnpm-lock.yaml", 5000)];
-  assert.equal(judge({ pr: pr(), files: locked, reviews: APPROVED }).verdict, "merge");
+  assert.equal(verdictOf({ files: locked }), "merge");
+});
+
+test("a file list GitHub cut short holds the PR", () => {
+  assert.equal(verdictOf({ changedFiles: 3001 }), "human");
 });
 
 test("the author's own account cannot approve its PR", () => {
-  const reviews = [review("author", "Code Review: ✅ APPROVE")];
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews }).verdict, "wait");
+  assert.equal(verdictOf({ reviews: [verdict("author", "Code Review: ✅ APPROVE")] }), "wait");
 });
 
-test("an account without write access cannot approve", () => {
-  const reviews = [review("stranger", "Code Review: ✅ APPROVE", { association: "NONE" })];
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews }).verdict, "wait");
+test("an account without write access can neither approve nor release", () => {
+  assert.equal(verdictOf({ reviews: [verdict("stranger", "Code Review: ✅ APPROVE")] }), "wait");
+  const release = [review("stranger", "human-approved")];
+  assert.equal(verdictOf({ files: [file("docs/design/a.md")], reviews: release }), "human");
 });
 
 test("an approval of an earlier commit does not cover the head commit", () => {
-  const reviews = [review("reviewer", "Code Review: ✅ APPROVE", { commit: "old" })];
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews }).verdict, "wait");
+  const reviews = [verdict("reviewer", "Code Review: ✅ APPROVE", { commit: "old" })];
+  assert.equal(verdictOf({ reviews }), "wait");
+});
+
+test("a dismissed approval counts for nothing", () => {
+  const reviews = [verdict("reviewer", "Code Review: ✅ APPROVE", { state: "DISMISSED" })];
+  assert.equal(verdictOf({ reviews }), "wait");
 });
 
 test("any reviewer's latest verdict short of APPROVE holds the PR", () => {
-  const reviews = [...APPROVED, review("author", "Code Review: 💬 COMMENT")];
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews }).verdict, "wait");
-  const design = [
-    ...APPROVED,
-    review("reviewer", "Design & Alternatives review: 🛑 REQUEST_CHANGES", { commit: "old" }),
-  ];
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews: design }).verdict, "wait");
+  assert.equal(
+    verdictOf({ reviews: [...APPROVED, verdict("author", "Code Review: 💬 COMMENT")] }),
+    "wait",
+  );
+  const design = verdict("reviewer", "Design & Alternatives review: 🛑 REQUEST_CHANGES", {
+    commit: "old",
+  });
+  assert.equal(verdictOf({ reviews: [...APPROVED, design] }), "wait");
 });
 
 test("a later verdict replaces the same reviewer's earlier one", () => {
   const reviews = [
-    review("reviewer", "Code Review: 🛑 REQUEST_CHANGES", { at: "2026-01-01T00:00:00Z" }),
-    review("reviewer", "Code Review: ✅ APPROVE", { at: "2026-01-01T01:00:00Z" }),
+    verdict("reviewer", "Code Review: 🛑 REQUEST_CHANGES", { at: "2026-01-01T00:00:00Z" }),
+    verdict("reviewer", "Code Review: ✅ APPROVE", { at: "2026-01-01T01:00:00Z" }),
   ];
-  assert.equal(judge({ pr: pr(), files: ORDINARY_FILES, reviews }).verdict, "merge");
+  assert.equal(verdictOf({ reviews }), "merge");
+});
+
+test("changes a person requested hold the PR until they approve", () => {
+  const requested = review("author", "Please fix.", { state: "CHANGES_REQUESTED", commit: "old" });
+  assert.equal(verdictOf({ reviews: [...APPROVED, requested] }), "wait");
+  const approved = review("author", "", { state: "APPROVED", at: "2026-01-02T00:00:00Z" });
+  assert.equal(verdictOf({ reviews: [...APPROVED, requested, approved] }), "merge");
 });
 
 test("needs-human holds an otherwise ordinary PR", () => {
-  const result = judge({
-    pr: pr({ labels: ["needs-human"] }),
-    files: ORDINARY_FILES,
-    reviews: APPROVED,
-  });
-  assert.equal(result.verdict, "human");
+  assert.equal(verdictOf({ labels: ["needs-human"] }), "human");
 });
 
-test("human-approved releases a PR whatever else holds it", () => {
-  const result = judge({
-    pr: pr({ labels: ["needs-human", "human-approved"] }),
-    files: [file("docs/design/connections.md", 900)],
-    reviews: [],
-  });
-  assert.equal(result.verdict, "merge");
+test("a human-approved review releases the head commit whatever else holds it", () => {
+  const held = { labels: ["needs-human"], files: [file("docs/design/connections.md", 900)] };
+  assert.equal(verdictOf({ ...held, reviews: [review("author", "human-approved\n")] }), "merge");
 });
 
-test("a PR from outside the repository waits for a person", () => {
-  const result = judge({
-    pr: pr({ association: "CONTRIBUTOR" }),
-    files: ORDINARY_FILES,
-    reviews: APPROVED,
-  });
-  assert.equal(result.verdict, "human");
+test("a release does not cover commits pushed after it", () => {
+  const reviews = [...APPROVED, review("author", "human-approved", { commit: "old" })];
+  assert.equal(verdictOf({ files: [file("docs/design/a.md")], reviews }), "human");
+});
+
+test("a PR whose author cannot write waits for a person", () => {
+  assert.equal(verdictOf({ author: "stranger" }), "human");
 });
 
 test("a draft does not merge", () => {
-  assert.equal(
-    judge({ pr: pr({ draft: true }), files: ORDINARY_FILES, reviews: APPROVED }).verdict,
-    "wait",
-  );
+  assert.equal(verdictOf({ draft: true }), "wait");
 });

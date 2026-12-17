@@ -2,7 +2,7 @@
 // their reasons: docs/authoring/prs.md#merging.
 //
 // Every rule resolves doubt toward holding the PR. A PR held by mistake costs
-// its owner one label; a PR merged by mistake costs a revert.
+// its owner one review; a PR merged by mistake costs a revert.
 
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,7 @@ export const RISKY_PATHS = {
   "a view a person sees": [
     /^(ios|android)\//,
     /^packages\/(ui|web|web-content|desktop-base-web|rome-node-ui|rome-node-web)\/.*\.(tsx|css|svg|png)$/,
+    /^rome_apps\/[^/]+\/src\/web\//,
   ],
   "an app SDK or the API types": [
     /^packages\/(app-runtime-sdk|app-web-sdk|api-types)\//,
@@ -50,27 +51,29 @@ const NOT_A_VIEW = /\.(test|spec|stories)\.[a-z]+$|\/(__tests__|mock|e2e)\//;
 /** Files whose added lines nobody reads, so they do not count toward the size. */
 const UNCOUNTED = /(^|\/)pnpm-lock\.yaml$|\.snap$|\/meta\/[^/]+\.json$/;
 
-/** Accounts whose word counts: people with write access to the repository. */
-const MEMBERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+/** The whole body of the review an owner posts to release a PR. */
+const RELEASE = /^\s*human-approved\s*$/i;
 
 const VERDICT_HEADING = /^## (.+?):\s+(?:\S+\s+)?(APPROVE|REQUEST_CHANGES|COMMENT)\s*$/m;
 
 /** The reasons a changed file list holds a PR, one per risky group it touches. */
 export function riskyPathReasons(files) {
+  // A rename out of a risky tree changes that tree as much as a rename into it.
+  const paths = files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
   const reasons = [];
   for (const [group, patterns] of Object.entries(RISKY_PATHS)) {
-    const hit = files.find(
-      (f) =>
-        patterns.some((p) => p.test(f.filename)) &&
-        !(group === "a view a person sees" && NOT_A_VIEW.test(f.filename)),
+    const hit = paths.find(
+      (path) =>
+        patterns.some((p) => p.test(path)) &&
+        !(group === "a view a person sees" && NOT_A_VIEW.test(path)),
     );
-    if (hit) reasons.push(`touches ${group}: \`${hit.filename}\``);
+    if (hit) reasons.push(`touches ${group}: \`${hit}\``);
   }
   return reasons;
 }
 
 /**
- * The latest verdict each member holds per kind of review, read from the
+ * The latest verdict each writer holds per kind of review, read from the
  * heading the review bot writes. A review the bot replaced carries no heading,
  * so it drops out by itself.
  */
@@ -78,7 +81,7 @@ function latestVerdicts(reviews) {
   const latest = new Map();
   for (const r of reviews) {
     const heading = VERDICT_HEADING.exec(r.body ?? "");
-    if (!heading || !MEMBERS.has(r.author_association)) continue;
+    if (!heading) continue;
     const key = `${r.user.login}\n${heading[1]}`;
     const previous = latest.get(key);
     if (previous && previous.submitted_at > r.submitted_at) continue;
@@ -93,12 +96,28 @@ function latestVerdicts(reviews) {
   return [...latest.values()];
 }
 
+/** The writers whose latest GitHub review, approve or request changes, asks for changes. */
+function changeRequesters(reviews) {
+  const latest = new Map();
+  for (const r of reviews) {
+    if (r.state !== "APPROVED" && r.state !== "CHANGES_REQUESTED") continue;
+    const previous = latest.get(r.user.login);
+    if (!previous || previous.submitted_at <= r.submitted_at) latest.set(r.user.login, r);
+  }
+  return [...latest.values()]
+    .filter((r) => r.state === "CHANGES_REQUESTED")
+    .map((r) => r.user.login);
+}
+
 /** Why the reviews do not yet let the PR merge, or an empty list when they do. */
 export function reviewReasons({ author, headSha, reviews }) {
   const verdicts = latestVerdicts(reviews);
-  const reasons = verdicts
-    .filter((v) => v.verdict !== "APPROVE")
-    .map((v) => `${v.login}'s ${v.kind} says ${v.verdict}`);
+  const reasons = [
+    ...verdicts
+      .filter((v) => v.verdict !== "APPROVE")
+      .map((v) => `has a ${v.kind} from ${v.login} that says ${v.verdict}`),
+    ...changeRequesters(reviews).map((login) => `has changes requested by ${login}`),
+  ];
   const independent = verdicts.some(
     (v) =>
       v.login !== author &&
@@ -107,31 +126,42 @@ export function reviewReasons({ author, headSha, reviews }) {
       v.commit === headSha,
   );
   if (!independent) {
-    reasons.push("no Code Review approves the head commit from an account other than the author's");
+    reasons.push(
+      "has no Code Review that approves the head commit from an account other than the author's",
+    );
   }
   return reasons;
 }
 
 /**
  * Judges one PR. `merge` lets it merge by itself, `wait` holds it until the
- * reviews change, and `human` holds it until its owner adds `human-approved`.
- * `human-approved` wins over every reason: the owner's decision is final.
+ * reviews change, and `human` holds it until its owner releases it.
+ *
+ * `writers` holds the logins with write access to the repository. Only their
+ * reviews count, and a dismissed review counts for nothing. A writer releases
+ * a PR by posting a review whose body is `human-approved`. GitHub ties a
+ * review to the commit it was posted on, so a release covers that commit alone
+ * and wins over every reason there: the owner's decision is final.
  */
-export function judge({ pr, files, reviews }) {
-  const labels = pr.labels.map((l) => l.name);
-  if (labels.includes("human-approved")) {
-    return { verdict: "merge", reasons: ["released by its owner with `human-approved`"] };
+export function judge({ pr, files, reviews, writers }) {
+  const counted = reviews.filter((r) => r.state !== "DISMISSED" && writers.has(r.user.login));
+  const release = counted.find((r) => r.commit_id === pr.head.sha && RELEASE.test(r.body ?? ""));
+  if (release) {
+    return { verdict: "merge", reasons: [`was released by ${release.user.login} for this commit`] };
   }
+
   const human = riskyPathReasons(files);
   const added = files
     .filter((f) => !UNCOUNTED.test(f.filename))
     .reduce((sum, f) => sum + f.additions, 0);
   if (added > MAX_ADDED_LINES) human.push(`adds ${added} lines, over ${MAX_ADDED_LINES}`);
-  if (!MEMBERS.has(pr.author_association)) human.push("its author is not a member");
-  if (labels.includes("needs-human")) human.push("carries `needs-human`");
+  // GitHub lists at most 3,000 files, and an unlisted file may be a risky one.
+  if (files.length !== pr.changed_files) human.push("changes more files than GitHub lists");
+  if (!writers.has(pr.user.login)) human.push("has an author without write access");
+  if (pr.labels.some((l) => l.name === "needs-human")) human.push("carries `needs-human`");
   if (human.length > 0) return { verdict: "human", reasons: human };
 
-  const wait = reviewReasons({ author: pr.user.login, headSha: pr.head.sha, reviews });
+  const wait = reviewReasons({ author: pr.user.login, headSha: pr.head.sha, reviews: counted });
   if (pr.draft) wait.push("is a draft");
   if (wait.length > 0) return { verdict: "wait", reasons: wait };
   return { verdict: "merge", reasons: [] };
@@ -161,31 +191,38 @@ async function everyPage(path) {
   }
 }
 
+/** The logins among `logins` with write access. A lookup that fails counts as no access. */
+async function writersAmong(logins) {
+  const checked = await Promise.all(
+    [...new Set(logins)].map(async (login) => {
+      const access = await github(`/collaborators/${login}/permission`).catch(() => null);
+      return access?.permission === "admin" || access?.permission === "write" ? login : null;
+    }),
+  );
+  return new Set(checked.filter(Boolean));
+}
+
 async function main() {
   const number = process.env.PR_NUMBER;
-  let pr = await github(`/pulls/${number}`);
+  const pr = await github(`/pulls/${number}`);
+  // A review event fires for every PR. Only `main` requires this check, and a
+  // PR retargeted to it is judged again by the `edited` event.
   if (pr.base.ref !== pr.base.repo.default_branch) {
     console.log("Not a pull request into the default branch, so the gate has no say.");
     return;
-  }
-  // The owner approved the commits they saw, not the ones pushed since.
-  if (
-    process.env.EVENT_ACTION === "synchronize" &&
-    pr.labels.some((l) => l.name === "human-approved")
-  ) {
-    await github(`/issues/${number}/labels/human-approved`, { method: "DELETE" });
-    pr = await github(`/pulls/${number}`);
   }
   const [files, reviews] = await Promise.all([
     everyPage(`/pulls/${number}/files`),
     everyPage(`/pulls/${number}/reviews`),
   ]);
-  const { verdict, reasons } = judge({ pr, files, reviews });
+  const writers = await writersAmong([pr.user.login, ...reviews.map((r) => r.user.login)]);
+  const { verdict, reasons } = judge({ pr, files, reviews, writers });
 
   const headline = {
     merge: "This pull request may merge once CI is green.",
-    wait: "This pull request waits for its reviews. Its owner can release it with `human-approved`.",
-    human: "This pull request waits for its owner. Add `human-approved` to release it.",
+    wait: "This pull request waits for its reviews. Its owner can release it with a review that says `human-approved`.",
+    human:
+      "This pull request waits for its owner. Post a review that says `human-approved` to release it.",
   }[verdict];
   const summary = [`### ${headline}`, ...reasons.map((r) => `- It ${r}.`)].join("\n");
   console.log(summary);

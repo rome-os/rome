@@ -3,15 +3,18 @@ name: Merge gate
 # Decides whether a pull request may merge without a person. `main` requires
 # this check, and auto-merge waits on it. Rules: docs/authoring/prs.md#merging.
 #
-# `pull_request_target` runs main's copy of this file, so a branch cannot edit
-# the gate into passing itself. A review event has no such variant and runs the
-# branch's copy. Both check out main, so the script that judges always comes
-# from main, and no step runs code from the pull request.
+# Both events run this file from the pull request, so a branch can edit it. The
+# script that judges is checked out from main, and a change under `.github/`
+# is one the script holds for the owner, so diff review is what catches a
+# weakened gate, as it is for every check in ci.yml. No step runs code from the
+# pull request.
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
+    # `edited` covers a pull request retargeted to main without a push.
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, labeled, unlabeled]
+  # An approval, a verdict and an owner's release all arrive as reviews.
   pull_request_review:
     types: [submitted, edited, dismissed]
 
@@ -21,8 +24,9 @@ permissions:
   issues: write
   pull-requests: write
 
-# Runs for one pull request queue instead of cancelling: the last run to finish
-# is the one GitHub reads, so it has to be the one that saw the latest state.
+# Runs for one pull request queue instead of cancelling. Every run reads the
+# pull request as it is when the run starts, so the last one to finish, which
+# is the one GitHub reads, saw the latest state.
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number }}
   cancel-in-progress: false
@@ -41,5 +45,4 @@ jobs:
       - env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          EVENT_ACTION: ${{ github.event.action }}
         run: node scripts/merge-gate.mjs
