@@ -278,10 +278,17 @@ function sourcesOf(name: string, data: unknown): ProviderSources {
           (k) => isObject(k) && typeof k.kind === "string" && Array.isArray(k.triggers),
         ) &&
         Array.isArray(w.options) &&
-        w.options.every((o) => isObject(o) && typeof o.key === "string"),
+        w.options.every((o) => isObject(o) && typeof o.key === "string") &&
+        (w.undelivered === undefined ||
+          (isObject(w.undelivered) &&
+            typeof w.undelivered.reason === "string" &&
+            Array.isArray(w.undelivered.kinds) &&
+            w.undelivered.kinds.every((k) => typeof k === "string"))),
     )
   ) {
-    throw refuse("a watch section without a service, a label, kinds or options");
+    throw refuse(
+      "a watch section without a service, a label, kinds or options, or with undelivered kinds of the wrong shape",
+    );
   }
   if (
     retires !== undefined &&

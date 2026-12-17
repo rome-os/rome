@@ -1364,6 +1364,12 @@ describe("watch providers", () => {
     rs.advanceTimersByTime(60_000);
     const { connectors } = await s.following().list();
     expect(connectors.map((c) => c.service)).toContain("linear");
+    catalogRef.current = {
+      ...sources(),
+      watch: sources().watch.map((w) => ({ ...w, undelivered: {} })),
+    } as unknown as ProviderSources;
+    rs.advanceTimersByTime(60_000);
+    expect((await s.following().list()).connectors.map((c) => c.service)).toContain("linear");
     rs.useRealTimers();
   });
 
