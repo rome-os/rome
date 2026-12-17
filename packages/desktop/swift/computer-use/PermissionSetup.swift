@@ -73,6 +73,21 @@ func hasMacOSPermissionAlerts(in rows: [[String: Any]], bundleID: (pid_t) -> Str
     }
 }
 
+/// replayd asks for ScreenCaptureKit consent through a top-most `CFUserNotification`, which
+/// UserNotificationCenter draws as an untitled modal panel.
+let userNotificationCenterPath = "/System/Library/CoreServices/UserNotificationCenter.app/Contents/MacOS/UserNotificationCenter"
+
+/// Only read after a ScreenCaptureKit call stalls, so a system alert at that moment is the likely cause.
+func hasScreenCaptureConsentAlert(in rows: [[String: Any]], executablePath: (pid_t) -> String?) -> Bool {
+    rows.contains { row in
+        guard row[kCGWindowIsOnscreen as String] as? Bool == true,
+              (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+              let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value, layer > 0,
+              let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return false }
+        return executablePath(pid) == userNotificationCenterPath
+    }
+}
+
 struct PermissionSetupRequest {
     let step: PermissionStep?
     let locale: HelperLocale
@@ -115,6 +130,7 @@ struct PermissionSetupState: Equatable {
     private(set) var showsAlertHint = false
     private var pendingPrompt: PermissionStep?
     private var attemptedTrustPrompt = false
+    private var prewarmedCapture = false
 
     init(step requested: PermissionStep?, granted: Set<PermissionStep>, alertsVisible: @autoclosure () -> Bool? = false) {
         self.granted = granted
@@ -144,6 +160,14 @@ struct PermissionSetupState: Equatable {
         guard let prompt = pendingPrompt, eligible(prompt) else { return nil }
         pendingPrompt = nil
         return prompt
+    }
+
+    /// Once Screen Recording is on, a first ScreenCaptureKit call raises the macOS consent alert
+    /// while the person is still at the Mac, instead of during an agent's first screenshot.
+    mutating func takeCapturePrewarm(screenRecording: Bool) -> Bool {
+        guard screenRecording, !prewarmedCapture else { return false }
+        prewarmedCapture = true
+        return true
     }
 
     mutating func takeAccessibilityTrustPrompt(trusted: Bool, macOS version: OperatingSystemVersion) -> Bool {

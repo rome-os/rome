@@ -104,6 +104,11 @@ function guidance(
         "blocked",
         "Ask the person to resolve the macOS password prompt before using the window.",
       ];
+    case "screen_capture_prompt_active":
+      return [
+        "blocked",
+        "A macOS system alert may be waiting for screen-access confirmation. Ask the person on the Mac to verify the alert names Rome and requests screen access before clicking Allow, then retry computer.bind if bind failed or call computer.refresh on the existing session.",
+      ];
     case "blocked_app":
     case "app_blocked":
       return [

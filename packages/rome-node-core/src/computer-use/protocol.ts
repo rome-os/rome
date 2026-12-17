@@ -26,6 +26,7 @@ const wireErrorCodes = [
   "console_unavailable",
   "screen_covered",
   "security_prompt_active",
+  "screen_capture_prompt_active",
   "accessibility_permission_required",
   "screen_recording_permission_required",
   "session_stopped",
@@ -163,6 +164,7 @@ export interface RequestParams {
     includeAccess?: boolean;
     promptCode?: boolean;
     coverCode?: boolean;
+    capturePromptCode?: boolean;
   };
   access_status: { afterRevision: number } | undefined;
   recheck_access: undefined;
@@ -592,12 +594,21 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "coverCode", "sessionApi") &&
+    hasOnlyKeys(
+      params,
+      "locale",
+      "includeAccess",
+      "promptCode",
+      "coverCode",
+      "capturePromptCode",
+      "sessionApi",
+    ) &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
     (params.locale === undefined || isString(params.locale)) &&
     (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
     (params.promptCode === undefined || typeof params.promptCode === "boolean") &&
-    (params.coverCode === undefined || typeof params.coverCode === "boolean"),
+    (params.coverCode === undefined || typeof params.coverCode === "boolean") &&
+    (params.capturePromptCode === undefined || typeof params.capturePromptCode === "boolean"),
   access_status: (params) =>
     params === undefined ||
     (isObject(params) &&

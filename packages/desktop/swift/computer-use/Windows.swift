@@ -741,6 +741,7 @@ final class Windows: @unchecked Sendable {
     private var verifyCaller: (() throws -> Void)?
     private var requestDeadline = TimeInterval.infinity
     private var timeoutCode = "request_timeout"
+    private var capturePromptCode = false
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let accessibilityGranted: () -> Bool
@@ -773,7 +774,11 @@ final class Windows: @unchecked Sendable {
         let startedAt = ProcessInfo.processInfo.systemUptime
         requestDeadline = request.windowBudgetMs.map { startedAt + Double($0) / 1000 } ?? .infinity
         timeoutCode = request.method == "act" ? "action_outcome_unknown" : "request_timeout"
-        defer { requestDeadline = .infinity }
+        capturePromptCode = request.capturePromptCode
+        defer {
+            requestDeadline = .infinity
+            capturePromptCode = false
+        }
         var result: [String: Any] = [:]
         var image: Wire.Image?
         switch request.method {
@@ -1879,7 +1884,7 @@ final class Windows: @unchecked Sendable {
                     image = try captureCall(check: { try live() }, until: deadline) {
                         SCScreenshotManager.captureImage(contentFilter: value.context.filter, configuration: config, completionHandler: $0)
                     }
-                } catch let failure as Failure where failure.code == "capture_failed" { return nil }
+                } catch let failure as Failure where Self.settleIgnoresCaptureFailure(failure) { return nil }
                 try live()
                 return image.dataProvider?.data as Data?
             }
@@ -1945,6 +1950,14 @@ final class Windows: @unchecked Sendable {
         return try Wire.Image(png: png as Data, width: image.width, height: image.height)
     }
 
+    static func settleIgnoresCaptureFailure(_ failure: Failure) -> Bool {
+        failure.code == "capture_failed" || failure.code == "screen_capture_prompt_active"
+    }
+
+    static func captureTimeoutFailure(alertVisible: Bool, capturePromptCode: Bool) -> Failure {
+        Failure(alertVisible && capturePromptCode ? "screen_capture_prompt_active" : "capture_failed")
+    }
+
     func captureCall<T>(check: () throws -> Void, until limit: TimeInterval = .infinity,
                         _ start: (@escaping @Sendable (T?, Error?) -> Void) -> Void) throws -> T {
         let result = CaptureResult<T>()
@@ -1958,7 +1971,12 @@ final class Windows: @unchecked Sendable {
         while result.ready.wait(timeout: .now() + min(0.05, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .timedOut {
             try check()
             try checkDeadline()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("capture_failed") }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                // macOS 15 and later hold ScreenCaptureKit while its one-time consent alert waits for the person.
+                throw Self.captureTimeoutFailure(alertVisible: Self.onScreen().map {
+                    hasScreenCaptureConsentAlert(in: $0, executablePath: WindowServerRows.executablePath)
+                } == true, capturePromptCode: capturePromptCode)
+            }
         }
         guard let value = result.value else { throw Failure("capture_failed") }
         return value
