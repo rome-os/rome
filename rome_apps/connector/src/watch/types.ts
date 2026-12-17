@@ -3,6 +3,7 @@
 // each source implements. The actions and the shared code reach a source only
 // through its adapter, found in the registry, and never name one.
 
+import type { RelayService } from "../api/relay-webhook.js";
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import type { ActiveTrigger } from "../api/composio-client.js";
 
@@ -141,6 +142,8 @@ export interface ComposioEnv {
 export interface WatchEnv {
   app: AppActionRuntimeDeps;
   relayDepositUrl(): Promise<string | null>;
+  /** Where `service` posts its events; null when this Rome has no mailbox. */
+  relayEndpointUrl(service: RelayService): Promise<string | null>;
   composio: ComposioEnv;
 }
 

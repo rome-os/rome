@@ -378,10 +378,13 @@ describe("connector API GitHub webhook outbox", () => {
     return { db, sqlite };
   }
 
-  async function githubDelivery(deliveryId: string): Promise<RomeAppApiRequest> {
+  async function githubDelivery(
+    deliveryId: string,
+    path = ["webhook"],
+  ): Promise<RomeAppApiRequest> {
     const body = JSON.stringify({ action: "created", issue: { number: 7 } });
     return {
-      path: ["webhook"],
+      path,
       method: "POST",
       headers: {
         host: "rome.test",
@@ -432,6 +435,24 @@ describe("connector API GitHub webhook outbox", () => {
         sqlite.prepare("SELECT published_at FROM connector__emitted_events").get(),
       ).toMatchObject({ published_at: expect.any(Number) }),
     );
+    sqlite.close();
+  });
+
+  it("takes a delivery on GitHub's own path, and no path that names no service", async () => {
+    const { db, sqlite } = migratedDb();
+    const ctx = {
+      db,
+      repositories: { settings: { get: async () => null, set: async () => {} } },
+      runAction: rs.fn(async () => ({ status: "ok" })),
+      log: { debug: rs.fn(), warn: rs.fn(), error: rs.fn(), info: rs.fn() },
+    } as unknown as RomeAppContext;
+    const api = createApiHandler(ctx);
+
+    const own = await api.handle(await githubDelivery("delivery-1", ["webhook", "github"]));
+    const unknown = await api.handle(await githubDelivery("delivery-2", ["webhook", "nope"]));
+
+    expect(own.status).toBe(200);
+    expect(unknown.status).toBe(404);
     sqlite.close();
   });
 

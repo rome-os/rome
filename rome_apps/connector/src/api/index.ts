@@ -46,7 +46,7 @@ import {
   MICROSOFT_DEPOSIT_HEADER,
   MICROSOFT_SIGNATURE_HEADER,
 } from "./microsoft-webhook.js";
-import { resolveRelayDepositUrl } from "./relay-webhook.js";
+import { isRelayService, resolveRelayDepositUrl } from "./relay-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 import { buildTopic } from "./topic.js";
 import {
@@ -196,7 +196,14 @@ class ComposioApiHandler implements RomeAppApiHandler {
       if (method === "GET" && path === "events") {
         return await this.handleListEvents(request);
       }
-      if (method === "POST" && path === "webhook") {
+      // A service posts to its own path below the route, or, from before it
+      // had one, to the route itself. The headers say which service it is.
+      if (
+        method === "POST" &&
+        request.path[0] === "webhook" &&
+        (request.path.length === 1 ||
+          (request.path.length === 2 && isRelayService(request.path[1])))
+      ) {
         return await this.handleWebhook(request);
       }
 
@@ -204,7 +211,9 @@ class ComposioApiHandler implements RomeAppApiHandler {
     } catch (err) {
       // The relay drops terminal 4xx responses. Webhook processing failures must
       // stay retryable even when an upstream lookup rejects Rome's credential.
-      if (path !== "webhook" && isComposioAuthenticationError(err)) return authenticationError();
+      if (request.path[0] !== "webhook" && isComposioAuthenticationError(err)) {
+        return authenticationError();
+      }
       // Retryable: the next request tries to confirm the project again.
       if (err instanceof ComposioProjectUnconfirmedError) {
         return jsonError(503, "composio_project_unconfirmed", err.message);
