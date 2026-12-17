@@ -44,7 +44,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 ## Behavior at the edges
 
-1. **`publish` keeps an event on its topic and answers whether it was new or a repeat. Trying again with the same event id within eight days is always safe.** Not yet true: W16b makes it true.
+1. **`publish` keeps an event on its topic and answers whether it was new or a repeat. Trying again with the same event id within eight days of its first publish is always safe; a repeat does not extend the eight days.** Not yet true: W16b makes it true.
    - Data is kept as JSON writes it: a date becomes its string and an undefined field is left out.
    - Data that is not a JSON object, an event id, ordering key or publisher that is empty or over 200 characters, or a topic or key with control characters, is refused with an error, and nothing is kept.
    - Data over 256 KB reaches listeners but is owed to no subscription, as the mail store skipped large mail before; a warning names the topic, the event id and each subscription skipped.
@@ -52,7 +52,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
    - An app publishes through the app SDK's `EventPublisher`, which takes the same optional event id and ordering key. An app that leaves them out publishes events that are each new and in no order. The Connector app, which ships with Rome, sets them on mail: the event id is the mailbox and message id, hashed when that is over 200 characters, as some Outlook ids are; mail with no mailbox or no message id uses the id the Connector gave that webhook delivery. The ordering key is the mailbox. Not yet true: W16c makes it true.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
-   - The same event id published more than eight days after the first is a new event. Listeners get it, and so does each subscription that has settled the first. A subscription that still owes the first keeps the first, with its data and its place in line, and is not owed the new one.
+   - The same event id published more than eight days after the first is a new event. Listeners get it, and so does every subscription except one that still owes the first; that one keeps the first, with its data and its place in line.
 
 2. **`subscribe` makes the named subscription on a topic, or finds it again.** Not yet true: W16c makes it true for mail.
    - It owes each event published after its first call in this run, and whatever it was still owed when Rome last stopped. An event published in this run before that first call is not owed to it. Calling it again changes nothing it owes.
@@ -66,7 +66,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - At most ten events of one subscription are with its handler at once.
    - A second handler while one is attached is refused.
    - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked: no test covers either log.
-   - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept.
+   - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept. The event id names the happening, not the publish: a handler that has done the work for an id may skip it again, even when the id comes back after eight days as a new event.
    - Requires: the handler is safe to run twice for one event, since Rome may stop after the handler finished and before its answer was kept.
 
 4. **`retryNow` gives the subscription's owed events again at once, without waiting out the delay.** It works with no handler attached too: the events go as soon as one is. An event whose handler is running when it is called, and that answers not yet, is given again at once. Case: mail owed while a Gmail connection was broken goes again as soon as the connection is fixed, not up to an hour later. Not yet true: W16c makes it true for mail.
@@ -90,7 +90,7 @@ It uses no other part of Rome.
 ### Chosen
 
 - **`publish` is synchronous and joins the caller's transaction.** better-sqlite3 runs a transaction without waiting, so only a synchronous call can join one. This is for Watch once it moves into core: a reader can then save where it read up to and publish what it read in one step, and never publish twice or lose an event between the two. No caller joins a transaction yet.
-- **Events adds no table.** It keeps owed events in the delivery table that mail already used. Each publish also writes one record row there, owed to nobody and kept eight days: it is what catches repeats and tells a committed publish from a rolled-back one. Subscriptions are not stored; code makes them at boot.
+- **Events adds no table.** It keeps owed events in the delivery table that mail already used. Each publish also writes one record row there, owed to nobody and kept eight days: it is what catches repeats and tells a committed publish from a rolled-back one. Its publish time is later than any publish before it, so it names one publish: a rolled-back publish and a committed retry with the same id are told apart. Subscriptions are not stored; code makes them at boot.
 - **Events lives inside Rome, not in a separate broker.** Rome is one process on SQLite, and only a write in the same database can join the caller's transaction.
 - **Making a subscription and attaching its handler are two steps.** A subscriber whose work must wait makes its subscription at boot and misses nothing.
 - **`subscribe` and `listen` are two calls, not one call with an option.** They differ in whether Events keeps anything, and an option would allow combinations that mean nothing.
