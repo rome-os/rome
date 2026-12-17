@@ -147,6 +147,20 @@ export async function applyAgentName(
   await settingsRepo.set("agentName", agentName);
 }
 
+/** Only the name belongs to this edit. Other notes may have changed since setup. */
+export async function applyGuardianName(
+  name: string,
+  deps: Pick<GuardianProfileDeps, "settingsRepo" | "renameGuardian">,
+): Promise<void> {
+  ensureProfileMemoryInitialized();
+  mkdirSync(getRelationshipDir(), { recursive: true });
+  updateNotes(getGuardianProfileFile(), "# Guardian Profile", (lines) =>
+    upsertLabel(lines, "Name", name),
+  );
+  await deps.renameGuardian(name);
+  await deps.settingsRepo.set("guardianName", name);
+}
+
 const BACKGROUND_HEADING = "## Background";
 
 /**
@@ -176,6 +190,7 @@ export function writeGuardianBackground(body: string): void {
 export function defaultGuardianName(claims: { name?: string; email?: string }): string {
   const name = claims.name?.trim();
   if (name) return name;
+  if (claims.email?.endsWith("@setup.invalid")) return "Guardian";
   const local = claims.email?.split("@")[0]?.trim();
   if (local) return local;
   return "Guardian";

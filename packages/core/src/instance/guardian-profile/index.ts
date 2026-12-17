@@ -3,6 +3,7 @@
 
 export {
   applyAgentName,
+  applyGuardianName,
   applyGuardianProfile,
   applySetupDefaults,
   defaultGuardianName,

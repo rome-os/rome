@@ -273,7 +273,10 @@ export function authRoutes(deps: ApiDeps): Hono {
       const identity: DashboardIdentity = {
         kind: "guardian",
         userId: actor.userId,
-        displayName: typeof guardianName === "string" && guardianName ? guardianName : null,
+        displayName:
+          typeof guardianName === "string" && guardianName && guardianName !== guardian?.accountId
+            ? guardianName
+            : null,
         avatarUrl: guardian?.avatarUrl ?? null,
         email: guardian?.email ?? null,
         // A seat with no account would be linked to whichever account the

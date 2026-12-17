@@ -40,6 +40,22 @@ describe("Settings API", () => {
 
   afterEach(() => testDb.close());
 
+  it("reserves both display names for the guardian and validates the entire patch", async () => {
+    for (const key of ["guardianName", "agentName"]) {
+      expect((await putSettings(app, { [key]: "Alex" })).status).toBe(403);
+      for (const invalid of ["   ", "first\nsecond", 42, "x".repeat(101)]) {
+        const res = await app.request("/settings", {
+          method: "PUT",
+          headers: { cookie: GUARDIAN_COOKIE, "Content-Type": "application/json" },
+          body: JSON.stringify({ guardianName: "Alex", agentName: "Nova", [key]: invalid }),
+        });
+        expect(res.status).toBe(400);
+      }
+    }
+    expect(await deps.settingsRepo.get("guardianName")).toBeNull();
+    expect(await deps.settingsRepo.get("agentName")).toBeNull();
+  });
+
   it("writes a legacy model preference as its original fixed target and rejects unknown choices", async () => {
     expect((await putSettings(app, { webchatLargeModel: "claude-opus" })).status).toBe(200);
     expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-4-8[1m]");
