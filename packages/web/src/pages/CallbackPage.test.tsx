@@ -19,7 +19,20 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+/** Step the page's clock; the deadlines under test are its own timers. */
+async function stepClock(ms: number) {
+  await act(() => rs.advanceTimersByTimeAsync(ms));
+}
+
+/** A fetch that answers only when aborted, as a hung request would. */
+function hangUntilAborted(init?: RequestInit) {
+  return new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  });
+}
+
 afterEach(() => {
+  rs.useRealTimers();
   cleanup();
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
@@ -161,20 +174,20 @@ describe("CallbackPage error display", () => {
   });
 
   it("still shows a known failure when the session check hangs", async () => {
-    rs.spyOn(globalThis, "fetch").mockImplementation(
-      (_input, init) =>
-        new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-        }),
-    );
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    rs.spyOn(globalThis, "fetch").mockImplementation((_input, init) => hangUntilAborted(init));
     renderCallback("?error=access_denied");
 
+    await stepClock(2900);
+    expect(screen.queryByText(/Access was denied/i)).toBeNull();
+    await stepClock(200);
     // Can't tell counts as signed out, so the sign-in failure and its way back show.
-    expect(await screen.findByText(/Access was denied/i, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
-  }, 10000);
+  });
 
   it("shows a provider failure when the setup lookup hangs", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;
       if (url.includes("/api/setups/return")) return new Promise<Response>(() => {});
@@ -182,9 +195,23 @@ describe("CallbackPage error display", () => {
     });
     renderCallback("?error=access_denied&state=s-hung-lookup");
 
-    expect(await screen.findByText(/Access was denied/i, {}, { timeout: 5000 })).toBeTruthy();
+    await stepClock(2900);
+    expect(screen.queryByText(/Access was denied/i)).toBeNull();
+    await stepClock(200);
+    expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
-  }, 10000);
+  });
+
+  it("calls a visitor's unclaimed failure a sign-in, not a connection", async () => {
+    stubFetch({
+      setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 404 }),
+      identity: () => new Response(JSON.stringify({ kind: "visitor" }), { status: 200 }),
+    });
+    renderCallback("?error=access_denied&state=s-visitor");
+
+    expect(await screen.findByRole("heading", { name: "Sign-in failed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
+  });
 
   it("calls a signed-in callback with no handoff an unfinished connection", async () => {
     stubFetch({
@@ -579,21 +606,25 @@ describe("CallbackPage identity routing", () => {
   });
 
   it("waits for a slow session answer before leaving a matched setup", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: (response: Response) => void = () => {};
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;
       if (url.includes("/api/setups/return")) return matchedGithubSetup();
-      if (url.includes("/api/auth/me")) {
-        await new Promise((resolve) => setTimeout(resolve, 4000));
-        return new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 });
-      }
+      if (url.includes("/api/auth/me")) return new Promise<Response>((r) => (answer = r));
       return new Response("{}", { status: 200 });
     });
     renderCallbackAndTrackLanding("?handoff=h-slow&state=s-slow");
 
-    // Past the 3 s error-path limit the answer still decides: no dashboard.
-    expect(await screen.findByText("Authorization received", {}, { timeout: 6000 })).toBeTruthy();
+    // Past the failure view's 3 s limit the page still waits: nothing decided.
+    await stepClock(4000);
+    expect(screen.queryByText("Authorization received")).toBeNull();
     expect(screen.queryByTestId("landed-on")).toBeNull();
-  }, 10000);
+    // The answer, when it comes, decides: anonymous, so no dashboard.
+    answer(new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 }));
+    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+  });
 
   const matchedFrom = (returnOrigin: string) => () =>
     new Response(
@@ -688,24 +719,25 @@ describe("CallbackPage identity routing", () => {
   });
 
   it("keeps a claimed connection failure when the session check hangs", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
     rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = typeof input === "string" ? input : (input as Request).url;
       if (url.includes("/api/setups/return")) return Promise.resolve(failedGithubSetup());
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-      });
+      return hangUntilAborted(init);
     });
     renderCallbackAndTrackLanding("?error=access_denied&state=s-claimed-hung");
 
     // The setup answered at once, so the provider-error fallback never fires;
     // past the session check's limit the page still says the connection failed.
-    expect(
-      await screen.findByRole("heading", { name: "Connection failed" }, { timeout: 6000 }),
-    ).toBeTruthy();
+    await stepClock(2900);
+    expect(screen.queryByRole("heading", { name: "Connection failed" })).toBeNull();
+    expect(screen.queryByText("Sign-in failed")).toBeNull();
+    await stepClock(200);
+    expect(await screen.findByRole("heading", { name: "Connection failed" })).toBeTruthy();
     expect(screen.queryByText("Sign-in failed")).toBeNull();
     expect(screen.queryByText("Return to sign-in")).toBeNull();
     expect(screen.queryByTestId("landed-on")).toBeNull();
-  }, 10000);
+  });
 
   it("tells a signed-in guardian the connection failed and leads back to it", async () => {
     stubFetch({ setupReturn: failedGithubSetup, identity: identity("guardian") });

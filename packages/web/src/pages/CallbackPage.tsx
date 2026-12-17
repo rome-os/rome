@@ -74,7 +74,8 @@ const SESSION_PROBE_TIMEOUT_MS = 3000;
 const SETUP_RETURN_WAIT_MS = 3000;
 
 /**
- * Whether this browser holds a dashboard session, or null when it can't tell.
+ * This browser's identity kind (`guardian`, `visitor`, `anonymous`), or null
+ * when it can't tell.
  *
  * Deliberately a bare fetch and NOT the `useAuthState` query. That key is owned
  * by the auth gate — it is the sole fetcher — and is cached with `staleTime:
@@ -83,35 +84,46 @@ const SETUP_RETURN_WAIT_MS = 3000;
  * cookie exists, park `needs-signin` in the cache; the gate would then reuse
  * that stale answer after the redeem and bounce the user back to /login on a
  * successful sign-in.
- *
- * The question is only ever "is this browser anonymous". A `visitor` is as much
- * a dashboard session as a `guardian`, so this reads as a negative rather than
- * an enumeration of the kinds that count.
  */
-async function sessionProbe(signal?: AbortSignal): Promise<boolean | null> {
+async function sessionKind(signal?: AbortSignal): Promise<string | null> {
   try {
     const response = await fetch("/api/auth/me", { credentials: "same-origin", signal });
     if (!response.ok) return null;
     const identity = (await response.json()) as { kind?: string };
-    return identity.kind === undefined ? null : identity.kind !== "anonymous";
+    return identity.kind ?? null;
   } catch {
     return null;
   }
 }
 
-/** Can't tell counts as signed in: keep the navigation this flow has always
- *  done rather than strand a dashboard user on a page that says go back. */
-async function hasDashboardSession(): Promise<boolean> {
-  // No time limit: a slow answer that turns out anonymous must not navigate a
-  // sessionless browser into the dashboard.
-  return (await sessionProbe()) ?? true;
+/** An abort after `ms`, on the page's own clock so tests can step it. */
+function timeoutSignal(ms: number): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+  return controller.signal;
 }
 
-/** Can't tell counts as signed out, so a failed sign-in is never shown as a
- *  connection. */
-async function hasSignedInSession(): Promise<boolean> {
-  // The failure is already known, so a hung request must not hold it back.
-  return (await sessionProbe(AbortSignal.timeout(SESSION_PROBE_TIMEOUT_MS))) ?? false;
+/** Where a matched setup lands. A `visitor` is as much a dashboard session as a
+ *  `guardian`. Can't tell counts as signed in: keep the navigation this flow
+ *  has always done. No time limit: a slow answer that turns out anonymous must
+ *  not navigate a sessionless browser into the dashboard. */
+async function hasDashboardSession(): Promise<boolean> {
+  const kind = await sessionKind();
+  return kind === null || kind !== "anonymous";
+}
+
+/** For a matched setup that failed: the failure is known, so the check is
+ *  time-limited, and can't tell shows it with no link into the dashboard. */
+async function knownDashboardSession(): Promise<boolean> {
+  const kind = await sessionKind(timeoutSignal(SESSION_PROBE_TIMEOUT_MS));
+  return kind !== null && kind !== "anonymous";
+}
+
+/** For a failure no setup claimed: only a guardian connects accounts, so only a
+ *  guardian's failure reads as a connection; a visitor's is a sign-in. Time-
+ *  limited, and can't tell counts as a sign-in. */
+async function hasGuardianSession(): Promise<boolean> {
+  return (await sessionKind(timeoutSignal(SESSION_PROBE_TIMEOUT_MS))) === "guardian";
 }
 
 // Dedup by `(state, handoff, providerError)` so React's double-invoked effects
@@ -179,9 +191,7 @@ function handleOAuthReturnOnce(
             : providerError
               ? "connection_unfinished"
               : returned.state.reason || fallbackError;
-        // The failure is known, so the session check is time-limited; can't
-        // tell shows the connection failure with no link into the dashboard.
-        if (!(await hasSignedInSession())) return { connectionFailed: reason };
+        if (!(await knownDashboardSession())) return { connectionFailed: reason };
         return { setupFailed: reason, redirect: connectionPath(returned.connectionKind) };
       }
       // Only a MATCHED setup asks. The sign-in leg below must not probe
@@ -296,7 +306,7 @@ export default function CallbackPage() {
   useEffect(() => {
     if (error === null) return;
     let stale = false;
-    void hasSignedInSession().then((signedIn) => {
+    void hasGuardianSession().then((signedIn) => {
       if (!stale) setErrorSignedIn(signedIn);
     });
     return () => {
