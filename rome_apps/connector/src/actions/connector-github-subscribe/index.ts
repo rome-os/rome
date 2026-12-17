@@ -209,16 +209,24 @@ export async function resolveGithubHookSetup(
   return { ok: true, setup: { octokit: new Octokit({ auth: token }), hookUrl, legacyUrls } };
 }
 
-/** One HMAC secret per instance, shared by every GitHub hook Rome registers
- * and by the `/webhook` handler that verifies inbound deliveries. Minted on
- * first subscribe and reused thereafter so existing hooks keep verifying. */
+/** Core's setting for the key, named here because the import rules keep this
+ *  app out of core (GITHUB_APP_DEPOSIT_SECRET_KEY in core's github-app/actions.ts). */
+const CORE_SECRET_KEY = "githubAppDepositSecret";
+
+/** One HMAC secret per instance, shared by every GitHub hook Rome registers,
+ * by the `/webhook` handler that verifies inbound deliveries, and by Rome
+ * Cloud's GitHub gateway. This app mints it on first subscribe and reuses it
+ * thereafter so existing hooks keep verifying; core sends its copy to the gateway. */
 export async function ensureGithubWebhookSecret(deps: AppActionRuntimeDeps): Promise<string> {
   const settings = new SettingsStore(deps.appContext.db);
-  const secret = await settings.get("githubWebhookSecret");
-  if (secret) return secret;
   // Two first subscribes in separate action workers may both mint one; the
   // first stored wins, so every hook is registered with the same secret.
-  return settings.setIfAbsent("githubWebhookSecret", randomBytes(32).toString("hex"));
+  const secret =
+    (await settings.get("githubWebhookSecret")) ||
+    (await settings.setIfAbsent("githubWebhookSecret", randomBytes(32).toString("hex")));
+  const core = deps.appContext.repositories.settings;
+  if ((await core.get<string>(CORE_SECRET_KEY)) !== secret) await core.set(CORE_SECRET_KEY, secret);
+  return secret;
 }
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {

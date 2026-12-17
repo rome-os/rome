@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 
+const ensureGithubWebhookSecret = rs.fn(async () => "s".repeat(64));
 rs.mock("../../../actions/connector-github-subscribe/index.js", () => ({
-  ensureGithubWebhookSecret: async () => "s".repeat(64),
+  ensureGithubWebhookSecret,
   MISSING_RELAY_ERROR: "no relay mailbox",
 }));
 
@@ -25,7 +26,7 @@ beforeEach(() => {
 });
 
 describe("ensureGithubAppWatch", () => {
-  it("follows through the GitHub App with the app's GitHub path and the webhook secret", async () => {
+  it("follows through the GitHub App with the app's GitHub path, leaving the key to core", async () => {
     runAction.mockResolvedValue({ status: "ok", data: { repo: "acme/widgets" } });
     expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toEqual({
       ok: true,
@@ -34,8 +35,8 @@ describe("ensureGithubAppWatch", () => {
     expect(runAction).toHaveBeenCalledWith(GITHUB_APP_WATCH_ACTION, {
       repo: "acme/widgets",
       depositUrl: `${MAILBOX}/apps/connector/github`,
-      depositSecret: "s".repeat(64),
     });
+    expect(ensureGithubWebhookSecret).toHaveBeenCalledWith(deps);
   });
 
   it("only checks on a dry run", async () => {

@@ -412,7 +412,6 @@ describe("connector_github_subscribe action", () => {
     expect(runAction).toHaveBeenCalledWith("core:github_app_watch", {
       repo: "acme/widgets",
       depositUrl: "https://relay.test/h/mailbox.signature/apps/connector/github",
-      depositSecret: "s".repeat(64),
     });
     expect(readGithubOAuthToken).not.toHaveBeenCalled();
   });

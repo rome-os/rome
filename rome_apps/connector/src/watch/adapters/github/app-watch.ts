@@ -3,7 +3,8 @@
 // reach Rome through Rome Cloud's GitHub gateway, so a follow needs no admin
 // access, only the app installed on the repository. Core holds the connection
 // and calls the gateway (`core:github_app_watch`); this app hands it its GitHub
-// path in the relay mailbox and the webhook secret its `/webhook` handler already checks.
+// path in the relay mailbox. Core signs with this app's webhook secret, which
+// `ensureGithubWebhookSecret` mints and copies to core.
 
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import {
@@ -49,7 +50,9 @@ export async function ensureGithubAppWatch(
       if (check.status === "error" && check.error.startsWith(NOT_CONNECTED)) return null;
       return { ok: false, error: MISSING_RELAY_ERROR };
     }
-    result = await run({ depositUrl, depositSecret: await ensureGithubWebhookSecret(app) });
+    // Core sends the copy of the secret this call makes sure it has.
+    await ensureGithubWebhookSecret(app);
+    result = await run({ depositUrl });
   }
   if (result.status === "error") {
     return result.error.startsWith(NOT_CONNECTED) ? null : { ok: false, error: result.error };

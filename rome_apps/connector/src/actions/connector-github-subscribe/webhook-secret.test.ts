@@ -7,7 +7,7 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { SettingsStore } from "../../api/settings-store.js";
 import { ensureGithubWebhookSecret } from "./index.js";
 
-function makeDeps(): AppActionRuntimeDeps {
+function makeDeps(core = new Map<string, unknown>()): AppActionRuntimeDeps {
   const connection = drizzle(new Database(":memory:")) as unknown as BetterSQLite3Database<
     Record<string, never>
   >;
@@ -15,7 +15,13 @@ function makeDeps(): AppActionRuntimeDeps {
     migrationsFolder: resolve(__dirname, "../../db/migrations"),
     migrationsTable: "__drizzle_migrations_app_connector",
   });
-  return { appContext: { db: { connection } } } as unknown as AppActionRuntimeDeps;
+  const settings = {
+    get: async (key: string) => core.get(key) ?? null,
+    set: async (key: string, value: unknown) => void core.set(key, value),
+  };
+  return {
+    appContext: { db: { connection }, repositories: { settings } },
+  } as unknown as AppActionRuntimeDeps;
 }
 
 describe("ensureGithubWebhookSecret", () => {
@@ -34,5 +40,19 @@ describe("ensureGithubWebhookSecret", () => {
     const deps = makeDeps();
     await new SettingsStore(deps.appContext.db).set("githubWebhookSecret", "kept");
     expect(await ensureGithubWebhookSecret(deps)).toBe("kept");
+  });
+
+  it("copies the secret into core's setting", async () => {
+    const core = new Map<string, unknown>();
+    const secret = await ensureGithubWebhookSecret(makeDeps(core));
+    expect(core.get("githubAppDepositSecret")).toBe(secret);
+  });
+
+  it("puts this app's secret back over a different value in core", async () => {
+    const core = new Map<string, unknown>([["githubAppDepositSecret", "other"]]);
+    const deps = makeDeps(core);
+    await new SettingsStore(deps.appContext.db).set("githubWebhookSecret", "kept");
+    await ensureGithubWebhookSecret(deps);
+    expect(core.get("githubAppDepositSecret")).toBe("kept");
   });
 });

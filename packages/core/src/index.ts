@@ -306,6 +306,7 @@ import {
   startOutlookWatchRenewal,
 } from "./connections/outlook/watch.js";
 import {
+  GITHUB_APP_DEPOSIT_SECRET_KEY,
   GITHUB_APP_WATCHES_KEY,
   type GithubAppWatch,
   registerGithubAppActions,
@@ -2125,6 +2126,8 @@ async function main() {
       get: async () => (await settingsRepo.get<GithubAppWatch[]>(GITHUB_APP_WATCHES_KEY)) ?? [],
       set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
     },
+    depositSecret: async () =>
+      (await settingsRepo.get<string>(GITHUB_APP_DEPOSIT_SECRET_KEY)) ?? null,
   });
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.

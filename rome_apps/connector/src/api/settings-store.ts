@@ -10,7 +10,9 @@ import { settings } from "../db/schema.js";
 // Composio): `connector:connector_github_subscribe` mints it and registers it on the
 // repo/org hook, and the `/webhook` handler's GitHub branch verifies inbound
 // `X-Hub-Signature-256` against it. One secret per instance, shared by every
-// GitHub hook Rome registers.
+// GitHub hook Rome registers. This app copies it into core's settings, and core
+// sends that copy to Rome Cloud's GitHub gateway, which signs the GitHub App's
+// deliveries with it.
 //
 // `composioProject` is where this app kept the Composio project pin before it
 // moved to Rome's settings (`romePinStore` in `composio-project.ts`); it is

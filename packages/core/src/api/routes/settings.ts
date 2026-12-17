@@ -25,7 +25,10 @@ import { DASHBOARD_ACCESS_SETTING_KEY } from "../../access/dashboard-access-conf
 import { CONCIERGE_FOLLOWING_SETTING_KEY } from "../../concierge/following.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
-import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
+import {
+  GITHUB_APP_DEPOSIT_SECRET_KEY,
+  GITHUB_APP_WATCHES_KEY,
+} from "../../connections/github-app/actions.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
 import {
@@ -58,10 +61,10 @@ const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY];
 // speaking module reads or writes them.
 const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
 
-// The repositories Rome receives through its GitHub App, each with the webhook
-// secret its deliveries are signed with. Only core:github_app_watch reads or
-// writes them.
-const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY];
+// The repositories Rome receives through its GitHub App, and the key their
+// deliveries are signed with. Only core:github_app_watch sends the key, and
+// only core and the Connector, which mints it, write either.
+const GITHUB_APP_PRIVATE_KEYS = [GITHUB_APP_WATCHES_KEY, GITHUB_APP_DEPOSIT_SECRET_KEY];
 
 // The Gmail mailbox Rome receives announcements for, with the secret the
 // gateway signs them with. Only core:gmail_watch reads or writes it.

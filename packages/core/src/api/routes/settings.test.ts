@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as memory from "../../profile-memory.js";
 import { registerAgentNameAction } from "../../app-host/agent-name-action.js";
 import { ActionRegistryImpl } from "../../apps/actions/registry.js";
+import { GITHUB_APP_DEPOSIT_SECRET_KEY } from "../../connections/github-app/actions.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
 import { Hono } from "hono";
@@ -393,6 +394,17 @@ describe("Settings API", () => {
     const res = await putSettings(app, { [SPEECH_SESSIONS_SETTING_KEY]: [] });
     expect(res.status).toBe(400);
     expect(await deps.settingsRepo.get(SPEECH_SESSIONS_SETTING_KEY)).toEqual(stored);
+  });
+
+  it("keeps the GitHub App deposit key out of the generic read and write", async () => {
+    await deps.settingsRepo.set(GITHUB_APP_DEPOSIT_SECRET_KEY, "github-key");
+    const read = await (await app.request("/settings")).text();
+    expect(read).not.toContain(GITHUB_APP_DEPOSIT_SECRET_KEY);
+    expect(read).not.toContain("github-key");
+
+    const res = await putSettings(app, { [GITHUB_APP_DEPOSIT_SECRET_KEY]: "x".repeat(64) });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get(GITHUB_APP_DEPOSIT_SECRET_KEY)).toBe("github-key");
   });
 
   it("keeps the Gmail watch and its deposit secret out of the generic read and write", async () => {
