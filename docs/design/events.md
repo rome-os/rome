@@ -116,7 +116,7 @@ It uses no other part of Rome.
 - **One event a handler keeps failing on holds back every later event of its ordering key** until the handler is fixed.
 - **An event that waits behind its ordering key is not logged as owed for over a day**, because it is not tried.
 - **Two publishers that use the same ordering key on one topic are ordered together**, and one's stuck event holds back the other's.
-- **Any app can publish on any topic under any publisher name**, as before Events.
+- **Any app can publish on any topic under any publisher name**, as before Events. So an app that publishes a real mail's event id first keeps the real mail from every subscription for eight days. Accepted until Watch moves into core (#3552): then only core publishes `provider:event:*` topics, and apps are refused on them.
 - **A topic with no subscription and an event with no id still cost a record row each, for eight days.**
 - **Mail on a topic that core does not know at boot is lost until the topic is learned.** Core subscribes at boot to the Connector's mail topics and to those it saw before; a new mail topic from another app is subscribed when the mail reader learns it, as before Events.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
