@@ -225,6 +225,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
     const first = kindViews[0]!;
     const icon = serviceIconUrls(`brand:${kind}`);
     const addable = accounts.length === 0 || first.severalAccounts === true;
+    const finishesOn = rules.finishesOn?.(kind);
     entries.set(kind, {
       kind,
       name: first.kindLabel,
@@ -233,6 +234,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
       status: mostUrgent(accounts),
       connect: offered && addable ? startOf(first, kind, rules) : null,
       accounts,
+      ...(finishesOn ? { finishesOn } : {}),
     });
   }
   for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {

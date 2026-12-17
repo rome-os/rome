@@ -177,6 +177,20 @@ describe("kindEntries", () => {
     });
   });
 
+  it("says where a kind's accounts are managed, with no connect left to mark", () => {
+    const rules = {
+      ...noExcludes,
+      finishesOn: (kind: string) => (kind === "line" ? ("web" as const) : undefined),
+    };
+    const [line, gmail] = kindEntries(
+      [account("line", "l1", working), account("google", "g1", working)],
+      rules,
+    );
+    expect(line!.connect).toBeNull();
+    expect(line!.finishesOn).toBe("web");
+    expect(gmail).not.toHaveProperty("finishesOn");
+  });
+
   it("marks an account Rome is still asking the platform about, and only that one", () => {
     const [app] = kindEntries(
       [account("github_app", "a1", working, { checking: true })],

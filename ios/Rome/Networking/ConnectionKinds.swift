@@ -23,10 +23,23 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
     /// account next to Rome's GitHub App.
     let otherWays: [ConnectionKind]
     let accounts: [ConnectionAccount]
+    /// Where accounts of the kind are connected and managed, when the
+    /// instance says this app cannot (`finishesOn`): the app then neither
+    /// connects nor disconnects one. Nil for every other kind, and from an
+    /// instance that predates it.
+    let managedElsewhere: Elsewhere?
+
+    /// Where a kind this app cannot connect is managed.
+    enum Elsewhere: String, Sendable {
+        /// The dashboard, which this app opens.
+        case web
+        /// The dashboard on a device apart from this phone.
+        case computer
+    }
 
     var id: String { kind }
 
-    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = []) {
+    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = [], managedElsewhere: Elsewhere? = nil) {
         self.kind = kind
         self.name = name
         self.iconURLs = iconURLs
@@ -35,6 +48,7 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         self.connect = connect
         self.otherWays = otherWays
         self.accounts = accounts
+        self.managedElsewhere = managedElsewhere
     }
 
     init?(json value: JSONValue) {
@@ -48,6 +62,7 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         connect = value["connect"].flatMap(ConnectAction.init(json:))
         otherWays = (value["otherWays"]?.array ?? []).compactMap(ConnectionKind.init(json:))
         accounts = (value["accounts"]?.array ?? []).compactMap(ConnectionAccount.init(json:))
+        managedElsewhere = value["finishesOn"]?.string.flatMap(Elsewhere.init(rawValue:))
     }
 }
 

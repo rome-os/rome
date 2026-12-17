@@ -373,6 +373,7 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         let store = store(backend)
         await store.load()
         #expect(store.kind("whatsapp")?.connect == .onAComputer)
+        #expect(store.kind("slack_app")?.managedElsewhere == nil)
         #expect(store.kind("telegram")?.accounts.first?.reconnect == .onTheWeb)
         #expect(store.kind("slack_app")?.connect == .start("/api/connections/slack_app/start"))
         store.start(store.kind("whatsapp")?.connect, for: "whatsapp")
@@ -383,22 +384,25 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.webPage("t-1")?.absoluteString == "https://rome.example.com/settings/connections/t-1")
     }
 
-    /// Rome's Discord bot's page lists every server it is in, by name, and
-    /// by id where Discord gave no name.
-    @Test func readsTheDiscordBotsServers() async {
+    /// A kind the instance says this app cannot connect is managed where it
+    /// is connected, an account kept with no connect left to mark included.
+    @Test func readsWhereAKindIsManaged() async {
         let backend = FakeBackend()
-        backend.replies["/api/connections/discord-app/servers"] = [ConnectReply(ok: true, body: .object([
-            "servers": .array([
-                .object(["serverId": .string("1"), "serverName": .string("Wall Street")]),
-                .object(["serverId": .string("2"), "serverName": .string("")]),
-                .object(["serverId": .string("3"), "serverName": .string("Book Club")]),
-            ]),
-            "users": .array([]),
-        ]))]
+        var line = kind("line", "LINE", status: working, accounts: [account("l-1", "Rome Bot")])
+        var shopify = kind("shopify", "Shopify", status: working, accounts: [account("s-1", "acme.myshopify.com")])
+        if case .object(var fields) = line { fields["finishesOn"] = .string("web"); line = .object(fields) }
+        if case .object(var fields) = shopify { fields["finishesOn"] = .string("computer"); shopify = .object(fields) }
+        backend.replies["/api/connections"] = [list(
+            line,
+            shopify,
+            kind("google", "Gmail", status: working, accounts: [account("g-1", "lin@example.com")]),
+        )]
         let store = store(backend)
-        #expect(await store.discordServers() == ["Wall Street", "2", "Book Club"])
-        backend.replies["/api/connections/discord-app/servers"] = [ConnectReply(ok: false, body: .object(["error": .string("Discord is unavailable")]))]
-        #expect(await store.discordServers() == nil)
+        await store.load()
+        #expect(store.kind("line")?.connect == nil)
+        #expect(store.kind("line")?.managedElsewhere == .web)
+        #expect(store.kind("shopify")?.managedElsewhere == .computer)
+        #expect(store.kind("google")?.managedElsewhere == nil)
     }
 
     /// Rome's Discord bot in no server needs adding to one, which its

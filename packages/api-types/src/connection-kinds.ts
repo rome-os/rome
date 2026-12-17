@@ -91,5 +91,10 @@ export interface KindEntry {
   connect: ConnectStart | null;
   /** Another kind that reaches the same account, offered under this one. */
   otherWays?: KindEntry[];
+  /** Where accounts of the kind are connected and managed when not every
+   *  client can, as on its `connect`: a client that cannot finish it, as the
+   *  iOS app, neither connects nor disconnects one, and sends the guardian
+   *  there. Absent, any client does both. */
+  finishesOn?: FinishesOn;
   accounts: AccountEntry[];
 }

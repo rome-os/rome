@@ -1166,7 +1166,7 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts.
-    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi", "discord_app": "Rome"]
+    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
     /// Connected services whose access stopped working. Each one also has an
     /// account in `connected`, since only an account can be broken.
     private var brokenServices: Set<String> = ["google"]
@@ -1279,13 +1279,6 @@ final class DemoBackend: RomeBackend {
         if method == "GET", apiPath == "/api/connections" {
             return ConnectReply(ok: true, body: .object(["kinds": .array(Self.services.compactMap(demoKind))]))
         }
-        // The servers Rome's Discord bot is in, as the dashboard lists them.
-        if method == "GET", apiPath == "/api/connections/discord-app/servers" {
-            let servers = [demoText("华尔街", "Wall Street"), demoText("读书会", "Book Club")].enumerated().map { index, name in
-                JSONValue.object(["serverId": .string("90\(index)"), "serverName": .string(name), "serverIcon": .null, "installationId": .null, "trusted": .bool(false)])
-            }
-            return ConnectReply(ok: true, body: .object(["servers": .array(servers), "users": .array([])]))
-        }
         if method == "POST", apiPath.hasPrefix("/api/connections/"), apiPath.hasSuffix("/start") {
             let target = String(apiPath.dropFirst("/api/connections/".count).dropLast("/start".count))
             let service = target.hasPrefix("c-") ? String(target.dropFirst(2)) : target.replacingOccurrences(of: "composio:", with: "")
@@ -1356,7 +1349,13 @@ final class DemoBackend: RomeBackend {
         }
         let urls = DemoServiceMarks.urls(entry.icon)
         let worst = accounts.compactMap { $0["status"] }.max { rank($0) < rank($1) } ?? .null
+        let managed: JSONValue = switch entry.kind {
+        case "dashboard": .string("web")
+        case "computer": .string("computer")
+        default: .null
+        }
         return .object([
+            "finishesOn": managed,
             "kind": .string(kind),
             "name": .string(entry.label),
             "icon": .object(["url": urls.light.map(JSONValue.string) ?? .null, "darkUrl": urls.dark.map(JSONValue.string) ?? .null]),
