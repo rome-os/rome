@@ -102,6 +102,11 @@ import {
   CONCIERGE_PAGE_SIZE,
   useOlderMessages,
 } from "@/components/chat/use-older-messages";
+import {
+  cacheChatMessages,
+  forgetCachedChatMessages,
+  readCachedChatMessages,
+} from "@/components/chat/chat-message-cache";
 import { ChatTimelineRail } from "@/components/chat/ChatTimelineRail";
 import {
   ReplyDraftProvider,
@@ -591,7 +596,18 @@ export function Chat({
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   const mainSessionId = sessionId || createdSessionId;
   const mainSessionIdRef = useRef(mainSessionId);
-  const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(new Map());
+  const queryClient = useQueryClient();
+  // What this chat had loaded when it was last closed. It draws at once, and
+  // the newest page read on open takes its place.
+  const [cachedAtOpen] = useState(() =>
+    sessionId ? readCachedChatMessages(queryClient, sessionId) : undefined,
+  );
+  const [messages, setMessages] = useState<Map<string, ChatMessage[]>>(() =>
+    sessionId && cachedAtOpen ? new Map([[sessionId, cachedAtOpen]]) : new Map(),
+  );
+  // Whether the newest page has come from the server, rather than only the
+  // cached messages drawn while it was on its way.
+  const [newestPageLoaded, setNewestPageLoaded] = useState(false);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const traceArchivedSessionsRef = useRef(new Set<string>());
@@ -855,6 +871,15 @@ export function Chat({
     pinned: isAtBottom,
     setMessages,
   });
+  // On close, the chat keeps what it loaded for its next opening.
+  useEffect(
+    () => () => {
+      const id = mainSessionIdRef.current;
+      if (!id || !loadedSessionsRef.current.has(id)) return;
+      cacheChatMessages(queryClient, id, messagesRef.current.get(id) ?? []);
+    },
+    [queryClient],
+  );
 
   // The view derivation lives in the pure `buildChatView`; here we just memoize
   // it on the message map, so a streaming turn (which never touches
@@ -1137,7 +1162,8 @@ export function Chat({
   // usual.
   const location = useLocation();
   const searchJump = searchJumpOf(location.state, mainSessionId);
-  const firstPageShown = displayMessages.length > 0;
+  // Not before the newest page: a cached copy may not hold the message yet.
+  const firstPageShown = newestPageLoaded && displayMessages.length > 0;
   useEffect(() => {
     const scroller = scrollerEl;
     if (!searchJump || !scroller || !firstPageShown) return;
@@ -1337,7 +1363,6 @@ export function Chat({
     }
   }, []);
 
-  const queryClient = useQueryClient();
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
@@ -1496,6 +1521,12 @@ export function Chat({
       const localBeforeFetch = options.dropLocalOptimistic
         ? new Set(localOptimisticMessageIdsRef.current.get(id) ?? [])
         : undefined;
+      // The first page read after drawing the cached messages replaces them,
+      // as the history read on a first opening, so none stays stale.
+      const cachedBeforeFetch =
+        id === sessionId && cachedAtOpen && !loadedSessionsRef.current.has(id)
+          ? new Set(cachedAtOpen.map((message) => message.id))
+          : undefined;
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
         let page = await fetchPage();
@@ -1505,26 +1536,35 @@ export function Chat({
           // Server says this session doesn't exist (HTTP 404). Hand it back
           // to the host so they can redirect to the draft surface instead of
           // leaving the user staring at an empty active-chat shell.
+          forgetCachedChatMessages(queryClient, id);
           onSessionNotFoundRef.current?.(id);
           return;
         }
         if (id === mainSessionIdRef.current) chain.onPage(page.messages);
         const newestMessages = page.messages;
-        const restart = startsNewHistory(messagesRef.current.get(id) ?? [], {
-          messages: newestMessages,
-          hasOlder: page.nextCursor !== null,
-        });
+        const restart =
+          cachedBeforeFetch !== undefined ||
+          startsNewHistory(messagesRef.current.get(id) ?? [], {
+            messages: newestMessages,
+            hasOlder: page.nextCursor !== null,
+          });
         const fetchedMessages = page.messages;
         if (fetchedMessages.some((message) => message.traceArchived))
           traceArchivedSessionsRef.current.add(id);
         else traceArchivedSessionsRef.current.delete(id);
         const dropMessageIds = localBeforeFetch;
         // A row sent while the page was on the way stays when the history starts over.
-        const keepMessageIds = new Set(
-          [...(localOptimisticMessageIdsRef.current.get(id) ?? [])].filter(
+        // So does one that came in live over the cached messages.
+        const keepMessageIds = new Set([
+          ...[...(localOptimisticMessageIdsRef.current.get(id) ?? [])].filter(
             (messageId) => !localBeforeFetch?.has(messageId),
           ),
-        );
+          ...(cachedBeforeFetch
+            ? (messagesRef.current.get(id) ?? [])
+                .filter((message) => !cachedBeforeFetch.has(message.id))
+                .map((message) => message.id)
+            : []),
+        ]);
         const commitMessages = () =>
           setMessages((prev) => {
             const next = new Map(prev);
@@ -1546,6 +1586,7 @@ export function Chat({
         const commitPage = () => {
           commitMessages();
           if (setsCursor) setOlderCursor(id, page.nextCursor);
+          if (id === mainSessionIdRef.current) setNewestPageLoaded(true);
         };
         const handLayoutToHost = onSessionLayoutRef.current;
         if (handLayoutToHost && !loadedSessionsRef.current.has(id)) {
@@ -1584,6 +1625,9 @@ export function Chat({
       pageSize,
       setOlderCursor,
       chain.onPage,
+      queryClient,
+      sessionId,
+      cachedAtOpen,
     ],
   );
 
