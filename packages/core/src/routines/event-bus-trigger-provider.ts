@@ -77,7 +77,9 @@ export class EventBusTriggerProvider implements TriggerProvider {
         registration.deadline = withoutSessionActor(
           () =>
             new Cron(deadline.at, { maxRuns: 1 }, () => {
-              this.fireOnce(routine.id, payload);
+              // An event published before the deadline is handed on at the
+              // next turn of the loop; it goes first, and the wait is then over.
+              setImmediate(() => this.fireOnce(routine.id, payload));
             }),
         );
       }

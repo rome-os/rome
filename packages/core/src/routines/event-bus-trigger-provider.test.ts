@@ -118,6 +118,20 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toEqual([expect.objectContaining({ deadlinePassed: true })]);
   });
 
+  it("lets an event published just before the deadline win over it", async () => {
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      trigger: { type: "event-bus", eventName: "ci.done", once: true },
+      args: { deadline: new Date(Date.now() + 60 * 60_000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    publish(bus, { name: "ci.done", payload: { ok: 1 } });
+    await deadlineTimerFor(provider, routine.id).trigger();
+    await flush();
+    await flush();
+    expect(fired).toEqual([{ ok: 1 }]);
+  });
+
   it("drops a wait's deadline once its event came", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({

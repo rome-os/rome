@@ -48,7 +48,7 @@ export class EventService implements EventPublisher, EventCatalogReader {
     id?: string;
   }): Promise<{ accepted: true }> {
     const payload = event.payload ?? {};
-    const publish = () => {
+    const publish = (): "kept" | "repeat" => {
       const result = this.events.publish(event.name, {
         ...(event.id !== undefined ? { id: event.id } : {}),
         publisher: event.source,
@@ -62,11 +62,13 @@ export class EventService implements EventPublisher, EventCatalogReader {
           emittedAt: new Date().toISOString(),
         });
       }
+      return result;
     };
     // A repeat or a refused publish is stored for no consumer. When storing
     // fails, Events keeps nothing either, and the producer publishes again.
-    if (this.deliveries) this.deliveries.inTransaction(publish);
-    else publish();
+    const result = this.deliveries ? this.deliveries.inTransaction(publish) : publish();
+    // A repeat reaches nobody, so its data says nothing about the type.
+    if (result === "repeat") return { accepted: true };
     // A producer declares a watchable event type by emitting it: record it so
     // routine creation can discover what's subscribable. A namespace collision
     // (two sources claiming one type) must not break the publish — log and move
