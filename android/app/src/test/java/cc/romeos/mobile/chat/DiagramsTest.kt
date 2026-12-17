@@ -49,4 +49,20 @@ class DiagramsTest {
         )
         assertEquals("rgba(255,255,255,0.502)", Diagrams.css(0x80FFFFFF.toInt()))
     }
+
+    @Test fun aDiagramShowsAtItsSizeUpToTheWidthAndTheTallestHeight() {
+        assertEquals(200f to 100f, Diagrams.shown(200f, 100f, available = 300f))
+        assertEquals(300f to 150f, Diagrams.shown(600f, 300f, available = 300f))
+        assertEquals(10f to 1_000f, Diagrams.shown(100f, 10_000f, available = 300f))
+        // An 84 by 92,968 chain, as a bot measured one, stays within the cap.
+        assertEquals(1_000f, Diagrams.shown(84f, 92_968f, available = 300f).second, 0.01f)
+        assertEquals(0f to 0f, Diagrams.shown(0f, 100f, available = 300f))
+    }
+
+    @Test fun aKeptPictureMustFitTheCaps() {
+        assertEquals(true, Diagrams.fits(2835, 798))
+        assertEquals(false, Diagrams.fits(Diagrams.MAX_SIDE + 1, 10))
+        assertEquals(false, Diagrams.fits(4000, 4000))
+        assertEquals(false, Diagrams.fits(0, 10))
+    }
 }

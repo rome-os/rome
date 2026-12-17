@@ -26,6 +26,27 @@ object Diagrams {
     /** How many drawings the cache keeps; the oldest go first. */
     const val KEEP = 64
 
+    /** The tallest a diagram shows in a reply, in dp; a taller one shrinks to it, and opens full size. */
+    const val MAX_HEIGHT = 1_000f
+
+    /** How many times drawing one diagram may take the drawing page down before it stays code. */
+    const val CRASH_LIMIT = 2
+
+    /** Whether a picture of `width` by `height` pixels is within [MAX_SIDE] and [MAX_PIXELS]. */
+    fun fits(width: Int, height: Int): Boolean =
+        width in 1..MAX_SIDE && height in 1..MAX_SIDE && width.toLong() * height <= MAX_PIXELS
+
+    /**
+     * The size a diagram of `width` by `height` shows at in a reply `available` wide, as width
+     * to height: its own size, a wider one scaled down to the width, and a taller one than
+     * `maxHeight` scaled down to that. All in one unit; nothing for a size that is not one.
+     */
+    fun shown(width: Float, height: Float, available: Float, maxHeight: Float = MAX_HEIGHT): Pair<Float, Float> {
+        if (!(width > 0f && height > 0f && available > 0f)) return 0f to 0f
+        val scale = minOf(1f, available / width, maxHeight / height)
+        return width * scale to height * scale
+    }
+
     /**
      * The source of a fence that draws as a diagram: one whose info string's first word is
      * `mermaid`, in any case, and that is closed. A fence still being written stays code, so

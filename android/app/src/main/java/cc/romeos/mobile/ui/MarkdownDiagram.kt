@@ -3,15 +3,16 @@ package cc.romeos.mobile.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,9 +37,10 @@ private val DiagramCorner = RoundedCornerShape(14.dp)
 /**
  * A Mermaid diagram in a reply, as on iOS (ios/Rome/Markdown/MarkdownDiagram.swift): drawn
  * on the code block's fill with its corners and insets, at its own size (its text at the
- * reader's text size), a wide one scaled down to the message's width. A tap opens it full
- * screen in the picture viewer, on the same fill, to zoom in. `fallback`, its source as
- * code, stands in while it is drawn and when it cannot be.
+ * reader's text size), a wide one scaled down to the message's width and a very tall one to
+ * [Diagrams.MAX_HEIGHT]. A tap opens it full screen in the picture viewer, on the same fill,
+ * to zoom in. `fallback`, its source as code, stands in while it is drawn and when it cannot
+ * be. A kept picture that does not decode is drawn again once, then stays code.
  */
 @Composable
 fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
@@ -48,7 +50,9 @@ fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
     val key = remember(source, theme) { Diagrams.key(source, theme) }
     // A drawing made before, by this row or another, shows at once, so the row keeps its height.
     var drawing by remember(key) { mutableStateOf(DiagramRenderer.cached(context, key)) }
-    LaunchedEffect(key) {
+    // How many times this row found a kept picture that did not decode.
+    var broken by remember(key) { mutableIntStateOf(0) }
+    LaunchedEffect(key, broken) {
         if (drawing == null) drawing = DiagramRenderer.draw(context, key, source, theme, density.density)
     }
     val shown = drawing
@@ -69,15 +73,20 @@ fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
             .semantics(mergeDescendants = true) { contentDescription = label }
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        AsyncImage(
-            model = shown.link,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .widthIn(max = (shown.width * density.fontScale).dp)
-                .fillMaxWidth()
-                .aspectRatio(shown.width.toFloat() / shown.height),
-        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val (width, height) = Diagrams.shown(shown.width * density.fontScale, shown.height * density.fontScale, maxWidth.value)
+            AsyncImage(
+                model = shown.link,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                onError = {
+                    DiagramRenderer.forget(context, key, again = broken > 0)
+                    drawing = null
+                    broken++
+                },
+                modifier = Modifier.size(width.dp, height.dp),
+            )
+        }
     }
 }
 
