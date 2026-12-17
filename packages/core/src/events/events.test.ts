@@ -155,20 +155,20 @@ describe("Events", () => {
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
-  it("hands an event republished after a rollback to a listener once", async () => {
+  it("hands an event republished after a rollback to a listener once, with the committed data", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {
-      heard.push(e.id);
+      heard.push(String(e.data.subject));
     });
     expect(() =>
       testDb.db.transaction(() => {
-        events.publish(MAIL, mail("1"));
+        events.publish(MAIL, mail("1", "a@x", "rolled back"));
         throw new Error("caller failed");
       }),
     ).toThrow("caller failed");
-    events.publish(MAIL, mail("1"));
+    events.publish(MAIL, mail("1", "a@x", "committed"));
     await settle();
-    expect(heard).toEqual(["1"]);
+    expect(heard).toEqual(["committed"]);
   });
 
   it("hands on only after the caller's transaction commits", async () => {
@@ -362,6 +362,18 @@ describe("Events", () => {
     events.publish(MAIL, mail("1"));
     await settle();
     now += 8 * 24 * 60 * 60_000 + 10 * 60_000;
+    expect(events.publish(MAIL, mail("1"))).toBe("kept");
+  });
+
+  it("counts eight days from the first publish, not from a repeat", async () => {
+    let now = Date.now();
+    await events.stop();
+    events = new Events(testDb.db, { now: () => now, random: () => 0.5 });
+    const day = 24 * 60 * 60_000;
+    expect(events.publish(MAIL, mail("1"))).toBe("kept");
+    now += 7 * day;
+    expect(events.publish(MAIL, mail("1"))).toBe("repeat");
+    now += 2 * day;
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
