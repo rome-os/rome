@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -85,7 +86,7 @@ fun ElementPickCard(pick: ElementPick, picture: Upload? = null) {
             Modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Button, onClickLabel = toggle) {
-                    hold.armed = true
+                    if (open) hold.closing(list) else hold.opening()
                     open = !open
                 }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -116,19 +117,35 @@ fun ElementPickCard(pick: ElementPick, picture: Upload? = null) {
                 Icon(RomeIcons.ChevronRight, contentDescription = null, tint = sub, modifier = Modifier.size(16.dp).rotate(if (open) 90f else 0f))
             }
         }
-        if (open) PickFields(pick.shownEntries)
+        if (open) PickFields(pick.shownEntries, Modifier.onSizeChanged { hold.fields = it.height })
     }
 }
 
 /**
  * Keeps the card's top where it was when it opens or closes, so it unfolds downward and folds
  * back upward (iOS `rowTopHold`). In the transcript, which runs upward from the composer, the
- * card would otherwise grow up from its bottom; the list scrolls by as much as the top moved,
- * before the frame is drawn.
+ * card would otherwise grow up from its bottom, or shrink down to it.
+ *
+ * Opening, the list scrolls by as much as the card's top moved, once it is placed open and
+ * before that frame is drawn. Closing, it scrolls by the height the fields took before the card
+ * shrinks: the opening scroll can leave the list's anchor deeper in the card than the closed card
+ * is tall, and the list would then skip the card instead of placing it again.
  */
 private class TopHold {
-    var armed = false
+    /** The opened fields' height, padding included, while they show. */
+    var fields = 0
+    private var armed = false
     private var top: Float? = null
+
+    fun opening() {
+        armed = true
+    }
+
+    fun closing(list: LazyListState?) {
+        armed = false
+        if (list != null && fields > 0) list.dispatchRawDelta(-fields.toFloat())
+        fields = 0
+    }
 
     fun placed(y: Float, list: LazyListState?) {
         val was = top
@@ -169,11 +186,11 @@ private fun PickPicture(picture: Upload, onOpen: (String) -> Unit) {
 
 /** The opened fields: each name in one column as wide as the widest name, its value beside it. */
 @Composable
-private fun PickFields(entries: List<ElementPick.Entry>) {
+private fun PickFields(entries: List<ElementPick.Entry>, modifier: Modifier = Modifier) {
     val names = entries.map { fieldName(it.field) }
     val sub = MaterialTheme.colorScheme.onSurfaceVariant
     val fg = MaterialTheme.colorScheme.onSurface
-    SubcomposeLayout(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { constraints ->
+    SubcomposeLayout(modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { constraints ->
         val gap = 12.dp.roundToPx()
         val column = subcompose("names") { names.forEach { Text(it, fontSize = 14.sp, lineHeight = FieldLine) } }
             .maxOfOrNull { it.measure(Constraints()).width } ?: 0
