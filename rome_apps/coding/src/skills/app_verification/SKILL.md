@@ -106,6 +106,14 @@ If `app.yaml` declares `web`, open `/apps/<appId>` and verify:
 - loading, empty, error, and content states are represented where applicable
 - the UI still looks coherent after a page refresh
 
+Inspect the rendered app with sample content at narrow and wide widths.
+At each step of the happy path, compare what stands out first on the screen
+and in each section with what the user needs next. Check again after a
+selection changes the result. In the evidence, name what drew your eye
+before and after. Flag a mismatch, such as a prominent sort button with
+sorted values that look like metadata. If you cannot see the rendered UI,
+record the gap instead of inferring from markup.
+
 In the normal state, flag notes that justify implementation choices or describe
 hypothetical failures without helping the user decide what to do. Keep required
 disclosures and warnings the user needs before acting.
