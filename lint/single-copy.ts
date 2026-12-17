@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Make sure a package that keeps state in module scope resolves to one version.
+ * Make sure a package that keeps state in module scope resolves to one installed copy.
  *
  * Two installed versions of such a package are two copies of its state, and
  * the code that reads one copy never sees what the other wrote. Typecheck,
@@ -25,23 +25,34 @@ export class LintEnvironmentError extends Error {}
 
 export type LintResult = { findings: string[] };
 
-/** Every version of `name` that the lockfile text resolves. */
+/**
+ * Every installed copy of `name` that the lockfile text resolves.
+ *
+ * pnpm installs one copy per snapshot key, and the key carries the peer set as
+ * well as the version: `1.1.11(react@19.2.6)` and
+ * `1.1.11(@types/react@19.2.15)(react@19.2.6)` are two copies. So each distinct
+ * key under `snapshots:` counts, not each version.
+ */
 export function resolvedVersions(lockfile: string, name: string): string[] {
-  const versions = new Set<string>();
-  // Package and snapshot keys sit at two spaces, quoted or not:
-  //   '@radix-ui/react-dismissable-layer@1.1.11(react@19.2.6)':
+  const copies = new Set<string>();
   const prefix = `${name}@`;
+  let inSnapshots = false;
   for (const line of lockfile.split("\n")) {
-    if (!line.startsWith("  ") || line.startsWith("   ")) continue;
-    const key = line.trim().replace(/^'/, "");
-    if (!key.startsWith(prefix)) continue;
-    const version = key.slice(prefix.length).match(/^[^('":\s]+/)?.[0];
-    if (version) versions.add(version);
+    if (line.trim() === "") continue;
+    if (!line.startsWith(" ")) {
+      inSnapshots = line.trimEnd() === "snapshots:";
+      continue;
+    }
+    // Snapshot keys sit at two spaces, quoted or not:
+    //   '@radix-ui/react-dismissable-layer@1.1.11(react@19.2.6)':
+    if (!inSnapshots || !line.startsWith("  ") || line.startsWith("   ")) continue;
+    const key = line.trim().replace(/^'/, "").replace(/'?:$/, "");
+    if (key.startsWith(prefix)) copies.add(key.slice(prefix.length));
   }
-  return [...versions].sort();
+  return [...copies].sort();
 }
 
-/** Reports each listed package that resolves to more than one version. */
+/** Reports each listed package that resolves to more than one installed copy. */
 export function lintSingleCopy(
   lockfile: string,
   packages: Record<string, string> = SINGLE_COPY,
@@ -91,7 +102,7 @@ export function runCli(root: string = process.cwd()): number {
     return 1;
   }
 
-  console.log("single-copy: each listed package resolves to one version");
+  console.log("single-copy: each listed package resolves to one installed copy");
   return 0;
 }
 
