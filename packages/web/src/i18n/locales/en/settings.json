@@ -783,12 +783,9 @@
       "addFailed": "Couldn't open Discord. Try again.",
       "removeFailed": "Couldn't remove {{name}}. Try again.",
       "howTo": "@Rome in a channel.",
-      "yourAccount": "Your account",
-      "yourAccountHint": "Connect yours to message Rome directly.",
       "servers": "Servers",
       "empty": "Add Rome to a server to @mention it in channels.",
-      "manage": "More",
-      "disconnect": "Disconnect Discord"
+      "manage": "More"
     },
     "community": {
       "trust": {

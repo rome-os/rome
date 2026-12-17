@@ -16,8 +16,10 @@ import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connectio
 import { revokeConnectionGrant } from "@/lib/connections-api";
 import { startPath } from "@rome/api-types/connection-kind-entries";
 import { reservePageTab } from "@/lib/external-page";
-import { openDiscordPage } from "@/components/connections/discord-servers-section";
-import { DiscordAppView } from "@/components/connections/discord-app-view";
+import {
+  DiscordServersSection,
+  openDiscordPage,
+} from "@/components/connections/discord-servers-section";
 import { SlackCommunityTrust } from "@/components/connections/community-trust";
 
 // Every Talk channel connects through the setup: the card
@@ -77,15 +79,11 @@ export interface ChannelConnectConfig {
   /** Disconnect-failed fallback copy key; defaults to
    *  `channels.disconnectFailedFallback`. */
   disconnectFailedKey?: string;
-  /** What the card shows under a working connection, such as the servers
-   *  Rome's Discord bot was added to, in place of the card's header. It puts
-   *  its own Disconnect where it fits. */
-  connectedSection?: ComponentType<{ onDisconnect: () => void; disconnecting: boolean }>;
-  /** What the card shows under a working connection's header, for a card
-   *  with no `connectedSection`, such as the Slack workspace's switch. */
+  /** What the card shows under a working connection's header and bullets,
+   *  such as the Slack workspace's switch or the servers Rome's Discord bot
+   *  was added to. */
   connectedBelow?: ComponentType<{ slot: ConnectionSlot }>;
-  /** The one line an unconnected card shows in place of its bullets, for a
-   *  card with a `connectedSection`, which shows no bullets either. */
+  /** The one line an unconnected card shows in place of its bullets. */
   blurbKey?: string;
   /** Copy key of the connect button; defaults to `common.connect`. */
   connectLabelKey?: string;
@@ -147,7 +145,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   discord_app: {
     service: "discord_app",
     identityFallbackKey: "common:appName",
-    connectedSection: DiscordAppView,
+    connectedBelow: DiscordServersSection,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
     pageAfterConnect: {
@@ -308,9 +306,6 @@ export function ChannelConnectCard({
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
 
-  // The connected view supplies its own Disconnect action.
-  const ownView = Boolean(config.connectedSection) && connected && !broken;
-
   const setupRenderer = activeSetup ? (
     <SetupRenderer
       state={activeSetup}
@@ -332,9 +327,8 @@ export function ChannelConnectCard({
       icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
       identityTitle={identityTitle}
       connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
-      action={ownView ? undefined : disconnectAction}
-      plain={Boolean(config.connectedSection)}
-      headerless={ownView}
+      action={disconnectAction}
+      plain={Boolean(config.blurbKey) && !connected}
     >
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
       <RomeConfirmDialog
@@ -359,14 +353,7 @@ export function ChannelConnectCard({
         <p className="text-aux text-destructive-fg">{setup.error}</p>
       ) : null}
       {connected && !(broken && activeSetup) ? (
-        config.connectedSection && !broken ? (
-          <config.connectedSection
-            onDisconnect={() =>
-              confirmsDisconnect ? setConfirming(true) : void handleDisconnect()
-            }
-            disconnecting={disconnecting}
-          />
-        ) : config.connectedBelow && !broken ? (
+        config.connectedBelow && !broken ? (
           <config.connectedBelow slot={slot} />
         ) : null
       ) : setupRenderer ? (

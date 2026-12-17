@@ -783,12 +783,9 @@
       "addFailed": "無法開啟 Discord，請重試。",
       "removeFailed": "無法移除 {{name}}，請重試。",
       "howTo": "在頻道中 @Rome。",
-      "yourAccount": "你的帳號",
-      "yourAccountHint": "連線你的帳號後，就能直接私訊 Rome。",
       "servers": "伺服器",
       "empty": "加到伺服器後，就能在頻道裡 @Rome。",
-      "manage": "更多",
-      "disconnect": "中斷連線： Discord"
+      "manage": "更多"
     },
     "community": {
       "trust": {

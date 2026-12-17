@@ -411,14 +411,14 @@ describe("ConnectionDetailBody — remaining channels", () => {
       "discord_app",
     );
 
-  it("names no account for a working official Discord app, and keeps Disconnect in its menu", async () => {
+  it("shows a working official Discord app's account with Disconnect, as other connections do", async () => {
     mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
     renderBody(officialDiscord("authorized"));
 
     expect(await screen.findByText("Servers")).toBeTruthy();
-    expect(screen.queryByText("Rome Discord")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Disconnect/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
+    const summary = screen.getByText("Rome Discord").closest("[data-slot=card]");
+    expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
+    expect(screen.getByText("This connection lets your agent")).toBeTruthy();
   });
 
   it("shows the account avatar and both actions for a broken official Discord app", async () => {

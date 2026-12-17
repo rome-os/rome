@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ellipsis, Plus, Trash2, Unlink } from "lucide-react";
+import { Ellipsis, Plus, Trash2 } from "lucide-react";
 import {
   Section,
   SectionActions,
@@ -10,7 +10,6 @@ import {
   SectionTitle,
 } from "@rome-os/ui/page";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
-import { DetailPaneActions } from "@/components/connections/detail-pane";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -130,17 +129,11 @@ function RowMenu({
 
 /**
  * The servers Rome's Discord bot was added to, one tile each with Remove in
- * its menu, and Disconnect in the menu at the end of the pane's header.
- * Adding happens on Discord's own page, in a new tab; the list reads again
- * when the guardian comes back to this one.
+ * its menu, under the bot's account and what it lets the agent do on its
+ * Connections page. Adding happens on Discord's own page, in a new tab; the
+ * list reads again when the guardian comes back to this one.
  */
-export function DiscordServersSection({
-  onDisconnect,
-  disconnecting,
-}: {
-  onDisconnect: () => void;
-  disconnecting: boolean;
-}) {
+export function DiscordServersSection() {
   const { t } = useTranslation("settings");
   const [servers, setServers] = useState<DiscordServer[] | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -288,15 +281,6 @@ export function DiscordServersSection({
       )}
       {loadFailed}
       {errorLine}
-      <DetailPaneActions>
-        <RowMenu
-          label={t("channels.discordApp.manage")}
-          item={t("channels.discordApp.disconnect")}
-          icon={<Unlink className="size-4" aria-hidden />}
-          disabled={disconnecting}
-          onSelect={onDisconnect}
-        />
-      </DetailPaneActions>
     </Section>
   );
 }
