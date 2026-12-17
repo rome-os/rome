@@ -166,8 +166,21 @@ export class SessionRecords {
      *  session's activity moves up to. Only Chats' own recording passes it,
      *  from the Chats switch on. */
     speaker?: { chat: ChatRef; accountId: string; at: Date };
+    /** For a direct message, who said the message heard there, as their own
+     *  chats name them: "guardian" or "visitor:<account>". The row takes it
+     *  as its owner while it records none, so its owner is the first person
+     *  heard there (docs/domains/chats.md#chat-on-a-connection). Left out for
+     *  a group, and for a sender who is nobody of this Rome. */
+    owner?: string;
   }): Promise<{ id: string; agentName: string | null }> {
     const opened = await this.openChannelChat(input);
+    // A dashboard chat's owner is the one it was made with.
+    if (input.owner && input.channel !== "webchat") {
+      await this.db
+        .update(romeSessions)
+        .set({ ownerKey: input.owner })
+        .where(and(eq(romeSessions.id, opened.id), isNull(romeSessions.ownerKey)));
+    }
     const { speaker } = input;
     if (speaker) {
       const thread =
@@ -218,6 +231,7 @@ export class SessionRecords {
     projectPath?: string;
     speaker?: { chat: ChatRef; accountId: string; at: Date };
   }): Promise<{ id: string; agentName: string | null }> {
+    // Only a direct message takes an owner, and a thread is in a group.
     const parent =
       input.parentThreadId && input.parentThreadId !== input.threadId
         ? await this.ensureChannelChat({
@@ -226,6 +240,7 @@ export class SessionRecords {
             parentThreadId: undefined,
             threadName: undefined,
             threadType: "group",
+            owner: undefined,
           })
         : null;
     const found = await this.findChannelConversation(input.channel, input.threadId);

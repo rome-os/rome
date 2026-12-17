@@ -228,6 +228,61 @@ describe("messagesSaid", () => {
     expect(wiring.links.unseen(session).map((line) => line.text)).toContain("Hello");
   });
 
+  /** The owner the row a message was heard through records. */
+  const ownerOfHeard = (event: SaidInboundEvent | undefined) =>
+    testDb.db
+      .select({ ownerKey: romeSessions.ownerKey })
+      .from(romeSessions)
+      .where(eq(romeSessions.id, event?.recorded.chatRecordId ?? ""))
+      .get()?.ownerKey;
+
+  it("gives a direct message the first person heard in it as its owner", async () => {
+    const heard: SaidInboundEvent[] = [];
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
+    const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
+    // A community account is nobody: the chat waits for a person.
+    const community: SessionActor = {
+      kind: "community",
+      account: { platform: "telegram", id: "alice-tg" },
+      installationId: "team-1",
+      role: "member",
+    };
+    await telegram.deliver(message({ ...dm, messageId: "tg-0" }), community);
+    await settled();
+    expect(ownerOfHeard(heard[0])).toBeNull();
+
+    await telegram.deliver(message({ ...dm, messageId: "tg-1" }));
+    await settled();
+    expect(ownerOfHeard(heard[1])).toBe("visitor:cloud-alice");
+
+    // The first person keeps it, whoever is heard there next.
+    await telegram.deliver(message({ ...dm, messageId: "tg-2" }), guardian);
+    await settled();
+    expect(heard[2]?.recorded.chatRecordId).toBe(heard[1]?.recorded.chatRecordId);
+    expect(ownerOfHeard(heard[2])).toBe("visitor:cloud-alice");
+  });
+
+  it("leaves a group and its threads the guardian's, whoever speaks", async () => {
+    const heard: SaidInboundEvent[] = [];
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    await telegram.deliver(message());
+    await telegram.deliver(
+      message({ messageId: "tg-2", chatId: "-100200:7" as ChatId, parentChatId: GROUP }),
+    );
+    await settled();
+    expect(heard).toHaveLength(2);
+    expect(heard[1]?.recorded.chatRecordId).not.toBe(heard[0]?.recorded.chatRecordId);
+    // The group's row, the thread's, and any other Rome made for them.
+    const owners = testDb.db.select({ ownerKey: romeSessions.ownerKey }).from(romeSessions).all();
+    expect(owners.length).toBeGreaterThanOrEqual(2);
+    expect(owners.every((row) => row.ownerKey === null)).toBe(true);
+  });
+
   it("hands a message to a hook as the work of who said it", async () => {
     const worksFor: unknown[] = [];
     said.subscribe(async () => {

@@ -178,6 +178,8 @@ import { ownPlatforms } from "./webchat/send.js";
 import { claimChannels, recordChannelAccounts } from "./wiring/boot.js";
 import { backfillLegacyChats, backfillLegacyChatsIn } from "./db/chats-backfill.js";
 import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
+import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js";
+import { accountEntry } from "./access/application/account-entry.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
 import { runningSendersOn } from "./connections/send.js";
 import {
@@ -329,7 +331,12 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
+import {
+  type ConciergeOwner,
+  conciergeOwnerOf,
+  GUARDIAN_OWNER,
+  ownerOfChat,
+} from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -2000,7 +2007,7 @@ async function main() {
     // A recovery turn acts for the chat's owner, as a continuation does for its turn's.
     actorOf: async (chatId) => {
       const chat = await webchatRepo.getSession(chatId);
-      return chat ? actorOfOwner(db, ownerOf(chat)) : undefined;
+      return chat ? actorOfOwner(db, conciergeOwnerOf(chat)) : undefined;
     },
     // A newer message in the chat answers instead of a card's resumed turn.
     movedOnSince: (chatId, since) => webchatRepo.chatMovedOnSince(chatId, since),
@@ -3104,9 +3111,23 @@ async function main() {
   // and when an older build saved a list the run did not read, no member gets
   // in (src/access/application/backfill-members.ts). The run is retried only at
   // the next start.
-  await backfillMembers(db).catch((err: unknown) => {
-    log.error("members backfill failed", { error: err instanceof Error ? err.name : "unknown" });
-  });
+  const membersKnown = await backfillMembers(db).then(
+    () => true,
+    (err: unknown) => {
+      log.error("members backfill failed", { error: err instanceof Error ? err.name : "unknown" });
+      return false;
+    },
+  );
+  // A direct message stored before Rome recorded who wrote there gets that
+  // person as its owner, once the members are known
+  // (src/sessions/direct-message-owners.ts).
+  if (membersKnown) {
+    const enter = accountEntry({ db });
+    await backfillDirectMessageOwners(db, async (account) => {
+      const entry = await enter(account);
+      return entry.kind === "entered" ? entry.person : null;
+    }).catch(logStepFailure("direct message owners backfill failed"));
+  }
   await repairGuardianName({
     db,
     settingsRepo,

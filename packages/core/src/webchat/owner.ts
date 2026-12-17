@@ -15,13 +15,28 @@ export function ownerOf(chat: { ownerKey?: string | null }): ConciergeOwner {
   return chat.ownerKey || GUARDIAN_OWNER;
 }
 
-/** The owner of dashboard chat `chatId`, or null when there is no such chat. */
+/**
+ * Whose Concierge a chat's work is for: its owner's, but the guardian's for a
+ * chat on a connection, whoever keeps it there. The person who keeps such a
+ * chat lists it and changes its settings; what is followed, scheduled or
+ * recovered in it stays the guardian's (docs/domains/chats.md#chat-on-a-connection).
+ */
+export function conciergeOwnerOf(chat: {
+  ownerKey?: string | null;
+  type?: string | null;
+}): ConciergeOwner {
+  return chat.type === "channel" ? GUARDIAN_OWNER : ownerOf(chat);
+}
+
+/** Whose Concierge chat `chatId`'s work is for ({@link conciergeOwnerOf}), or null when there is no such chat. */
 export async function ownerOfChat(
-  getSession: (id: string) => Promise<{ ownerKey?: string | null } | null>,
+  getSession: (
+    id: string,
+  ) => Promise<{ ownerKey?: string | null; type?: string | null } | null | undefined>,
   chatId: string,
 ): Promise<ConciergeOwner | null> {
   const chat = await getSession(chatId);
-  return chat ? ownerOf(chat) : null;
+  return chat ? conciergeOwnerOf(chat) : null;
 }
 
 /** How a chat a row reports to is stored: null for the guardian's main chat. */

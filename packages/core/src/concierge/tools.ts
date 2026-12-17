@@ -2426,12 +2426,19 @@ export async function buildConciergeTools(
               "Pass notes, addDecisions, removeDecisions, addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
             );
           }
-          if (!(await service.chatSettings(chatId, owner))) {
+          // A direct message on a connection is kept by the person who wrote
+          // there, while the guardian's Concierge answers in it: its settings
+          // are found by its keeper.
+          const keeper =
+            onConnection && chatId === here
+              ? ((await service.ownerOfConciergeChat(chatId)) ?? owner)
+              : owner;
+          if (!(await service.chatSettings(chatId, keeper))) {
             throw new Error(
               `No Concierge chat ${chatId} of yours. chat_list lists your main chat and topic chats.`,
             );
           }
-          const updated = await service.updateChatSettings(chatId, owner, {
+          const updated = await service.updateChatSettings(chatId, keeper, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,
