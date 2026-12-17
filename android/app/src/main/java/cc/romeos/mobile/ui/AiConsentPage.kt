@@ -79,7 +79,7 @@ internal fun AiConsentPage(workspace: Workspace, app: AppModel) {
                         modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp).semantics { heading() },
                     )
                     // Settings' cards, a step above the page in both themes.
-                    CompositionLocalProvider(LocalFormCard provides settingsColors().card) { AiDataSharingBody(workspace) }
+                    CompositionLocalProvider(LocalFormCard provides settingsColors().card) { AiDataSharingBody(workspace, voice = true) }
                 }
             }
             Column(

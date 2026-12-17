@@ -181,13 +181,13 @@ internal fun AiDataPage(workspace: Workspace) {
  * iOS's card is not here.
  */
 @Composable
-internal fun AiDataSharingBody(workspace: Workspace) {
+internal fun AiDataSharingBody(workspace: Workspace, voice: Boolean = workspace.voiceInput) {
     val ai by workspace.aiModel.state.collectAsStateWithLifecycle()
-    var voice by remember { mutableStateOf<VoiceInputInfo?>(null) }
+    var voiceInfo by remember { mutableStateOf<VoiceInputInfo?>(null) }
     val context = LocalContext.current
     LaunchedEffect(Unit) { workspace.aiModel.refresh() }
-    LaunchedEffect(Unit) { voice = runCatching { workspace.api.voiceInput() }.getOrNull() }
-    val sharing = AiDataSharing.of(ai.status, voice)
+    LaunchedEffect(Unit) { voiceInfo = runCatching { workspace.api.voiceInput() }.getOrNull() }
+    val sharing = AiDataSharing.of(ai.status, voiceInfo)
     val anthropic = stringResource(R.string.ai_data_anthropic)
     val openai = stringResource(R.string.ai_data_openai)
     val companies = sharing.models.map { if (it == AiAccount.Claude) anthropic else openai }
@@ -205,8 +205,9 @@ internal fun AiDataSharingBody(workspace: Workspace) {
         )
         FormSection(header = stringResource(R.string.ai_data_card)) {
             DataRow(RomeIcons.Messages, stringResource(R.string.ai_data_messages), stringResource(R.string.ai_data_messages_line, models))
-            // Voice goes anywhere only where the Rome takes dictation.
-            if (workspace.voiceInput) {
+            // Settings shows voice only where this Rome takes dictation (`voice`). The consent page
+            // always does: the consent holds for every Rome of the account, dictation included.
+            if (voice) {
                 FormDivider(start = 58.dp)
                 DataRow(
                     RomeIcons.Voice,

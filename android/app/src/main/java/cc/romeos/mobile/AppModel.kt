@@ -185,8 +185,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 auth.completeSignIn(callback)
-                // A new sign-in may be another account's: nothing of the last one stays.
+                // A new sign-in may be another account's: nothing of the last one stays. That
+                // includes the AI data consent, as on iOS: a sign-in Rome Cloud ended with a 401
+                // never went through signOut().
                 DraftStore.removeAll(draftRoot, draftPictures)
+                aiConsent.forget()
                 loadInstances()
             } catch (e: AuthException) {
                 _phase.value = Phase.SignedOut(e.error)
