@@ -22,7 +22,10 @@ struct TaskListResponse: Decodable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         chatId = (try? c.decode(String.self, forKey: .chatId)) ?? ""
+        // A group whose rows this build cannot read is left out too, rather
+        // than drawn as a bare heading; Ended stays, since its rows come in pages.
         groups = ((try? c.decode([Lenient<TaskListGroup>].self, forKey: .groups)) ?? []).compactMap(\.value)
+            .filter { !$0.items.isEmpty || $0.key == .ended }
     }
 }
 
@@ -81,12 +84,14 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
-/// One row: a task, a check no task has, a follow, or a routine.
+/// One row: a task, a check no task has, a follow, a routine, or the
+/// owner's daily briefs.
 enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
     case task(Task)
     case check(Check)
     case follow(Follow)
     case routine(Routine)
+    case brief(Brief)
 
     /// A task with its schedule and soonest check.
     struct Task: Decodable, Hashable, Sendable {
@@ -169,6 +174,17 @@ enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// The owner's daily briefs, in their main chat's list and only for
+    /// them. One pause covers every time.
+    struct Brief: Decodable, Hashable, Sendable {
+        /// `HH:mm` in the owner's zone, sorted.
+        var times: [String]
+        /// Off while paused.
+        var enabled: Bool
+        /// When the next brief comes, epoch ms; nil while paused.
+        var nextAt: Double?
+    }
+
     private enum CodingKeys: String, CodingKey { case kind }
 
     init(from decoder: Decoder) throws {
@@ -178,6 +194,7 @@ enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
         case "check": self = .check(try Check(from: decoder))
         case "follow": self = .follow(try Follow(from: decoder))
         case "routine": self = .routine(try Routine(from: decoder))
+        case "brief": self = .brief(try Brief(from: decoder))
         default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "kind \(kind)"))
         }
     }
@@ -191,6 +208,7 @@ enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
         case .check(let item): ms = item.check.createdAt
         case .follow(let item): ms = item.createdAt
         case .routine(let item): ms = item.createdAt
+        case .brief: ms = nil
         }
         return RomeDate.fromMillis(ms)
     }
@@ -201,6 +219,7 @@ enum TaskListItem: Decodable, Hashable, Sendable, Identifiable {
         case .check(let item): return "check:\(item.check.id)"
         case .follow(let item): return "follow:\(item.source):\(item.target)"
         case .routine(let item): return "routine:\(item.id)"
+        case .brief: return "brief"
         }
     }
 }
@@ -285,6 +304,17 @@ extension TaskListItem.Routine {
     }
 }
 
+extension TaskListItem.Brief {
+    private enum CodingKeys: String, CodingKey { case times, enabled, nextAt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        times = try c.decode([String].self, forKey: .times)
+        enabled = c.lenient(Bool.self, .enabled) ?? true
+        nextAt = c.lenient(Double.self, .nextAt)
+    }
+}
+
 // MARK: - Row actions
 
 /// What a row's long-press menu offers, as the web's row menu does
@@ -317,6 +347,9 @@ enum TaskListAction: String, Hashable, Sendable, CaseIterable {
             return [.unfollow]
         case .routine(let routine):
             return [routine.enabled ? .pause : .resume, .delete]
+        case .brief(let brief):
+            // The Concierge changes their times; the row only pauses them.
+            return [brief.enabled ? .pause : .resume]
         }
     }
 

@@ -4,6 +4,7 @@ import {
   CircleCheck,
   Clock,
   Ellipsis,
+  Newspaper,
   Pause,
   Play,
   Radio,
@@ -27,6 +28,7 @@ import { z } from "zod";
 import {
   TASK_LIST_CHANGED_EVENT,
   TASK_LIST_ENDED_PAGE,
+  type TaskListBriefItem,
   type TaskListCheckItem,
   type TaskListFollowItem,
   type TaskListGroupKey,
@@ -630,6 +632,58 @@ function RoutineRow({
   );
 }
 
+/**
+ * The owner's daily briefs: when they come, paused or when the next comes.
+ * One Pause covers every time, and it has no Delete: the Concierge changes
+ * the times.
+ */
+function BriefRow({
+  item,
+  now,
+  pending,
+  onToggle,
+}: {
+  item: TaskListBriefItem;
+  now: number;
+  pending: Pending | undefined;
+  onToggle: () => void;
+}) {
+  const { t, i18n } = useTranslation("chat");
+  const times = new Intl.ListFormat(i18n.language, { style: "short", type: "unit" }).format(
+    item.times.map((time) => formatClock(time, i18n.language)),
+  );
+  return (
+    <Row
+      glyph={<Newspaper className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
+      title={t("concierge.taskList.brief.title")}
+      state={
+        pending
+          ? t(`concierge.taskList.pending.${pending}`)
+          : stateLine(
+              t("concierge.taskList.schedule.daily", { time: times }),
+              !item.enabled && t("concierge.taskList.routine.paused"),
+              item.nextAt !== null && formatTaskTime(item.nextAt, now, i18n.language),
+            )
+      }
+      dimmed={!item.enabled}
+      actions={[
+        item.enabled
+          ? {
+              text: t("concierge.taskList.actions.pause"),
+              icon: <Pause className={actionIcon} aria-hidden />,
+              onSelect: onToggle,
+            }
+          : {
+              text: t("concierge.taskList.actions.resume"),
+              icon: <Play className={actionIcon} aria-hidden />,
+              onSelect: onToggle,
+            },
+      ]}
+      pending={pending !== undefined}
+    />
+  );
+}
+
 const itemKey = (item: TaskListItem) =>
   item.kind === "task"
     ? `task:${item.task.id}`
@@ -637,7 +691,9 @@ const itemKey = (item: TaskListItem) =>
       ? `check:${item.check.id}`
       : item.kind === "follow"
         ? `follow:${item.source}:${item.target}`
-        : `routine:${item.id}`;
+        : item.kind === "brief"
+          ? "brief"
+          : `routine:${item.id}`;
 
 /** Three placeholder rows while the first read is on its way, so the panel is never blank. */
 function LoadingRows() {
@@ -806,6 +862,18 @@ export function TaskList({
       { method: "POST" },
       t(item.enabled ? "concierge.taskList.failed.pause" : "concierge.taskList.failed.resume"),
     );
+  const toggleBrief = (item: TaskListBriefItem) =>
+    act(
+      item,
+      item.enabled ? "pausing" : "resuming",
+      `brief/${item.enabled ? "pause" : "resume"}`,
+      { method: "POST" },
+      t(
+        item.enabled
+          ? "concierge.taskList.failed.pauseBrief"
+          : "concierge.taskList.failed.resumeBrief",
+      ),
+    );
   const remove = (item: TaskListRoutineItem) =>
     act(
       item,
@@ -887,6 +955,16 @@ export function TaskList({
             pending={pending.get(key)}
             onToggle={() => toggle(item)}
             onDelete={() => setConfirming({ kind: "delete", item })}
+          />
+        );
+      case "brief":
+        return (
+          <BriefRow
+            key={key}
+            item={item}
+            now={now}
+            pending={pending.get(key)}
+            onToggle={() => toggleBrief(item)}
           />
         );
     }

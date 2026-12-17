@@ -236,6 +236,8 @@ class InstanceApi(
             val obj = group as? JsonObject ?: return@mapNotNull null
             val key = (obj["key"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
             val items = (obj["items"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { runCatching { taskRow(it as JsonObject) }.getOrNull() }
+            // A group whose rows this build cannot read goes too, not a bare heading; Ended pages, so it stays.
+            if (items.isEmpty() && key != "ended") return@mapNotNull null
             TaskGroup(key, items, (obj["total"] as? JsonPrimitive)?.intOrNull, (obj["nextCursor"] as? JsonPrimitive)?.contentOrNull)
         }
     }

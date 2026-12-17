@@ -1531,6 +1531,26 @@ describe("create_routine — key dedup", () => {
     expect(await repo.findAll()).toHaveLength(1);
   });
 
+  it.each([
+    "source-collector:google",
+    "concierge-follow:github:repo:push",
+    "concierge-brief:x",
+    "concierge-brief-held:x",
+  ])("refuses the key %s, which would make it one of Rome's own routines", async (key) => {
+    const result = await createRoutine(
+      { name: "Hidden", key, ...scheduleArgs },
+      {
+        routinesRepo: repo,
+        actionRegistry: allActions,
+        routineEngine: makeFakeEngine(),
+        resolveOneOffDate,
+      },
+    );
+    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
+    expect(result.error).toMatch(/Rome's own routines/);
+    expect(await repo.findAll()).toHaveLength(0);
+  });
+
   it("allows multiple keyless routines (a blank key is treated as unset)", async () => {
     for (const name of ["one", "two"]) {
       const result = await createRoutine(

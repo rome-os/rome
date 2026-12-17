@@ -138,6 +138,9 @@ protocol RomeBackend: AnyObject, Sendable {
     func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws
     /// Deletes a routine of the list.
     func deleteListedRoutine(chatId: String, routineId: String) async throws
+    /// Pauses (`enabled` false) or resumes the owner's daily briefs, from
+    /// their main chat's list.
+    func setListedBriefEnabled(chatId: String, enabled: Bool) async throws
     /// `GET /chat/sessions/:id/outputs`: the files chat `chatId`'s agent
     /// wrote or showed, a Concierge chat's task chats' included, newest first.
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse
@@ -558,6 +561,10 @@ final class LiveBackend: RomeBackend {
 
     func deleteListedRoutine(chatId: String, routineId: String) async throws {
         try await client.delete("/chats/\(escape(chatId))/tasks/routines/\(escape(routineId))")
+    }
+
+    func setListedBriefEnabled(chatId: String, enabled: Bool) async throws {
+        try await client.post("/chats/\(escape(chatId))/tasks/brief/\(enabled ? "resume" : "pause")")
     }
 
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
@@ -984,6 +991,7 @@ extension RomeBackend {
     func unfollowListed(chatId: String, source: String, target: String) async throws { throw APIError.notFound }
     func setListedRoutineEnabled(chatId: String, routineId: String, enabled: Bool) async throws { throw APIError.notFound }
     func deleteListedRoutine(chatId: String, routineId: String) async throws { throw APIError.notFound }
+    func setListedBriefEnabled(chatId: String, enabled: Bool) async throws { throw APIError.notFound }
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse { ChatOutputsResponse(outputs: []) }
     /// Demo data and test doubles hold the file as it is.
     func asset(path: String, width: Int?) async throws -> Data { try await asset(path: path) }

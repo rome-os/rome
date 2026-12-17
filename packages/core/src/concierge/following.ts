@@ -40,7 +40,11 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { RoutineEngine } from "../routines/engine.js";
 // Digest keys are `concierge-digest:<HH:mm>`; follow keys are
 // `concierge-follow:<source>:<target>:<eventName>`.
-import { DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
+import {
+  DIGEST_KEY_PREFIX,
+  FOLLOW_KEY_PREFIX,
+  SOURCE_COLLECTOR_KEY_PREFIX,
+} from "../routines/synced-routine-key.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import {
@@ -1320,7 +1324,7 @@ export function startConciergeFollowing(
     if (!source.account) return;
     const trigger = source.kinds.flatMap((k) => k.triggers)[0];
     if (!trigger) return;
-    const key = "source-collector:" + source.source;
+    const key = SOURCE_COLLECTOR_KEY_PREFIX + source.source;
     const args = { source: source.source, target: source.account, eventName: trigger.eventName };
     const existing = await deps.routines.findByKey(key);
     const id = existing

@@ -31,6 +31,8 @@ import { approvalWaits } from "../../test/open-waits.js";
 import { CONCIERGE_DIGEST_ACTION, CONCIERGE_FOLLOW_ACTION } from "../../concierge/following.js";
 import { CONCIERGE_TASK_RUN_ACTION } from "../../concierge/task-schedule.js";
 import { chatTaskListRoutes } from "./task-list.js";
+import { mainChatIdOf } from "../../concierge/main-chat.js";
+import { BRIEF_ACTION, briefRoutineKey } from "../../concierge/brief-schedules.js";
 import { entryStep } from "../../test/entry-step.js";
 
 const guardian = { headers: { Cookie: `${COOKIE_NAME}=${createSession("guardian-1")}` } };
@@ -44,6 +46,8 @@ const ann = visitorCookie("acct-ann", "ann@example.com");
 const OWNERS: Record<string, string> = {
   concierge: "guardian",
   "ann-main": "visitor:acct-ann",
+  [mainChatIdOf("visitor:acct-ann")]: "visitor:acct-ann",
+  "guardian-topic": "guardian",
 };
 
 const IN_AN_HOUR = Date.now() + 60 * 60 * 1000;
@@ -59,6 +63,8 @@ describe("/chats/:chatId/tasks", () => {
     Array<{ id: string; at: number | null; taskId: string | null; recurring?: boolean }>
   >;
   let taskSource: ConciergeTasks | null;
+  /** Why the brief's own rule refuses a change, when it does. */
+  let briefRefusal: string | null;
   let chats: ChatsWebChatRepository;
   /** Makes a task chat, which is a task, for the guardian unless `ownerKey` says otherwise. */
   const task = (input: Parameters<typeof makeTask>[1]) => makeTask({ chats, repo: tasks }, input);
@@ -98,6 +104,13 @@ describe("/chats/:chatId/tasks", () => {
         calls.push(`done ${taskId}`);
         return true;
       },
+      briefSchedules: {
+        configure: async (owner: string, enabled: boolean) => {
+          calls.push(`brief ${owner} ${enabled}`);
+          if (briefRefusal) throw new Error(briefRefusal);
+          return { enabled, times: ["09:00"] };
+        },
+      },
     } as unknown as ConciergeService;
     const routineEngine = {
       onChange: (listener: (routineId: string) => void) => {
@@ -136,7 +149,9 @@ describe("/chats/:chatId/tasks", () => {
               ? `check ${item.check.name}`
               : item.kind === "follow"
                 ? `follow ${item.target}`
-                : `routine ${item.name}`,
+                : item.kind === "brief"
+                  ? `brief ${item.times.join(",")}`
+                  : `routine ${item.name}`,
         ),
       ]),
     );
@@ -162,6 +177,7 @@ describe("/chats/:chatId/tasks", () => {
     follows = {};
     checks = {};
     taskSource = null;
+    briefRefusal = null;
     chats = new ChatsWebChatRepository(testDb.db);
     await chats.createSession(
       "ann-main",
@@ -498,6 +514,91 @@ describe("/chats/:chatId/tasks", () => {
     }
     expect(text).toContain('"chatId":"concierge"');
     await reader.cancel();
+  });
+
+  describe("daily briefs", () => {
+    /** Owner `owner`'s brief routine, at 09:00 and 18:00 local time. */
+    const brief = (owner: string, enabled = true) =>
+      routines.create({
+        name: "Daily briefs",
+        key: briefRoutineKey(owner),
+        actionName: BRIEF_ACTION,
+        args: { owner },
+        enabled,
+        trigger: {
+          type: "schedule",
+          localTime: "09:00",
+          rrule: "FREQ=DAILY;BYHOUR=9,18",
+          tzid: "UTC",
+          tzMode: "floating",
+        },
+      });
+    const annMain = mainChatIdOf("visitor:acct-ann");
+
+    it("shows each owner their own daily briefs under Scheduled in their main chat, and no one else", async () => {
+      await brief("guardian");
+      await brief("visitor:acct-ann", false);
+      // Stored to the second.
+      const next = Math.floor(IN_AN_HOUR / 1000) * 1000;
+      await routines.update((await routines.findByKey(briefRoutineKey("guardian")))!.id, {
+        nextRunAt: new Date(next),
+      });
+
+      const mine = await read("concierge");
+      expect(kindsIn(mine)).toEqual({ scheduled: ["brief 09:00,18:00"] });
+      expect(mine.groups[0]!.items[0]).toEqual({
+        kind: "brief",
+        times: ["09:00", "18:00"],
+        enabled: true,
+        nextAt: next,
+      });
+      // A paused one says so, with no next time.
+      expect((await read(annMain, ann)).groups[0]!.items[0]).toMatchObject({
+        kind: "brief",
+        enabled: false,
+        nextAt: null,
+      });
+      // Another member who opens the chat sees no one's briefs but their own.
+      expect(kindsIn(await read("concierge", ann))).toEqual({});
+      expect(kindsIn(await read(annMain))).toEqual({});
+      // The briefs come to the main chat, so a topic chat shows none.
+      expect(kindsIn(await read("guardian-topic"))).toEqual({});
+    });
+
+    it("shows no briefs before the brief routine exists", async () => {
+      expect(kindsIn(await read("concierge"))).toEqual({});
+    });
+
+    it("pauses and resumes the briefs by their own rule, for their owner alone", async () => {
+      await brief("guardian");
+      const post = (chatId: string, what: string, as = guardian) =>
+        app().request(`/chats/${chatId}/tasks/brief/${what}`, { ...as, method: "POST" });
+
+      expect((await post("concierge", "pause", ann)).status).toBe(404);
+      expect((await post("guardian-topic", "pause")).status).toBe(404);
+      expect(calls).toEqual([]);
+      expect((await post("concierge", "pause")).status).toBe(200);
+      expect((await post("concierge", "resume")).status).toBe(200);
+      expect(calls).toEqual(["brief guardian false", "brief guardian true"]);
+
+      briefRefusal = "An enabled brief schedule requires a morning occurrence";
+      const refused = await post("concierge", "resume");
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ error: briefRefusal });
+    });
+
+    it("tells the owner's main chat to read again when their brief routine changes", async () => {
+      const made = await brief("guardian");
+      const stream = await app().request("/chats/concierge/tasks/events", guardian);
+      const reader = stream.body!.getReader();
+      for (const listener of routineChanges) listener(made);
+      let text = "";
+      while (!text.includes("tasks_changed")) {
+        text += new TextDecoder().decode((await reader.read()).value);
+      }
+      expect(text).toContain('"chatId":"concierge"');
+      await reader.cancel();
+    });
   });
 
   it("reads every task link asked for in one request, past the old cap of 100", async () => {
