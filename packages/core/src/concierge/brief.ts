@@ -269,7 +269,7 @@ const sourceUrl = (url: string | undefined): string | null => {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    return parsed.href.replace(/[()]/g, (char) => encodeURIComponent(char));
+    return parsed.href.replace(/[()]/g, (char) => (char === "(" ? "%28" : "%29"));
   } catch {
     return null;
   }
@@ -290,6 +290,9 @@ export function renderBrief(
   const byRef = new Map(refs.filter((item) => item.ref).map((item) => [item.ref, item.id]));
   const byId = new Map(current.map((item) => [item.id, item]));
   let text = draft.text;
+  // The message as its words read, with every ref unwrapped: what a renderer
+  // could autolink once a ref to no source is gone.
+  let words = draft.text;
   const sources = new Set<string>();
   for (const link of new Map(itemLinks(text).map((link) => [link.raw, link])).values()) {
     const id = byRef.get(link.href);
@@ -297,7 +300,9 @@ export function renderBrief(
     const label = link.raw.slice(1, link.raw.lastIndexOf("]("));
     if (url) sources.add(url).add(encodeURI(url));
     text = text.split(link.raw).join(url ? `[${label}](${url})` : label);
+    words = words.split(link.raw).join(label);
   }
+  if (URL_TEXT.test(words)) throw new Error(REFUSED_LINK);
   // Words freed from a link to no source could form a link of their own,
   // such as an email address: the message as sent links only to sources.
   linksOf(text, (href) => sources.has(href), { urlText: true });

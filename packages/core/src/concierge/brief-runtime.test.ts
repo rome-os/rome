@@ -233,7 +233,7 @@ describe("proactive publication regressions", () => {
     await s.runtime.run(context);
     expect(s.messages.size).toBe(1);
     await expect(s.runtime.run({ ...context, slot: "evening" })).rejects.toThrow(
-      "Already told or changed since this brief started: held",
+      "Already told, or changed since this brief started: held",
     );
     expect(s.messages.size).toBe(1);
     const forged = setup();

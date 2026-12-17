@@ -173,10 +173,23 @@ describe("brief publication validation", () => {
     );
   });
   it("refuses words that become a link once a ref to no source is unwrapped", () => {
-    const message = { text: "Write to [evil@evil.test](item:1).", items: [draft("0")] };
-    expect(validateBriefDraft(say(message.items, message.text), pool).text).toBe(message.text);
-    expect(() => renderBrief(message, pool, [{ ...pool[0]!, url: undefined }])).toThrow(
-      "Write no URLs",
+    for (const text of [
+      "Write to [evil@evil.test](item:1).",
+      "See WW[W](item:1).evil.test/login",
+      "Check [WWW](item:1).evil.test/login",
+    ]) {
+      const message = { text, items: [draft("0")] };
+      expect(validateBriefDraft(say(message.items, text), pool).text).toBe(text);
+      expect(() => renderBrief(message, pool, [{ ...pool[0]!, url: undefined }])).toThrow(
+        "Write no URLs",
+      );
+    }
+  });
+  it("keeps a source link with parentheses whole", () => {
+    const message = { text: "Alex [wrote](item:1).", items: [draft("0")] };
+    const current = [{ ...pool[0]!, url: "https://example.test/a_(b)" }];
+    expect(renderBrief(message, pool, current)).toBe(
+      "Alex [wrote](https://example.test/a_%28b%29).",
     );
   });
   it("marks every item it tells, so the told ledger matches the words", () => {

@@ -265,7 +265,7 @@ export class ConciergeBriefRuntime {
       const gone = selected.items.filter((item) => !items.some((kept) => kept.id === item.id));
       if (gone.length)
         throw new Error(
-          `Already told or changed since this brief started: ${gone.map((item) => item.id).join(", ")}. Write the message again without them, or publish no items.`,
+          `Already told, or changed since this brief started: ${gone.map((item) => item.id).join(", ")}. Write the message again without them, or publish no items.`,
         );
       const text = renderBrief({ text: selected.text, items }, scope.candidates, allowed);
       const messageId = `brief:${randomUUID()}`;
