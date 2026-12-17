@@ -22,15 +22,15 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 | Content | children | The action, a form, or the account and what is asking. |
 | Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
 | Other ways | text button | Optional. `text-ui` in `primary-text`, centered, underline on hover, under the action. |
-| Body | `p` | Optional. `text-ui` in `muted-foreground`, from the column's left edge. |
-| Error | `AuthError` | `text-ui` in `destructive-fg`, 12px under the action it belongs to, from the left edge. |
+| Body | `p` | Optional. `text-ui` in `muted-foreground`, centered, as the lead under the title. |
+| Error | `FieldError` or `AuthError` | `text-ui` in `destructive-fg`, next to what failed: under its field from the left edge, or 8px under a lone button, centered. |
 | Foot | `LanguageSwitcher` | At the bottom of the screen, centered. |
 
 ## Decisions
 
 **No card, on the bright ground.** On `/join` the mark, the title and the button stand on `app-canvas` with nothing around them, as on the sign-in pages of Linear, Vercel and GitHub. A card around one button frames nothing, and the bright ground keeps small muted text easy to read.
 
-**Only the mark, the title, buttons and one-line links are centered.** On `/callback` the title "Sign-in failed" is centered, and the two-line reason under it starts at the left edge. Centered lines that wrap each start somewhere else, so paragraphs, fields and errors start left.
+**Everything is centered except a form, whose labels and fields start at the left edge.** On `/callback` the title "Sign-in failed" and the reason under it are both centered, as a title and its lead. A field starts left because its label and its error line up with the box the reader types into.
 
 **A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device`, once amantru/rome-cloud#450 lands, use a column up to 448px wide with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
 
@@ -42,7 +42,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 **Equal ways in stand as a stack of outline buttons, none filled.** On Rome Cloud's `/login`, "Continue with Google", "Continue with Microsoft" and "Continue with Apple" share the column, each with a border and the same fill as the page. Filling one would tell the reader that Rome prefers it, and Rome does not.
 
-**An error is a short message under the action it belongs to, with a way to recover when there is one.** On `/login` a failed Rome Cloud sign-in reads "Sign-in failed. Please try again." under the button. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
+**An error sits next to what failed, with a way to recover when there is one.** On `/login` a refused password reads "Wrong username or password." under the password field, which turns red; a failed Rome Cloud start reads "Sign-in failed. Please try again." centered right under its button; on `/callback` the reason is the lead under "Sign-in failed". An error far from its cause reads as part of the page, not as an answer to what the reader just did. It is written for the reader, never a raw code, so it follows [VOICE.md](../VOICE.md).
 
 **Before the reader lets something act for them, the screen names their account and what is asking.** On Rome Cloud's `/device` an account row shows the email with "Switch account" as a link, and then the computer's name, above Approve and Deny. A browser often holds an old session, and approving with the wrong account binds the computer to someone else.
 
