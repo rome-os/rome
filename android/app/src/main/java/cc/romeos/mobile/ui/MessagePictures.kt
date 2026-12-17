@@ -58,7 +58,7 @@ import kotlin.math.roundToInt
  * The pixel size of each picture a message drew, by address: a message scrolled back in, or
  * composed again, takes its height in the first frame instead of the loading box's.
  */
-private object PictureSizes {
+internal object PictureSizes {
     private val sizes = LruCache<String, Size>(500)
     operator fun get(address: String): Size? = sizes.get(address)
     operator fun set(address: String, size: Size) {

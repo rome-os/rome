@@ -539,4 +539,21 @@
     <string name="rome_update_my_rome">My Rome</string>
     <string name="rome_update_rome_updating">Your Rome is updating</string>
     <string name="rome_update_rome_updating_hint">It opens here once the update finishes.</string>
+
+
+    <!-- Point and Chat: an element picked on the sender's screen, and the names of its fields. -->
+    <string name="pick_app">App</string>
+    <string name="pick_window">Window</string>
+    <string name="pick_page">Page</string>
+    <string name="pick_url">Address</string>
+    <string name="pick_element">Element</string>
+    <string name="pick_label">Name</string>
+    <string name="pick_value">Value</string>
+    <string name="pick_text">Text</string>
+    <string name="pick_selected_text">Selected text</string>
+    <string name="pick_area">Area</string>
+    <string name="pick_area_named">Area %1$s</string>
+    <string name="pick_show_more">Show more</string>
+    <string name="pick_show_less">Show less</string>
+    <string name="pick_open_picture">Opens the photo full screen</string>
 </resources>
