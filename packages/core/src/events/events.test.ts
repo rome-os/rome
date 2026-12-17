@@ -394,7 +394,7 @@ describe("Events", () => {
   });
 
   it("keeps running when a prune fails, and prunes at the next hour", async () => {
-    const clock = withClock();
+    const clock = await withClock();
     events.publish(MAIL, mail("1"));
     clock.now += 9 * DAY;
     testDb.db.run(
