@@ -23,14 +23,14 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 | Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
 | Other ways | text button | Optional. `text-ui` in `primary-text`, centered, underline on hover, under the action. |
 | Body | `p` | Optional. `text-ui` in `muted-foreground`, centered, as the lead under the title. |
-| Error | `FieldError` or `AuthError` | `text-aux` in `destructive-fg`, the same for every error, next to what failed: an error about a field under that field from the left edge; any other 8px under the button, centered. |
+| Error | `FieldError` or `AuthError` | `text-aux` in `destructive-fg`, the same for every error, next to what failed: an error about a field under that field from the left edge; a failed action 8px under its button, centered; when the whole page is the failure, centered under the title, before any way back. |
 | Foot | `LanguageSwitcher` | At the bottom of the screen, centered. |
 
 ## Decisions
 
 **No card, on the bright ground.** On `/join` the mark, the title and the button stand on `app-canvas` with nothing around them, as on the sign-in pages of Linear, Vercel and GitHub. A card around one button frames nothing, and the bright ground keeps small muted text easy to read.
 
-**Everything is centered except a form, whose labels and fields start at the left edge.** On `/callback` the title "Sign-in failed" and the reason under it are both centered, as a title and its lead. A field starts left because its label and its error line up with the box the reader types into.
+**Everything is centered except a form, whose labels and fields start at the left edge.** On `/callback` the title "Sign-in failed" and the error under it are both centered, like the title block. A field starts left because its label and its error line up with the box the reader types into.
 
 **A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device`, once amantru/rome-cloud#450 lands, use a column up to 448px wide with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
 
