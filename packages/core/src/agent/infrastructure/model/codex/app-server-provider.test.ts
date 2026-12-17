@@ -444,17 +444,41 @@ describe("CodexAppServerProvider", () => {
       off: ["features.multi_agent", "features.image_generation", "features.apps"],
     },
     {
-      label: "WebFetch without ChatGPT's apps, as an agent that delegates its work",
+      label: "WebSearch without ChatGPT's apps",
+      builtinTools: ["Read", "Bash", "WebSearch"],
+      chatgptApps: false as const,
+      sandbox: "danger-full-access",
+      off: ["features.multi_agent", "features.image_generation", "features.apps"],
+    },
+    {
+      label: "WebFetch without WebSearch or ChatGPT's apps",
+      builtinTools: ["WebFetch"],
+      chatgptApps: false as const,
+      sandbox: "read-only",
+      off: Object.keys(CODEX_TOOLS_OFF),
+    },
+    {
+      label: "a visitor's web tools without ChatGPT's apps",
+      builtinTools: ["WebSearch", "WebFetch"],
+      chatgptApps: false as const,
+      sandbox: "read-only",
+      off: Object.keys(CODEX_TOOLS_OFF).filter((key) => key !== "web_search"),
+      live: true,
+    },
+    {
+      label: "the Concierge's web tools without ChatGPT's apps",
       builtinTools: ["Read", "Bash", "WebSearch", "WebFetch"],
       chatgptApps: false as const,
       sandbox: "danger-full-access",
       off: ["features.multi_agent", "features.image_generation", "features.apps"],
+      live: true,
     },
   ])("limits Codex's own tools to the declared builtins: $label", async ({
     builtinTools,
     chatgptApps,
     sandbox,
     off,
+    live,
   }) => {
     await new CodexAppServerProvider().openSession(
       buildParams({ config: { builtinTools, chatgptApps } }),
@@ -463,10 +487,11 @@ describe("CodexAppServerProvider", () => {
     const start = threadRequest("thread/start")!;
     expect(start.sandbox).toBe(sandbox);
     expect(start.approvalPolicy).toBe("never");
+    const disabled = Object.fromEntries(
+      off.map((key) => [key, CODEX_TOOLS_OFF[key as keyof typeof CODEX_TOOLS_OFF]]),
+    );
     expect(switchedOff(start.config)).toEqual(
-      Object.fromEntries(
-        off.map((key) => [key, CODEX_TOOLS_OFF[key as keyof typeof CODEX_TOOLS_OFF]]),
-      ),
+      live ? { ...disabled, web_search: "live" } : disabled,
     );
     expect(start.config).toMatchObject({ "tools.update_plan.enabled": true });
     // Bundled Codex skills are off server-wide; only the image tool brings back imagegen.

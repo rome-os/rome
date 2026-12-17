@@ -160,11 +160,7 @@ const CODEX_TOOL_SWITCHES: ReadonlyArray<
   ["features.multi_agent", false, ["Task"]],
   ["features.image_generation", false, ["ImageGeneration"]],
   ["web_search", "disabled", ["WebSearch"]],
-  // ChatGPT's apps (the `codex_apps` MCP server) open web pages, which
-  // `web_search` does not switch off, and reach the accounts linked in
-  // ChatGPT. Code mode lists all of them, hundreds of tools, so only an agent
-  // that may fetch the web keeps them: one that only searches does not, and
-  // `chatgptApps: false` takes them from one that fetches (codexToolOverrides).
+  // ChatGPT's apps also reach linked accounts. WebSearch alone must never grant them.
   ["features.apps", false, ["WebFetch"]],
 ];
 
@@ -182,8 +178,7 @@ const IMAGEGEN_SKILL_ONLY = {
 
 /**
  * The thread sandbox and config that limit Codex's own tools to an agent's
- * declared builtins (docs/concepts/agents.md#builtin-tools). The config only
- * switches tools off, so a declared tool keeps Codex's default. No config key
+ * declared builtins (docs/concepts/agents.md#builtin-tools). No config key
  * removes apply_patch, so an agent with no Write, Edit, or shell builtin gets
  * the read-only sandbox, where Codex rejects every patch.
  */
@@ -197,8 +192,12 @@ export function codexToolOverrides(
   for (const [key, off, keptBy] of CODEX_TOOL_SWITCHES) {
     if (!keeps(keptBy)) config[key] = off;
   }
-  // An agent that hands its work on reads pages with its shell instead; a visitor's agent must not reach the guardian's linked accounts.
-  if (chatgptApps === false) config["features.apps"] = false;
+  if (chatgptApps === false) {
+    config["features.apps"] = false;
+    // Native search can open pasted links, but the read-only sandbox defaults
+    // to cached pages. Live mode also grants search, so require both tools.
+    if (declared.has("WebSearch") && declared.has("WebFetch")) config.web_search = "live";
+  }
   // Written either way, so an isolated fork's no-builtins config overrides it.
   if (declared.has("ImageGeneration")) Object.assign(config, IMAGEGEN_SKILL_ONLY);
   else config["skills.bundled.enabled"] = false;

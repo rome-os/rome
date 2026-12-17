@@ -76,7 +76,7 @@ Both providers use one set of names: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `G
 - Codex offers its patch tool on every thread. An agent with no `Write`, `Edit`, or shell name runs in Codex's read-only sandbox, which rejects every patch.
 - Some Codex models carry collaboration tools that spawn Codex agents, and no setting removes them. A spawned Codex agent gets the same builtin tools as the agent that spawned it.
 - Codex's plan tool stays on for every agent, because Rome renders plan updates from it. `TodoWrite` grants nothing on Codex.
-- ChatGPT's apps open web pages and reach the accounts linked in ChatGPT, so only `WebFetch` grants them. An agent that declares `WebSearch` alone gets Codex's search and none of the apps. An agent whose policy has `delegatesWork` or `appOnly` gets none of them even with `WebFetch`: the Concierge reads pages with its shell, and a visitor's agent must not reach the guardian's ChatGPT-linked accounts.
+- Only `WebFetch` can grant ChatGPT's apps, which reach accounts linked in ChatGPT. The Concierge and a visitor's agent get none of those apps because their policy sets `delegatesWork` or `appOnly`. When such an agent declares both `WebSearch` and `WebFetch`, Rome sets Codex's [web search](https://learn.chatgpt.com/docs/config-file/config-reference) to `live` so it can open public links outside the search cache. Some sites block access.
 - Codex's bundled skills are off, so an agent sees only Rome's [skills](skills.md). The exception is `imagegen`, Codex's guide to its image tool, which an agent that declares `ImageGeneration` gets too.
 
 | Declared on Codex | Codex capability |
