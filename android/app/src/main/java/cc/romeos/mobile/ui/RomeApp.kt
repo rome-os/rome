@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,20 +50,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 @Composable
 fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
     val phase by model.phase.collectAsStateWithLifecycle()
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        when (val current = phase) {
-            Phase.Starting, Phase.Connecting -> Opening()
-            is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
-            Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
-            is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
-            is Phase.NoRome -> Notice(
-                title = if (current.stopped) R.string.stopped_title else R.string.no_rome_title,
-                detail = if (current.stopped) R.string.stopped_hint else R.string.no_rome_hint,
-                onRetry = model::retry,
-                onSignOut = model::signOut,
-            )
-            is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
-            is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
+    // How wide the window is, read once here for every screen and dialog of the app.
+    CompositionLocalProvider(LocalWide provides windowIsWide()) {
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            when (val current = phase) {
+                Phase.Starting, Phase.Connecting -> Opening()
+                is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
+                Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
+                is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
+                is Phase.NoRome -> Notice(
+                    title = if (current.stopped) R.string.stopped_title else R.string.no_rome_title,
+                    detail = if (current.stopped) R.string.stopped_hint else R.string.no_rome_hint,
+                    onRetry = model::retry,
+                    onSignOut = model::signOut,
+                )
+                is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
+                is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
+            }
         }
     }
 }
@@ -144,7 +148,7 @@ private fun Instances(phase: Phase.Choosing, onOpen: (cc.romeos.mobile.net.Cloud
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding).readableColumn()) {
             items(phase.instances, key = { it.id }) { instance ->
                 ListItem(
                     onClick = { onOpen(instance) },

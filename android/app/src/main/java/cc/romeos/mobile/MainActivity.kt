@@ -2,6 +2,8 @@ package cc.romeos.mobile
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.window.layout.WindowMetricsCalculator
 import cc.romeos.mobile.auth.CloudAuth
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.settings.Appearance
@@ -32,6 +35,7 @@ class MainActivity : ComponentActivity() {
         // phone shows one launch screen, not that and then the app's own "Opening" page.
         val launch = installSplashScreen()
         super.onCreate(savedInstanceState)
+        holdPortraitOnPhones()
         var opening = true
         launch.setKeepOnScreenCondition {
             opening = opening && model.phase.value.let { it == Phase.Starting || it == Phase.Connecting }
@@ -44,6 +48,26 @@ class MainActivity : ComponentActivity() {
                 RomeApp(model, onSignIn = ::signIn)
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Folded or unfolded: the screen the app is on now decides.
+        holdPortraitOnPhones()
+    }
+
+    /**
+     * A phone stays in portrait, as the iPhone app does; a large screen (a tablet, an unfolded
+     * foldable's inner screen) turns freely. Decided by the screen, not the window: its shorter
+     * side under 600 dp is a phone, a foldable's outer screen included. Android 16 ignores the
+     * request on large screens anyway; asking only on small ones keeps older Android from
+     * letterboxing the app on an unfolded screen.
+     */
+    private fun holdPortraitOnPhones() {
+        val screen = WindowMetricsCalculator.getOrCreate().computeMaximumWindowMetrics(this).bounds
+        val shorter = minOf(screen.width(), screen.height()) / resources.displayMetrics.density
+        val wanted = if (shorter < 600f) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (requestedOrientation != wanted) requestedOrientation = wanted
     }
 
     override fun onNewIntent(intent: Intent) {

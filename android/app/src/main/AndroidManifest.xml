@@ -21,10 +21,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Rome">
 
+        <!-- Folding, unfolding, turning and resizing the window keep the activity: Compose lays the
+             app out again, so the keyboard, the text being typed and the open page stay. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density"
             android:theme="@style/Theme.Rome.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
