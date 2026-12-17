@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, eq, gt, inArray, lt } from "drizzle-orm";
-import { z } from "zod";
 import type { DrizzleDb } from "../db/index.js";
 import { events as eventsTable } from "../db/schema.js";
 import { createLogger } from "../logger.js";
@@ -46,8 +45,6 @@ export class EventsError extends Error {
   }
 }
 
-const jsonObject = z.record(z.string(), z.json());
-
 // ---- Fixed numbers (events.md, Decisions) ----
 
 /** At least one character, and no control characters. */
@@ -59,7 +56,14 @@ const PRUNE_EVERY_MS = 60 * 60_000;
 /** Seqs read per query when checking which publishes were committed. */
 const COMMITTED_CHUNK = 500;
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** Never throws: a thrown value may have no usable string form. */
+function messageOf(error: unknown): string {
+  try {
+    return error instanceof Error ? String(error.message) : String(error);
+  } catch {
+    return "(error with no message)";
+  }
+}
 
 function checkName(name: string, what: string): void {
   if (!NAME.test(name)) throw new EventsError("invalid_name", `invalid ${what} name: ${name}`);
@@ -69,6 +73,9 @@ function checkName(name: string, what: string): void {
  * Events (docs/design/events.md): keeps each published event once, catches
  * repeats for eight days, and hands each event to listeners at most once.
  * Publishing is synchronous, so it joins a transaction the caller has open.
+ *
+ * Rome makes one per database. Telling a rolled-back publish from a later
+ * one that took its seq relies on every publish going through this instance.
  */
 export class Events {
   private readonly listeners = new Map<string, Set<Listener>>();
@@ -134,7 +141,13 @@ export class Events {
     }
     let data: EventData;
     try {
-      data = jsonObject.parse(JSON.parse(JSON.stringify(event.data))) as EventData;
+      // The JSON round trip is the value listeners get, own keys such as
+      // `__proto__` included.
+      const parsed: unknown = JSON.parse(JSON.stringify(event.data));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("not an object");
+      }
+      data = parsed as EventData;
     } catch (error) {
       throw new EventsError("invalid_event", `data must be a JSON object: ${messageOf(error)}`);
     }

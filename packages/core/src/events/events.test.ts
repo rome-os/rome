@@ -259,6 +259,45 @@ describe("Events", () => {
     expect(listeners.has("a")).toBe(false);
   });
 
+  it("survives a listener that throws or rejects with a value that has no string form", async () => {
+    const heard: string[] = [];
+    events.listen("a", () => {
+      throw Object.create(null);
+    });
+    events.listen("a", async () => {
+      throw { toString: 0 };
+    });
+    events.listen("a", (e) => {
+      heard.push(e.topic);
+    });
+    events.publish("a", { publisher: "test", data: {} });
+    await settle();
+    await Promise.resolve();
+    expect(heard).toEqual(["a"]);
+  });
+
+  it("hands on a `__proto__` key in the data as it was published", async () => {
+    const heard: unknown[] = [];
+    events.listen("a", (e) => {
+      heard.push(e.data);
+    });
+    events.publish("a", {
+      publisher: "test",
+      data: JSON.parse('{"nested":{"__proto__":"value"}}'),
+    });
+    await settle();
+    expect(JSON.stringify(heard[0])).toBe('{"nested":{"__proto__":"value"}}');
+  });
+
+  it("refuses data that is not a JSON object", () => {
+    expect(() => events.publish("a", { publisher: "test", data: [] as never })).toThrow(
+      EventsError,
+    );
+    expect(() => events.publish("a", { publisher: "test", data: null as never })).toThrow(
+      EventsError,
+    );
+  });
+
   it("hands on only after the caller's transaction commits", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {
