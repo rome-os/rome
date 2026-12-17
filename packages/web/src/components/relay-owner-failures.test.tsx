@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import type { KindEntry } from "@rome/api-types/connection-kinds";
 import i18n from "@/i18n";
@@ -14,9 +14,11 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   rs.restoreAllMocks();
+  rs.useRealTimers();
+  await i18n.changeLanguage("en");
 });
 
 function kind(kind: string, name: string, otherWays?: KindEntry[]): KindEntry {
@@ -52,14 +54,26 @@ describe("relayOwnerName", () => {
 
   it("is null when the URL gave no name", () => {
     expect(relayOwnerName(null, kinds, apps)).toBeNull();
+    expect(relayOwnerName(null, null, null)).toBeNull();
+  });
+
+  it("is undefined, not the raw name, until the list the name comes from loads", () => {
+    expect(relayOwnerName("apps/connector", kinds, null)).toBeUndefined();
+    expect(relayOwnerName("slack_app", null, apps)).toBeUndefined();
+    expect(relayOwnerName("apps/connector", null, apps)).toBe("Connector");
+    expect(relayOwnerName("slack_app", kinds, null)).toBe("Slack");
   });
 });
 
-function renderList(failures: RelayOwnerFailures[]) {
+function renderList(
+  failures: RelayOwnerFailures[],
+  { holdApps = false }: { holdApps?: boolean } = {},
+) {
   const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
   ) => {
     const url = String(input);
+    if (holdApps && url === "/api/apps") return new Promise<Response>(() => {});
     const body =
       url === "/api/connections" ? { kinds, connections: [] } : url === "/api/apps" ? { apps } : {};
     return { ok: true, status: 200, json: async () => body } as Response;
@@ -90,6 +104,50 @@ describe("RelayOwnerFailuresList", () => {
     expect(screen.getByText("2 refused · latest 5 minutes ago")).toBeTruthy();
     expect(screen.getByText("Deposit URL and other addresses")).toBeTruthy();
     expect(screen.getByText("1 failed try · latest 5 minutes ago")).toBeTruthy();
+  });
+
+  it("writes the latest failure's age in the selected language", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const at = Date.now() - 5 * 60_000;
+    renderList([
+      { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
+    ]);
+
+    expect(await screen.findByText("LINE")).toBeTruthy();
+    expect(screen.getByText("1 个被拒绝 · 最近一次 5分钟前")).toBeTruthy();
+  });
+
+  it("moves the latest failure's age on while the failures stay the same", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    const at = Date.now() - 2 * 60_000;
+    renderList([
+      { owner: "line", rejected: 1, failed: 0, last: { seq: 1, status: 401, error: null, at } },
+    ]);
+    expect(await screen.findByText("1 refused · latest 2 minutes ago")).toBeTruthy();
+
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(3 * 60_000);
+    });
+
+    expect(screen.getByText("1 refused · latest 5 minutes ago")).toBeTruthy();
+  });
+
+  it("holds back an app's raw id until the apps list loads", async () => {
+    const at = Date.now() - 5 * 60_000;
+    renderList(
+      [
+        {
+          owner: "apps/connector",
+          rejected: 1,
+          failed: 0,
+          last: { seq: 1, status: 401, error: null, at },
+        },
+      ],
+      { holdApps: true },
+    );
+
+    expect(await screen.findByText("1 refused · latest 5 minutes ago")).toBeTruthy();
+    expect(screen.queryByText("connector")).toBeNull();
   });
 
   it("renders nothing and asks for nothing with no failures", () => {

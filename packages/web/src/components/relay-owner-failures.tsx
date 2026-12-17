@@ -1,9 +1,11 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { KindEntry } from "@rome/api-types/connection-kinds";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAppsList } from "@/hooks/use-apps";
+import { appDisplayName } from "@/lib/app-display-name";
 import { fetchConnectionsView } from "@/lib/connections-api";
-import { relativeTime } from "@/lib/routine-language";
 
 /** Mirrors RelayOwnerFailures from @rome/core (packages/core/src/relay/drainer.ts). */
 export interface RelayOwnerFailures {
@@ -24,18 +26,20 @@ const APP_OWNER_PREFIX = "apps/";
 /**
  * The owner's name as a guardian knows it: the app's name for `apps/<id>`, the
  * kind's name for a kind of connection, and the raw name when neither matches.
- * Null when the URL gave no name.
+ * Null when the URL gave no name. Undefined while the list the name comes from
+ * (`null`) has not loaded, since a raw name shown then would flash and change.
  */
 export function relayOwnerName(
   owner: string | null,
-  kinds: readonly KindEntry[],
-  apps: readonly { id: string; displayName: string }[],
-): string | null {
+  kinds: readonly KindEntry[] | null,
+  apps: readonly { id: string; displayName: string }[] | null,
+): string | null | undefined {
   if (owner === null) return null;
   if (owner.startsWith(APP_OWNER_PREFIX)) {
     const appId = owner.slice(APP_OWNER_PREFIX.length);
-    return apps.find((app) => app.id === appId)?.displayName ?? appId;
+    return apps === null ? undefined : appDisplayName(appId, apps, appId);
   }
+  if (kinds === null) return undefined;
   return findKind(kinds, owner)?.name ?? owner;
 }
 
@@ -48,10 +52,33 @@ function findKind(kinds: readonly KindEntry[], kind: string): KindEntry | undefi
   return undefined;
 }
 
+/** "5 minutes ago" in the given language, measured from `now`. */
+function timeAgo(at: number, now: number, locale: string): string {
+  const seconds = Math.min(0, Math.round((at - now) / 1_000));
+  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (seconds > -60) return formatter.format(seconds, "second");
+  if (seconds > -3_600) return formatter.format(Math.ceil(seconds / 60), "minute");
+  if (seconds > -86_400) return formatter.format(Math.ceil(seconds / 3_600), "hour");
+  return formatter.format(Math.ceil(seconds / 86_400), "day");
+}
+
+/** The current time, moved on each minute. The relay status poll keeps the
+ *  same data while nothing changes, so it does not re-render the ages. */
+function useMinuteClock(running: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, [running]);
+  return now;
+}
+
 /** Per owner, how many requests Rome refused and how many tries failed. Renders
  *  nothing for an empty list. */
 export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailures[] }) {
-  const { t } = useTranslation("settings");
+  const { t, i18n } = useTranslation("settings");
   const hasFailures = failures.length > 0;
   const kinds = useQuery({
     queryKey: ["relay", "connection-kinds"] as const,
@@ -59,8 +86,14 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
     enabled: hasFailures,
     select: (view) => view.kinds,
   });
-  const { apps } = useAppsList({ enabled: hasFailures });
+  const appsList = useAppsList({ enabled: hasFailures });
+  const now = useMinuteClock(hasFailures);
   if (!hasFailures) return null;
+
+  // A list that failed to load counts as loaded and empty, so its owners show
+  // their raw names rather than a placeholder that never resolves.
+  const kindEntries = kinds.data ?? (kinds.isError ? [] : null);
+  const apps = appsList.apps ?? (appsList.error ? [] : null);
 
   const sorted = [...failures].sort((a, b) => b.last.at - a.last.at);
   return (
@@ -70,14 +103,14 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
       </p>
       <dl className="space-y-3 text-ui">
         {sorted.map((entry) => {
-          const name = relayOwnerName(entry.owner, kinds.data ?? [], apps ?? []);
+          const name = relayOwnerName(entry.owner, kindEntries, apps);
           const counts = [
             entry.rejected > 0 &&
               t("advanced.relayHealth.ownerFailures.refused", { count: entry.rejected }),
             entry.failed > 0 &&
               t("advanced.relayHealth.ownerFailures.failed", { count: entry.failed }),
             t("advanced.relayHealth.ownerFailures.latest", {
-              time: relativeTime(new Date(entry.last.at).toISOString()),
+              time: timeAgo(entry.last.at, now, i18n.language),
             }),
           ].filter(Boolean);
           return (
@@ -85,8 +118,12 @@ export function RelayOwnerFailuresList({ failures }: { failures: RelayOwnerFailu
               key={entry.owner ?? ""}
               className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
             >
-              <dt className="shrink-0 text-muted-foreground">
-                {name ?? t("advanced.relayHealth.ownerFailures.unnamedOwner")}
+              <dt className="min-w-0 max-w-full text-muted-foreground [overflow-wrap:anywhere]">
+                {name === undefined ? (
+                  <Skeleton className="h-4 w-24" />
+                ) : (
+                  (name ?? t("advanced.relayHealth.ownerFailures.unnamedOwner"))
+                )}
               </dt>
               <dd className="text-right text-foreground">{counts.join(" · ")}</dd>
             </div>
