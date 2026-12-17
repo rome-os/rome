@@ -313,3 +313,13 @@ it("carries Outlook reads and approved sends over the same IPC boundary", async 
   ).toMatchObject({ status: "error" });
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+it("allows the profile read and upload to finish before the Gmail worker times out", async () => {
+  const actions = new ActionRegistryImpl();
+  const call = rs.fn().mockResolvedValue({ status: "ok" });
+  registerMailActionProxies(actions, call);
+  const send = actions.get(GMAIL_SEND_ACTION)!;
+  await send.execute(approvedMessage);
+  await send.execute({ ...approvedMessage, attachments: [{ filename: "a.pdf" }] });
+  expect(call.mock.calls.map(([, , options]) => options.timeoutMs)).toEqual([65_000, 195_000]);
+});

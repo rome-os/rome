@@ -8,6 +8,7 @@ import {
   downloadAttachment,
   gmailAttachments,
   gmailDownloadSchema,
+  GMAIL_UPLOAD_TIMEOUT_MS,
 } from "./attachments.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
@@ -168,12 +169,18 @@ async function sendRequest(input: GmailSendInput) {
   const metadata = input.threadId ? { threadId: input.threadId } : {};
   if (!input.attachments) {
     const raw = Buffer.from(message).toString("base64url");
-    return { path, contentType: "application/json", body: JSON.stringify({ raw, ...metadata }) };
+    return {
+      path,
+      timeoutMs: 30_000,
+      contentType: "application/json",
+      body: JSON.stringify({ raw, ...metadata }),
+    };
   }
   // Gmail's upload endpoint takes the RFC 822 message directly, without another
   // layer of base64. The metadata part keeps a reply in its thread.
   const boundary = "upload-" + randomUUID();
   return {
+    timeoutMs: GMAIL_UPLOAD_TIMEOUT_MS,
     path: "/upload" + path + "?uploadType=multipart",
     contentType: `multipart/related; boundary="${boundary}"`,
     body: [
@@ -199,7 +206,7 @@ export function createGmailActor(credential: Credential): Actor {
   const request = async (
     path: string,
     query?: Record<string, string | number | boolean | string[] | undefined>,
-    send?: { body: string; contentType: string },
+    send?: { body: string; contentType: string; timeoutMs: number },
     json?: Record<string, unknown>,
   ): Promise<GmailResponse> => {
     const url = new URL(`https://gmail.googleapis.com${path}`);
@@ -230,7 +237,7 @@ export function createGmailActor(credential: Credential): Actor {
       signal:
         send === undefined
           ? AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)])
-          : AbortSignal.timeout(30_000),
+          : AbortSignal.timeout(send.timeoutMs),
     });
     if (response.status === 401)
       throw new CredentialRejected({ cause: new Error("Google refused the access token.") });

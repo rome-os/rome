@@ -5,6 +5,8 @@ import { openRegularFile, resolveShowablePath, storeAssetBytes } from "../../ass
 import { getAssetsDir, getProjectsRoot } from "../../paths.js";
 import type { GmailResponse } from "./api.js";
 
+// A 10 MiB attachment takes about 115 seconds at 1 Mbit/s after MIME encoding.
+export const GMAIL_UPLOAD_TIMEOUT_MS = 150_000;
 const MAX_BYTES = 10 * 1024 * 1024;
 const filename = z
   .string()
