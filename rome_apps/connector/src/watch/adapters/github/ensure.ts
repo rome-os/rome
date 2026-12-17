@@ -26,6 +26,7 @@ import { ensureGithubAppWatch } from "./app-watch.js";
 
 const watchLog = createAppLogger("connector_watch_ensure");
 const eventLog = createAppLogger("connector_event_ensure");
+const migrateLog = createAppLogger("connector_github_hook_migrate");
 
 const GITHUB = "github";
 export const GITHUB_EVENT_PREFIX = `${PROVIDER_EVENT_PREFIX}${GITHUB}.`;
@@ -106,13 +107,23 @@ export async function ensureGithubEvent(
   const delivering = hooksDeliver(hooks, [input.hookUrl, ...input.legacyUrls], input.event);
   if (input.dryRun) return delivering ? "active" : "inactive";
   if (delivering && !hasLegacyWebhook({ hooks, legacyUrls: input.legacyUrls })) return "existing";
-  await subscribeGithubWebhook({
-    client: input.client,
-    hookUrl: input.hookUrl,
-    legacyUrls: input.legacyUrls,
-    requestedEvents: [input.event],
-    secret: await input.secret(),
-  });
+  try {
+    await subscribeGithubWebhook({
+      client: input.client,
+      hookUrl: input.hookUrl,
+      legacyUrls: input.legacyUrls,
+      requestedEvents: [input.event],
+      secret: await input.secret(),
+    });
+  } catch (err) {
+    // A failed move leaves the legacy hook in place, and it still delivers the event, so the
+    // event stays subscribed and the next check tries the move again.
+    if (!delivering) throw err;
+    migrateLog.warn("legacy hook move failed", {
+      event: input.event,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
   return delivering ? "existing" : "created";
 }
 

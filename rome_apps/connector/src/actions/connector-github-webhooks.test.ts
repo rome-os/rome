@@ -190,7 +190,7 @@ describe("subscribeGithubWebhook", () => {
     expect(client.calls.slice(2).map((c) => c.hookId)).toEqual([2, 3]);
   });
 
-  it("falls back to delete-then-create for non-retryable legacy update failures", async () => {
+  it("creates the relay hook before deleting the legacy hook when the update is refused", async () => {
     const client = makeClient([hook(9, LEGACY_URL, ["push"])]);
     client.updateHook = async () => {
       client.calls.push({ op: "update", hookId: 9 });
@@ -206,8 +206,8 @@ describe("subscribeGithubWebhook", () => {
     });
 
     expect(result).toMatchObject({ created: true, migrated: true, events: ["push", "issues"] });
-    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete", "create"]);
-    expect(client.calls[2]).toMatchObject({ op: "delete", hookId: 9 });
+    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "create", "delete"]);
+    expect(client.calls[3]).toMatchObject({ op: "delete", hookId: 9 });
   });
 
   it("does not delete legacy hooks for retryable update failures", async () => {
@@ -253,11 +253,12 @@ describe("subscribeGithubWebhook", () => {
     expect(client.calls[2]).toMatchObject({ op: "delete", hookId: 11 });
   });
 
-  it("reports partial migration failure when create fails after fallback delete", async () => {
-    const client = makeClient([hook(9, LEGACY_URL, ["push"])]);
+  it("keeps the legacy hook when the relay hook cannot be created", async () => {
+    const legacy = hook(9, LEGACY_URL, ["push", "issues"]);
+    const client = makeClient([legacy]);
     client.updateHook = async () => {
       client.calls.push({ op: "update", hookId: 9 });
-      throw Object.assign(new Error("gone"), { status: 410 });
+      throw Object.assign(new Error("validation failed"), { status: 422 });
     };
     client.createHook = async () => {
       client.calls.push({ op: "create" });
@@ -269,11 +270,12 @@ describe("subscribeGithubWebhook", () => {
         client,
         hookUrl: HOOK_URL,
         legacyUrls: [RELAY_URL, LEGACY_URL],
-        requestedEvents: ["issues"],
+        requestedEvents: ["push"],
         secret: "secret",
       }),
-    ).rejects.toThrow(/deleted legacy hook 9.*failed to create the relay hook/);
-    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete", "create"]);
+    ).rejects.toThrow(/kept legacy hook 9.*create refused/);
+    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "create"]);
+    expect(await client.listHooks()).toEqual([legacy]);
   });
 });
 

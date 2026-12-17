@@ -119,6 +119,31 @@ describe("ensureGithubEvent with a hook on the mailbox's URL with no name", () =
     expect(ops).toEqual(["list", "list", "update:3:push"]);
   });
 
+  it("keeps the old hook delivering when GitHub refuses to move it", async () => {
+    const { client, ops } = makeClient([hook(3, RELAY_URL, ["push", "issues"])]);
+    client.updateHook = async (hookId) => {
+      ops.push(`update:${hookId}`);
+      throw Object.assign(new Error("validation failed"), { status: 422 });
+    };
+    client.createHook = async () => {
+      ops.push("create");
+      throw new Error("create refused");
+    };
+    const state = await ensureGithubEvent({
+      client,
+      targetName: "acme/widgets",
+      targetField: "repository.full_name",
+      canonicalName: async () => "acme/widgets",
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL],
+      event: "push",
+      dryRun: false,
+      secret: async () => "s3cret",
+    });
+    expect(state).toBe("existing");
+    expect(ops).toEqual(["list", "list", "update:3", "create"]);
+  });
+
   it("keeps one hook when both URLs have one, so no event is delivered twice", async () => {
     const { run, ops } = ensure(
       [hook(1, HOOK_URL, ["push"]), hook(3, RELAY_URL, ["issues"])],

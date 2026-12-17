@@ -78,7 +78,8 @@ export async function migrateLegacyWebhook(
       hookId = updated.id;
     } catch (err) {
       if (!isNonRetryableUpdateFailure(err)) throw err;
-      await input.client.deleteHook(canonical.id);
+      // The replacement posts to a different URL, so it can exist beside the legacy hook.
+      // Creating it first means a refusal leaves the legacy hook delivering as before.
       try {
         const replacement = await input.client.createHook(mutation);
         hookId = replacement.id;
@@ -86,9 +87,10 @@ export async function migrateLegacyWebhook(
       } catch (createErr) {
         const message = createErr instanceof Error ? createErr.message : String(createErr);
         throw new Error(
-          `GitHub webhook migration deleted legacy hook ${canonical.id} but failed to create the relay hook: ${message}`,
+          `GitHub webhook migration kept legacy hook ${canonical.id} because creating the relay hook failed: ${message}`,
         );
       }
+      await input.client.deleteHook(canonical.id);
     }
   } else {
     const updated = await input.client.updateHook(canonical.id, mutation);
