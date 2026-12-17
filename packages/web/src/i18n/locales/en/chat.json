@@ -247,6 +247,7 @@
     "openApp": "Open {{name}}",
     "openFile": "Open {{name}}"
   },
+  "senderParticipant": "Someone",
   "senderGuardian": "Guardian",
   "inputState": {
     "queued": "Waiting to be included",

@@ -5,7 +5,7 @@ import { forwardRef, memo, useContext, useImperativeHandle, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ChatSession } from "@/lib/chat-types";
+import type { ChatMessage, ChatSession } from "@/lib/chat-types";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
@@ -882,6 +882,48 @@ describe("Chat trace in the tool pane", () => {
 });
 
 describe("Chat read marking", () => {
+  it("reads a chat on a connection again every 15 s, and marks it read only when a message came", async () => {
+    rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { listSessionMessages, markSessionRead } = await import("@/lib/chat-api");
+    const said = (id: string, at: string) =>
+      ({
+        id,
+        sessionId: "channel-1",
+        role: "user",
+        content: JSON.stringify([{ type: "text", content: id }]),
+        createdAt: at,
+      }) as ChatMessage;
+    const first = said("m1", "2026-12-17T10:00:00.000Z");
+    rs.mocked(listSessionMessages).mockResolvedValue([first]);
+    renderChat(
+      <Chat
+        sessionId="channel-1"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        connection={{ platform: "discord", place: "plans", reachable: true }}
+      />,
+    );
+    await waitFor(() => expect(markSessionRead).toHaveBeenCalledWith("channel-1"));
+    const reads = () => rs.mocked(listSessionMessages).mock.calls.length;
+    const marks = () => rs.mocked(markSessionRead).mock.calls.length;
+    const before = { reads: reads(), marks: marks() };
+    // Nothing new was said: it reads, and sends no read.
+    await act(async () => {
+      rs.advanceTimersByTime(15_000);
+    });
+    await waitFor(() => expect(reads()).toBe(before.reads + 1));
+    expect(marks()).toBe(before.marks);
+    // Someone said something on the platform: it is read.
+    rs.mocked(listSessionMessages).mockResolvedValue([
+      first,
+      said("m2", "2026-12-17T10:01:00.000Z"),
+    ]);
+    await act(async () => {
+      rs.advanceTimersByTime(15_000);
+    });
+    await waitFor(() => expect(marks()).toBe(before.marks + 1));
+  });
+
   it("clears the chat's unread mark in the cached lists, and refetches none of them for a pinned chat", async () => {
     const { markSessionRead } = await import("@/lib/chat-api");
     const client = queries();

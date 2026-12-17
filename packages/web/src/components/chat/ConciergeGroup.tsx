@@ -2,6 +2,7 @@ import { SourceLabel } from "@/components/chat/reply/SourceLabel";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
 import type { ReplyDrawing } from "@/components/chat/reply/reply-drawing";
 import { memo, useMemo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { ConciergeBubble } from "@/components/chat/ConciergeBubble";
@@ -236,6 +237,7 @@ export const ConciergeGroup = memo(function ConciergeGroup({
   /** How the group's messages draw their replies, by message id. */
   drawings?: ReadonlyMap<string, ReplyDrawing>;
 }) {
+  const { t } = useTranslation("chat");
   return (
     <div
       className={cn(
@@ -251,7 +253,7 @@ export const ConciergeGroup = memo(function ConciergeGroup({
           data-participant-name
           className="-mb-3 max-w-full truncate px-1 text-aux text-muted-foreground"
         >
-          {group.entries[0]?.message.sender?.name ?? ""}
+          {group.entries[0]?.message.sender?.name?.trim() || t("senderParticipant")}
         </span>
       ) : null}
       {group.entries.map((entry) => {

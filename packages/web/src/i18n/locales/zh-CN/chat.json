@@ -247,6 +247,7 @@
     "openApp": "打开 {{name}}",
     "openFile": "打开 {{name}}"
   },
+  "senderParticipant": "某人",
   "senderGuardian": "守护者",
   "inputState": {
     "queued": "等待加入对话",

@@ -1541,8 +1541,14 @@ export function Chat({
 
   // Fetch messages for a session
   const loadMessages = useCallback(
-    async (id: string, options: { force?: boolean; dropLocalOptimistic?: boolean } = {}) => {
+    async (
+      id: string,
+      // `onlyNew` reads the chat again on a timer: it marks the chat read only
+      // when a message came, so a quiet chat sends no read, and no badge push.
+      options: { force?: boolean; dropLocalOptimistic?: boolean; onlyNew?: boolean } = {},
+    ) => {
       if (!options.force && loadedSessionsRef.current.has(id)) return;
+      const newestBefore = messagesRef.current.get(id)?.at(-1)?.id;
       // Only mark loaded once we have data in hand. Marking before the await
       // permanently suppressed retries on any failure — the user would land in
       // a silently-empty chat with no recovery short of a page refresh.
@@ -1640,7 +1646,8 @@ export function Chat({
           noteOpened(newestMessages);
         }
         loadedSessionsRef.current.add(id);
-        if (isReadVisibleSession(id)) {
+        const came = !options.onlyNew || newestMessages.at(-1)?.id !== newestBefore;
+        if (isReadVisibleSession(id) && came) {
           void markSessionRead(id);
         }
       } catch {
@@ -1725,12 +1732,12 @@ export function Chat({
     if (!onConnection || !mainSessionId) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      resyncSessionMessages(mainSessionId);
+      void loadMessages(mainSessionId, { force: true, onlyNew: true });
       // Its Outputs hear no live change either: the next look reads them again.
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
     }, CONNECTION_CHAT_REREAD_MS);
     return () => window.clearInterval(timer);
-  }, [onConnection, mainSessionId, resyncSessionMessages, queryClient]);
+  }, [onConnection, mainSessionId, loadMessages, queryClient]);
 
   // On session switch, snap to the bottom and re-engage stickiness. Ongoing
   // growth (streaming text, late media) is followed by the hook's ResizeObserver
