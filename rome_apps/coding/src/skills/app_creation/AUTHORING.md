@@ -79,12 +79,12 @@ Before laying out each screen, name what the user needs to notice first at this 
 
 Use the host's semantic tokens for color, surface, and radius — the vocabulary the kit's canon registers (`@rome-os/ui/styles.css`, imported by the SDK stylesheet). Use raw Tailwind colors only for the category markers below.
 
-- ✅ `bg-[var(--app-canvas)]`, `text-foreground`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-primary`, `text-primary-foreground`, `text-primary-text` (a link or highlighted label), `bg-accent`, `border-input`, `border-border`, `bg-destructive`, `text-destructive`, `ring-ring`.
+- ✅ `bg-[var(--app-canvas)]`, `text-foreground`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-primary`, `text-primary-foreground`, `bg-accent`, `border-input`, `border-border`, `bg-destructive`, `text-destructive`, `ring-ring`.
 - ❌ `bg-emerald-700`, `text-slate-900`, `border-slate-200`, `bg-rose-50`, `text-emerald-800`, `bg-white/70`.
 
-Tokens follow the host theme. Use status tokens for actual states, not to give unrelated sections different colors.
+The installed kit, not the dashboard, determines which utilities compile. For emphasis on a plain surface use `text-[color:var(--primary-text,var(--foreground))]`. This reads the theme directly even when the kit lacks the named utility. On older hosts it falls back to ordinary text, so keep a size or weight cue. On `bg-primary` use `text-primary-foreground` instead.
 
-**Category colors.** If the tokens lack distinct colors for a small set of categories, pair each Tailwind color with its `dark:` variant in one badge or section marker component. Keep the mapping consistent across views. Leave controls and page backgrounds on host tokens.
+**Category colors.** Only when the theme lacks distinct colors for recurring categories, define a small palette in one badge or section marker component. Pair each Tailwind color with its `dark:` variant. Keep controls and page backgrounds on host tokens.
 
 ### 2. Respect the component library
 
@@ -101,9 +101,10 @@ The goal: a reader landing in any Rome app should recognize the same primitives 
 
 ### 3. Visual hierarchy
 
-- **Make the reading order visible.** Give the main result or action the strongest contrast. Make a key value visibly larger and bolder than its label. Use full foreground contrast for essential text, `text-primary-text` for a highlighted value and readable muted text for context. A faint tint or a one-pixel difference alone is too easy to miss. If space runs short, move details below the value rather than shrinking everything.
+- **Separate primary and secondary content.** Make the main result visibly larger and bolder. Give it full foreground contrast or a distinct accent (§1). Use readable `text-muted-foreground` for supporting values, not just labels. If two numbers compete, changing only their weight or adding a pale tint is rarely enough.
 - **Let emphasis follow the task.** When comparing deliveries by price, make the cost prominent in the same position in every row. When the user switches to fastest delivery, emphasize arrival time instead. After booking, lead with the confirmed arrival time, not the filters.
-- **Distinguish sections.** Group related items closely and leave more space between groups. When people switch between similar sections, give each section a consistent color cue on its heading, icon or divider (§1). Pair color with words, shape or position so the distinction survives without hue.
+- **Give color a job.** Use consistent status colors with explicit labels for states such as blocked or complete. When users scan similar sections, give each a recognizable heading or edge marker in a distinct color (§1). Keep category colors separate from status colors. Check that position, labels or icons still distinguish them without color.
+- **Keep comparisons in view.** On a phone, aim to show the first two choices and their key differences together. Trim repeated headings, tall summaries and padding before shrinking text or tap targets.
 - **Keep the surrounding UI quiet.** Put lists and tables directly on `bg-[var(--app-canvas)]` for a full page. Leave the root of an inline chat component transparent. Use a card only for an independent boundary or interaction. Prefer spacing and dividers to shadows. Keep the kit's radii. Avoid gradients on page chrome, glass effects, colored shadows and oversized promotional headings.
 
 ### 4. Stylesheet hygiene
@@ -169,6 +170,7 @@ lets the agent hand over `[Ticket T-1423](/apps/tickets/T-1423)` instead of
 - Drive views from the route: read it with `getCurrentAppPath()` /
   `subscribeToAppPath(cb)`, change it with `navigateToApp(path)`.
 - Keep path ids stable and human-meaningful — they end up in shareable links.
+- On entry, keep the heading and Back control clear of fixed bars. If moving keyboard focus would scroll them out of view, use `focus({ preventScroll: true })` after positioning the view. On return, restore the user's place in the list.
 
 See REFERENCE.md → "Rome App access" for the path shape and helper APIs.
 
@@ -210,7 +212,7 @@ When the user wants to create a game, read [`GAMES.md`](./GAMES.md) before choos
 
 ## Background music
 
-Most Rome apps are tools, and tools are silent. Add background music only when the app is an *experience* the guardian inhabits — like §3's decoration rule, it must earn its place:
+Most Rome apps are tools, and tools are silent. Add background music only when the app is an *experience* the guardian inhabits — it must earn its place:
 
 - **Entertainment** — games, trivia, party apps, story/roleplay experiences where immersion is the product.
 - **Ambience-driven** — meditation, sleep, spa-like, or focus/pomodoro flows where the soundscape *is* part of the feature.
@@ -306,7 +308,7 @@ claim the app works solely from the creator's own smoke test.
 - Invoke `system:app_management { op: "install", source: { mode: "source", path: "<app-root>" } }` after every change — one call rebuilds, repacks, and installs; `source` is required on every install, the daemon does not infer it from the lockfile
 - Refresh `/apps` to confirm the dashboard lists the app, and refresh `/apps/<appId>` to confirm the mounted UI loads
 - Verify the action, API route, or UI path you added actually runs
-- Check the populated UI at phone and desktop widths in both themes. At each step, glance at the screen, then each section. If an unrelated button stands out first, or you have to read every label to find the key value, revise the hierarchy (§3) and check again.
+- Compare populated screens at phone and desktop widths in both themes. Check what stands out at each step and in each section (§3). If an accent disappears, inspect computed colors and the compiled CSS before shipping.
 - Review rendered copy with its controls: remove redundant subtitles, decorative subheaders, footnotes, and filler. Confirm essential warnings, instructions, citations, and accessible descriptions remain, and success feedback follows §7.
 - Use `system:summon` with `assistant:assistant` to run `coding:app_verification` against the installed app and include its verdict, runtime evidence, gaps, and suggested extra checks in the final handoff
 - Add or update tests close to the code you changed

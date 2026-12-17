@@ -109,10 +109,14 @@ If `app.yaml` declares `web`, open `/apps/<appId>` and verify:
 Inspect the rendered app with sample content at narrow and wide widths.
 At each step of the happy path, compare what stands out first on the screen
 and in each section with what the user needs next. Check again after a
-selection changes the result. In the evidence, name what drew your eye
-before and after. Flag a mismatch, such as a prominent sort button with
-sorted values that look like metadata. If you cannot see the rendered UI,
-record the gap instead of inferring from markup.
+selection changes the result. Report what stood out before and after.
+Check that key values differ visibly from supporting values and that
+section colors do not look like status signals. If you cannot see the UI,
+report the gap instead of inferring from markup.
+
+On a phone, flag comparisons pushed below the fold by redundant content.
+Open a detail and go back. Before scrolling or letting automation scroll,
+check that fixed bars do not cover the controls and a tap hits its target.
 
 In the normal state, flag notes that justify implementation choices or describe
 hypothetical failures without helping the user decide what to do. Keep required
