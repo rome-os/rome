@@ -155,20 +155,39 @@ function parseMailEvent(rawBody: string): RomeMailEvent | null {
 }
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
-const isOptional = (value: unknown, test: (v: unknown) => boolean) =>
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** Absent, or a value of the kind `test` checks. */
+const absentOr = (value: unknown, test: (v: unknown) => boolean) =>
   value === undefined || test(value);
+const isString = (value: unknown) => typeof value === "string";
+const listOf = (test: (v: unknown) => boolean) => (value: unknown) =>
+  Array.isArray(value) && value.every(test);
+const isAddress = (value: unknown) =>
+  isObject(value) && absentOr(value.email, isString) && absentOr(value.name, isString);
+const isPart = (value: unknown) =>
+  isObject(value) &&
+  absentOr(value.type, isString) &&
+  absentOr(value.blobId, isString) &&
+  absentOr(value.name, isString) &&
+  absentOr(value.cid, isString) &&
+  absentOr(value.disposition, isString);
 
+/** Whether `value` has every field a message is read from, of the right kind. */
 function isMailEvent(value: unknown): value is RomeMailEvent {
-  if (typeof value !== "object" || value === null) return false;
-  const event = value as Record<string, unknown>;
+  if (!isObject(value)) return false;
   return (
-    event.type === "message.received" &&
-    isText(event.threadId) &&
-    (isText(event.providerMessageId) || isText(event.id)) &&
-    isOptional(event.from, Array.isArray) &&
-    isOptional(event.attachments, Array.isArray) &&
-    isOptional(event.preview, (v) => typeof v === "string") &&
-    isOptional(event.subject, (v) => typeof v === "string")
+    value.type === "message.received" &&
+    isText(value.threadId) &&
+    absentOr(value.providerMessageId, isString) &&
+    absentOr(value.id, isString) &&
+    (isText(value.providerMessageId) || isText(value.id)) &&
+    absentOr(value.from, listOf(isAddress)) &&
+    absentOr(value.attachments, listOf(isPart)) &&
+    absentOr(value.preview, isString) &&
+    absentOr(value.subject, isString) &&
+    absentOr(value.receivedAt, isString) &&
+    absentOr(value.authentication, isObject)
   );
 }
 
@@ -607,6 +626,11 @@ export class EmailAdapter {
     // Without its body or preview the message would be empty and not recorded;
     // failing lets the mailbox send the request again.
     const message = await this.messageOf(event, { rememberReplyTarget: false, needsText: true });
+    // A mail with no text and nothing attached holds nothing to record.
+    if (!message.content.text && (message.content.attachments ?? []).length === 0) {
+      log.warn("inbound email dropped: nothing to read", { threadId: event.threadId });
+      return "rejected";
+    }
     // A request comes again after a failure or a lost answer; only its first
     // reading that succeeds may move the thread's reply target, or a late copy
     // would take it back from a newer mail.

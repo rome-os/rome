@@ -281,6 +281,9 @@ describe("EmailAdapter.read", () => {
       JSON.stringify({ ...buildEvent(), threadId: "" }),
       JSON.stringify({ ...buildEvent(), attachments: {} }),
       JSON.stringify({ ...buildEvent(), providerMessageId: "", id: "" }),
+      JSON.stringify({ ...buildEvent(), providerMessageId: 7 }),
+      JSON.stringify({ ...buildEvent(), attachments: [null] }),
+      JSON.stringify({ ...buildEvent(), from: [{ email: 42 }] }),
     ];
 
     for (const raw of bodies) expect(await adapter.read(raw, sign(raw))).toBe("rejected");
@@ -309,6 +312,15 @@ describe("EmailAdapter.read", () => {
     // The read that succeeded moves the thread's reply target.
     await adapter.send("t1" as ChatId, { text: "my reply" });
     expect(provider.sent[0]?.inReplyToMessageId).toBe("msg_1");
+  });
+
+  it("rejects a mail with no text and nothing attached", async () => {
+    const provider = makeProvider({
+      getMessage: rs.fn(async () => ({ body: {} }) as never),
+    });
+    const raw = JSON.stringify(buildEvent({ preview: "" }));
+
+    expect(await makeAdapter(provider).read(raw, sign(raw))).toBe("rejected");
   });
 
   it("keeps the preview when the body cannot be pulled", async () => {
