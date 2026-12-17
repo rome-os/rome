@@ -482,6 +482,14 @@ describe("connector API GitHub webhook outbox", () => {
     ).toBe(401);
     expect((await api.handle(unsigned("microsoft", { "x-rome-google": "1" }))).status).toBe(401);
     expect(ctx.runAction).not.toHaveBeenCalled();
+    // Each was checked by its own service.
+    const checks = (ctx.log.warn as ReturnType<typeof rs.fn>).mock.calls.map((call) => call[0]);
+    expect(checks).toEqual([
+      "google deposit signature failed",
+      "microsoft deposit signature failed",
+      "google deposit signature failed",
+      "microsoft deposit signature failed",
+    ]);
     sqlite.close();
   });
 
