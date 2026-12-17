@@ -2,7 +2,7 @@
 // webhook. When the guardian connected GitHub by repository, the app's events
 // reach Rome through Rome Cloud's GitHub gateway, so a follow needs no admin
 // access, only the app installed on the repository. Core holds the connection
-// and calls the gateway (`core:github_app_watch`); this app hands it its GitHub
+// and calls the gateway (`core:github_app_watch`), sending this app's GitHub
 // path in the relay mailbox. Core signs with this app's webhook secret, which
 // `ensureGithubWebhookSecret` mints and copies to core.
 
@@ -11,7 +11,7 @@ import {
   ensureGithubWebhookSecret,
   MISSING_RELAY_ERROR,
 } from "../../../actions/connector-github-subscribe/index.js";
-import { resolveRelayEndpointUrl } from "../../../api/relay-webhook.js";
+import { resolveRelayDepositUrl } from "../../../api/relay-webhook.js";
 import type { EnsureOutcome } from "../../types.js";
 
 export const GITHUB_APP_WATCH_ACTION = "core:github_app_watch";
@@ -36,14 +36,7 @@ export async function ensureGithubAppWatch(
   if (dryRun) {
     result = await run({ dryRun: true });
   } else {
-    // The gateway keeps one URL for this Rome, and core moves every repository
-    // it renews to the URL of the newest watch, so this replaces the mailbox's
-    // URL with no name for them all.
-    const depositUrl = await resolveRelayEndpointUrl(
-      app.appContext.repositories.settings,
-      "github",
-    );
-    if (!depositUrl) {
+    if (!(await resolveRelayDepositUrl(app.appContext.repositories.settings))) {
       // Without a mailbox nothing can arrive either way; say so only when this
       // path is the one that applies.
       const check = await run({ dryRun: true });
@@ -52,7 +45,7 @@ export async function ensureGithubAppWatch(
     }
     // Core sends the copy of the secret this call makes sure it has.
     await ensureGithubWebhookSecret(app);
-    result = await run({ depositUrl });
+    result = await run({});
   }
   if (result.status === "error") {
     return result.error.startsWith(NOT_CONNECTED) ? null : { ok: false, error: result.error };

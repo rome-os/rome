@@ -67,6 +67,7 @@ it("runs core:github_app_watch from a worker in main, where the GitHub connectio
       gatewayUrl: "https://github.gateway.test",
       watches: { get: async () => [], set: async () => {} },
       depositSecret: async () => null,
+      depositUrl: async () => null,
     },
   );
   const worker = peers(

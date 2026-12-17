@@ -26,16 +26,13 @@ beforeEach(() => {
 });
 
 describe("ensureGithubAppWatch", () => {
-  it("follows through the GitHub App with the app's GitHub path, leaving the key to core", async () => {
+  it("follows through the GitHub App, leaving the URL and the key to core", async () => {
     runAction.mockResolvedValue({ status: "ok", data: { repo: "acme/widgets" } });
     expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toEqual({
       ok: true,
       subscription: "created",
     });
-    expect(runAction).toHaveBeenCalledWith(GITHUB_APP_WATCH_ACTION, {
-      repo: "acme/widgets",
-      depositUrl: `${MAILBOX}/apps/connector/github`,
-    });
+    expect(runAction).toHaveBeenCalledWith(GITHUB_APP_WATCH_ACTION, { repo: "acme/widgets" });
     expect(ensureGithubWebhookSecret).toHaveBeenCalledWith(deps);
   });
 

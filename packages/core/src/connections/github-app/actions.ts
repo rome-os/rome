@@ -29,9 +29,6 @@ const watchFields = {
     .string()
     .trim()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "repo must be 'owner/name'"),
-  /** The relay mailbox address events go to, as for a repository webhook. Not
-   *  needed to check or to stop. */
-  depositUrl: z.string().url().optional(),
   /** Only check that the repository can be followed; record nothing. */
   dryRun: z.boolean().optional(),
   /** Stop receiving the repository's events. */
@@ -41,15 +38,16 @@ const watchFields = {
 /** What callers are told the action takes. */
 const watchInputSchema = z.object(watchFields).strict();
 
-/** What the action parses. Connector builds from before core kept the key
- *  still send `depositSecret`; it is accepted and ignored, so a caller never
- *  picks the key deliveries are signed with. */
+/** What the action parses. Older Connector builds still send `depositUrl` and
+ *  `depositSecret`; both are accepted and ignored, so a caller never picks where
+ *  deliveries go or the key they are signed with. */
 const watchSchema = z
-  .object({ ...watchFields, depositSecret: z.string().optional() })
-  .strict()
-  .refine((value) => value.dryRun || value.stop || value.depositUrl, {
-    message: "depositUrl is required to follow a repository.",
-  });
+  .object({
+    ...watchFields,
+    depositUrl: z.string().optional(),
+    depositSecret: z.string().optional(),
+  })
+  .strict();
 
 /** A repository this Rome receives through the app, as last sent to the gateway. */
 export interface GithubAppWatch {
@@ -79,6 +77,9 @@ export interface GithubAppActionOptions {
   watches: GithubAppWatchStore;
   /** Reads {@link GITHUB_APP_DEPOSIT_SECRET_KEY}. */
   depositSecret: () => Promise<string | null>;
+  /** The URL the gateway posts this Rome's GitHub events to: the Connector's
+   *  `github` endpoint in the relay mailbox. Null when this Rome has no mailbox. */
+  depositUrl: () => Promise<string | null>;
 }
 
 const NOT_CONNECTED: ActionResult = {
@@ -114,7 +115,7 @@ const WATCH_CONFIG = {
   name: GITHUB_APP_WATCH_ACTION,
   type: "system",
   description:
-    "Receive, or stop receiving, a GitHub repository's events through Rome's GitHub App, without a repository webhook. Events are signed with the key this Rome keeps. Only when GitHub is connected by repository; github_app_not_connected means it is not, and repository webhooks apply. github_app_not_installed means the app is not installed on that repository: ask the guardian to install it there. The connector calls this when it follows a repository; agents normally use the connector's follow instead.",
+    "Receive, or stop receiving, a GitHub repository's events through Rome's GitHub App, without a repository webhook. Events go to this Rome's relay mailbox, signed with the key this Rome keeps. Only when GitHub is connected by repository; github_app_not_connected means it is not, and repository webhooks apply. github_app_not_installed means the app is not installed on that repository: ask the guardian to install it there. The connector calls this when it follows a repository; agents normally use the connector's follow instead.",
   complexity: "simple",
   speed: "moderate",
   reliability: "high",
@@ -206,9 +207,10 @@ export function registerGithubAppActions(
   const without = (repo: string) => (watches: GithubAppWatch[]) =>
     watches.filter((w) => !sameRepo(w.repo, repo));
   // Before the Connector has copied its key, the kept watches carry it: until
-  // then the Connector sent its key with every watch.
+  // then the Connector sent its key with every watch. The last watch is the
+  // newest that succeeded, so it holds the key the Connector checks.
   const currentSecret = async (): Promise<string | null> =>
-    (await options.depositSecret()) ?? (await options.watches.get())[0]?.depositSecret ?? null;
+    (await options.depositSecret()) ?? (await options.watches.get()).at(-1)?.depositSecret ?? null;
 
   actions.register({
     config: WATCH_CONFIG,
@@ -216,7 +218,7 @@ export function registerGithubAppActions(
     async execute(args) {
       const parsed = watchSchema.safeParse(args);
       if (!parsed.success) return { status: "error", error: parsed.error.issues[0].message };
-      const { repo, depositUrl, dryRun, stop } = parsed.data;
+      const { repo, dryRun, stop } = parsed.data;
       if (stop) {
         return inTurn(async () => {
           const result = await call({ kind: "stop", repo });
@@ -229,8 +231,15 @@ export function registerGithubAppActions(
           return result;
         });
       }
-      if (dryRun || !depositUrl) return call({ kind: "check", repo });
+      if (dryRun) return call({ kind: "check", repo });
       return inTurn(async () => {
+        const depositUrl = await options.depositUrl();
+        if (!depositUrl)
+          return {
+            status: "error",
+            error:
+              "github_app_unavailable: This Rome has no relay mailbox, so GitHub's events have nowhere to arrive. Connect this Rome to Rome Cloud or fix Relay health in Settings, then follow again.",
+          };
         const depositSecret = await currentSecret();
         if (!depositSecret)
           return {
@@ -247,8 +256,7 @@ export function registerGithubAppActions(
             depositSecret,
           };
           // The gateway keeps one URL and secret for this Rome, not one per
-          // repository, so every kept watch takes the newest. A renewal that
-          // sent a watch's own older URL would switch the gateway back.
+          // repository, so every kept watch takes the newest.
           await edit((watches) => [
             ...without(watch.repo)(watches).map((w) => ({ ...w, depositUrl, depositSecret })),
             watch,
@@ -266,12 +274,12 @@ export function registerGithubAppActions(
           // Only while still kept: a stop may have ended it since the list was read.
           const watch = (await options.watches.get()).find((w) => sameRepo(w.repo, listed.repo));
           if (!watch) return;
-          // The key this Rome keeps, over one an older build wrote on the watch.
-          const secret = await currentSecret();
+          // The URL and key this Rome keeps, over ones an older build wrote on the watch.
           const result = await call({
             kind: "watch",
-            ...watch,
-            depositSecret: secret ?? watch.depositSecret,
+            repo: watch.repo,
+            depositUrl: (await options.depositUrl()) ?? watch.depositUrl,
+            depositSecret: (await currentSecret()) ?? watch.depositSecret,
           });
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
             log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });

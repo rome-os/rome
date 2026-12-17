@@ -409,10 +409,7 @@ describe("connector_github_subscribe action", () => {
         topics: ["provider:event:github.pull_request"],
       },
     });
-    expect(runAction).toHaveBeenCalledWith("core:github_app_watch", {
-      repo: "acme/widgets",
-      depositUrl: "https://relay.test/h/mailbox.signature/apps/connector/github",
-    });
+    expect(runAction).toHaveBeenCalledWith("core:github_app_watch", { repo: "acme/widgets" });
     expect(readGithubOAuthToken).not.toHaveBeenCalled();
   });
 });

@@ -2120,6 +2120,16 @@ async function main() {
       set: (watches) => settingsRepo.set(OUTLOOK_WATCHES_KEY, watches),
     },
   });
+  /** The URL outside services post to this instance's relay mailbox. */
+  const relayDepositUrl = async (): Promise<string | null> => {
+    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+  };
+  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
+  const endpointUrl = (owner: string) => async () => {
+    const depositUrl = await relayDepositUrl();
+    return depositUrl ? endpointOf(depositUrl, owner) : null;
+  };
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: {
@@ -2128,6 +2138,8 @@ async function main() {
     },
     depositSecret: async () =>
       (await settingsRepo.get<string>(GITHUB_APP_DEPOSIT_SECRET_KEY)) ?? null,
+    // The Connector receives GitHub's events, on its `github` path.
+    depositUrl: endpointUrl("apps/connector/github"),
   });
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
@@ -2693,16 +2705,6 @@ async function main() {
   // The Slack accounts people connect in Settings → Team.
   const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
   const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
-  /** The URL outside services post to this instance's relay mailbox. */
-  const relayDepositUrl = async (): Promise<string | null> => {
-    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-  };
-  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
-  const endpointUrl = (owner: string) => async () => {
-    const depositUrl = await relayDepositUrl();
-    return depositUrl ? endpointOf(depositUrl, owner) : null;
-  };
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive

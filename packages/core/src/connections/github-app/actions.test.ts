@@ -10,6 +10,8 @@ import {
 const GATEWAY = "https://github.gateway.test";
 const MAILBOX = "https://relay.test/h/mailbox.signature";
 const SECRET = "s".repeat(64);
+/** The Connector's GitHub endpoint in the mailbox, which core works out. */
+const ENDPOINT = `${MAILBOX}/apps/connector/github`;
 
 function setup(
   options: {
@@ -19,6 +21,8 @@ function setup(
     kept?: GithubAppWatch[];
     /** The key this Rome keeps, as the Connector copied it. */
     secret?: string | null;
+    /** The Connector's GitHub endpoint in this Rome's mailbox; null with no mailbox. */
+    url?: string | null;
   } = {},
 ) {
   let action: Action | undefined;
@@ -48,6 +52,7 @@ function setup(
         },
       },
       depositSecret: async () => (options.secret === undefined ? SECRET : options.secret),
+      depositUrl: async () => (options.url === undefined ? ENDPOINT : options.url),
     },
   );
   const run = (args: Record<string, unknown>) =>
@@ -77,10 +82,10 @@ const sent = (fetchImpl: ReturnType<typeof setup>["fetchImpl"]) => {
 };
 
 describe(GITHUB_APP_WATCH_ACTION, () => {
-  it("follows a repository through the gateway with the guardian's token and the mailbox", async () => {
+  it("follows a repository through the gateway with the guardian's token and the Connector's endpoint", async () => {
     const { run, fetchImpl, name } = setup();
     expect(name).toBe("core:github_app_watch");
-    const result = await run({ repo: "acme/widgets", depositUrl: MAILBOX });
+    const result = await run({ repo: "acme/widgets" });
     expect(result).toEqual({
       status: "ok",
       data: { repo: "acme/widgets", repositoryId: 1, installationId: 2 },
@@ -91,11 +96,23 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       auth: "Bearer instance-jwt",
       body: {
         repo: "acme/widgets",
-        depositUrl: MAILBOX,
+        depositUrl: ENDPOINT,
         depositSecret: SECRET,
         userToken: "ghu_token",
       },
     });
+  });
+
+  it("sends and keeps core's URL, not the one a caller passes", async () => {
+    const s = setup({
+      kept: [{ repo: "acme/a", depositUrl: ENDPOINT, depositSecret: SECRET }],
+      answer: { status: 200, body: { repo: "acme/b" } },
+    });
+    // An older Connector build passes the mailbox's URL with no name.
+    const result = await s.run({ repo: "acme/b", depositUrl: MAILBOX });
+    expect(result.status).toBe("ok");
+    expect(sent(s.fetchImpl).body.depositUrl).toBe(ENDPOINT);
+    expect(s.kept().map((w) => w.depositUrl)).toEqual([ENDPOINT, ENDPOINT]);
   });
 
   it("only checks on a dry run, naming no mailbox", async () => {
@@ -159,21 +176,22 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(result.error).toMatch(/^github_app_connection_broken:/);
   });
 
-  it("needs the mailbox to follow", async () => {
-    const { run, fetchImpl } = setup();
-    const result = await run({ repo: "acme/widgets" });
-    expect(result.status).toBe("error");
-    expect(fetchImpl).not.toHaveBeenCalled();
+  it("refuses to follow, calling nothing, when this Rome has no mailbox", async () => {
+    const s = setup({ url: null });
+    const result = await s.run({ repo: "acme/widgets", depositUrl: MAILBOX });
+    expect(result.error).toMatch(/^github_app_unavailable: This Rome has no relay mailbox/);
+    expect(s.fetchImpl).not.toHaveBeenCalled();
+    expect(s.kept()).toEqual([]);
   });
 
   it("keeps each watch it starts, in GitHub's spelling, and renews them until stopped", async () => {
     const s = setup({
       answer: { status: 200, body: { repo: "Acme/Widgets", repositoryId: 1, installationId: 2 } },
     });
-    await s.run({ repo: "acme/widgets", depositUrl: MAILBOX });
-    await s.run({ repo: "Acme/Widgets", depositUrl: MAILBOX });
+    await s.run({ repo: "acme/widgets" });
+    await s.run({ repo: "Acme/Widgets" });
     expect(s.kept()).toEqual([
-      { repo: "Acme/Widgets", depositUrl: MAILBOX, depositSecret: SECRET },
+      { repo: "Acme/Widgets", depositUrl: ENDPOINT, depositSecret: SECRET },
     ]);
     // A check records nothing.
     await s.run({ repo: "acme/other", dryRun: true });
@@ -185,7 +203,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       method: "POST",
       body: {
         repo: "Acme/Widgets",
-        depositUrl: MAILBOX,
+        depositUrl: ENDPOINT,
         depositSecret: SECRET,
         userToken: "ghu_token",
       },
@@ -195,25 +213,20 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.kept()).toEqual([]);
   });
 
-  it("moves every kept watch to the newest mailbox URL, so renewals send one URL", async () => {
-    const OLD = "https://relay.test/h/mailbox.signature";
-    const NEW = "https://relay.test/h/mailbox.signature/apps/connector/github";
+  it("renews with core's URL over a stale one a kept watch carries", async () => {
     const s = setup({
-      kept: ["acme/a", "acme/b"].map((repo) => ({ repo, depositUrl: OLD, depositSecret: SECRET })),
-      answer: { status: 200, body: { repo: "acme/b" } },
+      kept: ["acme/a", "acme/b"].map((repo) => ({
+        repo,
+        depositUrl: MAILBOX,
+        depositSecret: SECRET,
+      })),
+      answer: { status: 200, body: {} },
     });
-    await s.run({ repo: "acme/b", depositUrl: NEW });
-    expect(s.kept()).toEqual([
-      { repo: "acme/a", depositUrl: NEW, depositSecret: SECRET },
-      { repo: "acme/b", depositUrl: NEW, depositSecret: SECRET },
-    ]);
-
-    s.fetchImpl.mockClear();
     await s.renew();
     const renewed = s.fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     expect(renewed.map((body) => body.repo)).toEqual(["acme/a", "acme/b"]);
     for (const body of renewed) {
-      expect(body).toMatchObject({ depositUrl: NEW, depositSecret: SECRET });
+      expect(body).toMatchObject({ depositUrl: ENDPOINT, depositSecret: SECRET });
     }
   });
 
@@ -223,26 +236,32 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       kept: [{ repo: "acme/a", depositUrl: MAILBOX, depositSecret: SECRET }],
       answer: { status: 200, body: { repo: "acme/b" } },
     });
-    const result = await s.run({ repo: "acme/b", depositUrl: MAILBOX, depositSecret: OTHER });
+    const result = await s.run({ repo: "acme/b", depositSecret: OTHER });
     expect(result.status).toBe("ok");
     expect(sent(s.fetchImpl).body.depositSecret).toBe(SECRET);
     expect(s.kept().map((w) => w.depositSecret)).toEqual([SECRET, SECRET]);
   });
 
-  it("uses the kept watches' key before the Connector has copied it", async () => {
-    const OLD_SECRET = "o".repeat(64);
-    const s = setup({
-      secret: null,
-      kept: [{ repo: "acme/a", depositUrl: MAILBOX, depositSecret: OLD_SECRET }],
-      answer: { status: 200, body: { repo: "acme/b" } },
-    });
-    await s.run({ repo: "acme/b", depositUrl: MAILBOX });
-    expect(sent(s.fetchImpl).body.depositSecret).toBe(OLD_SECRET);
+  it("uses the newest kept watch's key before the Connector has copied it", async () => {
+    const FIRST = "f".repeat(64);
+    const LAST = "l".repeat(64);
+    const kept = [
+      { repo: "acme/a", depositUrl: ENDPOINT, depositSecret: FIRST },
+      { repo: "acme/b", depositUrl: ENDPOINT, depositSecret: LAST },
+    ];
+    const s = setup({ secret: null, kept, answer: { status: 200, body: {} } });
+    await s.renew();
+    const renewed = s.fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(renewed.map((body) => body.depositSecret)).toEqual([LAST, LAST]);
+
+    s.fetchImpl.mockClear();
+    await s.run({ repo: "acme/c" });
+    expect(sent(s.fetchImpl).body.depositSecret).toBe(LAST);
   });
 
   it("refuses to follow when no key is kept", async () => {
     const s = setup({ secret: null });
-    const result = await s.run({ repo: "acme/b", depositUrl: MAILBOX, depositSecret: SECRET });
+    const result = await s.run({ repo: "acme/b", depositSecret: SECRET });
     expect(result.error).toMatch(/^github_app_unavailable:/);
     expect(s.fetchImpl).not.toHaveBeenCalled();
     expect(s.kept()).toEqual([]);
@@ -257,11 +276,11 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(sent(s.fetchImpl).body.depositSecret).toBe(SECRET);
   });
 
-  it("does not offer callers a key to pass", () => {
+  it("does not offer callers a key or a URL to pass", () => {
     const { inputSchema } = setup();
-    expect(Object.keys((inputSchema as { properties: object }).properties)).not.toContain(
-      "depositSecret",
-    );
+    const offered = Object.keys((inputSchema as { properties: object }).properties);
+    expect(offered).not.toContain("depositSecret");
+    expect(offered).not.toContain("depositUrl");
   });
 
   it("keeps every watch when several start or stop at once", async () => {
@@ -290,11 +309,12 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
           },
         },
         depositSecret: async () => SECRET,
+        depositUrl: async () => ENDPOINT,
       },
     );
     const run = (args: Record<string, unknown>) => action!.execute(args, {} as never);
     await Promise.all([
-      ...["acme/a", "acme/b", "acme/c"].map((repo) => run({ repo, depositUrl: MAILBOX })),
+      ...["acme/a", "acme/b", "acme/c"].map((repo) => run({ repo })),
       run({ repo: "acme/old", stop: true }),
     ]);
     expect(kept.map((w) => w.repo).sort()).toEqual(["acme/a", "acme/b", "acme/c"]);

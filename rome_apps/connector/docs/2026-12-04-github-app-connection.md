@@ -29,7 +29,8 @@ Events come through the app's own webhook, not a repository webhook, so a
 follow needs no admin access. A follow, a `defer` on a repository, and
 `connector_github_subscribe` with `repo` call `core:github_app_watch`, which
 asks Rome Cloud's GitHub gateway to pass that repository's events to this
-Rome's relay mailbox. The gateway first checks, with the guardian's token, that
+app's `github` endpoint in this Rome's relay mailbox. Core works out that URL
+itself; a caller does not pass it. The gateway first checks, with the guardian's token, that
 an installation of the app holds the repository. Each event arrives signed with
 this app's `githubWebhookSecret`, as a repository webhook's delivery would, so
 the `/webhook` handler is unchanged. While GitHub is connected through the
