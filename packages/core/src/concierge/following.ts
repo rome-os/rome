@@ -137,20 +137,12 @@ const SOURCES_TTL_MS = 30_000;
 
 type ActionOutcome = { status: string; data?: unknown; error?: string };
 
-type WatchTrigger = {
-  eventName: string;
-  filter?: { field: string; equals: string }[];
-};
+type WatchTrigger = { eventName: string; filter?: { field: string; equals: string }[] };
 
 /** The actions one app provides watch through, qualified by the app's id. */
 export interface WatchProvider {
   appId: string;
-  actions: {
-    sources: string;
-    ensure: string;
-    normalize: string;
-    release: string;
-  };
+  actions: { sources: string; ensure: string; normalize: string; release: string };
   /** Shipped with Rome. Only such a provider may take over a gone source's follows. */
   firstParty?: boolean;
 }
@@ -185,19 +177,10 @@ export function watchProvidersOf(
     };
     const foreign = Object.values(actions).filter((name) => !isOwn(name));
     if (foreign.length > 0) {
-      log.warn("watch provider names actions it does not have", {
-        appId: app.appId,
-        foreign,
-      });
+      log.warn("watch provider names actions it does not have", { appId: app.appId, foreign });
       return [];
     }
-    return [
-      {
-        appId: app.appId,
-        actions,
-        ...(app.firstParty ? { firstParty: true } : {}),
-      },
-    ];
+    return [{ appId: app.appId, actions, ...(app.firstParty ? { firstParty: true } : {}) }];
   });
 }
 
@@ -733,9 +716,7 @@ export function startConciergeFollowing(
       try {
         listener();
       } catch (error) {
-        log.warn("following change listener failed", {
-          error: messageOf(error),
-        });
+        log.warn("following change listener failed", { error: messageOf(error) });
       }
     }
   };
@@ -833,10 +814,7 @@ export function startConciergeFollowing(
    */
   const followShownWith = (read: SourcesRead | null, follow: FollowRecord) => {
     if (!read) {
-      return {
-        label: follow.source,
-        state: follow.kinds.length === 0 ? "off" : "active",
-      } as const;
+      return { label: follow.source, state: follow.kinds.length === 0 ? "off" : "active" } as const;
     }
     const source = read.watch.find((s) => s.source === follow.source);
     if (!source) return { label: follow.source, state: "unavailable" } as const;
@@ -851,9 +829,7 @@ export function startConciergeFollowing(
    * follow is delivered.
    */
   const tellIfFollowsChanged = async (before: SourcesRead | null, after: SourcesRead) => {
-    const { follows } = await readStored().catch(() => ({
-      follows: [] as FollowRecord[],
-    }));
+    const { follows } = await readStored().catch(() => ({ follows: [] as FollowRecord[] }));
     const changed = follows.some((follow) => {
       const was = followShownWith(before, follow);
       const is = followShownWith(after, follow);
@@ -977,9 +953,7 @@ export function startConciergeFollowing(
       digestOnly.map((item) => item.id),
       new Date(now()),
     );
-    log.info("following important kept for the digest", {
-      items: digestOnly.length,
-    });
+    log.info("following important kept for the digest", { items: digestOnly.length });
     return items.filter((item) => !digestOnly.includes(item));
   };
 
@@ -1047,11 +1021,7 @@ export function startConciergeFollowing(
         nowOnly.map((item) => item.id),
         new Date(now()),
       );
-      log.info("following important", {
-        items: items.length,
-        held,
-        delivered: true,
-      });
+      log.info("following important", { items: items.length, held, delivered: true });
     },
   });
 
@@ -1126,9 +1096,7 @@ export function startConciergeFollowing(
         })),
         now: guardianNow(now(), timezone),
       };
-      const result = await runTriage(deps.agentRunner, input, {
-        record: deps.triageRecord,
-      });
+      const result = await runTriage(deps.agentRunner, input, { record: deps.triageRecord });
       if (result.error)
         log.warn("triage failed; its events go to the digest", {
           events: part.length,
@@ -1272,10 +1240,7 @@ export function startConciergeFollowing(
       const read = await Promise.resolve()
         .then(() => service.digestTaskNotes(chatId, owner))
         .catch((error: unknown) => {
-          log.warn("digest task notes failed", {
-            chatId,
-            error: messageOf(error),
-          });
+          log.warn("digest task notes failed", { chatId, error: messageOf(error) });
           return null;
         });
       if (!read?.text) continue;
@@ -1305,16 +1270,9 @@ export function startConciergeFollowing(
             }),
           ));
       } catch (error) {
-        log.warn("digest turn threw; its items stay owed", {
-          chatId,
-          error: messageOf(error),
-        });
+        log.warn("digest turn threw; its items stay owed", { chatId, error: messageOf(error) });
       }
-      log.info("following digest", {
-        chatId,
-        items: items.length,
-        delivered: ok,
-      });
+      log.info("following digest", { chatId, items: items.length, delivered: ok });
       // A digest that did not run to its end leaves its items and notes for the next one.
       if (!ok) continue;
       await deps.items.markDigested(
@@ -1323,10 +1281,7 @@ export function startConciergeFollowing(
       );
       if (note) {
         await service.markTaskNotesListed(note).catch((error: unknown) => {
-          log.warn("failed to mark digest task notes listed", {
-            chatId,
-            error: messageOf(error),
-          });
+          log.warn("failed to mark digest task notes listed", { chatId, error: messageOf(error) });
         });
       }
       delivered += items.length;
@@ -1491,11 +1446,7 @@ export function startConciergeFollowing(
     }
     for (const trigger of wanted.values()) {
       const key = routineKey(follow.source, follow.target, trigger.eventName);
-      const args = {
-        source: follow.source,
-        target: follow.target,
-        eventName: trigger.eventName,
-      };
+      const args = { source: follow.source, target: follow.target, eventName: trigger.eventName };
       const routineTrigger = { type: "event-bus" as const, ...trigger };
       const existing = await deps.routines.findByKey(key);
       let id: string;
@@ -1634,14 +1585,9 @@ export function startConciergeFollowing(
             ownerOfFollow(old) === ownerOfFollow(follow),
         ),
     );
-    await deps.settings.set("conciergeRetiredDelivery", {
-      follows: [...retained, ...ending],
-    });
+    await deps.settings.set("conciergeRetiredDelivery", { follows: [...retained, ...ending] });
     // Stored first: a routine left behind finds no follow and does nothing.
-    await writeStored({
-      ...stored,
-      follows: stored.follows.filter((f) => !ending.includes(f)),
-    });
+    await writeStored({ ...stored, follows: stored.follows.filter((f) => !ending.includes(f)) });
     for (const follow of ending) {
       const prefix = `${FOLLOW_KEY_PREFIX}${follow.source}:${follow.target}:`;
       for (const routine of await deps.routines.listRoutines()) {
@@ -1658,12 +1604,7 @@ export function startConciergeFollowing(
     // One notice per owner and chat the follows reported to.
     const notices = new Map<
       string,
-      {
-        owner: ConciergeOwner;
-        chat: string | null;
-        ended: string[];
-        sources: Set<string>;
-      }
+      { owner: ConciergeOwner; chat: string | null; ended: string[]; sources: Set<string> }
     >();
     for (const follow of ending) {
       const owner = ownerOfFollow(follow);
@@ -1692,16 +1633,10 @@ export function startConciergeFollowing(
           content: retiredNotice([...new Set(notice.ended)], notice.sources, language),
         })
         .catch((error: unknown) =>
-          log.warn("retired follows notice not written", {
-            chatId,
-            error: messageOf(error),
-          }),
+          log.warn("retired follows notice not written", { chatId, error: messageOf(error) }),
         );
     }
-    log.info("retired follows ended", {
-      follows: ending.length,
-      notices: notices.size,
-    });
+    log.info("retired follows ended", { follows: ending.length, notices: notices.size });
   };
 
   const toDto = (
@@ -1713,10 +1648,7 @@ export function startConciergeFollowing(
     for (const option of source.options) {
       options[option.key] = optionValue(option, follow.options[option.key]);
     }
-    const kinds = source.kinds.map((k) => ({
-      kind: k.kind,
-      on: follow.kinds.includes(k.kind),
-    }));
+    const kinds = source.kinds.map((k) => ({ kind: k.kind, on: follow.kinds.includes(k.kind) }));
     // A kind on whose subscription at the source is missing gets no events, whatever the source's status.
     const undelivered = source.kinds.filter(
       (k) => follow.kinds.includes(k.kind) && source.undelivered?.kinds.includes(k.kind),
@@ -1808,10 +1740,7 @@ export function startConciergeFollowing(
       next.preference = preference || null;
     }
     if (change.delivery !== undefined) {
-      const delivery = {
-        ...deliveryOf(follow),
-        ...validateDelivery(change.delivery),
-      };
+      const delivery = { ...deliveryOf(follow), ...validateDelivery(change.delivery) };
       if (!delivery.now && !delivery.digest) {
         throw new Error(
           "delivery needs now or digest on: with both off nothing is told. To stop following, unfollow it.",
@@ -2045,10 +1974,7 @@ export function startConciergeFollowing(
         }
       }
       if (existing) {
-        await writeStored({
-          ...stored,
-          follows: stored.follows.filter((f) => f !== existing),
-        });
+        await writeStored({ ...stored, follows: stored.follows.filter((f) => f !== existing) });
         removed = true;
         await syncDigest();
         // Nothing is released yet; the connector answers so (rome-os/rome#1658).
@@ -2081,10 +2007,7 @@ export function startConciergeFollowing(
         target: source.account ?? "",
         kinds: source.kinds.filter((k) => k.default).map((k) => k.kind),
         dryRun: true,
-      }).catch((error: unknown) => ({
-        status: "error",
-        error: messageOf(error),
-      }));
+      }).catch((error: unknown) => ({ status: "error", error: messageOf(error) }));
       return outcome.status === "ok" ? "ready" : "waiting";
     },
 
@@ -2109,10 +2032,7 @@ export function startConciergeFollowing(
           ? { ...stored, ...next }
           : {
               ...stored,
-              people: {
-                ...stored.people,
-                [owner]: { ...stored.people?.[owner], ...next },
-              },
+              people: { ...stored.people, [owner]: { ...stored.people?.[owner], ...next } },
             },
       );
       if (change.digestTimes) await syncDigest();
@@ -2128,10 +2048,7 @@ export function startConciergeFollowing(
       if (stored.people?.[owner]?.timezone === timezone) return;
       await writeStored({
         ...stored,
-        people: {
-          ...stored.people,
-          [owner]: { ...stored.people?.[owner], timezone },
-        },
+        people: { ...stored.people, [owner]: { ...stored.people?.[owner], timezone } },
       });
       // A visitor's digest, and their scheduled tasks, run at their own local times.
       await syncDigest();
@@ -2373,12 +2290,7 @@ export function startConciergeFollowing(
       },
       // Delivered outside any action, one mail of a mailbox at a time, so it may wait for a worker.
       { omitFromRecord: ["payload"], whenWorkersBusy: "queue" },
-    ).catch(
-      (error: unknown): ActionOutcome => ({
-        status: "error",
-        error: messageOf(error),
-      }),
-    );
+    ).catch((error: unknown): ActionOutcome => ({ status: "error", error: messageOf(error) }));
     if (outcome.status !== "ok") {
       const error = failure(source.provider.actions.normalize, outcome);
       // The mailbox's mail waits until it is connected again; reconnecting gives it again at once.
@@ -2406,9 +2318,7 @@ export function startConciergeFollowing(
       new Date(event.emittedAt),
     );
     if (recordKey === null) {
-      log.info("mail of an earlier connection not collected", {
-        source: source.source,
-      });
+      log.info("mail of an earlier connection not collected", { source: source.source });
       return "rejected";
     }
     const kind = String(normalized.event.kind);
@@ -2480,17 +2390,10 @@ export function startConciergeFollowing(
       if (follows.length === 0) return { status: "ok", data: { ignored: "not followed" } };
       const watchedSource = (await readSources()).find((s) => s.source === source);
       const provider = watchedSource?.provider;
-      if (!provider)
-        return {
-          status: "ok",
-          data: { ignored: "no provider watches it now" },
-        };
+      if (!provider) return { status: "ok", data: { ignored: "no provider watches it now" } };
       // A follow routine of a mailbox made before mail was collected: core:mail hands its mail on.
       if (mailSource(watchedSource)) {
-        return {
-          status: "ok",
-          data: { ignored: "mail reaches its follows when collected" },
-        };
+        return { status: "ok", data: { ignored: "mail reaches its follows when collected" } };
       }
       const results: Record<string, string>[] = [];
       for (const follow of follows) {
@@ -2498,20 +2401,11 @@ export function startConciergeFollowing(
         const outcome = await run(
           provider,
           "normalize",
-          {
-            source,
-            eventName,
-            payload,
-            account: follow.account,
-            kinds: follow.kinds,
-          },
+          { source, eventName, payload, account: follow.account, kinds: follow.kinds },
           { omitFromRecord: ["payload"] },
         );
         if (outcome.status !== "ok") {
-          return {
-            status: "error",
-            error: failure(provider.actions.normalize, outcome),
-          };
+          return { status: "error", error: failure(provider.actions.normalize, outcome) };
         }
         const normalized = outcome.data as
           | { keep: false; reason: string }
@@ -2523,10 +2417,7 @@ export function startConciergeFollowing(
         }
         results.push(queueForFollow(follow, normalized.event));
       }
-      return {
-        status: "ok",
-        data: results.length === 1 ? results[0] : { results },
-      };
+      return { status: "ok", data: results.length === 1 ? results[0] : { results } };
     },
   });
   deps.actions.register({
@@ -2595,10 +2486,7 @@ function followingActionConfig(
   };
 }
 
-const errorOf = (error: unknown) => ({
-  status: "error" as const,
-  error: messageOf(error),
-});
+const errorOf = (error: unknown) => ({ status: "error" as const, error: messageOf(error) });
 
 /** Reads a follow change from action args, with the same names the list uses. */
 export function changeOf(args: Record<string, unknown>): ConciergeFollowChange {
@@ -2641,10 +2529,7 @@ const CHANGE_SCHEMA_PROPERTIES = {
     description: "Kinds to turn on (true) or off (false), by the names the list gives.",
     additionalProperties: { type: "boolean" },
   },
-  options: {
-    type: "object",
-    description: "Option values by the keys the list gives.",
-  },
+  options: { type: "object", description: "Option values by the keys the list gives." },
   preference: {
     type: ["string", "null"],
     description: "The guardian's own words on what matters for this follow. Null clears it.",
@@ -2754,10 +2639,7 @@ function registerFollowingActions(
         const result = await following.unfollow(source, target ?? "", await callingOwner());
         return result.removed
           ? { status: "ok", data: result }
-          : {
-              status: "error",
-              error: `Nothing is followed at ${source} ${target ?? ""}`.trim(),
-            };
+          : { status: "error", error: `Nothing is followed at ${source} ${target ?? ""}`.trim() };
       } catch (error) {
         return errorOf(error);
       }
@@ -2777,10 +2659,7 @@ function registerFollowingActions(
           type: ["object", "null"],
           required: ["start", "end"],
           properties: {
-            start: {
-              type: "string",
-              description: "HH:mm, 24-hour, e.g. 22:00",
-            },
+            start: { type: "string", description: "HH:mm, 24-hour, e.g. 22:00" },
             end: { type: "string", description: "HH:mm, 24-hour, e.g. 08:00" },
           },
         },
