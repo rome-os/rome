@@ -37,6 +37,15 @@ class SettingsApiTest {
         assertEquals("""{"body":"Works well","client":{"app":"android","version":"1.2.3"}}""", request.body!!.utf8())
     }
 
+    @Test fun aReportAddsItsKindAndIdsButKeepsTheAppsOwn() = runTest {
+        server.enqueue(MockResponse.Builder().code(201).body("""{"ok":true}""").build())
+        api().sendFeedback("Reported", "1.2.3", mapOf("kind" to "report", "chatId" to "c1", "messageId" to "m1", "app" to "web"))
+        assertEquals(
+            """{"body":"Reported","client":{"kind":"report","chatId":"c1","messageId":"m1","app":"android","version":"1.2.3"}}""",
+            server.takeRequest().body!!.utf8(),
+        )
+    }
+
     @Test fun theLanguageGoesToTheSettings() = runTest {
         server.enqueue(ok("{}"))
         api().setGuardianLanguage("zh-CN")

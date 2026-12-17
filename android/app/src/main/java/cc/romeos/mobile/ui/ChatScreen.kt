@@ -36,6 +36,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -455,6 +456,11 @@ fun ChatScreen(
             }
         }
     }
+    // A reply's Report, from its long-press menu, in the chat or its reply chain.
+    val reporting by store.reporting.collectAsStateWithLifecycle()
+    reporting?.let { target ->
+        key(target) { ReportSheet(target, send = { note -> store.sendReport(target, note) }, onDismiss = store::endReport) }
+    }
     if (header == null) {
         Scaffold(topBar = { TopAppBar(title = title, navigationIcon = navigation) }) { padding ->
             body(Modifier.fillMaxSize().padding(padding), 0.dp)
@@ -588,6 +594,7 @@ private fun TranscriptRowView(
             canReply = store.concierge,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
+            onReport = { store.beginReport(row.messageId, row.text) },
             parseNow = parseNow,
         )
         is TranscriptRow.Error -> Line(
