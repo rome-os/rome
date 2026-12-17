@@ -148,7 +148,14 @@ describe("a quote from a file", () => {
       note: "",
       file: { path: "/projects/default/plan#1?v=2%.md", name: "plan#1?v=2%.md" },
     });
-    expect(text).toContain("](</projects/default/plan%231%3Fv%3D2%25.md>)");
+    expect(text).toContain("](</projects/default/plan%231%3Fv=2%25.md>)");
+    const named = fileCommentText({
+      id: "z",
+      quotes: [{ messageId: "", author: "guardian", quote: "Hi" }],
+      note: "",
+      file: { path: "/projects/旅行/计划.md", name: "计划.md" },
+    });
+    expect(named).toContain("](</projects/旅行/计划.md>)");
   });
 
   it("stays in the chat's draft with the file it came from", async () => {

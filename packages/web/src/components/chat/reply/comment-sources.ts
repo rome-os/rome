@@ -49,9 +49,10 @@ export function fileCommentText(comment: DraftComment & { file: FileQuoteSource 
   const text = comment.quotes.map((part) => part.quote).join("\n");
   const marks = comment.file.code ? fence(text) : null;
   const quote = blockQuote(marks ? `${marks}\n${text}\n${marks}` : text);
-  // The path names a file as it is, so each part is encoded: a `#` or `?` in
-  // a name is the name, not a fragment or a query.
-  const href = comment.file.path.split("/").map(encodeURIComponent).join("/");
+  // The path names a file as it is: a `#` or `?` in a name is the name, not a
+  // fragment or a query, and a `%` is not an escape. Anything else stays as it
+  // reads, so the agent reads a path such as `/projects/旅行/计划.md` as it is.
+  const href = comment.file.path.replace(/[%#?]/g, encodeURIComponent);
   return quotedText(quote, fileQuoteLabel(comment.file), href, comment.note);
 }
 
