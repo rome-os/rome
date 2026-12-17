@@ -24,7 +24,7 @@ Events carries word that something happened from the part of Rome that saw it to
 | Event | One happening on a topic, with its data, its publisher, the time it was published, and its event id and ordering key when it has them. |
 | Data | What an event carries: a JSON object. Data over 256 KB is owed to no subscription. |
 | Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |
-| Event id | The publisher's name for one happening, the same each time it publishes that happening again, such as a mailbox and a message id. An event published without one is new each time. |
+| Event id | The publisher's name for one happening, the same each time it publishes that happening again, such as a mailbox and a message id. An event published without one is new each time, and Events names it. |
 | Repeat | A publish with an event id that the topic already had in the last eight days. It keeps nothing new and reaches nobody. |
 | Ordering key | A name for a group of events on one topic that are handled in the order published, such as one mailbox. It is not tied to the publisher. |
 | Subscription | A kept place on one topic where each event published after it was made waits until a handler takes or rejects it. Only Rome itself makes one; apps listen. |
@@ -65,6 +65,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - At most ten events of one subscription are with its handler at once.
    - A second handler while one is attached is refused.
    - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked: no test covers either log.
+   - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept.
    - Requires: the handler is safe to run twice for one event, since Rome may stop after the handler finished and before its answer was kept.
 
 4. **`retryNow` gives the subscription's owed events again at once, without waiting out the delay.** It works with no handler attached too: the events go as soon as one is. An event whose handler is running when it is called, and that answers not yet, is given again at once. Case: mail owed while a Gmail connection was broken goes again as soon as the connection is fixed, not up to an hour later. Not yet true: W16c makes it true for mail.
