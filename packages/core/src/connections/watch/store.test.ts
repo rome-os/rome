@@ -95,6 +95,26 @@ describe("WatchedEvents", () => {
     expect(bus).toEqual([]);
   });
 
+  it("still sees a repeat a week later as expired", () => {
+    const { bus, refusing, clock, events } = setup();
+    refusing.on = true;
+    expect(() => events.deliver(push("late"))).toThrow();
+    refusing.on = false;
+    clock.at += 7 * MAX_EVENT_AGE_MS;
+    events.deliver(push("other"));
+    expect(events.deliver(push("late"))).toBe("expired");
+    expect(bus.map((e) => e.payload.id)).toEqual(["other"]);
+  });
+
+  it("publishes owed events of the same second in the order they came", () => {
+    const { bus, refusing, events } = setup();
+    refusing.on = true;
+    for (const id of ["b", "a", "c"]) expect(() => events.deliver(push(id))).toThrow();
+    refusing.on = false;
+    events.publishOwed();
+    expect(bus.map((e) => e.payload.id)).toEqual(["b", "a", "c"]);
+  });
+
   it("publishes an owed event as it was first recorded", () => {
     const { bus, refusing, events } = setup();
     refusing.on = true;

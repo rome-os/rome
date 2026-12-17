@@ -13,6 +13,13 @@ export const WATCHED_EVENTS_KEPT = 500;
 export const MAX_EVENT_AGE_MS = 24 * 60 * 60_000;
 
 /**
+ * How long an event never published is kept: past the week a platform may
+ * repeat a delivery (Pub/Sub retries for seven days), so a late repeat is
+ * still seen as expired rather than as a new event.
+ */
+const OWED_KEPT_MS = 8 * 24 * 60 * 60_000;
+
+/**
  * The bus source name of every watched event. It stays `connector`, the
  * name the Connector app published under, so a routine that matches on the
  * source keeps firing once its service moves into core.
@@ -93,7 +100,7 @@ export class WatchedEvents {
       .select()
       .from(watchedEvents)
       .where(and(isNull(watchedEvents.publishedAt), gt(watchedEvents.receivedAt, since)))
-      .orderBy(watchedEvents.receivedAt)
+      .orderBy(watchedEvents.receivedAt, sql`rowid`)
       .all();
     try {
       for (const row of owed) this.publishRow(row);
@@ -107,7 +114,7 @@ export class WatchedEvents {
   recent(options: { topic?: string; limit: number }): WatchedEvent[] {
     const query = this.db.select().from(watchedEvents);
     const rows = (options.topic ? query.where(eq(watchedEvents.topic, options.topic)) : query)
-      .orderBy(desc(watchedEvents.receivedAt))
+      .orderBy(desc(watchedEvents.receivedAt), sql`rowid DESC`)
       .limit(options.limit)
       .all();
     return rows.map((row) => ({
@@ -134,16 +141,16 @@ export class WatchedEvents {
       .run();
   }
 
-  /** Drops published events past the newest {@link WATCHED_EVENTS_KEPT}, and unpublished ones past their age. */
+  /** Drops published events past the newest {@link WATCHED_EVENTS_KEPT}, and unpublished ones past {@link OWED_KEPT_MS}. */
   private prune(): void {
-    const tooOld = new Date(this.now().getTime() - MAX_EVENT_AGE_MS);
+    const tooOld = new Date(this.now().getTime() - OWED_KEPT_MS);
     this.db.run(sql`
       DELETE FROM ${watchedEvents}
       WHERE (${watchedEvents.publishedAt} IS NULL AND ${watchedEvents.receivedAt} <= ${Math.floor(tooOld.getTime() / 1000)})
         OR ${watchedEvents.eventId} IN (
           SELECT ${watchedEvents.eventId} FROM ${watchedEvents}
           WHERE ${watchedEvents.publishedAt} IS NOT NULL
-          ORDER BY ${watchedEvents.receivedAt} DESC
+          ORDER BY ${watchedEvents.receivedAt} DESC, rowid DESC
           LIMIT -1 OFFSET ${WATCHED_EVENTS_KEPT}
         )
     `);
