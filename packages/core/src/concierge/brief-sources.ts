@@ -10,6 +10,8 @@ import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { sessionOwnerKey, type SessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
+import type { ProviderFailurePart } from "@rome/api-types/chat";
+import { providerName } from "../webchat/provider-failures.js";
 
 const log = createLogger("concierge-brief");
 const DAY = 86_400_000;
@@ -34,6 +36,54 @@ export interface BriefSourceDeps {
   ): Promise<{ allowed: boolean; preference: string | null; nowAllowed?: boolean }>;
   legacyCutoff: number;
   settings: Pick<SettingsRepository, "get" | "set">;
+  /** The chats a provider failure stopped, by their unsettled cards. Absent, none is known. */
+  stoppedChats?(): Promise<
+    {
+      chatId: string;
+      part: Pick<ProviderFailurePart, "provider" | "reason" | "until" | "continues">;
+    }[]
+  >;
+}
+
+const FAILED = "The task's latest work failed and its outcome has not been reported.";
+
+const STOP_CAUSES: Record<ProviderFailurePart["reason"], string> = {
+  quota: "reached its usage limit",
+  login: "could not sign in",
+  removed: "is no longer connected",
+  temporary: "was temporarily unavailable",
+  capacity: "was over capacity",
+  model_unavailable: "could not run the model the task needs",
+  spend_cap: "reached its spending cap",
+  credits_used_up: "ran out of Rome credits",
+};
+
+/** Why a failed task stopped, when a provider failure stopped it, in the owner's time zone. */
+export function stoppedFacts(
+  part: Pick<ProviderFailurePart, "provider" | "reason" | "until" | "continues">,
+  timeZone: string | undefined,
+): string {
+  const until = part.until ? Date.parse(part.until) : NaN;
+  let ends = "";
+  if (Number.isFinite(until)) {
+    try {
+      ends = `, until ${new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }).format(until)}`;
+    } catch {
+      ends = `, until ${new Date(until).toISOString()}`;
+    }
+  }
+  return `The task stopped because ${providerName(part.provider)} ${STOP_CAUSES[part.reason] ?? "could not run"}${ends}. ${
+    part.continues
+      ? "Rome continues it by itself once that ends."
+      : "It stays stopped until someone continues it from its chat."
+  }`;
 }
 
 /** Reads this feature's candidates from existing stores, not from a new shared data-source layer. */
@@ -142,6 +192,9 @@ export async function collectBriefSources(
       rows.push(task.row);
     }
     const statuses = await tasks.statusOf(rows);
+    const stops = new Map(
+      ((await deps.stoppedChats?.().catch(() => [])) ?? []).map((stop) => [stop.chatId, stop.part]),
+    );
     for (const row of rows) {
       const status = statuses.get(row.id);
       const url = `#rome-task=${row.id}`;
@@ -199,7 +252,9 @@ export async function collectBriefSources(
           id: `task:${row.id}:failed:${row.updatedAt.getTime()}`,
           source: "failed_routine",
           title: row.title,
-          facts: "The task's latest work failed and its outcome has not been reported.",
+          facts: stops.has(row.id) ? stoppedFacts(stops.get(row.id)!, context.timeZone) : FAILED,
+          // Why it stopped is for the words: a card settling is no new failure to tell.
+          version: { title: row.title, facts: FAILED, url },
           url,
           allowed: true,
           at: row.updatedAt.getTime(),

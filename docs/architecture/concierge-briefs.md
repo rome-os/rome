@@ -20,12 +20,12 @@ flowchart TD
 
 ## Output contract
 
-- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief has at most six items. No useful items means no message, not a notification that nothing happened.
+- A new instance has one daily routine with local 09:00 and 18:00 occurrences and a single pause control. Each brief tells only what matters, kept short. No useful items means no message, not a notification that nothing happened.
 - The guardian's routine exists from boot. Anyone else, a dashboard admin included, has no routine until they turn briefs on with `brief_configure`, which creates it. Following a mailbox creates none. Pausing keeps the routine and its times.
 - The evening brief considers facts first observed or changed since local 09:00, and excludes facts already published by either output.
-- Important-mail batches retain their forty-item input and twelve-turn hourly cap. The brief's six-item limit does not silently discard immediate mail.
+- Important-mail batches retain their forty-item input and twelve-turn hourly cap.
 - The Concierge uses its conversation, saved preferences and normal tools to select, rank and write. It is not a new task chat or selector agent.
-- `brief_publish` accepts only supplied ids and fact versions. Code rechecks current owner, permission, source state and the told ledger before publication. It adds canonical source links; model text supplies no URLs.
+- `brief_publish` takes the Concierge's whole message as text, in its own words and in the language the owner uses with it, with the candidates it tells. It accepts only supplied ids and fact versions. Code rechecks current owner, permission, source state and the told ledger before publication; an item told or changed meanwhile sends the message back to be written again, since words cannot be cut out of it. The text links words only as `[words](item:N)`, a candidate's ref, which code replaces with the source's canonical link; model text supplies no URLs. There is no item cap: the prompt asks for what matters, kept short, and an immediate batch is bounded by its forty-mail input.
 - A bound proactive turn cannot use ordinary `say` or cards to bypass publication. A later guardian turn does not inherit this capability or restriction.
 - Turning off briefs pauses the actual routines through `brief_configure`, or the Daily briefs row's Pause in the owner's main chat's Tasks, which takes the same path. Memory is not the schedule state. Source-specific immediate and summary preferences remain separate permissions.
 - The told ledger counts actual publications. It does not enforce an aggregate daily budget; per-brief limits, quiet hours, consent and deduplication apply immediately.
@@ -41,7 +41,7 @@ These adapters belong to this feature. They read existing local stores; they nei
 | Tasks ended without a response | The task's expired-wait version. Only a published version clears its unlisted flag. |
 | Calendar today | Fresh Apple Calendar entries already in personal-data storage, guardian only. Missing or stale data contributes nothing; no phone wake or external read occurs. |
 | Dates the owner mentioned | Recent owner-authored messages from their main chat and private topic chats. These are unconfirmed context, not machine-extracted commitments. Concierge must verify that a date is explicit and still applies. |
-| Failed scheduled work | The owner's latest failed scheduled run, plus task outcomes that exhausted reporting or remained unreported for an hour. Pending approvals are not failures. |
+| Failed scheduled work | The owner's latest failed scheduled run, plus task outcomes that exhausted reporting or remained unreported for an hour. A task a provider failure stopped says why, until when, and whether Rome continues it by itself, from its unsettled provider card. Pending approvals are not failures. |
 | Broken connections | The guardian's safe connection projection, not credentials. Repair followed by another observed break creates a new fact version. An intentional disconnect is not a failure. |
 | Postponed questions | Persisted wait version, postponement time and optional due date. Before that date, selection requires a newer allowed source, exact quoted evidence and an absolute deadline. Concierge judges its relation to the task; code validates provenance, not semantic truth. |
 

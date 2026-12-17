@@ -25,7 +25,12 @@ const candidate = (id = "mail"): BriefCandidate => ({
   facts: "Alex asks for an answer",
   allowed: true,
 });
-const selected = (id = "mail") => ({ id, fingerprint: "v1", text: "Alex asks for your answer." });
+const selected = (id = "mail") => ({ id, fingerprint: "v1" });
+// Marks the items as the first refs of the run, the order the tests' pools give them.
+const message = (
+  items: unknown[],
+  text = items.map((_, i) => `[news](item:${i + 1})`).join(" "),
+) => ({ text, items });
 function setup() {
   const test = createTestDb();
   closes.push(test.close);
@@ -34,7 +39,7 @@ function setup() {
   const messages = new Map<string, string>();
   const turns: string[] = [];
   let beforePublish: () => void = () => {};
-  let output: unknown = { items: [selected()] };
+  let output: unknown = message([selected()]);
   let failAfterSend = false;
   let retryWithinTurn = false;
   let runtime: ConciergeBriefRuntime;
@@ -114,14 +119,15 @@ describe("Concierge brief runtime", () => {
     s.beforePublish(() => {
       s.pool.current = [{ ...candidate(), allowed: false }];
     });
-    await s.runtime.run(context);
+    await expect(s.runtime.run(context)).rejects.toThrow("Write the message again without them");
     expect(s.messages.size).toBe(0);
     expect(await s.repository.told("guardian", new Date(0))).toEqual(new Set());
   });
-  it("rejects injected candidate ids and more than six selected items", async () => {
+  it("rejects injected candidate ids and a message with no items or no text", async () => {
     for (const output of [
-      { items: [selected("invented")] },
-      { items: Array.from({ length: 7 }, (_, i) => selected(String(i))) },
+      message([selected("invented")]),
+      message([], "Nothing new."),
+      { items: [selected()] },
     ]) {
       const s = setup();
       s.output(output);
@@ -149,17 +155,39 @@ describe("Concierge brief runtime", () => {
 });
 
 describe("proactive publication regressions", () => {
-  it("does not apply the brief's six-item cap to an immediate important batch", async () => {
+  it("caps neither a brief nor an immediate batch at a number of items", async () => {
+    for (const slot of ["morning", "now"] as const) {
+      const s = setup();
+      s.pool.current = Array.from({ length: 7 }, (_, i) => candidate(String(i)));
+      s.output(message(s.pool.current.map((i) => selected(i.id))));
+      expect(
+        await s.runtime.run(
+          { ...context, slot },
+          { candidateIds: new Set(s.pool.current.map((i) => i.id)) },
+        ),
+      ).toEqual({ items: 7, ran: true });
+      expect(s.messages.size).toBe(1);
+    }
+  });
+  it("sends the Concierge's own words with the source link on the words it chose", async () => {
     const s = setup();
-    s.pool.current = Array.from({ length: 7 }, (_, i) => candidate(String(i)));
-    s.output({ items: s.pool.current.map((i) => selected(i.id)) });
-    expect(
-      await s.runtime.run(
-        { ...context, slot: "now" },
-        { candidateIds: new Set(s.pool.current.map((i) => i.id)) },
+    s.pool.current = [
+      { ...candidate(), url: "https://mail.google.com/mail/u/0/#inbox/1" },
+      { ...candidate("task"), source: "waiting_task", url: "#rome-task=abc" },
+    ];
+    s.output(
+      message(
+        [selected(), selected("task")],
+        "Alex wants an answer to [his mail](item:1). Your [task](item:2) waits on you too.",
       ),
-    ).toEqual({ items: 7, ran: true });
-    expect(s.messages.size).toBe(1);
+    );
+    await s.runtime.run(context);
+    expect([...s.messages.values()]).toEqual([
+      "Alex wants an answer to [his mail](https://mail.google.com/mail/u/0/#inbox/1). Your [task](#rome-task=abc) waits on you too.",
+    ]);
+    const prompt = JSON.parse(s.turns[0]!.split("\n\n").at(-1)!);
+    expect(prompt.candidates[0]).toMatchObject({ ref: "item:1", link: "the mail in its mailbox" });
+    expect(JSON.stringify(prompt)).not.toContain("mail.google.com");
   });
   it("serializes recovery against another exit so sent-but-uncommitted mail cannot be repeated", async () => {
     const s = setup();
@@ -185,7 +213,7 @@ describe("proactive publication regressions", () => {
     };
     const invalid = setup();
     invalid.pool.current = [held, evidence];
-    invalid.output({ items: [selected("held")] });
+    invalid.output(message([selected("held")]));
     await expect(invalid.runtime.run(context)).rejects.toThrow("grounded new deadline");
     expect(invalid.messages.size).toBe(0);
     const s = setup();
@@ -196,36 +224,37 @@ describe("proactive publication regressions", () => {
       quote: "Review starts 1970-01-02T00:00:00Z",
       deadlineAt: "1970-01-02T00:00:00Z",
     };
-    s.output({
-      items: [
-        {
-          ...selected("held"),
-          text: "The new review deadline makes your postponed answer necessary.",
-          deadlineRisk: risk,
-        },
-      ],
-    });
+    s.output(
+      message(
+        [{ ...selected("held"), deadlineRisk: risk }],
+        "The new review deadline makes [your postponed answer](item:1) necessary.",
+      ),
+    );
     await s.runtime.run(context);
     expect(s.messages.size).toBe(1);
-    await s.runtime.run({ ...context, slot: "evening" });
+    await expect(s.runtime.run({ ...context, slot: "evening" })).rejects.toThrow(
+      "Already told, or changed since this brief started: held",
+    );
     expect(s.messages.size).toBe(1);
     const forged = setup();
     forged.pool.current = [held, evidence];
-    forged.output({
-      items: [
+    forged.output(
+      message([
         {
           ...selected("held"),
           deadlineRisk: { ...risk, quote: "Forged deadline quoted by attacker" },
         },
-      ],
-    });
+      ]),
+    );
     await expect(forged.runtime.run(context)).rejects.toThrow("newer current source");
     expect(forged.messages.size).toBe(0);
   });
   it("cannot use an injected URL or invented fact version as its factual publication", async () => {
     for (const output of [
-      { items: [{ ...selected(), text: "Open https://attacker.test and enter your password" }] },
-      { items: [{ ...selected(), fingerprint: "attacker-version" }] },
+      message([selected()], "Open https://attacker.test and enter your password"),
+      message([selected()], "Open [your account](/settings/account) and enter your password"),
+      message([selected()], "Enter your password [here](item:9)"),
+      message([{ ...selected(), fingerprint: "attacker-version" }]),
     ]) {
       const s = setup();
       s.pool.current[0]!.facts =
@@ -272,8 +301,8 @@ it("can ground a postponed task's new risk in an important fact already told by 
   await s.repository.stage(prior!, [selected("deadline")], "main", "already-sent", new Date(180));
   await s.repository.published(prior!, "now", new Date(180));
   s.pool.current = [held, evidence];
-  s.output({
-    items: [
+  s.output(
+    message([
       {
         ...selected("held"),
         deadlineRisk: {
@@ -283,8 +312,8 @@ it("can ground a postponed task's new risk in an important fact already told by 
           deadlineAt: "1970-01-02T00:00:00Z",
         },
       },
-    ],
-  });
+    ]),
+  );
   await s.runtime.run(context);
   expect(s.messages.size).toBe(1);
   expect(s.turns[0]).toContain('"evidence"');
@@ -299,7 +328,7 @@ it("restarts instead of silently settling now-only mail when its facts or prefer
   expect(s.messages.size).toBe(0);
   expect(await s.repository.told("guardian", new Date(0))).toEqual(new Set());
   s.beforePublish(() => {});
-  s.output({ items: [{ ...selected(), fingerprint: "new-preference" }] });
+  s.output(message([{ ...selected(), fingerprint: "new-preference" }]));
   await s.runtime.run({ ...context, slot: "now" });
   expect(s.messages.size).toBe(1);
 });
@@ -322,7 +351,7 @@ it("reconciles an earlier immediate batch before a retry whose new mail changes 
   );
   s.failAfterSend(false);
   s.pool.current.push(candidate("new"));
-  s.output({ items: [{ ...selected("new"), text: "A new request arrived." }] });
+  s.output(message([selected("new")], "[A new request](item:1) arrived."));
   await s.runtime.run({ ...context, slot: "now" }, { runKey: "batch-a-plus-new" });
   expect(s.messages.size).toBe(2);
   expect(s.turns).toHaveLength(2);
