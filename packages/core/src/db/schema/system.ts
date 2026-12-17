@@ -1936,8 +1936,7 @@ export const events = sqliteTable(
     eventId: text("event_id").notNull(),
     publisher: text("publisher").notNull(),
     orderingKey: text("ordering_key"),
-    // Null when no subscription was owed it: only the id is needed then.
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
     publishedAt: integer("published_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [

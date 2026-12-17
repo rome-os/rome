@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, asc, eq, gt, gte, lt, ne, notExists } from "drizzle-orm";
+import { and, asc, eq, gt, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import type { DrizzleDb } from "../db/index.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
@@ -211,7 +211,7 @@ export class Events {
           and(
             eq(eventsTable.topic, topic),
             eq(eventsTable.eventId, id),
-            gte(eventsTable.publishedAt, new Date(at.getTime() - REPEAT_WINDOW_MS)),
+            gt(eventsTable.publishedAt, new Date(at.getTime() - REPEAT_WINDOW_MS)),
           ),
         )
         .limit(1)
@@ -226,8 +226,8 @@ export class Events {
           eventId: id,
           publisher,
           orderingKey: orderingKey ?? null,
-          // Only a subscription reads the data back.
-          data: owed.length > 0 ? data : null,
+          // Data too big to owe is not kept: only listeners, from memory, get it.
+          data: tooBig ? {} : data,
           publishedAt: at,
         })
         .returning({ seq: eventsTable.seq })
@@ -288,8 +288,10 @@ export class Events {
         const batch = this.pending;
         this.pending = [];
         if (this.stopped) return;
-        // A seq given again means the earlier publish was rolled back: only
-        // the last publish with a seq can be the one kept.
+        // Every publish since the last flush is in this batch, and a seq is
+        // given again only after the publish that had it was rolled back, so
+        // only the last publish with a seq can be the one kept. handOn then
+        // checks that it was committed.
         const last = new Map(batch.map((entry, i) => [entry.seq, i]));
         batch.forEach(({ seq, event, inContext, listeners }, i) => {
           if (last.get(seq) === i) this.handOn(seq, event, inContext, listeners);
@@ -519,14 +521,15 @@ export class Events {
           this.pump(name, key);
           return;
         }
-        if (retryIn !== null && retryIn > 0) this.wake(name, key, current, this.now() + retryIn);
-        else this.pump(name, key);
-        // Fill the freed slots with waiting keys that are due.
+        // Keys waiting for a slot go before this key's next event, so a busy
+        // key does not keep the slot from them.
         for (const next of [...attached.waiting]) {
           if (attached.running.size >= MAX_IN_FLIGHT) break;
           attached.waiting.delete(next);
           this.pump(name, next);
         }
+        if (retryIn !== null && retryIn > 0) this.wake(name, key, current, this.now() + retryIn);
+        else this.pump(name, key);
       });
     attached.running.add(delivery);
     return true;
@@ -558,7 +561,7 @@ export class Events {
       publisher: stored.publisher,
       publishedAt: stored.publishedAt,
       ...(stored.orderingKey ? { orderingKey: stored.orderingKey } : {}),
-      data: (stored.data ?? {}) as EventData,
+      data: stored.data as EventData,
     };
     let answer: Answer | null = null;
     let error: string | null = null;

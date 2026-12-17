@@ -7,11 +7,7 @@ import { createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
 
 const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle/system");
-const MIGRATIONS = [
-  "0176_events_once.sql",
-  "0177_drop_old_event_deliveries.sql",
-  "0178_event_deliveries_by_seq.sql",
-].map((file) => readFileSync(resolve(dir, file), "utf8"));
+const MIGRATIONS = ["0176_events_once.sql"].map((file) => readFileSync(resolve(dir, file), "utf8"));
 const GMAIL = "provider:event:google.gmail_new_message";
 
 /** The database as it was before the upgrade: the old delivery table, no events. */

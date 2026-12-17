@@ -2206,44 +2206,16 @@
     "event_deliveries": {
       "name": "event_deliveries",
       "columns": {
-        "consumer": {
-          "name": "consumer",
+        "subscription": {
+          "name": "subscription",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "event_id": {
-          "name": "event_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "topic": {
-          "name": "topic",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "emitted_at": {
-          "name": "emitted_at",
-          "type": "text",
+        "seq": {
+          "name": "seq",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
@@ -2276,34 +2248,34 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
         }
       },
       "indexes": {
-        "event_deliveries_due_idx": {
-          "name": "event_deliveries_due_idx",
+        "event_deliveries_key_idx": {
+          "name": "event_deliveries_key_idx",
           "columns": [
-            "consumer",
+            "subscription",
             "delivery_key",
-            "next_attempt_at"
+            "seq"
+          ],
+          "isUnique": false
+        },
+        "event_deliveries_seq_idx": {
+          "name": "event_deliveries_seq_idx",
+          "columns": [
+            "seq"
           ],
           "isUnique": false
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "event_deliveries_consumer_event_id_pk": {
+        "event_deliveries_subscription_seq_pk": {
           "columns": [
-            "consumer",
-            "event_id"
+            "subscription",
+            "seq"
           ],
-          "name": "event_deliveries_consumer_event_id_pk"
+          "name": "event_deliveries_subscription_seq_pk"
         }
       },
       "uniqueConstraints": {},
@@ -2351,7 +2323,7 @@
           "name": "data",
           "type": "text",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         },
         "published_at": {
