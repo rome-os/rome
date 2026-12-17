@@ -6,13 +6,10 @@ import { createLogger } from "../../logger.js";
 
 const log = createLogger("watch-providers");
 
-/** A provider's answer, in the shape an action returns it. */
-interface WatchOutcome {
-  status: string;
-  data?: unknown;
-  /** Set whenever `status` is not "ok". */
-  error?: string;
-}
+/** What `normalize` answers: the event in the common shape, or why it is dropped. */
+export type WatchNormalized =
+  | { keep: true; event: Record<string, unknown> }
+  | { keep: false; reason: string };
 
 interface WatchEnsureRequest {
   source: string;
@@ -39,20 +36,24 @@ interface WatchReleaseRequest {
 }
 
 /**
- * One provider of watch. `sources` answers the services it connects and the
- * watch section of each service it watches; `normalize` answers
- * `{ keep: true, event }` or `{ keep: false, reason }`. A call that fails
- * answers an outcome with its error, or throws.
+ * One provider of watch. Each call throws when it fails, with what went wrong.
  */
 export interface WatchProvider {
   /** Names the provider in logs. */
   readonly id: string;
   /** Shipped with Rome. Only such a provider may retire a source or take over a gone source's follows. */
   readonly firstParty?: boolean;
-  sources(): Promise<WatchOutcome>;
-  ensure(request: WatchEnsureRequest): Promise<WatchOutcome>;
-  normalize(request: WatchNormalizeRequest): Promise<WatchOutcome>;
-  release(request: WatchReleaseRequest): Promise<WatchOutcome>;
+  /**
+   * The services it connects, and the watch section of each service it
+   * watches. Following reads the shape and checks it: it comes from the
+   * provider unchecked.
+   */
+  sources(): Promise<unknown>;
+  /** Checks, or with `dryRun` false makes, the subscription behind the kinds of one target. */
+  ensure(request: WatchEnsureRequest): Promise<void>;
+  normalize(request: WatchNormalizeRequest): Promise<WatchNormalized>;
+  /** Says a follower no longer needs a target's subscription. */
+  release(request: WatchReleaseRequest): Promise<void>;
 }
 
 /** The four action names an app declares under `watchProvider`, unqualified. */
@@ -124,19 +125,24 @@ export function appWatchProvider(
     name: string,
     args: Record<string, unknown>,
     options?: { omitFromRecord?: readonly string[] },
-  ): Promise<WatchOutcome> => {
+  ): Promise<unknown> => {
     const outcome = await runAction(name, args, options);
-    return outcome.status === "ok" || outcome.error
-      ? outcome
-      : { ...outcome, error: `${name} returned ${outcome.status}` };
+    if (outcome.status !== "ok")
+      throw new Error(outcome.error ?? `${name} returned ${outcome.status}`);
+    return outcome.data;
   };
   return {
     id: appId,
     ...(firstParty ? { firstParty: true } : {}),
     sources: () => run(names.sources, {}),
-    ensure: (request) => run(names.ensure, { ...request }),
+    ensure: async (request) => void (await run(names.ensure, { ...request })),
     // The event itself (a whole mail, say) stays out of the execution record.
-    normalize: (request) => run(names.normalize, { ...request }, { omitFromRecord: ["payload"] }),
-    release: (request) => run(names.release, { ...request }),
+    normalize: async (request) =>
+      (await run(
+        names.normalize,
+        { ...request },
+        { omitFromRecord: ["payload"] },
+      )) as WatchNormalized,
+    release: async (request) => void (await run(names.release, { ...request })),
   };
 }

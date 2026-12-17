@@ -14,7 +14,11 @@ import {
   type WatchSource,
 } from "./following.js";
 import type { ConnectionView } from "../api/routes/connections.js";
-import { appWatchProvider, type RunWatchAction } from "../connections/watch/providers.js";
+import {
+  appWatchProvider,
+  type RunWatchAction,
+  type WatchProvider,
+} from "../connections/watch/providers.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
@@ -187,6 +191,8 @@ function setup(
     gmailUndelivered?: WatchSource["undelivered"];
     /** The connectors a second provider app lists. */
     second?: ProviderSources;
+    /** A provider ahead of the others whose `sources` throws before it returns a promise. */
+    brokenFirst?: boolean;
     /** Triage's decision per event id; important when not named. */
     triage?: Record<string, "important" | "digest" | "ignore">;
     triageLine?: string;
@@ -332,6 +338,15 @@ function setup(
     }
     return { status: "ok", data: { released: false } };
   };
+  const brokenProvider: WatchProvider = {
+    id: "broken",
+    sources: () => {
+      throw new Error("broken before its promise");
+    },
+    ensure: async () => undefined,
+    normalize: async () => ({ keep: false, reason: "broken" }),
+    release: async () => undefined,
+  };
   const deps: ConciergeFollowingDeps = {
     timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
     routines: {
@@ -367,6 +382,7 @@ function setup(
     collectMail: options.collectMail,
     actions: { register: (action) => void actions.push(action) },
     providers: () => [
+      ...(options.brokenFirst ? [brokenProvider] : []),
       appWatchProvider(
         "connector",
         {
@@ -1298,6 +1314,12 @@ describe("the follow pipeline", () => {
 });
 
 describe("watch providers", () => {
+  it("reads the next provider when one throws before it answers", async () => {
+    const s = setup({ brokenFirst: true });
+    const { connectors } = await s.following().list();
+    expect(connectors.map((c) => c.service)).toContain("github");
+  });
+
   it("merges two providers, the first winning a shared service", async () => {
     const s = setup({
       second: {

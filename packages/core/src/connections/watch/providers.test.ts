@@ -81,10 +81,7 @@ describe("appWatchProviders", () => {
       ownerOf,
       run,
     );
-    expect(await provider!.sources()).toEqual({
-      status: "denied",
-      error: "connector:s returned denied",
-    });
+    await expect(provider!.sources()).rejects.toThrow("connector:s returned denied");
   });
 
   it("ignores a provider that names an action it does not own", () => {
