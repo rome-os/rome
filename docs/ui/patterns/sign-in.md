@@ -16,7 +16,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 | Region | Component | Choices |
 |---|---|---|
-| Frame | `AuthScreen` | `app-canvas` ground, no sidebar, no card. One 320px column, centered on both axes. |
+| Frame | `AuthScreen` | `app-canvas` ground, no sidebar, no card. One column that fills the width up to 320px, with 16px gutters, centered on both axes. |
 | Mark | `RomeLogo` | 40px, centered above the title. |
 | Title | `h1` | `text-display`, centered, balanced wrap. 20px under the mark, 32px above the content. |
 | Content | children | The action, a form, or the account and what is asking. |
@@ -32,7 +32,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 **Only the mark, the title, buttons and one-line links are centered.** On `/callback` the title "Sign-in failed" is centered, and the two-line reason under it starts at the left edge. Centered lines that wrap each start somewhere else, so paragraphs, fields and errors start left.
 
-**A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device`, once amantru/rome-cloud#450 lands, use a 448px column with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
+**A screen with an account row, a warning and fields is wider and left-aligned throughout.** Rome Cloud's `/oauth2/authorize` and `/device`, once amantru/rome-cloud#450 lands, use a column up to 448px wide with the mark and title at its left. Centering the title over a left-aligned form would put two alignments on one screen.
 
 **The title takes the Display role.** On `/join` it names the person who sent the invite. The title is the only heading on the screen, so it is the screen's one hero moment. Title and Section are for headings inside a page or a card.
 
