@@ -30,7 +30,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "google",
     // Named for what it connects: Gmail, through Rome's Google app.
     label: "Gmail",
-    description: "Read Gmail and send messages you approve.",
+    description:
+      "Find and read your mail, send mail and replies you approve, and tell you when important mail arrives.",
     suggestion: GMAIL_SUGGESTION,
     intro: GMAIL_INTRO,
   },
@@ -56,7 +57,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "microsoft",
     // Named for what it connects: Outlook mail, through Rome's Microsoft app.
     label: "Outlook",
-    description: "Read Outlook mail and send messages you approve.",
+    description:
+      "Find and read your mail, send new mail you approve, and tell you when important mail arrives.",
     suggestion: OUTLOOK_SUGGESTION,
     intro: OUTLOOK_INTRO,
   },

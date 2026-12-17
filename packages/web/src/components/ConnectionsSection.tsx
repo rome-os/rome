@@ -99,13 +99,17 @@ export function ConnectionsSection({
 
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
-  const describe = (kind: Kind): string => {
-    if (kind.origin !== "rome") return "";
+  // What a kind does, as its detail lists it. The tile's tooltip shows the
+  // first line; search reads every line.
+  const bulletsOf = (kind: Kind): string[] => {
+    if (kind.origin !== "rome") return [];
     const view = connections.find((entry) => entry.connectionKind === kind.kind);
     const key = slotKeyOf(view?.connectsThrough ?? "setup");
-    const bullet = slotCardCopy(kind.kind, { key, identity: null }, false).bullets[0];
-    return bullet ? t(bullet.key, bullet.params) : "";
+    return slotCardCopy(kind.kind, { key, identity: null }, false).bullets.map((bullet) =>
+      t(bullet.key, bullet.params),
+    );
   };
+  const describe = (kind: Kind): string => bulletsOf(kind)[0] ?? "";
   // A kind's name includes its accounts' and its other ways'.
   const matches = (kind: Kind, withDescription: boolean) =>
     !needle ||
@@ -113,7 +117,7 @@ export function ConnectionsSection({
       kind.name,
       ...kind.accounts.flatMap((account) => [account.name, account.handle]),
       ...(kind.otherWays ?? []).map((way) => way.name),
-      withDescription ? describe(kind) : null,
+      ...(withDescription ? bulletsOf(kind) : []),
     ]
       .filter(Boolean)
       .join(" ")
