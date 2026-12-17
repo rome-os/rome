@@ -165,6 +165,25 @@ describe("subscribeGithubWebhook", () => {
     ]);
   });
 
+  it("does not take the events of an old hook that was turned off", async () => {
+    const client = makeClient([
+      hook(1, HOOK_URL, ["push"]),
+      { ...hook(2, RELAY_URL, ["*"]), active: false },
+    ]);
+
+    const result = await subscribeGithubWebhook({
+      client,
+      hookUrl: HOOK_URL,
+      legacyUrls: [RELAY_URL, LEGACY_URL],
+      requestedEvents: ["push"],
+      secret: "secret",
+    });
+
+    expect(result).toMatchObject({ hookId: 1, deletedDuplicates: 1, events: ["push"] });
+    const left = await client.listHooks();
+    expect(left.map((h) => [h.id, h.config?.url, h.events])).toEqual([[1, HOOK_URL, ["push"]]]);
+  });
+
   it("reuses one relay hook and deletes duplicate relay and legacy hooks", async () => {
     const client = makeClient([
       hook(1, HOOK_URL, ["push"]),

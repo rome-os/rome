@@ -6,6 +6,7 @@ type GithubHookConfig = {
 
 export interface LegacyGithubHook {
   id: number;
+  active?: boolean;
   events?: string[];
   config?: GithubHookConfig;
 }
@@ -61,11 +62,11 @@ export async function migrateLegacyWebhook(
     throw new Error("No legacy GitHub webhook found to migrate.");
   }
 
-  // The hooks deleted below are Rome's too, so the one kept takes their events.
-  const ownEvents = [...relayHooks, ...legacyHooks].reduce<string[]>(
-    (events, hook) => unionGithubEvents(events, hook.events ?? []),
-    [],
-  );
+  // The hooks deleted below are Rome's too, so the one kept takes the events
+  // they deliver. A hook the guardian turned off delivers none.
+  const ownEvents = [...relayHooks, ...legacyHooks]
+    .filter((hook) => hook.active !== false)
+    .reduce<string[]>((events, hook) => unionGithubEvents(events, hook.events ?? []), []);
   const nextEvents = unionGithubEvents(ownEvents, input.requestedEvents);
   const mutation = legacyMutation(input, nextEvents);
   let hookId = canonical.id;
