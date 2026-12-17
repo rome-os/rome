@@ -4,7 +4,10 @@ import type {
   EventCatalogSearchOptions,
   EventCatalogSearchResult,
   EventPublisher,
+  EventToPublish,
+  LegacyEventToPublish,
 } from "@rome-os/app-runtime";
+import { eventToPublish } from "./event-to-publish.js";
 import { createLogger } from "../logger.js";
 import { inferPayloadSchema, searchCatalogEntries, type EventCatalog } from "../event-catalog.js";
 import { matchToFilter, type EventSources, type RunEnsureAction } from "./event-sources.js";
@@ -33,18 +36,13 @@ export class EventService implements EventPublisher, EventCatalogReader {
     private readonly declared?: { sources: EventSources; run: RunEnsureAction },
   ) {}
 
-  async publish(event: {
-    name: string;
-    source: string;
-    payload?: Record<string, unknown>;
-    id?: string;
-    orderingKey?: string;
-  }): Promise<{ accepted: true }> {
-    const payload = event.payload ?? {};
-    this.events.publish(event.name, {
+  async publish(given: EventToPublish | LegacyEventToPublish): Promise<{ accepted: true }> {
+    const event = eventToPublish(given);
+    const payload = event.data ?? {};
+    this.events.publish(event.topic, {
       ...(event.id !== undefined ? { id: event.id } : {}),
       ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
-      publisher: event.source,
+      publisher: event.publisher,
       data: payload,
     });
     // A producer declares a watchable event type by emitting it: record it so
@@ -52,16 +50,16 @@ export class EventService implements EventPublisher, EventCatalogReader {
     // (two sources claiming one type) must not break the publish — log and move
     // on; publishing is the data plane and must never fail on catalog drift.
     try {
-      const payloadSchema = inferPayloadSchema(event.payload);
+      const payloadSchema = inferPayloadSchema(payload);
       this.catalog.register({
-        eventType: event.name,
-        appId: event.source,
+        eventType: event.topic,
+        appId: event.publisher,
         ...(payloadSchema ? { payloadSchema, schemaOrigin: "observed" as const } : {}),
       });
     } catch (err) {
       log.warn("event-catalog registration skipped", {
-        eventType: event.name,
-        appId: event.source,
+        eventType: event.topic,
+        appId: event.publisher,
         error: err instanceof Error ? err.message : String(err),
       });
     }

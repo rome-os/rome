@@ -25,7 +25,7 @@ export type ProcessResult =
  * `event-bus` trigger fire from there. */
 const PUBLISH_EVENT_ACTION = "system:publish_event";
 
-/** Bus-event `source`, matched against a routine's optional `sourcePattern`. */
+/** Bus-event `publisher`, matched against a routine's optional `sourcePattern`. */
 const EVENT_SOURCE = "connector";
 
 /** The provider of the events GitHub's own webhook delivers. */
@@ -86,7 +86,7 @@ export const MAX_EVENT_AGE_MS = 24 * 60 * 60_000;
  * Drains the outbox: publishes each stored event that is owed a publish and
  * due for an attempt onto Rome's central bus through the system
  * `system:publish_event` action, oldest first, so routines with a matching
- * `event-bus` trigger fire. The bus event's `name` is the event's topic, the
+ * `event-bus` trigger fire. The bus event's `topic` is the event's topic, the
  * same string `POST /feeds` returned to the feed creator.
  *
  * A failed publish backs off (publishRetryDelayMs) and ends the drain. After
@@ -116,9 +116,9 @@ export async function publishPendingEvents(
       const payload = busPayload(event);
       const key = orderingKeyOf(payload);
       await runAction(PUBLISH_EVENT_ACTION, {
-        name: event.topic,
-        source: EVENT_SOURCE,
-        payload,
+        topic: event.topic,
+        publisher: EVENT_SOURCE,
+        data: payload,
         // Events keeps one event per id, so a publish tried again after a
         // lost answer is not a second event.
         id: eventIdOf(payload, event.eventId),

@@ -40,10 +40,11 @@ describe("EventService.search", () => {
   it("keeps the observed schema of an emitted declared type and marks it subscribable", async () => {
     const { service } = setup();
     await service.publish({
-      name: "provider:event:github.push",
-      source: "connector",
-      payload: { ref: "refs/heads/main" },
+      topic: "provider:event:github.push",
+      publisher: "connector",
+      data: { ref: "refs/heads/main" },
     });
+    // The deprecated shape still publishes.
     await service.publish({ name: "test.ci.done", source: "tests", payload: { ok: true } });
 
     const { entries, total } = await service.search("", 10);
