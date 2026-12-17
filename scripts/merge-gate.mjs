@@ -1,5 +1,5 @@
-// Decides whether a pull request may merge without a person. The rules and
-// their reasons: docs/authoring/prs.md#merging.
+// Decides whether a pull request may merge without a person. The two states
+// it judges and the events that change them: docs/authoring/prs.md#merging.
 //
 // Every rule resolves doubt toward holding the PR. A PR held by mistake costs
 // its owner one review; a PR merged by mistake costs a revert.
@@ -21,6 +21,8 @@ export const RISKY_PATHS = {
     /\/db\/schema/,
     /(^|\/)schema\.ts$/,
     /(^|\/)drizzle[^/]*\.config\.ts$/,
+    // Code that creates, drops or rewrites tables when the app starts.
+    /\/db\/(migrate|database|[^/]*backfill)\.ts$/,
   ],
   "a design or domain doc": [
     /^docs\/(adrs|architecture|concepts|design|domains|product|threats|ui)\//,
@@ -45,7 +47,9 @@ export const RISKY_PATHS = {
     /^infra\//,
     // What builds and runs the production image, and the root scripts and
     // dependencies every check runs through.
-    /^(Dockerfile|(docker-)?compose[^/]*|sshd_config|Caddyfile|package\.json)$/,
+    // pnpm reads dependency overrides and which install scripts may run from
+    // pnpm-workspace.yaml, and the registry from .npmrc.
+    /^(Dockerfile|(docker-)?compose[^/]*|sshd_config|Caddyfile|package\.json|pnpm-workspace\.yaml|\.npmrc)$/,
     /^scripts\/docker\//,
     /^scripts\/merge-gate/,
     // CI runs the branch's copy of these to choose which tests run.
@@ -60,8 +64,11 @@ const NOT_A_VIEW = /\.(test|spec|stories)\.[a-z]+$|\/(__tests__|mock|e2e)\//;
 /** Files whose added lines nobody reads, so they do not count toward the size. */
 const UNCOUNTED = /(^|\/)pnpm-lock\.yaml$|\.snap$/;
 
-/** The whole body of the review an owner posts to release a PR. */
-const RELEASE = /^\s*human-approved\s*$/i;
+/** The label of a PR that waits for its owner. */
+export const HELD = "needs-human";
+
+/** The label an owner adds to release their PR. */
+export const RELEASED = "human-approved";
 
 /**
  * The heading the review bot opens a review with, such as
@@ -152,45 +159,57 @@ export function reviewReasons({ author, headSha, reviews }) {
   return reasons;
 }
 
-/**
- * Judges one PR. `merge` lets it merge by itself, `wait` holds it until the
- * reviews change, and `human` holds it until its owner releases it.
- *
- * `writers` holds the logins with write access to the repository. Only their
- * reviews count, and a dismissed review counts for nothing. The owner releases
- * a PR by posting a review whose body is `human-approved`. The owner is the
- * author, or any writer when the author cannot write. GitHub ties a review to
- * the commit it was posted on, so a release covers that commit alone and wins
- * over every reason there: the owner's decision is final.
- */
-export function judge({ pr, files, reviews, writers }) {
-  const author = pr.user.login;
-  const counted = reviews.filter((r) => r.state !== "DISMISSED" && writers.has(r.user.login));
-  const release = counted.find(
-    (r) =>
-      r.commit_id === pr.head.sha &&
-      RELEASE.test(r.body ?? "") &&
-      (r.user.login === author || !writers.has(author)),
-  );
-  if (release) {
-    return { verdict: "merge", reasons: [`was released by ${release.user.login} for this commit`] };
-  }
-
-  const human = riskyPathReasons(files);
+/** Why the gate holds a PR that nobody has released, or an empty list. */
+function riskReasons({ pr, files, writers }) {
+  const reasons = riskyPathReasons(files);
   const added = files
     .filter((f) => !UNCOUNTED.test(f.filename))
     .reduce((sum, f) => sum + f.additions, 0);
-  if (added > MAX_ADDED_LINES) human.push(`adds ${added} lines, over ${MAX_ADDED_LINES}`);
+  if (added > MAX_ADDED_LINES) reasons.push(`adds ${added} lines, over ${MAX_ADDED_LINES}`);
   // GitHub lists at most 3,000 files, and an unlisted file may be a risky one.
-  if (files.length !== pr.changed_files) human.push("changes more files than GitHub lists");
-  if (!writers.has(author)) human.push("has an author without write access");
-  if (pr.labels.some((l) => l.name === "needs-human")) human.push("carries `needs-human`");
-  if (human.length > 0) return { verdict: "human", reasons: human };
+  if (files.length !== pr.changed_files) reasons.push("changes more files than GitHub lists");
+  if (!writers.has(pr.user.login)) reasons.push("has an author without write access");
+  return reasons;
+}
 
+/**
+ * Judges one PR by its two states. The owner's word belongs to the whole PR
+ * and is read from its labels: `held` with `needs-human`, `released` with
+ * `human-approved` alone, `ordinary` with neither. Whether the head commit
+ * passed is read from the reviews of that commit.
+ *
+ * `merge` lets the PR merge by itself, `wait` holds it until the reviews of
+ * its head commit change, and `human` holds it until its owner releases it.
+ * `hold` is true when an `ordinary` PR turns out risky, so the caller marks
+ * it `held`.
+ *
+ * `writers` holds the logins with write access. Only their reviews count, and
+ * a dismissed review counts for nothing. `releasedBy` is the login that added
+ * `human-approved`. It releases the PR only when it is the owner: the author,
+ * or any writer when the author cannot write. A release covers every later
+ * push, and never replaces the review of the head commit.
+ */
+export function judge({ pr, files, reviews, writers, releasedBy }) {
+  const author = pr.user.login;
+  const labels = new Set(pr.labels.map((l) => l.name));
+  if (labels.has(HELD)) {
+    return { verdict: "human", hold: false, reasons: [`carries \`${HELD}\``] };
+  }
+  const byOwner = writers.has(author) ? releasedBy === author : writers.has(releasedBy);
+  if (!(labels.has(RELEASED) && byOwner)) {
+    const risks = riskReasons({ pr, files, writers });
+    if (risks.length > 0) {
+      if (labels.has(RELEASED))
+        risks.push(`carries \`${RELEASED}\` from an account that is not its owner`);
+      return { verdict: "human", hold: true, reasons: risks };
+    }
+  }
+
+  const counted = reviews.filter((r) => r.state !== "DISMISSED" && writers.has(r.user.login));
   const wait = reviewReasons({ author, headSha: pr.head.sha, reviews: counted });
   if (pr.draft) wait.push("is a draft");
-  if (wait.length > 0) return { verdict: "wait", reasons: wait };
-  return { verdict: "merge", reasons: [] };
+  if (wait.length > 0) return { verdict: "wait", hold: false, reasons: wait };
+  return { verdict: "merge", hold: false, reasons: [] };
 }
 
 async function github(path, init = {}) {
@@ -240,38 +259,67 @@ export async function writersAmong(logins, lookup) {
   return new Set(checked.filter(Boolean));
 }
 
+/** The login that last added `label`, from a PR's issue events, oldest first. */
+export function lastLabeledBy(events, label) {
+  return events.findLast((e) => e.event === "labeled" && e.label?.name === label)?.actor?.login;
+}
+
+/**
+ * Whether a PR still has the head commit and base branch a judgement started
+ * from. A judgement of anything else belongs to no commit GitHub would merge.
+ */
+export function sameRevision(before, after) {
+  return before.head.sha === after.head.sha && before.base.ref === after.base.ref;
+}
+
 async function main() {
   const number = process.env.PR_NUMBER;
   // Every base is judged alike. Only `main` requires the check, and a PR
   // retargeted to `main` must not carry a green it got for free.
   const pr = await github(`/pulls/${number}`);
-  const [files, reviews] = await Promise.all([
+  // A re-run keeps the commit of its first run, and its result lands on that
+  // commit. A newer head has a run of its own.
+  if (pr.head.sha !== process.env.HEAD_SHA) {
+    console.log(`This run is for ${process.env.HEAD_SHA}, and the head is now ${pr.head.sha}.`);
+    process.exitCode = 1;
+    return;
+  }
+  const released = pr.labels.some((l) => l.name === RELEASED);
+  const [files, reviews, events] = await Promise.all([
     everyPage(`/pulls/${number}/files`),
     everyPage(`/pulls/${number}/reviews`),
+    released ? everyPage(`/issues/${number}/events`) : [],
   ]);
+  const releasedBy = lastLabeledBy(events, RELEASED);
   const writers = await writersAmong(
-    [pr.user.login, ...reviews.map((r) => r.user.login)],
+    [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
     (login) => github(`/collaborators/${login}/permission`),
   );
-  const { verdict, reasons } = judge({ pr, files, reviews, writers });
+  // The files and reviews were read after the PR. A push or a new base in
+  // between would mix two revisions into one judgement.
+  if (!sameRevision(pr, await github(`/pulls/${number}`))) {
+    console.log("The pull request changed while it was judged. Its newer state has its own run.");
+    process.exitCode = 1;
+    return;
+  }
+  const { verdict, hold, reasons } = judge({ pr, files, reviews, writers, releasedBy });
 
   const headline = {
     merge: "This pull request may merge once CI is green.",
-    wait: "This pull request waits for its reviews. Its owner can release it with a review that says `human-approved`.",
-    human:
-      "This pull request waits for its owner. Post a review that says `human-approved` to release it. On a pull request from a fork, re-run this check afterwards.",
+    wait: "This pull request waits for the review of its head commit.",
+    human: `This pull request waits for its owner. To release it, the owner adds \`${RELEASED}\` and removes \`${HELD}\`.`,
   }[verdict];
   const summary = [`### ${headline}`, ...reasons.map((r) => `- It ${r}.`)].join("\n");
   console.log(summary);
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
 
-  if (verdict === "human" && !pr.labels.some((l) => l.name === "needs-human")) {
+  if (hold) {
     // A fork's token cannot label. The red check still holds the PR.
     await github(`/issues/${number}/labels`, {
       method: "POST",
-      body: JSON.stringify({ labels: ["needs-human"] }),
-    }).catch((error) => console.log(`Could not add needs-human: ${error.message}`));
+      body: JSON.stringify({ labels: [HELD] }),
+    }).catch((error) => console.log(`Could not add ${HELD}: ${error.message}`));
   }
   if (verdict !== "merge") process.exitCode = 1;
 }

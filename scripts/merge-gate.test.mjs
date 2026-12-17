@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judge, MAX_ADDED_LINES, riskyPathReasons, writersAmong } from "./merge-gate.mjs";
+import {
+  judge,
+  lastLabeledBy,
+  MAX_ADDED_LINES,
+  riskyPathReasons,
+  sameRevision,
+  writersAmong,
+} from "./merge-gate.mjs";
 
 const HEAD = "abc123";
 const WRITERS = new Set(["author", "reviewer"]);
@@ -34,13 +41,20 @@ function pr({ labels = [], author = "author", draft = false, changedFiles } = {}
 const ORDINARY = [file("packages/core/src/chats/list.ts")];
 const APPROVED = [verdict("reviewer", "Code Review: ✅ APPROVE")];
 
-function verdictOf({ files = ORDINARY, reviews = APPROVED, ...prFields } = {}) {
+const RISKY = [file("docs/design/connections.md")];
+
+function judged({ files = ORDINARY, reviews = APPROVED, releasedBy, ...prFields } = {}) {
   return judge({
     pr: pr({ changedFiles: files.length, ...prFields }),
     files,
     reviews,
     writers: WRITERS,
-  }).verdict;
+    releasedBy,
+  });
+}
+
+function verdictOf(options) {
+  return judged(options).verdict;
 }
 
 test("an ordinary change another account approved merges by itself", () => {
@@ -62,6 +76,11 @@ test("each risky group holds the PR for its owner", () => {
     "docs/authoring/prs.md",
     "Dockerfile",
     "package.json",
+    "pnpm-workspace.yaml",
+    ".npmrc",
+    "packages/desktop/src/main/db/database.ts",
+    "packages/core/src/db/chats-backfill.ts",
+    "packages/core/src/db/migrate.ts",
     "packages/web/index.html",
   ]) {
     assert.equal(verdictOf({ files: [file(path)] }), "human", path);
@@ -97,8 +116,9 @@ test("the author's own account cannot approve its PR", () => {
 
 test("an account without write access can neither approve nor release", () => {
   assert.equal(verdictOf({ reviews: [verdict("stranger", "Code Review: ✅ APPROVE")] }), "wait");
-  const release = [review("stranger", "human-approved")];
-  assert.equal(verdictOf({ files: [file("docs/design/a.md")], reviews: release }), "human");
+  const released = { files: RISKY, labels: ["human-approved"], releasedBy: "stranger" };
+  assert.equal(verdictOf(released), "human");
+  assert.equal(verdictOf({ ...released, author: "stranger" }), "human");
 });
 
 test("an approval of an earlier commit does not cover the head commit", () => {
@@ -137,18 +157,41 @@ test("changes a person requested hold the PR until they approve", () => {
   assert.equal(verdictOf({ reviews: [...APPROVED, requested, approved] }), "merge");
 });
 
+test("an ordinary PR that turns out risky is to be marked held", () => {
+  assert.deepEqual(
+    { verdict: judged({ files: RISKY }).verdict, hold: judged({ files: RISKY }).hold },
+    { verdict: "human", hold: true },
+  );
+  assert.equal(judged().hold, false);
+});
+
 test("needs-human holds an otherwise ordinary PR", () => {
   assert.equal(verdictOf({ labels: ["needs-human"] }), "human");
 });
 
-test("a human-approved review releases the head commit whatever else holds it", () => {
-  const held = { labels: ["needs-human"], files: [file("docs/design/connections.md", 900)] };
-  assert.equal(verdictOf({ ...held, reviews: [review("author", "human-approved\n")] }), "merge");
+test("a held PR stays held with both labels", () => {
+  const both = { labels: ["needs-human", "human-approved"], releasedBy: "author" };
+  assert.equal(verdictOf({ files: RISKY, ...both }), "human");
 });
 
-test("a release does not cover commits pushed after it", () => {
-  const reviews = [...APPROVED, review("author", "human-approved", { commit: "old" })];
-  assert.equal(verdictOf({ files: [file("docs/design/a.md")], reviews }), "human");
+test("the owner's release lets a risky PR merge once its head commit is approved", () => {
+  const released = { files: RISKY, labels: ["human-approved"], releasedBy: "author" };
+  assert.equal(verdictOf(released), "merge");
+});
+
+test("a release covers what is pushed after it, and never replaces the review", () => {
+  const released = { labels: ["human-approved"], releasedBy: "author" };
+  // The push after the release adds a migration and has no review yet.
+  const pushed = [...RISKY, file("packages/core/drizzle/system/0071_add_table.sql", 900)];
+  const stale = [verdict("reviewer", "Code Review: ✅ APPROVE", { commit: "old" })];
+  assert.deepEqual(judged({ files: pushed, reviews: stale, ...released }), {
+    verdict: "wait",
+    hold: false,
+    reasons: [
+      "has no Code Review that approves the head commit from an account other than the author's",
+    ],
+  });
+  assert.equal(verdictOf({ files: pushed, ...released }), "merge");
 });
 
 test("a PR whose author cannot write waits for a person", () => {
@@ -160,10 +203,29 @@ test("a draft does not merge", () => {
 });
 
 test("another writer cannot release a writer's PR, and any writer releases an outsider's", () => {
-  const files = [file("docs/design/a.md")];
-  const release = [review("reviewer", "human-approved")];
-  assert.equal(verdictOf({ files, reviews: release }), "human");
-  assert.equal(verdictOf({ files, reviews: release, author: "stranger" }), "merge");
+  const released = { files: RISKY, labels: ["human-approved"], releasedBy: "reviewer" };
+  assert.equal(verdictOf(released), "human");
+  const outsider = [verdict("author", "Code Review: ✅ APPROVE")];
+  assert.equal(verdictOf({ ...released, author: "stranger", reviews: outsider }), "merge");
+});
+
+test("the release is whoever added human-approved last", () => {
+  const labeled = (login, name) => ({ event: "labeled", label: { name }, actor: { login } });
+  const events = [
+    labeled("reviewer", "human-approved"),
+    { event: "unlabeled", label: { name: "human-approved" }, actor: { login: "reviewer" } },
+    labeled("author", "human-approved"),
+    labeled("reviewer", "needs-human"),
+  ];
+  assert.equal(lastLabeledBy(events, "human-approved"), "author");
+  assert.equal(lastLabeledBy([], "human-approved"), undefined);
+});
+
+test("a judgement that spans a push or a new base is of no revision", () => {
+  const at = (sha, ref) => ({ head: { sha }, base: { ref } });
+  assert.equal(sameRevision(at("a", "main"), at("a", "main")), true);
+  assert.equal(sameRevision(at("a", "main"), at("b", "main")), false);
+  assert.equal(sameRevision(at("a", "stack"), at("a", "main")), false);
 });
 
 test("an account GitHub does not know as a collaborator is not a writer", async () => {

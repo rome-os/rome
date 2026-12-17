@@ -1,16 +1,17 @@
 name: Merge gate recheck
 
-# A review, a label, a new base and a draft's state each change the merge
-# gate's verdict, and none of them starts the gate. GitHub runs these events'
+# The merge gate's green is a stored copy of a judgement. A review, either of
+# the gate's labels, a new base and a draft's state each change what the gate
+# would say, and none of them starts the gate. GitHub runs these events'
 # workflow from the pull request, so this one judges nothing: it re-runs the
-# gate for the head commit. A branch that edits this file can lose the re-run,
-# never win a green gate.
+# gate's run for the head commit. A branch that edits this file can lose the
+# re-run, never win a green gate.
 #
 # A fork's token cannot re-run a workflow. There a writer re-runs the gate by
 # hand after releasing the pull request.
 
 on:
-  # An approval, a verdict and an owner's release all arrive as reviews.
+  # An approval and a request for changes both arrive as reviews.
   pull_request_review:
     types: [submitted, edited, dismissed]
   pull_request:
@@ -20,17 +21,33 @@ on:
 permissions:
   actions: write
 
-# A newer event makes an older re-run pointless: the gate reads the pull
-# request as it is when it starts.
+# Re-runs for one pull request go one after another. A waiting one gives way
+# to a newer one, which re-runs the same gate later. An event that does not
+# count (see the job's `if`) takes a group of its own, so it never displaces
+# one that does. Keep the two conditions the same.
 concurrency:
-  group: merge-gate-recheck-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: >-
+    merge-gate-recheck-${{ github.event.pull_request.number }}-${{
+    (github.event_name == 'pull_request_review'
+    || github.event.action == 'ready_for_review'
+    || github.event.action == 'converted_to_draft'
+    || (github.event.action == 'edited' && github.event.changes.base && true)
+    || github.event.label.name == 'needs-human'
+    || github.event.label.name == 'human-approved') && 'counts' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   recheck:
-    # A new title or description changes nothing the gate reads, and GitHub
-    # caps a run at 50 re-runs. Of a pull request's edits, only a new base counts.
-    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base
+    # Of a pull request's edits only a new base counts, and of its labels only
+    # the gate's two. Nothing else changes what the gate reads, and GitHub caps
+    # a run at 50 re-runs.
+    if: >-
+      github.event_name == 'pull_request_review'
+      || github.event.action == 'ready_for_review'
+      || github.event.action == 'converted_to_draft'
+      || (github.event.action == 'edited' && github.event.changes.base && true)
+      || github.event.label.name == 'needs-human'
+      || github.event.label.name == 'human-approved'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,19 +55,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_NAME: "Merge gate #${{ github.event.pull_request.number }}"
         run: |
-          run_ids="$(gh api "repos/$GH_REPO/actions/workflows/merge-gate.yml/runs?head_sha=$HEAD_SHA&per_page=20" --jq '.workflow_runs[].id')"
-          if [ -z "$run_ids" ]; then
-            echo "No merge gate run for $HEAD_SHA yet."
+          # Two pull requests can share a head commit, and a reopened one has
+          # an older run for the same commit. The newest run with this pull
+          # request's name is the one GitHub reads.
+          run_id="$(gh api "repos/$GH_REPO/actions/workflows/merge-gate.yml/runs?head_sha=$HEAD_SHA&per_page=100" \
+            --jq "[.workflow_runs[] | select(.display_title == \"$RUN_NAME\")] | sort_by(.created_at) | last | .id // empty")"
+          if [ -z "$run_id" ]; then
+            # The gate has not started for this commit. When it does, it reads
+            # the pull request as it is then.
+            echo "::notice::No merge gate run named '$RUN_NAME' for $HEAD_SHA yet."
             exit 0
           fi
           # GitHub refuses to re-run a run that has not finished, and a run that
           # started before this event may have missed it.
-          for run_id in $run_ids; do
-            gh run watch "$run_id" >/dev/null
-            if ! gh run rerun "$run_id"; then
-              # GitHub re-runs a run 50 times at most, and for 30 days.
-              echo "::error::Could not re-run the merge gate. Push a commit, or close and reopen the pull request, to get a fresh run."
-              exit 1
-            fi
-          done
+          gh run watch "$run_id" >/dev/null
+          if ! gh run rerun "$run_id"; then
+            # GitHub re-runs a run 50 times at most, and for 30 days.
+            echo "::error::Could not re-run the merge gate. Push a commit, or close and reopen the pull request, to get a fresh run."
+            exit 1
+          fi

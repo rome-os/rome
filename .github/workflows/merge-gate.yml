@@ -1,5 +1,8 @@
 name: Merge gate
 
+# The recheck workflow finds a pull request's run by this name.
+run-name: Merge gate #${{ github.event.pull_request.number }}
+
 # Decides whether a pull request may merge without a person. Once `main`
 # requires this check, auto-merge waits on it. Rules: docs/authoring/prs.md#merging.
 #
@@ -20,9 +23,9 @@ permissions:
   issues: write
   pull-requests: write
 
-# Runs for one pull request queue instead of cancelling. Every run reads the
-# pull request as it is when the run starts, so the last one to finish, which
-# is the one GitHub reads, saw the latest state.
+# Runs for one pull request queue and never cancel one that has started. Every
+# run reads the pull request as it is when the run starts, so the last one to
+# finish, which is the one GitHub reads, saw the latest state.
 concurrency:
   group: merge-gate-${{ github.event.pull_request.number }}
   cancel-in-progress: false
@@ -41,4 +44,5 @@ jobs:
       - env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/merge-gate.mjs
