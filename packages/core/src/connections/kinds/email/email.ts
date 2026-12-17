@@ -98,6 +98,9 @@ function normalizeAddress(value: string | undefined): string {
   return raw.trim().toLowerCase();
 }
 
+/** One mailbox: a local part and a domain around a single `@`. */
+const MAILBOX = /^[^@\s]+@[^@\s]+$/;
+
 /** Who sent a mail, or null when its first From entry holds no address: none
  *  at all, a malformed entry, or a bare display name such as `John Doe`. Only
  *  the first entry counts, so a bad later one cannot refuse the mail. Rome
@@ -108,7 +111,7 @@ function senderOf(list: unknown[] | undefined): { address: string; name: string 
   const entry = mailAddressSchema.safeParse(list?.[0]);
   if (!entry.success) return null;
   const address = normalizeAddress(entry.data.email);
-  if (!address.includes("@")) return null;
+  if (!MAILBOX.test(address)) return null;
   return { address, name: entry.data.name?.trim() || address };
 }
 

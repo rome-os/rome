@@ -288,6 +288,10 @@ describe("EmailAdapter.ingestInbound", () => {
       // A bare display name holds no address.
       buildEvent({ from: [{ email: "John Doe" }] }),
       buildEvent({ from: [{ name: "John Doe", email: "" }] }),
+      // An @ with no local part or no domain names no mailbox.
+      buildEvent({ from: [{ email: "user@" }] }),
+      buildEvent({ from: [{ email: "@host" }] }),
+      buildEvent({ from: [{ email: "<@>" }] }),
     ];
     const malformed = [
       // A first entry without a usable email names no sender.
