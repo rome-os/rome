@@ -211,6 +211,30 @@ describe("Events", () => {
     expect(keptRows()).toMatchObject([{ seq: 1 }]);
   });
 
+  it("hands nothing of a rolled-back publish on when a listener's own publish takes its seq", async () => {
+    const heard: string[] = [];
+    events.listen("a", () => {
+      events.publish("c", { publisher: "test", data: { subject: "Y" } });
+    });
+    events.listen("b", (e) => {
+      heard.push(String(e.data.subject));
+    });
+    events.listen("c", (e) => {
+      heard.push(String(e.data.subject));
+    });
+    events.publish("a", { publisher: "test", data: {} });
+    expect(() =>
+      testDb.db.transaction(() => {
+        events.publish("b", { publisher: "test", data: { subject: "X rolled back" } });
+        throw new Error("caller failed");
+      }),
+    ).toThrow("caller failed");
+    await settle();
+    // The listener's publish is handed on by the next flush.
+    await rs.advanceTimersByTimeAsync(1);
+    expect(heard).toEqual(["Y"]);
+  });
+
   it("hands on only after the caller's transaction commits", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {

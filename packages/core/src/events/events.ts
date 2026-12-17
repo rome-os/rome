@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { DrizzleDb } from "../db/index.js";
 import { events as eventsTable } from "../db/schema.js";
@@ -199,28 +199,32 @@ export class Events {
         if (this.stopped) return;
         // A seq is given again only after the publish that had it was rolled
         // back, and every publish since the last flush is in this batch, so
-        // only the last publish with a seq can be the one kept. handOn then
-        // checks that it was committed.
+        // only the last publish with a seq can be the one kept. Which of them
+        // were committed is read before any listener runs: a listener may
+        // publish, and that publish can take a rolled-back seq of this batch.
         const last = new Map(batch.map((entry, i) => [entry.seq, i]));
-        batch.forEach(({ seq, event, inContext, listeners }, i) => {
-          if (last.get(seq) === i) this.handOn(seq, event, inContext, listeners);
-        });
+        const mayHandOn = batch.filter((entry, i) => last.get(entry.seq) === i);
+        const committed = this.committed(mayHandOn.map((entry) => entry.seq));
+        for (const { seq, event, inContext, listeners } of mayHandOn) {
+          if (committed.has(seq)) this.handOn(event, inContext, listeners);
+        }
       }),
     );
   }
 
-  private handOn(
-    seq: number,
-    event: Event,
-    inContext: <R>(fn: () => R) => R,
-    listeners: Listener[],
-  ): void {
-    const kept = this.db
-      .select({ seq: eventsTable.seq })
-      .from(eventsTable)
-      .where(eq(eventsTable.seq, seq))
-      .get();
-    if (!kept) return;
+  private committed(seqs: number[]): Set<number> {
+    if (seqs.length === 0) return new Set();
+    return new Set(
+      this.db
+        .select({ seq: eventsTable.seq })
+        .from(eventsTable)
+        .where(inArray(eventsTable.seq, seqs))
+        .all()
+        .map((row) => row.seq),
+    );
+  }
+
+  private handOn(event: Event, inContext: <R>(fn: () => R) => R, listeners: Listener[]): void {
     for (const listener of listeners) {
       try {
         const done = inContext(() => listener(event));
