@@ -255,14 +255,24 @@ describe("GET /chat/sessions/:id/messages paging", () => {
     // The first read of an old turn makes its summary and keeps it.
     const first = (await getPage("?limit=10")).messages.find((m) => m.id === "t-0");
     expect(first?.traceSummary).toMatchObject({ totalSteps: 1, turnStatus: "completed" });
-    expect(JSON.parse(storedSummary() ?? "null")).toEqual(first?.traceSummary);
+    expect(JSON.parse(storedSummary() ?? "null")).toEqual({
+      version: 1,
+      summary: first?.traceSummary,
+    });
 
     // Later reads take the stored summary and parse no blocks: a changed
     // stored value is what comes back.
     testDb.db.run(sql`UPDATE rome_agent_messages
-      SET trace_summary = json_set(trace_summary, '$.totalSteps', 99) WHERE id = 't-0'`);
+      SET trace_summary = json_set(trace_summary, '$.summary.totalSteps', 99) WHERE id = 't-0'`);
     const second = (await getPage("?limit=10")).messages.find((m) => m.id === "t-0");
     expect(second?.traceSummary).toMatchObject({ totalSteps: 99 });
+
+    // One stored by another version is made again from the blocks, and stored.
+    testDb.db.run(sql`UPDATE rome_agent_messages
+      SET trace_summary = json_set(trace_summary, '$.version', 0) WHERE id = 't-0'`);
+    const rebuilt = (await getPage("?limit=10")).messages.find((m) => m.id === "t-0");
+    expect(rebuilt?.traceSummary).toMatchObject({ totalSteps: 1 });
+    expect(JSON.parse(storedSummary() ?? "null")).toMatchObject({ version: 1 });
 
     // A block written to the trace afterwards counts on the next read.
     await deps.webchatRepo.appendTraceBlocks({

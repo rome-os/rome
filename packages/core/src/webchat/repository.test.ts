@@ -2353,7 +2353,7 @@ describe("WebChatRepository", () => {
           startSeq,
           blocks,
         });
-      const read = { messageIds: ["msg-summary"], withStoredSummaries: true };
+      const read = { messageIds: ["msg-summary"], storedSummaryVersion: 1 };
       const turn = { sessionId: "sess-summary", turnId: "turn-summary" };
       await append(0, [{ type: "thinking", content: "hmm" }, resultBlock]);
       const merged = JSON.stringify([{ type: "thinking", content: "hmm" }, resultBlock]);
@@ -2363,12 +2363,12 @@ describe("WebChatRepository", () => {
         { id: "msg-summary", content: merged, blockCount: 2 },
       ]);
 
-      await repo.storeTraceSummary("msg-summary", '{"totalSteps":7}', 2);
+      await repo.storeTraceSummary("msg-summary", '{"totalSteps":7}', 2, 1);
       await expect(repo.getTraceContents("sess-summary", read)).resolves.toEqual([
         { id: "msg-summary", content: "[]", summary: '{"totalSteps":7}' },
       ]);
       await expect(
-        repo.getTraceContentsByTurns([turn], { withStoredSummaries: true }),
+        repo.getTraceContentsByTurns([turn], { storedSummaryVersion: 1 }),
       ).resolves.toEqual([
         { ...turn, id: "msg-summary", content: "[]", summary: '{"totalSteps":7}' },
       ]);
@@ -2376,11 +2376,15 @@ describe("WebChatRepository", () => {
       await expect(repo.getTraceContents("sess-summary")).resolves.toEqual([
         { id: "msg-summary", content: merged },
       ]);
+      // A summary stored by another version counts as none: the blocks come back.
+      await expect(
+        repo.getTraceContents("sess-summary", { ...read, storedSummaryVersion: 2 }),
+      ).resolves.toEqual([{ id: "msg-summary", content: merged, blockCount: 2 }]);
 
       // A block written afterwards clears the summary, and one made from the
       // blocks read before that block is not kept.
       await append(2, [{ type: "text", content: "more" }]);
-      await repo.storeTraceSummary("msg-summary", '{"totalSteps":7}', 2);
+      await repo.storeTraceSummary("msg-summary", '{"totalSteps":7}', 2, 1);
       await expect(repo.getTraceContents("sess-summary", read)).resolves.toEqual([
         expect.objectContaining({ id: "msg-summary", blockCount: 3 }),
       ]);

@@ -57,6 +57,7 @@ import { AgentTraceRecorder } from "../../core/agent-trace-recorder.js";
 import {
   buildTraceSnapshot,
   createSegmentBuilder,
+  TRACE_SUMMARY_VERSION,
   type AppResolver,
   type SegmentBuilder,
   type TraceEventDto,
@@ -1689,17 +1690,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return [{ type: "text", content, agent: "main" }];
     }
   };
-  // A stored summary that does not read back is made again from the blocks.
-  const parseStoredTraceSummary = (stored: string): TraceSnapshot["summary"] | null => {
-    try {
-      const parsed: unknown = JSON.parse(stored);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as TraceSnapshot["summary"])
-        : null;
-    } catch {
-      return null;
-    }
-  };
   const emptyTokenUsage = (): TraceTokenUsage => ({
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
@@ -1916,13 +1906,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     blockCount?: number;
     summary?: string;
   }): Promise<TraceSnapshot["summary"]> => {
-    if (trace.summary !== undefined) {
-      const stored = parseStoredTraceSummary(trace.summary);
-      if (stored) return stored;
-    }
+    if (trace.summary !== undefined) return JSON.parse(trace.summary) as TraceSnapshot["summary"];
     const { summary } = await buildStoredTraceSnapshot(`msg-${trace.id}`, trace.content);
     if (summary.turnStatus && trace.blockCount !== undefined) {
-      await deps.webchatRepo.storeTraceSummary(trace.id, JSON.stringify(summary), trace.blockCount);
+      await deps.webchatRepo.storeTraceSummary(
+        trace.id,
+        JSON.stringify(summary),
+        trace.blockCount,
+        TRACE_SUMMARY_VERSION,
+      );
     }
     return summary;
   };
@@ -1935,7 +1927,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const traceContents = await deps.webchatRepo.getTraceContents(sessionId, {
       sessionActivityCutoff,
       messageIds: messages.filter((m) => m.role === "trace").map((m) => m.id),
-      withStoredSummaries: true,
+      storedSummaryVersion: TRACE_SUMMARY_VERSION,
     });
     if (traceContents.length === 0) return messages;
     const archivedIds = new Set(traceContents.filter((r) => r.traceArchived).map((r) => r.id));
@@ -1952,7 +1944,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     );
     const childTraces = await deps.webchatRepo.getTraceContentsByTurns(childRefs, {
       sessionActivityCutoff,
-      withStoredSummaries: true,
+      storedSummaryVersion: TRACE_SUMMARY_VERSION,
     });
     const childSummaries = new Map<string, TraceSnapshot["summary"]>();
     for (const childTrace of childTraces) {

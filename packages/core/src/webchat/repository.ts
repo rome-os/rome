@@ -319,10 +319,11 @@ interface TraceReadOptions {
   /** Reads only these trace messages (stub and blocks). Other traces of the session stay unread. */
   messageIds?: readonly string[];
   /**
-   * A trace with a stored summary comes back with it as `summary` and none of
-   * its blocks, which only a read that needs its summary may ask for.
+   * A trace with a summary stored by this version comes back with it as
+   * `summary` and none of its blocks, which only a read that needs its summary
+   * may ask for. One stored by another version counts as none.
    */
-  withStoredSummaries?: boolean;
+  storedSummaryVersion?: number;
 }
 
 /**
@@ -389,7 +390,19 @@ export function pageStartingWithAMessage<T extends { role: string }>(rows: T[]):
 /** How many messages older than a `through` message a page holds, so it opens with some context. */
 export const THROUGH_CONTEXT_MESSAGES = 5;
 
-function traceReadFields(archivedSessionIds: string[]) {
+/**
+ * The summary JSON stored by `version` (see {@link WebChatRepository.storeTraceSummary}),
+ * or null: none asked for, none stored, or one stored by another version.
+ */
+function storedTraceSummary(version: number | undefined) {
+  if (version === undefined) return sql<string | null>`NULL`;
+  const stored = romeAgentMessages.traceSummary;
+  return sql<string | null>`CASE WHEN json_valid(${stored})
+    AND json_extract(${stored}, '$.version') = ${version}
+    THEN json_extract(${stored}, '$.summary') END`;
+}
+
+function traceReadFields(archivedSessionIds: string[], summaryVersion?: number) {
   const idle = archivedSessionIds.length
     ? sql<boolean>`${romeAgentMessages.role} = 'trace' AND ${inArray(romeAgentMessages.sessionId, archivedSessionIds)}`.mapWith(
         Boolean,
@@ -403,7 +416,7 @@ function traceReadFields(archivedSessionIds: string[]) {
     id: romeAgentMessages.id,
     traceArchived: archived,
     content: sql<string>`CASE WHEN ${archived} THEN '[]' ELSE ${romeAgentMessages.content} END`,
-    traceSummary: romeAgentMessages.traceSummary,
+    traceSummary: storedTraceSummary(summaryVersion),
   };
 }
 
@@ -3141,9 +3154,9 @@ export class WebChatRepository {
       : [];
     const onlyIds = options.messageIds;
     if (onlyIds && onlyIds.length === 0) return [];
-    const withSummaries = options.withStoredSummaries ?? false;
+    const withSummaries = options.storedSummaryVersion !== undefined;
     const stubs = await this.db
-      .select(traceReadFields(archivedSessionIds))
+      .select(traceReadFields(archivedSessionIds, options.storedSummaryVersion))
       .from(romeAgentMessages)
       .where(
         and(
@@ -3216,7 +3229,7 @@ export class WebChatRepository {
         sessionId: romeAgentMessages.sessionId,
         turnId: romeAgentMessages.turnId,
         content: romeAgentMessages.content,
-        traceSummary: romeAgentMessages.traceSummary,
+        traceSummary: storedTraceSummary(accountingOnly ? undefined : options.storedSummaryVersion),
       })
       .from(romeAgentMessages)
       .where(
@@ -3238,7 +3251,7 @@ export class WebChatRepository {
     );
     if (stubs.length === 0) return [];
     // Archived stubs are filtered out above, so only a stored summary skips blocks.
-    const withSummaries = !accountingOnly && (options.withStoredSummaries ?? false);
+    const withSummaries = !accountingOnly && options.storedSummaryVersion !== undefined;
     const unread = stubs.filter(
       (stub) => !skipsTraceBlocks({ ...stub, traceArchived: false }, withSummaries),
     );
@@ -3281,13 +3294,20 @@ export class WebChatRepository {
   }
 
   /**
-   * Keeps the summary of trace `messageId`, made from its `blockCount` blocks,
-   * so a read of it reads no blocks. Kept only while the trace still has those
-   * blocks: one written since the read makes the summary out of date.
+   * Keeps the summary JSON of trace `messageId`, made by `version` from its
+   * `blockCount` blocks, so a read of it reads no blocks. Kept only while the
+   * trace still has those blocks: one written since the read makes the summary
+   * out of date.
    */
-  async storeTraceSummary(messageId: string, summary: string, blockCount: number): Promise<void> {
+  async storeTraceSummary(
+    messageId: string,
+    summary: string,
+    blockCount: number,
+    version: number,
+  ): Promise<void> {
     await this.db.run(sql`
-      UPDATE ${romeAgentMessages} SET trace_summary = ${summary}
+      UPDATE ${romeAgentMessages}
+      SET trace_summary = json_object('version', ${version}, 'summary', json(${summary}))
       WHERE id = ${messageId} AND role = 'trace'
         AND (SELECT count(*) FROM ${romeAgentTraceBlocks} WHERE message_id = ${messageId}) = ${blockCount}
     `);
