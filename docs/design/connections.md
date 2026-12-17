@@ -116,11 +116,11 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A person who presses Connect on Rome Cloud's screen without reading it can give a place to a stranger's Rome.** The stranger's Rome can name anyone as the person who pressed Connect, and only the screen stops it.
 - **A mail sent through Outlook is always a new message, never a reply in a thread.** This is the cost of the approval of the exact recipients.
 - **A watched event may go on the bus twice,** when Rome stops between putting it there and noting that it did. Both copies carry the same id.
-- **A repeat that comes more than eight days after the first may be put on the bus as new,** once Rome no longer keeps the first. A service repeats a delivery for at most seven days.
+- **A repeat that comes more than eight days after the first may be put on the bus as new,** once Rome has dropped its record of the first. A service repeats a delivery for at most seven days.
 - **An event that Rome recorded but could not put on the bus within a day never goes there,** such as after Rome was off for a day. A routine fired for a day-old event does more harm than good. Mail that arrived while Rome was off is recorded when Rome next reads the mailbox, as far as the service still keeps its change history.
 - **An event the bus refuses stays owed until the service delivers it again or Rome starts again, and an event recorded after it may go on the bus first.** If neither comes within a day, it never goes.
 - **An event put on the bus while nothing listens for it is lost.** Connections relies on routines listening before it puts owed events on the bus at start.
-- **Mail that arrived while Rome was off is lost when the service no longer keeps the change history from where Rome last read,** such as Gmail after about a week. Rome then reads on from the newest point.
+- **Mail that arrived while Rome was off is lost when the service has dropped the change history from where Rome last read,** such as Gmail after about a week. Rome then reads on from the newest point.
 - **An agent looking back at watched events sees every one of the last eight days, and past that the newest 500 in all.**
 - **An app made outside Rome that still provides watch is checked only for the shape of its answers.** It is followed only for the sources it lists. A wrong answer stops its watch until it answers right, and stops no one else's.
 - **An event whose read waits for approval is dropped with a log line naming its source and kind.** The read is not tried again, so one event never asks for approval twice.
