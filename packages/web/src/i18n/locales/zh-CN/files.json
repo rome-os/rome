@@ -127,6 +127,8 @@
     "history": "历史",
     "showHistory": "显示历史",
     "hideHistory": "隐藏历史",
+    "previousImage": "上一张",
+    "nextImage": "下一张",
     "loadingFile": "加载文件中…",
     "loadingDocument": "加载文档中…",
     "previewNeedsReload": "重新加载页面后才能显示此预览。",
