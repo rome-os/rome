@@ -146,6 +146,41 @@ describe("CallbackPage error display", () => {
     expect(screen.queryByRole("link", { name: "Return to sign-in" })).toBeNull();
   });
 
+  it("still shows a known failure when the session check hangs", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    renderCallback("?error=access_denied");
+
+    // Can't tell counts as signed out, so the sign-in failure and its way back show.
+    expect(await screen.findByText(/Access was denied/i, {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
+  }, 10000);
+
+  it("calls a signed-in callback with no handoff an unfinished connection", async () => {
+    stubFetch({
+      identity: () => new Response(JSON.stringify({ kind: "guardian" }), { status: 200 }),
+    });
+    renderCallback("?state=s-no-handoff");
+
+    expect(await screen.findByRole("heading", { name: "Connection failed" })).toBeTruthy();
+    expect(screen.getByText("The connection did not finish. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/Sign-in did not finish/i)).toBeNull();
+  });
+
+  it("keeps sign-in copy for an anonymous callback with no handoff", async () => {
+    stubFetch({
+      identity: () => new Response(JSON.stringify({ kind: "anonymous" }), { status: 200 }),
+    });
+    renderCallback("?state=s-no-handoff-anon");
+
+    expect(await screen.findByRole("heading", { name: "Sign-in failed" })).toBeTruthy();
+    expect(screen.queryByText("The connection did not finish. Try again.")).toBeNull();
+  });
+
   it("translates a bare access_denied and offers the way back to sign-in", async () => {
     renderCallback("?error=access_denied");
 

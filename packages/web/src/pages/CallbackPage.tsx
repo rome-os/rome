@@ -84,9 +84,15 @@ type ReturnOutcome =
  * a dashboard session as a `guardian`, so this reads as a negative rather than
  * an enumeration of the kinds that count.
  */
+const SESSION_PROBE_TIMEOUT_MS = 3000;
+
 async function sessionProbe(): Promise<boolean | null> {
   try {
-    const response = await fetch("/api/auth/me", { credentials: "same-origin" });
+    // The page waits on this answer, so a hung request must not hold it.
+    const response = await fetch("/api/auth/me", {
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(SESSION_PROBE_TIMEOUT_MS),
+    });
     if (!response.ok) return null;
     const identity = (await response.json()) as { kind?: string };
     return identity.kind === undefined ? null : identity.kind !== "anonymous";
@@ -392,6 +398,9 @@ export default function CallbackPage() {
   // sent. On a "Connection failed" page (`connection`) a code with no sentence
   // of its own reads as a connection that did not finish, not a sign-in.
   function readable(reason: string, connection = false) {
+    // These two describe a sign-in link; a connection only did not finish.
+    if (connection && (reason === "missing_state" || reason === "missing_handoff"))
+      return t("callback.errorConnectionUnfinished");
     if (reason === "missing_state") return t("callback.errorMissingState");
     if (reason === "missing_handoff") return t("callback.errorMissingHandoff");
     if (reason === "invalid_grant") return t("callback.errorInvalidGrant");
