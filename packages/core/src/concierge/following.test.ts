@@ -18,6 +18,8 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
+import type { BusEvent } from "../events/event-bus.js";
+import type { DeliveryConsumer } from "../events/deliveries.js";
 
 const repoTrigger = (type: string) => ({
   eventName: `provider:event:github.${type}`,
@@ -203,6 +205,8 @@ function setup(
     /** The guardian's language setting. */
     language?: string;
     collectMail?: ConciergeFollowingDeps["collectMail"];
+    /** The mail event types kept before this boot. */
+    mailTopics?: string[];
     firstParty?: boolean;
   } = {},
 ) {
@@ -231,6 +235,11 @@ function setup(
   const settings = new Map<string, unknown>();
   const actions: Action[] = [];
   const calls: [string, Record<string, unknown>][] = [];
+  /** The actions run that may wait for a worker. */
+  const queued: string[] = [];
+  /** The consumers registered for acknowledged deliveries, and the ones asked again. */
+  const consumers: DeliveryConsumer[] = [];
+  const kicks: string[] = [];
   const omitted: [string, string[]][] = [];
   const turns: string[] = [];
   /** While on, every Concierge turn fails to run to its end. */
@@ -306,6 +315,15 @@ function setup(
       deactivate: async (id) => void active.delete(id),
     },
     collectMail: options.collectMail,
+    ...(options.collectMail
+      ? {
+          deliveries: {
+            register: (consumer: DeliveryConsumer) => void consumers.push(consumer),
+            kick: (name: string) => void kicks.push(name),
+          },
+        }
+      : {}),
+    mailTopics: options.mailTopics,
     actions: { register: (action) => void actions.push(action) },
     providers: () => [
       {
@@ -334,6 +352,7 @@ function setup(
     ],
     runAction: async (qualified, args, runOptions) => {
       if (runOptions?.omitFromRecord) omitted.push([qualified, [...runOptions.omitFromRecord]]);
+      if (runOptions?.whenWorkersBusy === "queue") queued.push(qualified);
       if (qualified === "second:list") {
         return { status: "ok", data: options.second ?? { services: [], watch: [] } };
       }
@@ -363,7 +382,13 @@ function setup(
           byYou?: boolean;
           addressedTo?: "direct" | "copy" | "other";
           failOnce?: boolean;
+          /** What the connection answers instead of an event. */
+          failWith?: string;
+          /** What the connection's action throws instead of answering. */
+          throwWith?: string;
         };
+        if (payload.failWith) return { status: "error", error: payload.failWith };
+        if (payload.throwWith) throw new Error(payload.throwWith);
         // A read the connector needed fails the first time it is tried.
         if (payload.failOnce && payload.id && !failedReads.has(payload.id)) {
           failedReads.add(payload.id);
@@ -450,6 +475,9 @@ function setup(
     creators,
     active,
     calls,
+    queued,
+    consumers,
+    kicks,
     settings,
     action,
     turns,
@@ -2631,6 +2659,7 @@ it("does not let source synchronization reenable or change a frozen custom legac
 });
 
 describe("always-on mail collector", () => {
+  const MAIL_EVENT = "provider:event:gmail.gmail_new_gmail_message";
   const mailCatalog = () => {
     const catalog = sources();
     const mail = catalog.watch.find((w) => w.service === "gmail")!;
@@ -2638,8 +2667,16 @@ describe("always-on mail collector", () => {
     mail.collection = "mail";
     return { ...catalog, watch: [mail] };
   };
+  const mailEvent = (payload: Record<string, unknown>): BusEvent => ({
+    name: MAIL_EVENT,
+    source: "connector",
+    payload: { emailAddress: "me@example.com", messageId: String(payload.id), ...payload },
+    emittedAt: new Date().toISOString(),
+  });
+  const mailConsumer = (s: ReturnType<typeof setup>) =>
+    s.consumers.find((c) => c.name === "core:mail")!;
 
-  it("arms a watch without follows and stores unfollowed events", async () => {
+  it("takes mail without follows, stores it, and arms the watch, with no routine", async () => {
     const collected: string[] = [];
     const s = setup({
       catalog: mailCatalog(),
@@ -2649,25 +2686,34 @@ describe("always-on mail collector", () => {
       },
     });
     await s.following().reconcile();
-    expect(keys(s)).toContain("source-collector:google");
+    expect(keys(s)).toEqual([]);
     expect(
       s.calls.some(
         ([name, args]) =>
           name === "connector_watch_ensure" && args.source === "google" && !args.dryRun,
       ),
     ).toBe(true);
-    await s.action("core:concierge_follow_event").execute({
-      source: "google",
-      target: "me@example.com",
-      eventName: "provider:event:google.gmail_new_message",
-      __triggerPayload: { keep: true, id: "email", kind: "new_mail" },
-    });
+    // The types read are kept, for mail published after a restart.
+    expect(s.settings.get("mailCollectionTopics")).toEqual([MAIL_EVENT]);
+    const event = mailEvent({ keep: true, id: "email", kind: "new_mail" });
+    expect(mailConsumer(s).takes(event)).toBe(true);
+    expect(mailConsumer(s).takes({ ...event, name: "provider:event:github.push" })).toBe(false);
+    expect(await mailConsumer(s).handle(event)).toBe("taken");
     expect(collected).toEqual(["email"]);
+    // Delivered outside any action, so the connection's reads may wait for a worker.
+    expect(s.queued).toEqual(["connector:connector_watch_normalize"]);
     expect(s.triaged).toEqual([]);
     s.stop();
   });
 
-  it("normalizes mail once before dispatch and keeps collecting after unfollow", async () => {
+  it("takes mail of the types kept before the sources are read", () => {
+    const s = setup({ catalog: mailCatalog(), mailTopics: [MAIL_EVENT], collectMail: () => "r" });
+    expect(mailConsumer(s).takes(mailEvent({ id: "early" }))).toBe(true);
+    s.stop();
+  });
+
+  it("normalizes mail once, hands it to each follow, and keeps collecting after unfollow", async () => {
+    rs.useFakeTimers();
     const collected: string[] = [];
     const catalog = mailCatalog();
     const account = catalog.watch[0]!.account!;
@@ -2680,67 +2726,65 @@ describe("always-on mail collector", () => {
     });
     await s.following().follow({ source: "google", target: account });
     await s.following().follow({ source: "google", target: account }, "visitor:other");
-    const collector = [...s.routines.values()].find((r) => r.key === "source-collector:google")!;
+    expect(keys(s).filter((key) => !key?.startsWith("concierge-digest:"))).toEqual([]);
+    // A follow routine of the mailbox from before is removed.
     s.routines.set("legacy-mail", {
-      ...collector,
       id: "legacy-mail",
+      name: "Follow (Gmail)",
       key: "concierge-follow:google:" + account + ":legacy",
-    });
+      trigger: { type: "event-bus", eventName: MAIL_EVENT },
+      actionName: "core:concierge_follow_event",
+      args: {},
+      enabled: true,
+      createdAt: new Date(),
+    } as Routine);
     await s.following().reconcile();
     expect(s.routines.has("legacy-mail")).toBe(false);
+    expect(s.kicks).toContain("core:mail");
     const before = s.calls.filter(([n]) => n === "connector_watch_normalize").length;
-    await s.action("core:concierge_follow_event").execute({
-      source: "google",
-      target: account,
-      eventName: "provider:event:google.gmail_new_message",
-      __triggerPayload: { keep: true, id: "email", kind: "new_mail" },
-    });
+    expect(
+      await mailConsumer(s).handle(mailEvent({ keep: true, id: "email", kind: "new_mail" })),
+    ).toBe("taken");
     expect(s.calls.filter(([n]) => n === "connector_watch_normalize")).toHaveLength(before + 1);
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    expect(s.triaged.flat()).toEqual(["email", "email"]);
     await s.following().unfollow("google", account);
-    expect(keys(s)).toContain("source-collector:google");
-    await s.action("core:concierge_follow_event").execute({
-      source: "google",
-      target: account,
-      eventName: "provider:event:google.gmail_new_message",
-      __triggerPayload: { keep: true, id: "unfollowed", kind: "new_mail" },
-    });
+    expect(
+      await mailConsumer(s).handle(mailEvent({ keep: true, id: "unfollowed", kind: "new_mail" })),
+    ).toBe("taken");
     expect(collected).toEqual(["email", "unfollowed"]);
     s.stop();
+    rs.useRealTimers();
   });
-  it("keeps an existing collector when profile discovery temporarily fails", async () => {
+
+  it("collects while the connection cannot say which mailbox it reads", async () => {
     const collected: string[] = [];
     const catalogRef = { current: mailCatalog() };
-    const account = catalogRef.current.watch[0]!.account!;
     const s = setup({
       catalogRef,
-      collectMail: (_s, _a, event) => {
-        collected.push(String(event.id));
+      collectMail: (_s, account, event) => {
+        collected.push(`${account}:${String(event.id)}`);
         return "record";
       },
     });
     await s.following().reconcile();
-    const collector = [...s.routines.values()].find((r) => r.key === "source-collector:google")!;
     catalogRef.current = {
       ...catalogRef.current,
       watch: catalogRef.current.watch.map((w) => ({
         ...w,
-        status: "not_connected" as const,
+        status: "error" as const,
         account: undefined,
       })),
     };
     await s.following().reconcile();
-    expect(s.active.has(collector.id)).toBe(true);
-    await s.action("core:concierge_follow_event").execute({
-      source: "google",
-      target: account,
-      eventName: "provider:event:google.gmail_new_message",
-      __triggerPayload: { keep: true, id: "after-profile-error", kind: "new_mail" },
-    });
-    expect(collected).toEqual(["after-profile-error"]);
+    expect(
+      await mailConsumer(s).handle(mailEvent({ keep: true, id: "unknown", kind: "new_mail" })),
+    ).toBe("taken");
+    expect(collected).toEqual(["me@example.com:unknown"]);
     s.stop();
   });
 
-  it("dispatches alerts before retrying a failed metadata write", async () => {
+  it("throws when the metadata is not stored, so the mail comes again, and tells no follow before", async () => {
     rs.useFakeTimers();
     const catalog = mailCatalog();
     const account = catalog.watch[0]!.account!;
@@ -2752,25 +2796,63 @@ describe("always-on mail collector", () => {
     });
     await s.following().follow({ source: "google", target: account });
     await expect(
-      s.action("core:concierge_follow_event").execute({
-        source: "google",
-        target: account,
-        eventName: "provider:event:google.gmail_new_message",
-        __triggerPayload: { keep: true, id: "alert-despite-write-error", kind: "new_mail" },
-      }),
+      mailConsumer(s).handle(mailEvent({ keep: true, id: "not-stored", kind: "new_mail" })),
     ).rejects.toThrow("disk busy");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
-    expect(s.triaged.flat()).toContain("alert-despite-write-error");
+    expect(s.triaged.flat()).toEqual([]);
     s.stop();
     rs.useRealTimers();
   });
+
+  it("answers by what the connection says of the mail", async () => {
+    const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
+    const handle = (payload: Record<string, unknown>) =>
+      mailConsumer(s).handle(mailEvent({ id: "m", ...payload }));
+    // Dropped by the connection: spam, a draft, another mailbox's mail.
+    expect(await handle({ keep: false })).toBe("rejected");
+    // The sources had not been read: that read, too, may wait for a worker.
+    expect(s.queued).toEqual([
+      "connector:connector_watch_sources",
+      "connector:connector_watch_normalize",
+    ]);
+    expect(
+      await handle({ failWith: "Gmail message could not be read: gmail_connection_broken: x" }),
+    ).toBe("not_yet");
+    expect(
+      await handle({ failWith: "Gmail message could not be read: gmail_not_connected: x" }),
+    ).toBe("not_yet");
+    await expect(handle({ failWith: "Gmail answered 503" })).rejects.toThrow("503");
+    // As the action engine does when the connection's action throws.
+    expect(
+      await handle({ throwWith: "Gmail message could not be read: gmail_not_connected: x" }),
+    ).toBe("not_yet");
+    await expect(handle({ throwWith: "Gmail answered 503" })).rejects.toThrow("503");
+    s.stop();
+  });
+
+  it("leaves mail to the consumer when an old mail follow routine fires", async () => {
+    const catalog = mailCatalog();
+    const account = catalog.watch[0]!.account!;
+    const s = setup({ catalog, collectMail: () => "record" });
+    await s.following().follow({ source: "google", target: account });
+    const outcome = await s.action("core:concierge_follow_event").execute({
+      source: "google",
+      target: account,
+      eventName: MAIL_EVENT,
+      __triggerPayload: { keep: true, id: "email", kind: "new_mail" },
+    });
+    expect(outcome).toMatchObject({ status: "ok", data: { ignored: expect.any(String) } });
+    expect(s.calls.some(([n]) => n === "connector_watch_normalize")).toBe(false);
+    s.stop();
+  });
+
   it("does not let third-party collection claims arm unsolicited watches", async () => {
     const catalog = mailCatalog();
     const account = catalog.watch[0]!.account!;
     const s = setup({ catalog, firstParty: false, collectMail: () => "record" });
     await s.following().reconcile();
-    expect(keys(s)).not.toContain("source-collector:google");
     expect(s.calls.some(([name]) => name === "connector_watch_ensure")).toBe(false);
+    expect(mailConsumer(s).takes(mailEvent({ id: "x" }))).toBe(false);
     await s.following().follow({ source: "google", target: account });
     expect(keys(s).some((key) => key?.startsWith("concierge-follow:google:"))).toBe(true);
     s.stop();

@@ -1212,6 +1212,13 @@
       "when": 1797477446735,
       "tag": "0173_smart_doctor_faustus",
       "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "6",
+      "when": 1797487279398,
+      "tag": "0174_fixed_boom_boom",
+      "breakpoints": true
     }
   ]
 }

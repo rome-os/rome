@@ -264,6 +264,10 @@
     "confirm": "刪除",
     "cancel": "保留"
   },
+  "system": {
+    "badge": "Rome 內建 · 在任務中修改",
+    "readOnly": "這是 Rome 內建的例行工作。在任務裡的「每日簡報」列暫停或修改，或直接告訴 Concierge。"
+  },
   "managed": {
     "badge": "由 {{app}} 管理",
     "deleteDisabled": "由 {{app}} 管理 — 請在該應用程式中刪除"

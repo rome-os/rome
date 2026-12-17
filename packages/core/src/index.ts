@@ -343,7 +343,11 @@ import { taskChatInstructions } from "./concierge/conclusion.js";
 import { agentOfKindIn } from "./concierge/on-connection.js";
 import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
-import { startConciergeFollowing, watchProvidersOf } from "./concierge/following.js";
+import {
+  MAIL_TOPICS_SETTING_KEY,
+  startConciergeFollowing,
+  watchProvidersOf,
+} from "./concierge/following.js";
 import { ConnectionSuggestions } from "./concierge/suggestions.js";
 import { ConnectOrigins } from "./connections/connect-origins.js";
 import type { GrantAccount } from "./connections/grant.js";
@@ -363,6 +367,8 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { EventBus } from "./events/event-bus.js";
 import { EventService } from "./events/event-service.js";
+import { EventDeliveries } from "./events/deliveries.js";
+import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
 import { RoutineRunsRepository } from "./db/repositories/routine-runs.js";
@@ -1426,10 +1432,18 @@ async function main() {
         ),
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
   });
-  const eventService = new EventService(eventBus, eventCatalog, {
-    sources: eventSources,
-    run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
-  });
+  // Events core consumers must answer, stored as they are published and
+  // delivered until answered. Delivery starts once connections are loaded.
+  const eventDeliveries = new EventDeliveries(new EventDeliveriesRepository(db));
+  const eventService = new EventService(
+    eventBus,
+    eventCatalog,
+    {
+      sources: eventSources,
+      run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
+    },
+    eventDeliveries,
+  );
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
     connections: connectionRegistry,
@@ -2262,9 +2276,14 @@ async function main() {
       }),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
+  const mailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
   startConciergeFollowing(concierge, {
     collectMail: (source, account, event) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, event),
+    deliveries: eventDeliveries,
+    mailTopics: Array.isArray(mailTopics)
+      ? mailTopics.filter((topic): topic is string => typeof topic === "string")
+      : [],
     onCollectorReady: (reconcile) => {
       mailCollectionChanged = reconcile;
     },
@@ -3438,6 +3457,7 @@ async function main() {
   });
 
   await routineEngine.start();
+  eventDeliveries.start();
 
   favorDispatchRunner.start();
 
@@ -3730,6 +3750,7 @@ async function main() {
     shutdownLog.info("shutting down", { signal });
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
+    eventDeliveries.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 

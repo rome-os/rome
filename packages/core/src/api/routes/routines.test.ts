@@ -894,9 +894,8 @@ describe("Routines API", () => {
     expect(row).toBeDefined();
   });
 
-  it("leaves Rome's own routines off the list, and refuses to pause, rename or delete one, but not a legacy digest", async () => {
+  it("lists the daily briefs read-only and leaves a follow's routines off, refuses to pause, rename or delete either, but not a legacy digest", async () => {
     const own = [
-      { id: "collector", key: "source-collector:google", name: "Collect Gmail" },
       {
         id: "follow",
         key: "concierge-follow:github:rome-os/rome:push",
@@ -925,8 +924,17 @@ describe("Routines API", () => {
       });
     }
 
-    const listed = (await (await app.request("/routines")).json()) as { name: string }[];
-    expect(listed.map((r) => r.name).sort()).toEqual(["Digest at 21:30", "Water the plants"]);
+    const listed = (await (await app.request("/routines")).json()) as {
+      id: string;
+      system?: string;
+    }[];
+    expect(listed.map((r) => [r.id, r.system ?? null]).sort()).toEqual([
+      ["brief", "brief"],
+      ["digest", null],
+      ["held", "brief"],
+      ["mine", null],
+      ["visitor-brief", "brief"],
+    ]);
     for (const enabled of [false, true]) {
       const patch = await app.request("/routines/digest", {
         method: "PATCH",

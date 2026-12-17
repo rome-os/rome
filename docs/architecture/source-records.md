@@ -2,16 +2,25 @@
 
 ## Collection is independent of alert consent
 
-Every connected Gmail and Outlook mailbox has a persistent collector, even when nobody follows it.
+Every connected Gmail and Outlook mailbox is collected, even when nobody follows it.
 Turning alerts off does not stop collection for learning. Disconnecting removes that connection's collected records.
 The collector stores metadata before handing the same normalized event to Following.
 Following's decisions, including ignore, never decide what the collector retains.
-A failed metadata write still dispatches alerts before the routine retries collection.
-Temporary discovery failures never remove a collector.
 The watch catalog declares collection capability, so Following does not branch on service names.
 
+## Collection acknowledges each mail
+
+The collector is core's `core:mail` consumer of [acknowledged event deliveries](../adrs/consumers-acknowledge-events-in-core.md), not a routine.
+Publishing a mail event stores it for `core:mail` before the bus hands it to anyone else, and it stays stored until `core:mail` answers.
+`core:mail` answers taken only once the metadata is stored, and only then hands the mail to Following.
+It reads one mail of a mailbox at a time, and the connection's read waits for a free action worker rather than failing.
+A failure is tried again after 30 seconds, doubling to an hour, also after a restart.
+A mailbox that is not connected, or must be reconnected, holds its mail without counting failures. It is asked again every five minutes, and at once after a connection change.
+Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected.
+The mail event types read from the sources are kept (`mailCollectionTopics`), so mail published after a restart, before the sources are read again, is still taken.
+
 The raw provider event remains available to routines and event waits unchanged.
-Collector activation precedes removal of mail follow listeners.
+A mail follow has no routine of its own. One made before is removed at the next follow check.
 Repeated mail uses a connection-scoped message key, and Following deduplicates by owner and event.
 
 ## Metadata is bounded and full bodies are fresh reads

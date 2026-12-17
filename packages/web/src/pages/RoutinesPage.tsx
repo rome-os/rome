@@ -466,6 +466,8 @@ function TimelineView({
                       size="sm"
                       variant="ghost"
                       onClick={() => onToggle(routine.id, !routine.enabled)}
+                      disabled={!!routine.system}
+                      title={routine.system ? t("system.readOnly") : undefined}
                       className={
                         routine.enabled
                           ? "text-muted-foreground"
@@ -478,13 +480,15 @@ function TimelineView({
                       size="sm"
                       variant="ghost"
                       onClick={() => onDelete(routine.id)}
-                      disabled={!!routine.managedBy}
+                      disabled={!!routine.managedBy || !!routine.system}
                       title={
-                        routine.managedBy
-                          ? t("managed.deleteDisabled", {
-                              app: routine.managedBy,
-                            })
-                          : undefined
+                        routine.system
+                          ? t("system.readOnly")
+                          : routine.managedBy
+                            ? t("managed.deleteDisabled", {
+                                app: routine.managedBy,
+                              })
+                            : undefined
                       }
                       className="text-destructive hover:bg-destructive-bg"
                     >
@@ -1042,6 +1046,9 @@ function RoutineCard({
   // disabled (and the server refuses it too), so the user can't prune something
   // the app recreates on its next sync.
   const managedBy = routine.managedBy ?? null;
+  // Rome's own routine, such as the daily briefs, is shown read-only: it is
+  // changed where its record is, and the server refuses the controls too.
+  const readOnly = !!routine.system;
 
   // Subline: "{cadence} · next run {value}". Only a future next-run is shown, and
   // only its value lands in the primary color (the rest stays muted). relativeTime
@@ -1064,7 +1071,7 @@ function RoutineCard({
   // server has nothing to refetch, so it reports through `onError`.
   const [runInFlight, setRunInFlight] = useState(false);
   const handleRun = async () => {
-    if (runInFlight || !routine.enabled || isStoppable) return;
+    if (runInFlight || !routine.enabled || isStoppable || readOnly) return;
     setRunInFlight(true);
     try {
       await runNow(routine.id);
@@ -1126,6 +1133,7 @@ function RoutineCard({
               <span> · {t("done.ranAt", { when: relativeTime(routine.lastFiredAt) })}</span>
             )}
             {managedBy && <span> · {t("managed.badge", { app: managedBy })}</span>}
+            {readOnly && <span> · {t("system.badge")}</span>}
           </p>
         </div>
       </Link>
@@ -1137,13 +1145,15 @@ function RoutineCard({
         ) : (
           <RunNowButton
             label={accessibleName}
-            disabled={!routine.enabled}
+            disabled={!routine.enabled || readOnly}
             inFlight={runInFlight}
             onRun={handleRun}
           />
         )}
         <Switch
           checked={routine.enabled}
+          disabled={readOnly}
+          title={readOnly ? t("system.readOnly") : undefined}
           onCheckedChange={(checked) => onToggle(routine.id, checked)}
           aria-label={t("toggle.ariaLabel", { name: accessibleName })}
         />
@@ -1158,7 +1168,7 @@ function RoutineCard({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem
-              disabled={!routine.enabled || isStoppable || runInFlight}
+              disabled={!routine.enabled || isStoppable || runInFlight || readOnly}
               onSelect={handleRun}
             >
               {t("run.now")}
@@ -1166,12 +1176,16 @@ function RoutineCard({
             <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"
-              disabled={!!managedBy}
+              disabled={!!managedBy || readOnly}
               onSelect={() => {
-                if (!managedBy) onDelete(routine.id);
+                if (!managedBy && !readOnly) onDelete(routine.id);
               }}
             >
-              {managedBy ? t("managed.deleteDisabled", { app: managedBy }) : t("delete.menuItem")}
+              {readOnly
+                ? t("system.readOnly")
+                : managedBy
+                  ? t("managed.deleteDisabled", { app: managedBy })
+                  : t("delete.menuItem")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

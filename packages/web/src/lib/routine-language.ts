@@ -39,6 +39,9 @@ export interface Routine {
   // The app that owns this routine, if any. A managed routine can't be deleted
   // from the dashboard (the server refuses too); only the owning app removes it.
   managedBy?: string | null;
+  // Set on Rome's own routines, such as the daily briefs. The page shows them
+  // read-only: the server refuses to pause, rename or delete one.
+  system?: string | null;
   // Optional unique identity a caller assigned (e.g. the chat card that created it).
   key?: string | null;
   enabled: boolean;

@@ -13,7 +13,11 @@ import { createRoutine } from "../../routines/create.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
 import { listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
-import { systemRoutineOf, systemRoutineRefusal } from "../../routines/system-routine.js";
+import {
+  listedOnRoutinesPage,
+  systemRoutineOf,
+  systemRoutineRefusal,
+} from "../../routines/system-routine.js";
 
 interface CreateRoutineBody {
   name?: string;
@@ -45,24 +49,26 @@ export function routinesRoutes(deps: ApiDeps): Hono {
 
   // Enriches each routine with its latest run so the dashboard can render the
   // status badge (Active / Running / Failed) and the "last run failed" line
-  // without a per-card request. Rome's own routines are left out: each shows
-  // where its record is, such as a chat's Tasks.
+  // without a per-card request. Rome's own daily briefs come marked with
+  // `system`, which the page shows read-only; a follow's routines are left
+  // out, since each shows where its record is, such as a chat's Tasks.
   app.get("/routines", async (c) => {
     const listed = await listRoutinesWithLastRun({
       routines: deps.routinesRepo,
       routineRuns: deps.routineRunsRepo,
     });
     return c.json(
-      listed.flatMap(({ row, lastRun }) =>
-        systemRoutineOf(row.key)
-          ? []
-          : [
-              {
-                ...publicRoutineRow(row),
-                lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
-              },
-            ],
-      ),
+      listed.flatMap(({ row, lastRun }) => {
+        const system = systemRoutineOf(row.key);
+        if (system && !listedOnRoutinesPage(system)) return [];
+        return [
+          {
+            ...publicRoutineRow(row),
+            ...(system ? { system } : {}),
+            lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
+          },
+        ];
+      }),
     );
   });
 

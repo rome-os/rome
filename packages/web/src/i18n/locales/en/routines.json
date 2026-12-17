@@ -264,6 +264,10 @@
     "confirm": "Delete",
     "cancel": "Keep it"
   },
+  "system": {
+    "badge": "Rome's own · change it in Tasks",
+    "readOnly": "Rome's own routine. Pause or change it from the Daily briefs row in Tasks, or ask the Concierge."
+  },
   "managed": {
     "badge": "Managed by {{app}}",
     "deleteDisabled": "Managed by {{app}} — delete it from that app"

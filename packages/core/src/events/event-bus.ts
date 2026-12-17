@@ -4,7 +4,8 @@ const log = createLogger("event-bus");
 
 /** A domain event handed to the in-process bus by some producer (an app via
  * the `events.publish` RPC, or a core subsystem). The bus carries it to every
- * subscriber; it is never persisted. */
+ * subscriber and keeps nothing; a core consumer that must answer each event
+ * gets it stored first (deliveries.ts). */
 export interface BusEvent {
   /** Event type, e.g. "connector.gmail.message_received". */
   name: string;
