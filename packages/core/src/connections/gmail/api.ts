@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
+import mime from "mime";
 import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
+import { approvedBytes, gmailAttachments } from "./attachments.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
 // Gmail repeats these parameters for several values (`metadataHeaders=From&
@@ -46,6 +49,9 @@ export const gmailSendSchema = z
     connectionId: z.string().min(1),
     from: email,
     to: z.array(email).min(1).max(50),
+    cc: z.array(email).min(1).max(50).optional(),
+    bcc: z.array(email).min(1).max(50).optional(),
+    attachments: gmailAttachments.optional(),
     subject: headerLine,
     body: z.string().max(1_000_000),
     inReplyTo: headerLine.regex(/^<[^<>\s]+>$/).optional(),
@@ -54,7 +60,8 @@ export const gmailSendSchema = z
       .regex(/^[a-zA-Z0-9_-]+$/)
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine((input) => input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) <= 50);
 export type GmailSendInput = z.infer<typeof gmailSendSchema>;
 
 /**
@@ -94,13 +101,43 @@ export interface GmailResponse {
   headers: Record<string, string>;
 }
 
-/** Build only the plain-text message shown on the approval card; no caller MIME or hidden recipients. */
-export function gmailRawMessage(input: GmailSendInput): string {
-  const body =
-    Buffer.from(input.body, "utf8")
+function foldedBase64(bytes: Buffer): string {
+  return (
+    bytes
       .toString("base64")
       .match(/.{1,76}/g)
-      ?.join("\r\n") ?? "";
+      ?.join("\r\n") ?? ""
+  );
+}
+
+/** Caller-supplied MIME could add recipients or parts the guardian never saw. */
+export async function gmailRawMessage(input: GmailSendInput): Promise<string> {
+  const parts = [
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    foldedBase64(Buffer.from(input.body, "utf8")),
+  ];
+  if (input.attachments) {
+    const boundary = "rome-" + randomUUID();
+    parts.unshift(`Content-Type: multipart/mixed; boundary="${boundary}"`, "", `--${boundary}`);
+    for (const file of input.attachments) {
+      const type = mime.getType(file.filename) ?? "application/octet-stream";
+      const name = /^[ -~]+$/.test(file.filename)
+        ? `filename="${file.filename}"`
+        : `filename*=UTF-8''${encodeURIComponent(file.filename).replace(/['()*]/g, (ch) => "%" + ch.charCodeAt(0).toString(16))}`;
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: ${type}`,
+        "Content-Transfer-Encoding: base64",
+        "Content-Disposition: attachment;",
+        ` ${name}`,
+        "",
+        foldedBase64(await approvedBytes(file)),
+      );
+    }
+    parts.push(`--${boundary}--`, "");
+  }
   const subject =
     input.subject
       .match(/.{1,10}/gsu)
@@ -110,15 +147,14 @@ export function gmailRawMessage(input: GmailSendInput): string {
     [
       `From: ${input.from}`,
       `To: ${input.to.join(",\r\n ")}`,
+      ...(input.cc ? [`Cc: ${input.cc.join(",\r\n ")}`] : []),
+      ...(input.bcc ? [`Bcc: ${input.bcc.join(",\r\n ")}`] : []),
       `Subject: ${subject}`,
       ...(input.inReplyTo
         ? [`In-Reply-To: ${input.inReplyTo}`, `References: ${input.inReplyTo}`]
         : []),
       "MIME-Version: 1.0",
-      'Content-Type: text/plain; charset="UTF-8"',
-      "Content-Transfer-Encoding: base64",
-      "",
-      body,
+      ...parts,
     ].join("\r\n"),
     "utf8",
   ).toString("base64url");
@@ -262,7 +298,7 @@ export function createGmailActor(credential: Credential): Actor {
         return request(
           "/gmail/v1/users/me/messages/send",
           undefined,
-          gmailRawMessage(parsed),
+          await gmailRawMessage(parsed),
           parsed.threadId,
         );
       }

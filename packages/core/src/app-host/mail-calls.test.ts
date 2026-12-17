@@ -263,6 +263,13 @@ it("forging the native IPC caller does not replace an exact, resolved, unused ma
   await rome.repos.approvals.resolvePending(id, "approve", "guardian");
   expect(await forged(id, approvedMessage)).toMatchObject({ status: "error" });
   await rome.repos.approvals.claimExecution(id);
+  for (const extra of [
+    { cc: ["added@example.org"] },
+    { bcc: ["added@example.org"] },
+    { attachments: [{ path: "/projects/a", filename: "a", size: 1, sha256: "0".repeat(64) }] },
+  ]) {
+    expect(await forged(id, { ...approvedMessage, ...extra })).toMatchObject({ status: "error" });
+  }
   expect(await forged(id, { ...approvedMessage, body: "Unapproved replacement" })).toMatchObject({
     status: "error",
   });

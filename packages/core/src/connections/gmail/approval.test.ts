@@ -12,6 +12,11 @@ const message = {
   connectionId: "google-1",
   from: "guardian@example.com",
   to: ["recipient@example.com"],
+  cc: ["copy@example.org"],
+  bcc: ["blind@example.org"],
+  attachments: [
+    { filename: "file.txt", size: 0, path: "/projects/default/file.txt", sha256: "0".repeat(64) },
+  ],
   subject: "Exact subject",
   body: "Exact body\nSecond line",
 };
@@ -72,6 +77,12 @@ it("parks every direct, nested and scheduled send before Gmail; approving sends 
       fields: [
         { label: "From", value: message.from },
         { label: "To", value: message.to[0] },
+        { label: "Cc", value: message.cc[0] },
+        { label: "Bcc", value: message.bcc[0] },
+        {
+          label: "Attachment",
+          value: `file.txt (0 bytes)\n/projects/default/file.txt\nSHA-256: ${"0".repeat(64)}`,
+        },
         { label: "Subject", value: message.subject },
         { label: "Body", value: message.body },
       ],
