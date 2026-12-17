@@ -66,6 +66,16 @@ struct LoginView: View {
                 }
             }
         }
+        // Signed in with no Rome to open: Settings is out of reach, so the
+        // account's way out sits in the corner, away from the page's action.
+        .overlay(alignment: .topTrailing) {
+            if model.phase.waitsOnAnInstance {
+                accountMenu
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .transition(.opacity)
+            }
+        }
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: model.phase)
         .animation(.easeOut(duration: 0.2), value: model.signInError)
         // Only on this page, and only in the foreground: Rome Cloud's list
@@ -231,13 +241,6 @@ struct LoginView: View {
                 case .setupFailed: SecondaryButton(title: "Open Rome Cloud") { openRomeCloud() }
                 default: SecondaryButton(title: "Try again") { Task { await model.retry() } }
                 }
-                // Signed in with no Rome to open: Settings is out of reach, so
-                // the account can be deleted from here. Side by side when they
-                // fit, stacked at large text sizes.
-                ViewThatFits {
-                    HStack(spacing: 24) { signOutButton; deleteAccountButton }
-                    VStack(spacing: 0) { signOutButton; deleteAccountButton }
-                }
             default:
                 EmptyView()
             }
@@ -267,12 +270,23 @@ struct LoginView: View {
         }
     }
 
-    private var deleteAccountButton: some View {
-        Button("Delete account") { AccountDeletion.openPage(webAuthenticationSession, model: model) }
-            .romeFont(17)
-            .foregroundStyle(Palette.destructive)
-            .frame(minHeight: 44)
+    private var accountMenu: some View {
+        Menu {
+            Button { Task { await model.signOut() } } label: {
+                Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+            Button(role: .destructive) { AccountDeletion.openPage(webAuthenticationSession, model: model) } label: {
+                Label("Delete account", systemImage: "trash")
+            }
             .accessibilityHint("Opens your Rome Cloud account page")
+        } label: {
+            Image(systemName: "ellipsis")
+                .romeFont(17, .semibold)
+                .foregroundStyle(Palette.fg)
+                .frame(width: 44, height: 44)
+                .glassSurface(Circle(), interactive: true)
+        }
+        .accessibilityLabel("More")
     }
 
     /// The App Review account's way in: an email and password on Rome Cloud,
