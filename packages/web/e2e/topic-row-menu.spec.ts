@@ -32,7 +32,9 @@ for (const [where, path] of [
     const row = page.locator('[data-concierge-topic="mock-topic-travel"]');
     await expect(row).toBeVisible({ timeout: 30_000 });
 
-    expect((await geometry(page, "mock-topic-travel")).namePadding).toBe("0px");
+    const idle = await geometry(page, "mock-topic-travel");
+    expect(idle.namePadding).toBe("0px");
+    expect(idle.buttonOpacity).toBe("0");
 
     await row.locator("a").hover();
     await expect

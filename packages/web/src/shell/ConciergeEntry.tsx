@@ -401,7 +401,7 @@ function ConciergeTopicEntry({
             label={t("recentChats.topicChatActions", { name })}
             icon={<Ellipsis aria-hidden />}
             // Filled with the row's own fill, so it hides the name under it.
-            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface"}`}
+            className={`touch-show absolute right-1 text-subtle-foreground opacity-0 hover:text-foreground focus-visible:bg-surface-hover focus-visible:opacity-100 data-[state=open]:bg-surface-hover data-[state=open]:opacity-100 group-hover/topic:opacity-100 ${active ? "bg-surface dark:bg-surface-hover" : "group-hover/topic:bg-surface-hover dark:group-hover/topic:bg-surface dark:hover:bg-surface-hover"}`}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="bottom" align="end" className="min-w-[180px]">
