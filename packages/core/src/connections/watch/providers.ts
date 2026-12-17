@@ -208,11 +208,23 @@ export function appWatchProvider(
     sources: async () => sourcesOf(names.sources, await run(names.sources, {})),
     ensure: async (request) => void (await run(names.ensure, { ...request })),
     // The event itself (a whole mail, say) stays out of the execution record.
-    normalize: async (request) =>
-      normalizedOf(
+    normalize: async (request) => {
+      const outcome = await runAction(
         names.normalize,
-        await run(names.normalize, { ...request }, { omitFromRecord: ["payload"] }),
-      ),
+        { ...request },
+        {
+          omitFromRecord: ["payload"],
+        },
+      );
+      // An approval now asked for decides the event; a retry would ask again.
+      if (outcome.status === "pending_approval") {
+        return { keep: false, reason: `${names.normalize} waits for approval` };
+      }
+      if (outcome.status !== "ok") {
+        throw new Error(outcome.error ?? `${names.normalize} returned ${outcome.status}`);
+      }
+      return normalizedOf(names.normalize, outcome.data);
+    },
     release: async (request) => void (await run(names.release, { ...request })),
   };
 }

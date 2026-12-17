@@ -128,6 +128,23 @@ describe("appWatchProviders", () => {
     ).rejects.toThrow("a watch section without");
   });
 
+  it("drops an event whose read waits for approval, rather than asking again", async () => {
+    const [provider] = appWatchProviders(
+      [{ appId: "connector", manifest: { watchProvider: actions } }],
+      ownerOf,
+      recorder({ status: "pending_approval" }).run,
+    );
+    await expect(
+      provider!.normalize({
+        source: "github",
+        eventName: "provider:event:github.pull_request",
+        payload: {},
+        account: "me",
+        kinds: ["pr"],
+      }),
+    ).resolves.toEqual({ keep: false, reason: "connector:j waits for approval" });
+  });
+
   it("ignores a provider that names an action it does not own", () => {
     const { run } = recorder();
     expect(
