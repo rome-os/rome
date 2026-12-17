@@ -46,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,7 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.AppModel
@@ -86,7 +87,9 @@ import cc.romeos.mobile.chat.TopicFold
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.settings.Appearance
+import cc.romeos.mobile.settings.ConnectBrowser
 import cc.romeos.mobile.settings.SettingsPage
+import cc.romeos.mobile.update.UpdateCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,6 +104,20 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 @Composable
 fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
+    // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
+    val activity = LocalActivity.current
+    DisposableEffect(workspace, activity) {
+        workspace.connections.browser = activity?.let { host ->
+            object : ConnectBrowser {
+                override fun open(url: String) = openInTab(host, url)
+
+                override fun close() {
+                    host.startActivity(Intent(host, host::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }
+            }
+        }
+        onDispose { workspace.connections.browser = null }
+    }
     FullScreenDialog(onDismiss = workspace::closeSettings) {
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             SettingsPages(workspace, app, pages)
@@ -116,14 +133,21 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
         backStack = pages,
         onBack = workspace::settingsBack,
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        entryProvider = entryProvider {
-            entry<SettingsPage>(metadata = motion) { page ->
+        // Every page comes in the same way; one entry for them all, whatever the page's class.
+        entryProvider = { page ->
+            NavEntry(page, metadata = motion) {
                 when (page) {
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
                     SettingsPage.Feedback -> FeedbackPage(workspace)
                     SettingsPage.AiTools -> AiToolsPage(workspace)
                     SettingsPage.ChatGptLogin -> ChatGptLoginPage(workspace)
+                    SettingsPage.Connections -> ConnectionsPage(workspace)
+                    is SettingsPage.Service -> ServicePage(workspace, page.key)
+                    SettingsPage.Team -> TeamPage(workspace)
+                    SettingsPage.AiData -> AiDataPage(workspace)
+                    SettingsPage.ClaudeLogin -> ClaudeLoginPage(workspace)
+                    SettingsPage.SharedLinks -> SharedLinksPage(workspace)
                 }
             }
         },
@@ -144,6 +168,11 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
         )
         FormSection(header = stringResource(R.string.settings_rome)) {
             AiToolsRow(workspace) { workspace.openSettingsPage(SettingsPage.AiTools) }
+            FormDivider(start = RowTextStart)
+            SettingsRow(RomeIcons.Connections, stringResource(R.string.settings_connections)) { workspace.openSettingsPage(SettingsPage.Connections) }
+            FormDivider(start = RowTextStart)
+            // Who else uses this Rome, and removing them.
+            SettingsRow(RomeIcons.Team, stringResource(R.string.settings_team)) { workspace.openSettingsPage(SettingsPage.Team) }
         }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()
@@ -154,6 +183,12 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             }
         }
         FormSection(header = stringResource(R.string.settings_data_privacy)) {
+            // Every link the guardian shared, from all their chats: no chat screen lists them.
+            SettingsRow(RomeIcons.Link, stringResource(R.string.shared_links)) { workspace.openSettingsPage(SettingsPage.SharedLinks) }
+            FormDivider(start = RowTextStart)
+            // What goes to the AI companies, as iOS's consent page says it.
+            SettingsRow(RomeIcons.Shield, stringResource(R.string.settings_ai_data)) { workspace.openSettingsPage(SettingsPage.AiData) }
+            FormDivider(start = RowTextStart)
             SettingsRow(RomeIcons.Lock, stringResource(R.string.privacy_policy), outside = true) {
                 openCloudPage(context, "privacy")
             }
@@ -165,7 +200,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
                 openCloudPage(context, "terms")
             }
             FormDivider(start = RowTextStart)
-            SettingsRow(RomeIcons.Info, stringResource(R.string.settings_version), value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            VersionRow(app)
         }
         FormSection {
             DestructiveRow(stringResource(R.string.sign_out)) { confirmSignOut = true }
@@ -262,10 +297,10 @@ private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
             Text(name.trim().take(1).uppercase(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = RowTitle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(LocalStatusColors.current.success))
-                Text(line, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(line, style = RowLine, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -306,6 +341,47 @@ private fun SettingsRow(
             onClick != null -> Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
+}
+
+/**
+ * The app's version. With updates (a release build), a tap looks for a newer one: the row says
+ * it is looking, then opens the update sheet, or says the app is up to date for a moment. A
+ * known update marks the row.
+ */
+@Composable
+private fun VersionRow(app: AppModel) {
+    val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    val updater = app.update
+    if (updater == null) {
+        SettingsRow(RomeIcons.Info, stringResource(R.string.settings_version), value = version)
+        return
+    }
+    val state by updater.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf<Int?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    SettingsRow(
+        RomeIcons.Info,
+        stringResource(R.string.settings_version),
+        value = note?.let { stringResource(it) } ?: version,
+        trailing = { if (state.offer != null && note == null) UpdatePill() },
+        onClick = {
+            if (!checking) {
+                checking = true
+                note = R.string.update_checking
+                scope.launch {
+                    note = when (updater.check()) {
+                        UpdateCheck.Offered -> null
+                        UpdateCheck.UpToDate -> R.string.update_up_to_date
+                        UpdateCheck.Failed -> R.string.update_check_failed
+                    }
+                    if (note != null) delay(3_000)
+                    note = null
+                    checking = false
+                }
+            }
+        },
+    )
 }
 
 /** Automatic, Light or Dark from a menu at the row's end. A new one starts the screen again in it, as a new system theme does. */
@@ -438,7 +514,7 @@ private fun InstancesPage(workspace: Workspace, app: AppModel) {
 }
 
 @Composable
-private fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () -> Unit) {
+internal fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () -> Unit) {
     val host = instance.origin.toHttpUrlOrNull()?.host ?: instance.origin
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -451,9 +527,9 @@ private fun InstanceRow(instance: CloudInstance, current: Boolean, onClick: () -
             .alpha(if (instance.isRunning) 1f else 0.55f)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(instance.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(host, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(instance.name, style = RowTitle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(host, style = RowLine, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
         // Running is the normal case and says nothing; only a stopped one is named.
         if (!instance.isRunning) Text(stringResource(R.string.rome_stopped), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

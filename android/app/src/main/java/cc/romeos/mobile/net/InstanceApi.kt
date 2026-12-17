@@ -1,5 +1,8 @@
 package cc.romeos.mobile.net
 
+import cc.romeos.mobile.romeupdate.UpgradeBackend
+import cc.romeos.mobile.romeupdate.UpgradeCheck
+import cc.romeos.mobile.romeupdate.UpgradeStarted
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +25,9 @@ import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 
 /** The instance answered with a status the call does not take. */
 class ApiException(val status: Int, val body: String) : IOException("HTTP $status: ${body.take(200)}")
@@ -59,7 +65,7 @@ class InstanceSession(
 class InstanceApi(
     val session: InstanceSession,
     val http: OkHttpClient = defaultClient(),
-) {
+) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
 
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
@@ -382,9 +388,16 @@ class InstanceApi(
     suspend fun apps(): List<InstalledApp> = RomeJson.decodeFromString<AppList>(call("/apps")).apps
 
     /** The release the instance runs (`GET /build-info`), such as "1.1.238"; null for a build that names none. */
-    suspend fun release(): String? =
+    override suspend fun release(): String? =
         ((RomeJson.parseToJsonElement(call("/build-info")) as? JsonObject)?.get("version") as? JsonPrimitive)
             ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Rome Cloud's word on the instance's release, relayed by the instance (`GET /system/upgrade/check`). */
+    override suspend fun upgradeCheck(): UpgradeCheck = RomeJson.decodeFromString(call("/system/upgrade/check"))
+
+    /** Asks Rome Cloud, through the instance, to upgrade it to `target` (`POST /system/upgrade`). */
+    override suspend fun startUpgrade(target: String): UpgradeStarted =
+        RomeJson.decodeFromString(call("/system/upgrade", "POST", JsonObject(mapOf("target" to JsonPrimitive(target)))))
 
     /** Settings' Send feedback: the text, with the app and its version as the client's own context. */
     suspend fun sendFeedback(text: String, appVersion: String) {
@@ -418,6 +431,63 @@ class InstanceApi(
     /** Stops a ChatGPT login the guardian left. */
     suspend fun cancelChatGptLogin() {
         call("/ai-tools/codex/device-login/cancel", "POST")
+    }
+
+    /**
+     * A connection call on this Rome, `apiPath` an `/api/…` path: any status answers, with its
+     * JSON; only a dropped connection or a lost session throws.
+     */
+    suspend fun connectCall(method: String, apiPath: String, body: JsonElement? = null): ConnectReply {
+        require(apiPath.startsWith("/api/"))
+        val path = apiPath.removePrefix("/api")
+        return try {
+            ConnectReply(true, call(path, method, body).takeIf { it.isNotBlank() }?.let { runCatching { RomeJson.parseToJsonElement(it) }.getOrNull() })
+        } catch (e: ApiException) {
+            if (e.status == 401) throw e
+            ConnectReply(false, runCatching { RomeJson.parseToJsonElement(e.body) }.getOrNull())
+        }
+    }
+
+    /** The people this Rome was shared with (`GET /dashboard-access`), as Settings › Team on the web lists them. */
+    suspend fun team(): TeamMembers = RomeJson.decodeFromString(call("/dashboard-access"))
+
+    /** Removes one person from the team, on the server. */
+    suspend fun removeMember(email: String) {
+        call("/team/members/${seg(email)}", "DELETE")
+    }
+
+    /** One AI account read again now (`POST /ai-tools/refresh?provider=`), as a login watches for it. */
+    suspend fun refreshAiTools(provider: String): AiToolsStatus =
+        RomeJson.decodeFromString(call("/ai-tools/refresh", "POST", query = mapOf("provider" to provider)))
+
+    /** The instance's terminal socket running `claude /login`, signed in as every request is. */
+    fun claudeLoginSocket(onText: (String) -> Unit, onClosed: () -> Unit): cc.romeos.mobile.settings.LoginSocket {
+        val url = url("").newBuilder().encodedPath("/ws/terminal").addQueryParameter("preset", "claude-login").build()
+        val socket = http.newWebSocket(
+            signed(Request.Builder().url(url)).build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) = onText(text)
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onClosed()
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = onClosed()
+            },
+        )
+        return object : cc.romeos.mobile.settings.LoginSocket {
+            override fun send(text: String) = socket.send(text)
+
+            override fun close() {
+                socket.close(1000, null)
+            }
+        }
+    }
+
+    /** Every live share link of the signed-in person, across their chats. */
+    suspend fun shares(): List<ChatShareLink> = RomeJson.decodeFromString(call("/chat/shares"))
+
+    /** Stops a share link from opening. */
+    suspend fun revokeShare(id: String) {
+        call("/chat/shares/${seg(id)}", "DELETE")
     }
 
     /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */

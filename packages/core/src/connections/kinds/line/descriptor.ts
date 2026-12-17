@@ -7,7 +7,7 @@ import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
-import { headerOf } from "../../mailbox.js";
+import { accountUrlOf, headerOf } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
@@ -88,8 +88,9 @@ function materialOf(material: unknown): LineMaterial {
 }
 
 export interface LineDescriptorDeps {
-  /** Where LINE posts this kind's calls: its endpoint in this instance's relay
-   *  mailbox, or null while Rome Cloud has not given one. */
+  /** This kind's endpoint in this instance's relay mailbox, or null while
+   *  Rome Cloud has not given one. LINE posts an account's calls to the
+   *  account's own path below it, its bot user id. */
   webhookUrl: () => Promise<string | null>;
   /** Keeps the mailbox drained while a LINE connection runs. */
   claimMailbox?: () => () => void;
@@ -237,7 +238,9 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
       const api = apiOf(credentials);
       try {
         const bot = await ctx.step("line-bot-info", (signal) => api.botInfo(signal));
-        await ctx.step("line-webhook", (signal) => api.setWebhookEndpoint(webhookUrl, signal));
+        await ctx.step("line-webhook", (signal) =>
+          api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId), signal),
+        );
         return {
           credential: {
             material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
@@ -319,16 +322,20 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
 
-          // The mailbox's address can change, so each start points LINE at it.
-          // The guardian can turn Use webhook off in LINE at any time, so it is
-          // read again from time to time (docs/design/connections.md).
+          // The mailbox's address can change, and an account set up before
+          // accounts had their own path posts to the kind's endpoint, so each
+          // start points LINE at the account's own path when it is elsewhere.
+          // Later reads leave the endpoint alone. The guardian can turn Use
+          // webhook off in LINE at any time, so it is read again from time to
+          // time (docs/design/connections.md).
           const readWebhook = async (point: boolean) => {
             if (reading) return;
             reading = true;
             lastRead = Date.now();
             try {
-              const webhookUrl = await deps.webhookUrl();
-              if (!webhookUrl) return;
+              const endpoint = await deps.webhookUrl();
+              if (!endpoint) return;
+              const webhookUrl = accountUrlOf(endpoint, material.botUserId);
               let current = await api.webhookEndpoint();
               if (point && current?.endpoint !== webhookUrl) {
                 await api.setWebhookEndpoint(webhookUrl);

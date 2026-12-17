@@ -2,6 +2,11 @@ package cc.romeos.mobile.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,21 +55,43 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 @Composable
 fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
     val phase by model.phase.collectAsStateWithLifecycle()
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        when (val current = phase) {
-            Phase.Starting, Phase.Connecting -> Opening()
-            is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
-            Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
-            is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
-            is Phase.NoRome -> Notice(
-                title = if (current.stopped) R.string.stopped_title else R.string.no_rome_title,
-                detail = if (current.stopped) R.string.stopped_hint else R.string.no_rome_hint,
-                onRetry = model::retry,
-                onSignOut = model::signOut,
-            )
-            is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
-            is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
+    val romeUpdate by model.romeUpdate.status.collectAsStateWithLifecycle()
+    // How wide the window is, read once here for every screen and dialog of the app.
+    CompositionLocalProvider(LocalWide provides windowIsWide()) {
+        Box(Modifier.fillMaxSize()) {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                when (val current = phase) {
+                    Phase.Starting, Phase.Connecting -> Opening()
+                    is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
+                    Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
+                    is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
+                    is Phase.NoRome -> Notice(
+                        title = when {
+                            current.updating -> R.string.rome_update_rome_updating
+                            current.stopped -> R.string.stopped_title
+                            else -> R.string.no_rome_title
+                        },
+                        detail = when {
+                            current.updating -> R.string.rome_update_rome_updating_hint
+                            current.stopped -> R.string.stopped_hint
+                            else -> R.string.no_rome_hint
+                        },
+                        onRetry = model::retry,
+                        onSignOut = model::signOut,
+                    )
+                    is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
+                    is Phase.Ready -> PictureViewerHost { ChatShell(current.workspace, app = model) }
+                }
+            }
+            // The Rome's update page: over everything, with no way past it but updating (or switching Rome, or signing out).
+            AnimatedVisibility(visible = romeUpdate.blocking, enter = fadeIn(), exit = fadeOut()) {
+                // Back closes a page that may close; otherwise it leaves the app, never reaching the chat under it.
+                val activity = LocalActivity.current
+                BackHandler(enabled = romeUpdate.blocking) { if (romeUpdate.canClose) model.romeUpdate.closePage() else activity?.moveTaskToBack(true) }
+                RomeUpdatePage(model)
+            }
         }
+        model.update?.let { UpdateSheet(it) }
     }
 }
 
@@ -144,7 +172,7 @@ private fun Instances(phase: Phase.Choosing, onOpen: (cc.romeos.mobile.net.Cloud
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding).readableColumn()) {
             items(phase.instances, key = { it.id }) { instance ->
                 ListItem(
                     onClick = { onOpen(instance) },

@@ -1890,6 +1890,25 @@ describe("AnthropicProvider", () => {
       expect(queryMock.mock.calls[0]![0].options.env.CLAUDE_CODE_ENABLE_TASKS).toBe("false");
     });
 
+    it("runs Bash in the foreground only, with a one-hour ceiling", async () => {
+      // An inherited value does not loosen either setting.
+      const provider = new AnthropicProvider({
+        env: {
+          PATH: "/usr/bin",
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0",
+          BASH_MAX_TIMEOUT_MS: "600000",
+        },
+      });
+
+      const session = await provider.openSession(buildParams());
+      await collectEvents(session);
+      await session.close();
+
+      const env = queryMock.mock.calls[0]![0].options.env;
+      expect(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+      expect(env.BASH_MAX_TIMEOUT_MS).toBe("3600000");
+    });
+
     it.each([
       ["low", "low"],
       ["high", "high"],

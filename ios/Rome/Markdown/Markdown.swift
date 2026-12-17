@@ -930,14 +930,19 @@ struct MarkdownText: View {
                     let source = ImageSource(src: item.src, origin: origin)
                     return source == .rejected ? nil : ViewerImage.markdown(source, alt: item.alt, src: item.src, position: pictureKey(block: position, item: index))
                 }
+            case .table(let header, _, let rows):
+                return MarkdownTable.images(header: header, rows: rows).enumerated().compactMap { index, image -> ViewerImage? in
+                    let source = ImageSource(src: image.src, origin: origin)
+                    return source == .rejected ? nil : ViewerImage.markdown(source, alt: image.alt, src: image.src, position: pictureKey(block: position, item: index))
+                }
             default:
                 return []
             }
         }
     }
 
-    /// The viewer position of a set's picture. Negative, so it never meets the
-    /// block position of an image.
+    /// The viewer position of a set's picture, or of a picture in a table's
+    /// cells. Negative, so it never meets the block position of an image.
     static func pictureKey(block: Int, item: Int) -> Int {
         -(block * 1_000 + item) - 1
     }
@@ -1050,7 +1055,10 @@ struct MarkdownText: View {
                 viewer = PhotoViewerStart(position: position, in: gallery)
             }
         case .table(let header, let alignments, let rows):
-            MarkdownTable(header: header, alignments: alignments, rows: rows, fontSize: fontSize - 1, linksAsText: textOnly)
+            MarkdownTable(header: header, alignments: alignments, rows: rows, fontSize: fontSize - 1, linksAsText: textOnly,
+                          onOpen: textOnly ? nil : { index in
+                              viewer = PhotoViewerStart(position: Self.pictureKey(block: position, item: index), in: gallery)
+                          })
         case .pictures(let layout, let items):
             MarkdownPictureSet(layout: layout, items: items, fontSize: fontSize) { index in
                 viewer = PhotoViewerStart(position: Self.pictureKey(block: position, item: index), in: gallery)
@@ -1167,30 +1175,52 @@ struct MarkdownList: View {
 
 /// A Markdown table in the bubble: the header in medium weight, hairlines
 /// between rows, no borders or fills. Wider than the bubble, it scrolls
-/// sideways inside it; a cell wraps past `maxColumn`.
+/// sideways inside it; a cell wraps past `maxColumn`. A picture in a cell
+/// fills its column, and a tap opens it in the message's viewer.
 struct MarkdownTable: View {
     let header: [String]
     let alignments: [TableAlignment]
     let rows: [[String]]
     var fontSize: CGFloat = 15
     var linksAsText = false
+    /// Opens the cells' picture at this place in `images(header:rows:)`.
+    /// Nil draws each picture as its description, as `textOnly` text must.
+    var onOpen: ((Int) -> Void)?
+    @Environment(\.instanceOrigin) private var origin
+    /// The bubble's width for the table, once laid out.
+    @State private var shown: CGFloat?
 
     /// The widest a column grows before its cells wrap.
     static let maxColumn: CGFloat = 220
+    /// The narrowest a column gets to keep its pictures inside the bubble.
+    /// Past it, the table scrolls sideways.
+    static let minPictureColumn: CGFloat = 120
+
+    /// The widest a column grows. With pictures in its cells, the columns
+    /// share the bubble's width, so no picture is cut at the bubble's edge.
+    nonisolated static func columnCap(columns: Int, pictures: Bool, shown: CGFloat?) -> CGFloat {
+        guard pictures, let shown, columns > 0 else { return maxColumn }
+        let share = ((shown - 16 * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
+        return min(maxColumn, max(minPictureColumn, share))
+    }
 
     var body: some View {
+        // Where each cell's pictures start in `images(header:rows:)`.
+        let firstImages = Self.firstImages(header: header, rows: rows)
+        let pictures = onOpen != nil && !Self.images(header: header, rows: rows).isEmpty
+        let cap = Self.columnCap(columns: header.count, pictures: pictures, shown: shown)
         ScrollView(.horizontal, showsIndicators: false) {
             Grid(horizontalSpacing: 16, verticalSpacing: 0) {
                 GridRow(alignment: .firstTextBaseline) {
                     ForEach(Array(header.enumerated()), id: \.offset) { column, cell in
-                        self.cell(cell, column: column, weight: .medium)
+                        self.cell(cell, column: column, weight: .medium, firstImage: firstImages[0][column], cap: cap)
                     }
                 }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                ForEach(Array(rows.enumerated()), id: \.offset) { line, row in
                     Rectangle().fill(Palette.hair).frame(height: 0.5).gridCellUnsizedAxes(.horizontal)
                     GridRow(alignment: .firstTextBaseline) {
                         ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
-                            self.cell(cell, column: column, weight: .regular)
+                            self.cell(cell, column: column, weight: .regular, firstImage: firstImages[line + 1][column], cap: cap)
                         }
                     }
                 }
@@ -1198,7 +1228,9 @@ struct MarkdownTable: View {
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .noScrollEdgeEffect()
-        // VoiceOver reads a row at a time, each cell under its header.
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { shown = $0 }
+        // VoiceOver reads a row at a time, each cell under its header, and a
+        // picture as its description.
         .accessibilityRepresentation {
             VStack(alignment: .leading) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -1208,17 +1240,66 @@ struct MarkdownTable: View {
         }
     }
 
-    private func cell(_ text: String, column: Int, weight: Font.Weight) -> some View {
+    private func cell(_ text: String, column: Int, weight: Font.Weight, firstImage: Int, cap: CGFloat) -> some View {
         let alignment = column < alignments.count ? alignments[column] : .leading
         let frame: Alignment = alignment == .center ? .center : alignment == .trailing ? .trailing : .leading
-        return CappedWidth(max: Self.maxColumn) {
-            Text(MarkdownParser.inline(text, linksAsText: linksAsText))
-                .romeFont(fontSize, weight)
-                .lineSpacing(3)
-                .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+        let pieces = onOpen == nil ? [MarkdownBlock.paragraph(text)] : Self.pieces(text)
+        return VStack(alignment: frame.horizontal, spacing: 6) {
+            ForEach(Array(pieces.enumerated()), id: \.offset) { index, piece in
+                if case .image(let alt, let src) = piece {
+                    let image = firstImage + pieces[..<index].filter(Self.isImage).count
+                    MarkdownImageView(source: ImageSource(src: src, origin: origin), alt: alt, src: src) { onOpen?(image) }
+                        .frame(width: cap)
+                        // The row's text lines up with the picture's top, not its bottom.
+                        .alignmentGuide(.firstTextBaseline) { $0[.top] + fontSize }
+                } else if case .paragraph(let words) = piece {
+                    CappedWidth(max: cap) {
+                        Text(MarkdownParser.inline(words, linksAsText: linksAsText))
+                            .romeFont(fontSize, weight)
+                            .lineSpacing(3)
+                            .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: frame)
         .padding(.vertical, 7)
+    }
+
+    /// A cell's text and pictures in order, as a paragraph's are split
+    /// (`MarkdownParser.splitImages`): `.paragraph` and `.image` pieces.
+    nonisolated static func pieces(_ cell: String) -> [MarkdownBlock] {
+        cell.contains("![") ? MarkdownParser.splitImages(cell) : [.paragraph(cell)]
+    }
+
+    nonisolated private static func isImage(_ piece: MarkdownBlock) -> Bool {
+        if case .image = piece { return true }
+        return false
+    }
+
+    /// The pictures in the cells, row by row from the header, each row left
+    /// to right. A picture's place here is its page in the message's viewer.
+    nonisolated static func images(header: [String], rows: [[String]]) -> [(alt: String, src: String)] {
+        ([header] + rows).flatMap { row in
+            row.flatMap { cell in
+                pieces(cell).compactMap { piece -> (alt: String, src: String)? in
+                    if case .image(let alt, let src) = piece { return (alt, src) }
+                    return nil
+                }
+            }
+        }
+    }
+
+    /// For each row, the header first, where each cell's pictures start in
+    /// `images(header:rows:)`.
+    nonisolated static func firstImages(header: [String], rows: [[String]]) -> [[Int]] {
+        var next = 0
+        return ([header] + rows).map { row in
+            row.map { cell in
+                defer { next += pieces(cell).filter(isImage).count }
+                return next
+            }
+        }
     }
 
     /// "Header: value, Header: value" for one row, as plain text.

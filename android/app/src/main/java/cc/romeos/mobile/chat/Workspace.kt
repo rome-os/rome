@@ -16,6 +16,8 @@ import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.ChatGptLogin
+import cc.romeos.mobile.settings.ClaudeLogin
+import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -262,9 +264,16 @@ class Workspace(
     /** The AI accounts and default model, for Settings' AI Tools row and page. */
     val aiModel = AiModelStore(api, scope)
 
+    /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
+    val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))
+
     private val _chatGptLogin = MutableStateFlow<ChatGptLogin?>(null)
     /** A ChatGPT login in progress on Settings' page; kept here, so turning the phone keeps its code. */
     val chatGptLogin: StateFlow<ChatGptLogin?> = _chatGptLogin.asStateFlow()
+
+    private val _claudeLogin = MutableStateFlow<ClaudeLogin?>(null)
+    /** A Claude login in progress on Settings' page, with its socket; kept here, so turning the phone keeps it. */
+    val claudeLogin: StateFlow<ClaudeLogin?> = _claudeLogin.asStateFlow()
 
     fun openSettings() {
         setSettings(listOf(SettingsPage.Main))
@@ -287,6 +296,18 @@ class Workspace(
             }
             _chatGptLogin.value = login.also { it.start() }
         }
+        if (page == SettingsPage.ClaudeLogin) {
+            lateinit var login: ClaudeLogin
+            login = ClaudeLogin(api, scope) { status ->
+                aiModel.update(status)
+                aiModel.refreshSoon()
+                scope.launch {
+                    delay(LOGIN_DONE_HOLD)
+                    if (_claudeLogin.value === login && _settings.value.lastOrNull() == SettingsPage.ClaudeLogin) settingsBack()
+                }
+            }
+            _claudeLogin.value = login.also { it.start() }
+        }
         setSettings(_settings.value + page)
     }
 
@@ -299,12 +320,16 @@ class Workspace(
         setSettings(emptyList())
     }
 
-    /** A ChatGPT login whose page left the stack stops, on the server too. */
+    /** A login whose page left the stack stops, on the server too. */
     private fun setSettings(pages: List<SettingsPage>) {
         _settings.value = pages
         if (SettingsPage.ChatGptLogin !in pages) {
             _chatGptLogin.value?.cancel()
             _chatGptLogin.value = null
+        }
+        if (SettingsPage.ClaudeLogin !in pages) {
+            _claudeLogin.value?.stop()
+            _claudeLogin.value = null
         }
     }
 
@@ -324,8 +349,25 @@ class Workspace(
         if (_task.value != null) closeTask() else closeAgentPage()
     }
 
+    /** The app is in front: the live socket runs. */
+    private var inFront = true
+
+    /**
+     * The Rome restarted on a new release, after an upgrade from this phone: every store reads again
+     * from the new process, and the live socket starts over. Settings' version is read again.
+     */
+    fun restarted() {
+        if (inFront) live.resume()
+        refreshChats()
+        refreshArchived()
+        scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
+    }
+
     fun foreground(on: Boolean) {
+        inFront = on
         if (on) {
+            // Back from a connect's page in the browser.
+            connections.returned()
             live.resume()
             refreshChats()
             // Back in front, the chat opens again: what arrived meanwhile is unread.
@@ -400,6 +442,8 @@ class Workspace(
 
     fun close() {
         _chatGptLogin.value?.cancel()
+        _claudeLogin.value?.stop()
+        connections.stop()
         _current.value?.stop()
         _task.value?.stop()
         _tasks.value?.stop()

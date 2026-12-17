@@ -47,10 +47,10 @@ device's name, platform, and status. The status is the dot on the device's icon,
 with no words beside it. A device that is not connected also shows when it was
 last active, from the `last_used_at` of Cloud's device list, which moves each
 time the device signs in to Cloud. It tells apart devices with the same name.
-**Link device** sits under the cards and opens a menu of platforms. macOS and iOS
-open the Rome download page, Linux opens the
-[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Windows
-and Android show as coming soon. Each card's menu renames the device or removes
+**Link device** sits under the cards and opens a menu of platforms. macOS, iOS
+and Windows open the Rome download page, Linux opens the
+[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Android
+shows as coming soon. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
@@ -1247,6 +1247,12 @@ If you have revision 2 and receive `diff` at 4 or `unchanged` at 3, you missed a
 Subtree reads, unselected windows and truncated reads return available lines without a revision. Even a text preview cut at 160 Unicode scalars can set `truncated`. The next complete read of that selected window returns a fresh full tree. Element numbers expire after 15 seconds.
 
 Discovery has a time limit. A missing entry does not prove a window closed. Refresh the same window to check for late arrivals. Focus never redirects input.
+
+An app that just launched can show a window before its content mounts. Bind reads such a window a second time after 300 milliseconds. If the first `bind` after `exec` opens an app or a URL still returns only a toolbar or empty groups, wait briefly. Then call `computer.refresh` with `full: true`.
+
+For a field in a web page, click it and send `type_text`. Send `key_press` with `cmd+a` first to replace existing text. Use `set_value` for native desktop controls.
+
+A SwiftUI button that rebuilds its view can return `action_outcome_unknown` even when the press landed. The error reports `completedSteps` and `failedStep`, and no later step runs. Call `computer.refresh` with `full: true` and check the state before you retry. For a fast run of such buttons, click coordinates instead.
 
 For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"session":"s1","windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
 

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -17,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicReference
 
 class ChatGptLoginTest {
     private val server = MockWebServer()
@@ -37,11 +39,15 @@ class ChatGptLoginTest {
         server.enqueue(ok("""{"userCode":"K7QX-49PM","verificationUrl":"https://auth.openai.com/codex/device"}"""))
         server.enqueue(ok("""{"codex":{"loggedIn":false},"codexDeviceLogin":{"running":true}}"""))
         server.enqueue(ok("""{"codex":{"loggedIn":true}}"""))
-        var connected: AiToolsStatus? = null
-        val login = ChatGptLogin(api(), scope, pollMillis = 1) { connected = it }
+        // Told on the login's own thread, just after its phase: the test waits for both.
+        val connected = AtomicReference<AiToolsStatus?>(null)
+        val login = ChatGptLogin(api(), scope, pollMillis = 1) { connected.set(it) }
         login.start()
-        withTimeout(5_000) { login.phase.first { it == ChatGptLogin.Phase.Connected } }
-        assertEquals(true, connected?.codex?.loggedIn)
+        withTimeout(5_000) {
+            login.phase.first { it == ChatGptLogin.Phase.Connected }
+            while (connected.get() == null) delay(5)
+        }
+        assertEquals(true, connected.get()?.codex?.loggedIn)
         assertEquals("/api/ai-tools/codex/device-login/start", server.takeRequest().url.encodedPath)
     }
 

@@ -13,6 +13,8 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -230,7 +232,10 @@ class ChatStore(
         return found.firstId != null
     }
 
-    /** Reads the newest page and whether a turn runs. */
+    /**
+     * Reads the newest page and whether a turn runs, both at once: the list waits one round
+     * trip, not two. A failed read of the turns keeps what was known (iOS `refreshRunning`).
+     */
     fun refresh() {
         if (blank) return
         if (refreshing?.isActive == true) {
@@ -241,7 +246,17 @@ class ChatStore(
             do {
                 refreshAgain = false
                 try {
-                    val page = api.messages(sessionId)
+                    val (page, turns) = coroutineScope {
+                        val turns = async {
+                            try {
+                                api.activeTurns(sessionId)
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                null
+                            }
+                        }
+                        api.messages(sessionId) to turns.await()
+                    }
                     val known = messages.map { it.id }.toSet()
                     // Replies a read brings count like live ones; the first read only shows the chat.
                     val arrived = _state.value.loaded && page.messages.any { it.id !in known && !it.isUser && !it.isTrace }
@@ -254,8 +269,8 @@ class ChatStore(
                         openedThrough = UnreadAtOpen.newest(page.messages)
                         settleUnread()
                     }
-                    val running = api.activeTurns(sessionId).any { it.quiet != true }
                     publish {
+                        val running = turns?.any { turn -> turn.quiet != true } ?: it.running
                         it.copy(
                             loaded = true,
                             failed = false,

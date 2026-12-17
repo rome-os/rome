@@ -70,6 +70,7 @@ Both providers use one set of names: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `G
 
 - With `tools: []`, an agent cannot read or write files, run commands, or search the web on either provider. It acts only through Rome tools.
 - On Claude, each name is one tool, and the agent gets exactly the tools it lists.
+- On Claude, `Bash` runs each command in the foreground, for at most one hour. Claude's background commands are off: Rome closes an idle chat's Claude process soon after a turn ends, which would stop the command before its result reached anyone.
 - On Codex, a name grants a Codex capability, and some capabilities are coarser than the names. The table below lists them.
 - Codex has one shell for reading files, searching, and running commands. Any of `Read`, `Glob`, `Grep`, or `Bash` gives the agent that shell, and the shell can write files. An agent that must not run commands on Codex declares none of the four.
 - Codex offers its patch tool on every thread. An agent with no `Write`, `Edit`, or shell name runs in Codex's read-only sandbox, which rejects every patch.

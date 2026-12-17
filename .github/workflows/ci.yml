@@ -353,7 +353,10 @@ jobs:
       # revisit the number, or checkout and install fail on the workspace mount
       # with permission errors that name none of this.
       options: --user 1001
-    timeout-minutes: 10
+    # Three Playwright suites run back to back. On a typical runner the job
+    # takes about 8.5 minutes, and some GitHub-hosted runners run the same
+    # tests about 1.6 times slower, which pushes the job to 10 minutes or more.
+    timeout-minutes: 15
     # A container job runs `run:` steps under `sh -e`, not the `bash -e` the
     # host runner gives every other job in this file. The image ships bash, so
     # name it here rather than writing POSIX shell in one job and bash in the

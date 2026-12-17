@@ -4,6 +4,10 @@ A native Jetpack Compose app for Rome, drawn with Material 3. It signs in throug
 
 Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs the phone in once in a Custom Tab (PKCE, client `rome-mobile-android`), and the app then trades a Cloud authorization for a `rome_session` on the instance. The app opens the instance it used last, else the only running one, else it lists them.
 
+## Updating the Rome
+
+The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/README.md`, "Instance versions"). `UpdateGate` holds two minimum releases, the iOS app's: below `BLOCKING_MINIMUM` the update page covers the app until the Rome is updated, with Switch instance and Sign out still there. Below `MINIMUM` only, the page asks once and the upgrade runs in the background. A Rome at or above both that is behind its latest release gets one row in the drawer: a tap asks to confirm, the upgrade runs in the background, the row shows its progress and offers Retry on a failure, and "{Agent} updated to X" shows once above the composer when it lands. An upgrade this phone started is remembered per Rome, so a relaunch goes back to waiting. When the iOS app raises its minimums, raise these with it. The app's own update from its GitHub releases is apart from this (`update/`, see Release).
+
 ## Layout
 
 | Path | What it holds |
@@ -14,6 +18,8 @@ Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs 
 | `app/src/main/java/cc/romeos/mobile/agent` | The Agent page's data: the chat's task list (`TaskListStore`), its task links' live names and statuses (`TaskLinkStore`), its outputs (`OutputsStore`), the Concierge's status line and row rules (`AgentModel`) |
 | `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
 | `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`) |
+| `app/src/main/java/cc/romeos/mobile/romeupdate` | Updating the open Rome (the server): the minimum releases and rules (`UpdateGate`), and the upgrade through Rome Cloud (`InstanceUpdater`) |
+| `app/src/main/java/cc/romeos/mobile/update` | Updating this app from its GitHub releases (`AppUpdater`, `ReleaseFeed`) |
 | `app/src/main/java/cc/romeos/mobile/ui` | Compose screens, bubbles, cards, the composer and the theme |
 
 ## Build and test
@@ -32,7 +38,13 @@ A pushed `android-vX.Y.Z` tag publishes the app on a GitHub release (`.github/wo
 
 The release key is a PKCS12 keystore with the key `rome`, kept in the secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` (the store and key password) of the repository environment `android-release`, which the workflow needs. That environment lets only `main` and `android-v*` tags deploy, so a run from another branch never reaches the key. Gradle signs a release build only when `ROME_ANDROID_KEYSTORE` and `ROME_ANDROID_KEYSTORE_PASSWORD` are set, so a local `assembleRelease` comes out unsigned.
 
+The release app updates itself from these releases (`update/`). At each start it reads the `android-v*` tags from the GitHub API, takes the newest above its version code whose release has a `SHA256SUMS`, and offers it in a sheet, once per version. Settings › Version looks again on a tap. Update streams the APK into a `PackageInstaller` session, commits it only when it matches `SHA256SUMS`, and Android installs it over the app only when it carries the same signature. A phone that does not let Rome install apps yet opens that setting first, and the update goes on when the guardian comes back with it on. With `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, Android 12 and later install the update without asking: on Android 16 that held for the first update of an APK a browser installed and for the updates after it. Android 11 and older show Android's confirm page for each update. Debug builds never look: they are a different app.
+
 The release app is `cc.romeos.mobile`, named "Rome". The debug app `cc.romeos.mobile.dev`, "Rome Dev", stays installed next to it, signed in on its own. Both take the sign-in callback `cc.romeos.mobile:/oauth/callback`, so with both installed Android asks which app opens it: pick the app that started the sign-in.
+
+## On a foldable or a tablet
+
+Layout goes by the window's width, never by the device, as the iOS app does on an iPad (`ui/Layout.kt`). From Material's medium width (600 dp: an unfolded foldable, a tablet, a wide window) the chat list is pinned beside the page, and the header's menu button slides it away and back; it steps aside while the Agent page is open. A narrower window (a phone, a foldable's outer screen, half of a split screen) slides the list out as a drawer. Both widths are one tree in `ChatShell` that only changes widths, and the activity handles size changes itself, so folding, unfolding and resizing keep the open page, the keyboard and the text being typed. A conversation keeps one centered column of `Layout.ReadableWidth` (720 dp) at most, and on a wide window Settings open as a dialog in the middle rather than over the whole app. A phone stays in portrait, as the iPhone app does; a screen whose shorter side is 600 dp or more turns freely. Check a layout change on a foldable (`pixel_9_pro_fold`, `adb emu fold` and `adb emu unfold`) and a tablet (`pixel_tablet`) emulator too.
 
 ## Run on an emulator
 

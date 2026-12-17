@@ -6,6 +6,7 @@ activityCompose = "1.13.0"
 lifecycle = "2.11.1"
 navigation3 = "1.2.2"
 browser = "1.10.0"
+window = "1.5.1"
 coreKtx = "1.19.1"
 splashscreen = "1.2.0"
 coroutines = "1.11.0"
@@ -26,8 +27,10 @@ androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", 
 androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
 androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
+androidx-window = { module = "androidx.window:window", version.ref = "window" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-material3-adaptive = { module = "androidx.compose.material3.adaptive:adaptive" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }

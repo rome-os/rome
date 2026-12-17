@@ -37,9 +37,10 @@ export interface ConnectionsRepository {
   /** The connection, other than `exceptId`, holding a grant in any state but
    *  "unauthorized" that reaches `account`, or null. */
   reaching(account: GrantAccount, exceptId: ConnectionId): Promise<ConnectionId | null>;
-  /** The grants, outside `exceptId`, held in any state but "unauthorized" with
-   *  a profile and no stored account: those the boot pass left without one. */
-  heldWithoutAccount(exceptId: ConnectionId): Promise<GrantRecord[]>;
+  /** The grants, outside `exceptId` when given, held in any state but
+   *  "unauthorized" with a profile and no stored account: those the boot pass
+   *  left without one. */
+  heldWithoutAccount(exceptId?: ConnectionId): Promise<GrantRecord[]>;
   /** Run `fn` inside one synchronous transaction. Any throw rolls the whole
    *  scope back. */
   transaction<T>(fn: (tx: DrizzleTx) => T): T;

@@ -202,6 +202,8 @@ fun ThreadLayer(
     top: Dp,
     /** How far up they end: over the composer, which floats over the chain too. */
     bottom: Dp,
+    /** The padding on each side that keeps the rows in the chat's readable column. */
+    side: Dp,
     onLoad: (ThreadFocus.Side) -> Unit,
     onRetry: () -> Unit,
     onClose: () -> Unit,
@@ -286,7 +288,7 @@ fun ThreadLayer(
         }
         LazyColumn(
             state = list,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = room, bottom = room),
+            contentPadding = PaddingValues(start = side, end = side, top = room, bottom = room),
             modifier = Modifier
                 .fillMaxSize()
                 .endsTextSelectionOnTap(selection)

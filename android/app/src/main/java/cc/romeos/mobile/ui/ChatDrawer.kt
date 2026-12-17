@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import cc.romeos.mobile.romeupdate.InstanceUpdater
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,12 +95,16 @@ fun ChatDrawer(
     open: Boolean,
     /** The chat on screen. */
     currentId: String?,
+    /** Pinned beside the page on a wide window, rather than in the drawer's sheet. */
+    pinned: Boolean = false,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
     /** The account row: the app's Settings. */
     onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
     onSettings: (ConciergeChat) -> Unit = {},
+    /** The open Rome's release: its row offers a newer one, and shows a background upgrade. */
+    romeUpdate: InstanceUpdater? = null,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -127,7 +135,7 @@ fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    ModalDrawerSheet(drawerContainerColor = colors.board) {
+    DrawerContainer(pinned, colors.board) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             DrawerItem(
                 title = stringResource(R.string.chat),
@@ -206,10 +214,28 @@ fun ChatDrawer(
                     }
                 }
             }
+            // The open Rome behind its latest release, or updating in the background.
+            romeUpdate?.let { updater ->
+                val updateRow = updater.status.collectAsStateWithLifecycle().value.rowState
+                val agentName by workspace.agentName.collectAsStateWithLifecycle()
+                updateRow?.let { DrawerUpdateRow(updater, it, agentName) }
+            }
             AccountRow(name = workspace.name, host = workspace.api.originUrl.host, onClick = onAppSettings)
         }
     }
     RetireDialogs(retire, scope)
+}
+
+/** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
+@Composable
+private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable () -> Unit) {
+    if (pinned) {
+        Surface(color = color, modifier = Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
+        }
+    } else {
+        ModalDrawerSheet(drawerContainerColor = color) { content() }
+    }
 }
 
 /**

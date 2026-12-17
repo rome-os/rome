@@ -2370,6 +2370,12 @@ it("expires an audited batch before dispatch and preserves the index of a failin
       error: { details: { completedSteps: 1, failedStep: 1 } },
     });
     expect(helper.act).toHaveBeenCalledTimes(1);
+    helper.act.mockRejectedValueOnce(
+      new ComputerUseError("action_outcome_unknown", { completedSteps: 1 }),
+    );
+    expect(await runHost(host, "computer.act", args)).toMatchObject({
+      error: { details: { code: "action_outcome_unknown", completedSteps: 1, failedStep: 1 } },
+    });
     for (const code of ["element_unavailable", "capture_limit"] as const) {
       helper.act.mockRejectedValueOnce(new ComputerUseError(code, { completedSteps: 2 }));
       const result = await runHost(host, "computer.act", { ...args });
