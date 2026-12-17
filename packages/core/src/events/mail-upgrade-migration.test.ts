@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
@@ -29,7 +30,7 @@ describe("mail upgrade migration", () => {
   });
 
   it("puts mail owed before the upgrade in line ahead of new mail of the same mailbox", async () => {
-    const sqlite = testDb.db.$client;
+    const sqlite = (testDb.db as unknown as { $client: Database.Database }).$client;
     const at = Date.now() - 60_000;
     sqlite
       .prepare(
