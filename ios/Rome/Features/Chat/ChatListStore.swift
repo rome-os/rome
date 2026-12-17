@@ -69,9 +69,12 @@ final class ChatListStore {
     func kind(_ id: String) -> Kind? {
         guard let chat = chats[id] else { return nil }
         if isMain(id) { return .main }
-        if chat.triggerKind == ChatSession.taskChatTrigger { return .task }
-        if chat.agentName == ChatSession.conciergeAgent { return .topic }
-        return .other
+        switch chat.chatKind {
+        case "task": return .task
+        // Another person's main chat opens as a Concierge chat too.
+        case "topic", "main": return .topic
+        default: return .other
+        }
     }
 
     /// Reads the whole list, and returns once a read asked after this call

@@ -1381,6 +1381,8 @@ const session = (
     name,
     projectName,
     agentName: agentName ?? null,
+    // What core's chatKindOf answers for these seeds; a task chat sets its own.
+    kind: id === CONCIERGE_CHAT_ID ? "main" : agentName === CONCIERGE_AGENT_ID ? "topic" : "common",
     createdAt,
     activityAt,
     lastSeenActivityAt: activityAt,
@@ -1418,11 +1420,12 @@ const chatSessions: ChatSession[] = [
     model: "gpt-5.6-sol",
     reasoningEffort: "xhigh",
   },
-  { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge" },
+  { ...session("mock-chat-lisbon", "Lisbon flights"), triggerKind: "concierge", kind: "task" },
   // A task chat that is still working, for the chat list's Tasks section.
   {
     ...session("mock-task-running", "Compare standing desks"),
     triggerKind: "concierge",
+    kind: "task",
     running: true,
   },
   { ...session("mock-chat-3", "Weekly planning"), lastTurnFailed: true, model: "gemini-2.5-pro" },
@@ -1431,13 +1434,23 @@ const chatSessions: ChatSession[] = [
     ...session("mock-task-question", "Draft launch email"),
     awaitingGuardian: true,
     triggerKind: "concierge",
+    kind: "task",
   },
-  { ...session("mock-task-chat-table", "Book a table for Friday"), triggerKind: "concierge" },
+  {
+    ...session("mock-task-chat-table", "Book a table for Friday"),
+    triggerKind: "concierge",
+    kind: "task",
+  },
   {
     ...session("mock-task-chat-pr-review", "Review the open pull requests"),
     triggerKind: "concierge",
+    kind: "task",
   },
-  { ...session("mock-task-chat-visa", "Check the visa appointment"), triggerKind: "concierge" },
+  {
+    ...session("mock-task-chat-visa", "Check the visa appointment"),
+    triggerKind: "concierge",
+    kind: "task",
+  },
   // A chat that works in a folder on another computer groups under that folder.
   {
     ...session("mock-chat-device-folder", "Fix the flaky e2e test"),

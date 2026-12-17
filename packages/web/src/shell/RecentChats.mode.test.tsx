@@ -72,20 +72,17 @@ interface Row {
   awaitingGuardian?: boolean;
   lastTurnFailed?: boolean;
   unread?: boolean;
-  agentName?: string;
-  triggerKind?: string;
+  kind?: string;
   parentSessionId?: string;
 }
 
-const CONCIERGE_AGENT = "core:concierge";
-
 function chat(id: string, name: string, extra: Partial<Row> = {}): Row {
-  return { id, name, ...extra };
+  return { id, name, kind: "common", ...extra };
 }
-const mainChat = () => chat("concierge", "Concierge", { agentName: CONCIERGE_AGENT });
-const topic = (id: string, name: string) => chat(id, name, { agentName: CONCIERGE_AGENT });
+const mainChat = () => chat("concierge", "Concierge", { kind: "main" });
+const topic = (id: string, name: string) => chat(id, name, { kind: "topic" });
 const task = (id: string, name: string, extra: Partial<Row> = {}) =>
-  chat(id, name, { triggerKind: "concierge", ...extra });
+  chat(id, name, { kind: "task", ...extra });
 
 /** What `/api/settings` answers: Chat and Agent unless a test says otherwise. */
 let served: Record<string, unknown> = {};
@@ -490,7 +487,7 @@ describe("Chat mode", () => {
       topic("topic-1", "Calendar"),
       task("task-1", "Find flights"),
       chat("mine", "My chat"),
-      chat("fork-1", "A fork", { parentSessionId: "mine" }),
+      chat("fork-1", "A fork", { kind: "fork", parentSessionId: "mine" }),
     ]);
     const user = userEvent.setup();
     open("/chat/mine");

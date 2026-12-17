@@ -248,6 +248,8 @@ function renderChatComponent(
     conciergeChats?: Array<Record<string, unknown>>;
     // The installed apps `/api/apps` lists.
     apps?: Array<Record<string, unknown>>;
+    // What `GET /api/chat/sessions/:id` answers for a chat; any other is not found.
+    sessionReads?: Record<string, Record<string, unknown>>;
   },
   initialEntry: string | { pathname: string; state: Record<string, unknown> } = "/chat",
 ) {
@@ -305,6 +307,10 @@ function renderChatComponent(
     }
     if (url === "/api/chat/sessions") {
       return Response.json(homeData?.sessions ?? []);
+    }
+    const read = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
+    if (read && homeData?.sessionReads?.[decodeURIComponent(read)]) {
+      return Response.json(homeData.sessionReads[decodeURIComponent(read)]);
     }
     if (/\/api\/chat\/sessions\/[^/]+\/messages(\?.*)?$/.test(url)) {
       if (url.includes("/concierge/messages") && !conciergeExists) {
@@ -405,6 +411,30 @@ describe("ChatComponent Concierge chats", () => {
     );
     await act(async () => {});
     expect(screen.getByTestId("session-chat").getAttribute("data-variant")).toBe("default");
+  });
+
+  it("shows another owner's topic chat and an archived topic chat as Concierge chats", async () => {
+    // Neither is in the signed-in person's list: the chat's own read says what it is.
+    const reads = [
+      { id: "other-topic", name: "Heyu", kind: "topic" },
+      {
+        id: "archived-topic",
+        name: "Trips",
+        kind: "topic",
+        archivedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ];
+    for (const read of reads) {
+      renderChatComponent(
+        { sessionId: read.id },
+        { sessions: [], projects: [], sessionReads: { [read.id]: read } },
+        `/chat/${read.id}`,
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("session-chat").getAttribute("data-variant")).toBe("concierge"),
+      );
+      cleanup();
+    }
   });
 
   it("opens a chat on a connection read only, with no composer", async () => {
@@ -825,6 +855,21 @@ describe("ChatComponent Concierge", () => {
     expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
     expect(screen.queryByText("What's on your mind?")).toBeNull();
     expect(screen.queryByRole("button", { name: /working folder/i })).toBeNull();
+  });
+
+  it("greets another person's blank main chat as a main chat, by the kind its read says", async () => {
+    const id = "concierge-v-ann";
+    renderChatComponent(
+      { sessionId: id },
+      {
+        sessions: [],
+        projects: [],
+        sessionReads: { [id]: { id, name: "Main chat", kind: "main" } },
+      },
+      `/chat/${id}`,
+    );
+    expect(await screen.findByRole("heading", { name: "What should we get done?" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "What's this topic about?" })).toBeNull();
   });
 });
 

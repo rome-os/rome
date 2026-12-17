@@ -60,7 +60,6 @@ import { isChatSearchShortcut, chatSearchShortcutForPlatform } from "@/lib/chat-
 import {
   activeSessionFromPath,
   type ChatKind,
-  chatKind,
   chatPath,
   sessionActivityTime,
 } from "@/lib/chat-session";
@@ -696,7 +695,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     const chats: SearchEntry[] = [];
     const tasks: SearchEntry[] = [];
     const add = (session: ChatSession, match: SearchEntry["match"]) => {
-      const entries = chatKind(session, mainChatId) === "task" ? tasks : chats;
+      const entries = session.kind === "task" ? tasks : chats;
       if (entries.length < MAX_CHAT_RESULTS) entries.push({ session, match });
     };
     for (const session of matchingSessions) add(session, matchBySession.get(session.id));
@@ -707,14 +706,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       if (!titleMatched.has(match.session.id)) add(match.session, match.message);
     }
     return { visibleEntries: chats, taskEntries: tasks };
-  }, [
-    contentMatches,
-    contentSearchQuery,
-    mainChatId,
-    matchingSessions,
-    normalizedQuery,
-    trimmedQuery,
-  ]);
+  }, [contentMatches, contentSearchQuery, matchingSessions, normalizedQuery, trimmedQuery]);
 
   const queryTerms = useMemo(
     () => (normalizedQuery ? normalizedQuery.split(/\s+/) : []),
@@ -1059,7 +1051,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
   });
 
   const chatRow = (entry: SearchEntry) => {
-    const kind = chatKind(entry.session, mainChatId);
+    const kind = entry.session.kind;
     const appId = kind === "topic" ? entry.session.appId : null;
     const app = appId ? apps?.find((candidate) => candidate.id === appId) : undefined;
     return (

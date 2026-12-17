@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentMention, ChatSession } from "@/lib/chat-types";
-import { chatKind, isProjectChat } from "@/lib/chat-session";
+import { type ChatKind, isProjectChat } from "@/lib/chat-session";
 import { getSession, listChatAgents } from "@/lib/chat-api";
 import { artifactOwnerId } from "@/lib/artifact-name";
 import { prettyAgentName } from "@/lib/agent-name";
@@ -39,11 +39,8 @@ export interface SessionIdentity {
   taskOf: { conciergeChatId: string; conciergeChatName: string; main: boolean } | null;
   /** The chat's project, as the chat list names it, or null while loading. */
   projectPath: string | null;
-  /**
-   * Whether the session is a Concierge chat, read from the session itself, so
-   * an archived topic chat, which no active list holds, counts too.
-   */
-  isConciergeSession: boolean;
+  /** What kind the chat is, as core says, or null while it is read. */
+  kind: ChatKind | null;
   /**
    * What the chat is pinned to while it does not follow the default provider,
    * or null while it follows it. docs/domains/agents.md#pinned-chat
@@ -97,7 +94,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
   const [isTaskChat, setIsTaskChat] = useState(false);
   const [taskOf, setTaskOf] = useState<SessionIdentity["taskOf"]>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
-  const [isConciergeSession, setIsConciergeSession] = useState(false);
+  const [kind, setKind] = useState<ChatKind | null>(null);
   const [pinnedModel, setPinnedModel] = useState<SessionIdentity["pinnedModel"]>(null);
   // The session id whose first fetch has settled (success or failure). Keyed by
   // id so switching sessions is "loading" again with no reset-effect flash.
@@ -116,7 +113,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
       setPinnedAt(null);
       setForkable(false);
       setProjectPath(null);
-      setIsConciergeSession(false);
+      setKind(null);
       setPinnedModel(null);
       return;
     }
@@ -144,11 +141,11 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setReasoningEffort(session?.reasoningEffort ?? null);
         setArchivedAt(session?.archivedAt ?? null);
         setPinnedAt(session?.pinnedAt ?? null);
-        setForkable(!!session && isProjectChat(chatKind(session)));
-        setIsTaskChat(!!session && chatKind(session) === "task");
+        setForkable(!!session && isProjectChat(session.kind));
+        setIsTaskChat(session?.kind === "task");
         setTaskOf(session?.taskOf ?? null);
         setProjectPath(session?.projectPath ?? null);
-        setIsConciergeSession(!!session && chatKind(session) === "topic");
+        setKind(session?.kind ?? null);
         setPinnedModel(pinnedModelOf(session));
         const agentName = session?.agentName ?? null;
         if (!agentName) {
@@ -181,7 +178,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
           setForkable(false);
           setIsTaskChat(false);
           setTaskOf(null);
-          setIsConciergeSession(false);
+          setKind(null);
           setPinnedModel(null);
         }
       }
@@ -212,11 +209,11 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
         setReasoningEffort(session?.reasoningEffort ?? null);
         setArchivedAt(session?.archivedAt ?? null);
         setPinnedAt(session?.pinnedAt ?? null);
-        setForkable(!!session && isProjectChat(chatKind(session)));
-        setIsTaskChat(!!session && chatKind(session) === "task");
+        setForkable(!!session && isProjectChat(session.kind));
+        setIsTaskChat(session?.kind === "task");
         setTaskOf(session?.taskOf ?? null);
         setProjectPath(session?.projectPath ?? null);
-        setIsConciergeSession(!!session && chatKind(session) === "topic");
+        setKind(session?.kind ?? null);
         setPinnedModel(pinnedModelOf(session));
       } catch {
         // Best effort; the next mount / event reconciles.
@@ -249,7 +246,7 @@ export function useSessionIdentity(sessionId: string | null | undefined): Sessio
     isTaskChat,
     taskOf,
     projectPath,
-    isConciergeSession,
+    kind,
     pinnedModel,
     applySession,
   };

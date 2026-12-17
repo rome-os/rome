@@ -482,6 +482,8 @@ const sessionSelectFields = {
   // Read to keep a Concierge or task chat from everyone but its owner.
   ownerKey: romeSessions.ownerKey,
   triggerKind: romeSessions.triggerKind,
+  // A promoted fork keeps its parent, which makes it a fork chat.
+  parentSessionId: romeSessions.parentSessionId,
   archivedAt: romeSessions.archivedAt,
   pinnedAt: romeSessions.pinnedAt,
   appId: romeSessions.appId,

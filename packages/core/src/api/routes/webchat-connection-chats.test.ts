@@ -100,6 +100,15 @@ describe("a chat on a connection on the chat routes", () => {
     expect((await request(guardian, at("/messages"))).status).toBe(200);
   });
 
+  it("reads as a topic chat, a channel and a platform thread in it alike", async () => {
+    // Both rows record the main agent, and the thread names the channel as its parent.
+    await expect((await request(guardian, at())).json()).resolves.toMatchObject({
+      kind: "topic",
+    });
+    const thread = await request(guardian, `/chat/sessions/${encodeURIComponent(threadId)}`);
+    await expect(thread.json()).resolves.toMatchObject({ id: threadId, kind: "topic" });
+  });
+
   it("refuses a message from the dashboard", async () => {
     const sent = await request(guardian, at("/turns"), json("POST", { message: "Hi" }));
     expect(sent.status).toBe(409);

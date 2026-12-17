@@ -4815,14 +4815,14 @@ describe("Chat header archive of a Concierge topic chat", () => {
     ]);
   });
 
-  it("asks before unarchiving an archived topic chat that opens as an ordinary chat", async () => {
-    // An archived topic chat is in no active list, so the chat page opens it
-    // without the Concierge variant; the session itself says what it is.
+  it("asks before unarchiving an archived topic chat", async () => {
+    // An archived topic chat is still a topic chat, so the chat page opens it
+    // as a Concierge chat.
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Calendar",
       pinnedAgentMention: null,
       archivedAt: "2026-11-01T00:00:00.000Z",
-      isConciergeSession: true,
+      kind: "topic",
     });
     work.answer = {
       follows: [],
@@ -4830,7 +4830,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
       movedFollows: [{ source: "gmail", label: "Gmail", target: "me@example.com" }],
     };
     const user = userEvent.setup();
-    renderChat(<Chat sessionId="topic-1" conciergeMainChatId="concierge" />);
+    renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await user.click(await screen.findByRole("button", { name: "archived.unarchive" }));
     const dialog = await screen.findByRole("dialog", {
       name: "recentChats.topicChatUnarchiveTitle",
@@ -4853,7 +4853,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
       sessionName: "Main chat",
       pinnedAgentMention: null,
       archivedAt: null,
-      isConciergeSession: true,
+      kind: "main",
     });
     const user = userEvent.setup();
     renderChat(<Chat sessionId="concierge" conciergeMainChatId="concierge" />);

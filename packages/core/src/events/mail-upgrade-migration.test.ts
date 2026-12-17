@@ -57,7 +57,7 @@ describe("mail upgrade migration", () => {
       data: { emailAddress: "a@x.com", messageId: "new" },
     });
     const seen: string[] = [];
-    subscription.attach((event) => {
+    subscription.attach(async (event) => {
       seen.push(String(event.data.messageId));
       return "taken";
     });
