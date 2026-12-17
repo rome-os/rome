@@ -59,7 +59,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Behavior at the edges
 
-1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, and each kind's tools. Not yet true.
+1. **It offers only what `index.ts` exports:** connect, reconnect and disconnect with state changes, a message arrived, a command arrived and a way to answer it, send as the account, each kind's tools, and what can be watched with each watched event. Not yet true.
 2. **This line moved to "What it uses".** It says what Connections takes from Apps, and the number stays so that no other line changes its number.
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
