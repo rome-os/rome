@@ -24,7 +24,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 | Action | `AuthActionButton` | `lg`, the full width of the column. One primary action. |
 | Other ways | text button | Optional. `text-ui` in `primary-text`, centered, underline on hover, under the action. |
 | Body | `p` | Optional. `text-ui` in `muted-foreground`, centered, as the lead under the title. |
-| Error | `FieldError`, `AuthError` or a `p role="alert"` | `text-aux` in `destructive-fg`, the same for every error, next to what failed: an error about a field is a `FieldError` under that field from the left edge; a failed action is an `AuthError` 8px under its button, centered; when the whole page is the failure, a `p role="alert"` centered right under the title, with no extra margin, before any way back. |
+| Error | `FieldError`, `AuthError` or a `p role="alert"` | `text-aux` in `destructive-fg`, the same for every error, next to what failed: an error about a field is a `FieldError` under that field from the left edge; a failed action is an `AuthError` 8px under its button, centered; when the whole page is the failure and a reason follows the title, as on `/callback`, that reason is a `p role="alert"` centered right under the title, with no extra margin, before any way back. When the title already says what failed, as on `/join` with a dead link, the line under it is a description in the usual style, not an error. |
 | Foot | `LanguageSwitcher` | At the bottom of the screen, centered. |
 
 ## Decisions
