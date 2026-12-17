@@ -11,10 +11,10 @@ UPDATE `event_deliveries` SET `delivery_key` = json_extract(`delivery_key`, '$[1
 UPDATE `event_deliveries` SET `event_id` = json_array(json_extract(`event_id`, '$[1]'), json_extract(`event_id`, '$[2]'))
   WHERE `consumer` LIKE 'core:mail:%' AND json_valid(`event_id`) AND json_array_length(`event_id`) = 3;
 --> statement-breakpoint
--- Each owed event gets its publish record (consumer "", naming who is owed it), so the
+-- Each owed event gets its publish record (consumer "", payload {}), so the
 -- Connector publishing it again is a repeat. Its time is now, so it is kept a full eight days from the upgrade.
 INSERT OR IGNORE INTO `event_deliveries`
   (`consumer`, `event_id`, `topic`, `source`, `payload`, `emitted_at`, `delivery_key`, `attempts`, `next_attempt_at`, `created_at`)
-  SELECT '', `event_id`, `topic`, MIN(`source`), json_object('subscriptions', json_group_array(`consumer`)), MIN(`emitted_at`), '', 0,
+  SELECT '', `event_id`, `topic`, MIN(`source`), '{}', MIN(`emitted_at`), '', 0,
     CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER)
   FROM `event_deliveries` WHERE `consumer` <> '' GROUP BY `topic`, `event_id`;

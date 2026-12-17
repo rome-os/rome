@@ -345,6 +345,7 @@ import { startConciergeEvents } from "./concierge/events.js";
 import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import {
   MAIL_TOPICS_SETTING_KEY,
+  bootMailTopics,
   mailSubscriptionName,
   startConciergeFollowing,
   watchProvidersOf,
@@ -1409,12 +1410,13 @@ async function main() {
   // topic until answered, and handed to listeners (event-bus routines) once.
   const events = new Events(db);
   // Mail subscriptions are made before anything publishes, so no mail is
-  // missed; the mail reader attaches to them once connections are loaded.
+  // missed: every mail topic the Connector publishes, and the kept ones. The
+  // mail reader attaches to them once connections are loaded.
   const keptMailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
   const mailTopics = Array.isArray(keptMailTopics)
     ? keptMailTopics.filter((topic): topic is string => typeof topic === "string")
     : [];
-  for (const topic of mailTopics) {
+  for (const topic of bootMailTopics(mailTopics)) {
     try {
       events.subscribe(topic, mailSubscriptionName(topic));
     } catch (error) {

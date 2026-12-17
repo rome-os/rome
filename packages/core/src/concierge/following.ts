@@ -116,6 +116,20 @@ type MailEvent = {
  * published after a restart, before the sources are read again, is taken.
  */
 export const MAIL_TOPICS_SETTING_KEY = "mailCollectionTopics";
+/**
+ * The mail topics the Connector app publishes: Gmail's and Outlook's received
+ * message. Core subscribes to them at boot, with the kept ones, so mail
+ * published before the sources are first read is owed too. This goes away
+ * when Watch moves into core and each kind declares its topics.
+ */
+export const CONNECTOR_MAIL_TOPICS = [
+  "provider:event:google.gmail_new_message",
+  "provider:event:microsoft.outlook_new_message",
+] as const;
+/** Every mail topic core subscribes to at boot: the Connector's and the kept ones. */
+export const bootMailTopics = (kept: readonly string[]): string[] => [
+  ...new Set([...CONNECTOR_MAIL_TOPICS, ...kept]),
+];
 /** Who claims a shared subscription, for the connector's release (rome-os/rome#1658). */
 const CONSUMER = "core:concierge";
 /** Sources change with connections, so their list is reused for at most this long. */
@@ -2435,7 +2449,7 @@ export function startConciergeFollowing(
         });
       }
     };
-    for (const topic of mailTopics) subscribeMailTopic(topic);
+    for (const topic of bootMailTopics([...mailTopics])) subscribeMailTopic(topic);
   }
 
   deps.actions.register({

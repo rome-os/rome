@@ -6,6 +6,7 @@ import { ConciergeFollowItemsRepository } from "../db/repositories/concierge-fol
 import { createTestDb } from "../test/db.js";
 import type { Routine } from "../routines/types.js";
 import {
+  CONNECTOR_MAIL_TOPICS,
   type ConciergeFollowing,
   type ConciergeFollowingDeps,
   type ProviderSources,
@@ -2729,6 +2730,14 @@ describe("always-on mail collector", () => {
     // Delivered outside any action, so the connection's reads may wait for a worker.
     expect(s.queued).toEqual(["connector:connector_watch_normalize"]);
     expect(s.triaged).toEqual([]);
+    s.stop();
+  });
+
+  it("takes mail of the Connector's mail topics before any is kept or the sources are read", () => {
+    const s = setup({ catalog: mailCatalog(), collectMail: () => "r" });
+    for (const topic of CONNECTOR_MAIL_TOPICS) {
+      expect(mailConsumer(s).takes({ ...mailEvent({ id: "early" }), name: topic })).toBe(true);
+    }
     s.stop();
   });
 
