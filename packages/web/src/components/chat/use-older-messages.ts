@@ -55,6 +55,8 @@ interface UseOlderMessagesOptions {
 export interface OlderMessages {
   /** Remembers where a session's older history starts, from a newest-page response. */
   setCursor: (sessionId: string, cursor: string | null) => void;
+  /** Where a session's older history starts, as remembered: null when none is left or known. */
+  cursorOf: (sessionId: string) => string | null;
   /** Whether the session has older messages that are not loaded yet. */
   hasOlder: (sessionId: string) => boolean;
   /** Attach to an element placed at the top of the transcript. */
@@ -107,6 +109,8 @@ export function useOlderMessages(
     cursorsRef.current = next;
     setCursors(next);
   }, []);
+
+  const cursorOf = useCallback((id: string) => cursorsRef.current.get(id) ?? null, []);
 
   const hasOlder = useCallback((id: string) => !!cursors.get(id), [cursors]);
 
@@ -185,5 +189,5 @@ export function useOlderMessages(
     return () => observer.disconnect();
   }, [sessionId, sentinel, scroller, waiting, loading, retryBlocked, loadOlder]);
 
-  return { setCursor, hasOlder, sentinelRef, loadOlder };
+  return { setCursor, cursorOf, hasOlder, sentinelRef, loadOlder };
 }
