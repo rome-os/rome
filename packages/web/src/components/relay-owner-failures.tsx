@@ -56,7 +56,10 @@ function findKind(kinds: readonly KindEntry[], kind: string): KindEntry | undefi
 function timeAgo(at: number, now: number, locale: string): string {
   const seconds = Math.min(0, Math.round((at - now) / 1_000));
   const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  if (seconds > -60) return formatter.format(seconds, "second");
+  // "auto" would say "now"; seconds read better with their number.
+  if (seconds > -60) {
+    return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(seconds, "second");
+  }
   if (seconds > -3_600) return formatter.format(Math.ceil(seconds / 60), "minute");
   if (seconds > -86_400) return formatter.format(Math.ceil(seconds / 3_600), "hour");
   return formatter.format(Math.ceil(seconds / 86_400), "day");
