@@ -256,10 +256,10 @@ export function conciergeRoutes(
 
   // A Concierge chat's settings, the main chat's, a topic chat's or a chat on
   // a connection's: its name, working folders and instructions (notes and decisions;
-  // docs/domains/chats.md#chat-instructions). Every member reads and changes
-  // them, as for the chat's follows and tasks, and `canChangeInstructions`
-  // says whether the caller is the chat's own person, the only one who
-  // changes its instructions. 404 without the Concierge service.
+  // docs/domains/chats.md#chat-instructions). Everyone who opens the chat
+  // reads and changes them, its instructions included, as for the chat's
+  // follows and tasks. `canChangeInstructions` stays for native builds that
+  // read it, and is always true. 404 without the Concierge service.
   app.get("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -272,7 +272,7 @@ export function conciergeRoutes(
       workingFolders: settings.workingFolders,
       notes: settings.notes ?? "",
       decisions: settings.decisions ?? [],
-      canChangeInstructions: enteredOwnerKey(c) === owner,
+      canChangeInstructions: true,
       ...(fixedName(settings) ? { fixedName: true as const } : {}),
     } satisfies ConciergeChatSettings);
   });
@@ -282,9 +282,7 @@ export function conciergeRoutes(
   // replaces the notes and removeDecisions takes decisions out by id. 409
   // while it is archived, or when expectedWorkingFolders or expectedNotes is
   // no longer what is stored (code "conflict"); 400 with the reason for a
-  // value that fails its check, a new name for the main chat included; 403
-  // when someone other than the chat's own person changes its notes or
-  // decisions.
+  // value that fails its check, a new name for the main chat included.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -296,15 +294,6 @@ export function conciergeRoutes(
     const chatId = c.req.param("chatId");
     const owner = await concierge.ownerOfConciergeChat(chatId);
     if (owner === null) return c.json({ error: "No such Concierge chat" }, 404);
-    // A chat's instructions are its own person's words, as topic_update has
-    // it: another member never changes its notes or takes out a decision.
-    const own = enteredOwnerKey(c) === owner;
-    if ((update.notes !== undefined || update.removeDecisions !== undefined) && !own) {
-      return c.json(
-        { error: "Only the chat's own person changes its notes or decisions", code: "forbidden" },
-        403,
-      );
-    }
     try {
       const settings = await concierge.updateChatSettings(chatId, owner, {
         name: update.name,
@@ -314,7 +303,7 @@ export function conciergeRoutes(
         expectedNotes: update.expectedNotes,
         removeDecisions: update.removeDecisions,
       });
-      return c.json({ ...settings, canChangeInstructions: own } satisfies ConciergeChatSettings);
+      return c.json({ ...settings, canChangeInstructions: true } satisfies ConciergeChatSettings);
     } catch (error) {
       if (!(error instanceof ChatSettingsError)) throw error;
       const status = error.code === "not_found" ? 404 : error.code === "invalid" ? 400 : 409;

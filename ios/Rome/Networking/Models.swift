@@ -1348,8 +1348,8 @@ struct ChatSettings: Codable, Equatable, Sendable {
     var notes: String? = nil
     /// What the Concierge recorded in the chat, oldest first.
     var decisions: [ChatDecision]? = nil
-    /// The caller is the chat's own person, the only one who changes its
-    /// instructions.
+    /// The caller changes its instructions: always, except on an older
+    /// instance, which lets only the chat's own person.
     var canChangeInstructions: Bool? = nil
     /// The chat keeps its name, as a chat on a connection keeps its
     /// platform's. Absent from older instances.

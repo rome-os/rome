@@ -170,7 +170,7 @@ describe("ChatSettingsDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("shows another member the instructions read-only", async () => {
+  it("shows the instructions read-only when an older server says the caller cannot change them", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ canChangeInstructions: false }));
     render(<ChatSettingsDialog open chatId="topic-1" onClose={() => {}} />);
     expect(await screen.findByText("Only the chat's owner changes these.")).toBeTruthy();

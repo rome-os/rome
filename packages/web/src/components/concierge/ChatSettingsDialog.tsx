@@ -106,8 +106,9 @@ interface ChatSettingsDialogProps {
  * until Save, which sends only what the owner changed: a changed list or
  * notes go whole, with what the dialog read, so a change made meanwhile is
  * never overwritten; a removed decision goes by its id. The server checks a
- * newly added device folder and answers why it cannot use it. Only the chat's
- * own person changes its instructions: anyone else sees them read-only.
+ * newly added device folder and answers why it cannot use it. Everyone who
+ * opens the chat changes its instructions; an older server that answers
+ * `canChangeInstructions: false` gets them read-only.
  */
 export function ChatSettingsDialog({
   open,

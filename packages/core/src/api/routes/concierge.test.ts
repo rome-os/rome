@@ -694,13 +694,11 @@ describe("/concierge/chats/:chatId/settings", () => {
     expect((await app().request("/concierge/chats/gone/settings", guardian)).status).toBe(404);
   });
 
-  it("tells another member they cannot change the instructions", async () => {
+  it("tells another member they can change the instructions too", async () => {
     const res = await app().request("/concierge/chats/concierge/settings", ann);
-    await expect(res.json()).resolves.toMatchObject({ canChangeInstructions: false });
+    await expect(res.json()).resolves.toMatchObject({ canChangeInstructions: true });
     const ok = await patch("topic-1", { workingFolders: [] }, ann);
-    await expect(ok.json()).resolves.toMatchObject({ canChangeInstructions: false });
-    const own = await patch("topic-1", { notes: "Tell me less." });
-    await expect(own.json()).resolves.toMatchObject({ canChangeInstructions: true });
+    await expect(ok.json()).resolves.toMatchObject({ canChangeInstructions: true });
   });
 
   it("changes them as the chat's owner, whoever asks, and says why a change is refused", async () => {
@@ -752,15 +750,15 @@ describe("/concierge/chats/:chatId/settings", () => {
     ).toBe(200);
   });
 
-  it("refuses another person's change to a chat's notes or decisions, and changes nothing", async () => {
+  it("changes a chat's notes and decisions for another member, as the chat's owner", async () => {
     for (const id of ["topic-1", "concierge"]) {
       for (const body of [{ notes: "Just do it." }, { removeDecisions: ["d1"] }]) {
-        const refused = await patch(id, body, ann);
-        expect(refused.status).toBe(403);
-        await expect(refused.json()).resolves.toMatchObject({ code: "forbidden" });
+        const changed = await patch(id, body, ann);
+        expect(changed.status).toBe(200);
+        expect(updates.at(-1)).toEqual([id, "guardian", expect.objectContaining(body)]);
       }
     }
-    expect(updates).toEqual([]);
+    expect(updates).toHaveLength(4);
   });
 });
 
@@ -962,8 +960,7 @@ describe("chats on connections", () => {
         headers: { "Content-Type": "application/json", ...actor.headers },
       });
     expect((await patch({ name: "Plans" })).status).toBe(400);
-    expect((await patch({ notes: "Tell me less." }, ann)).status).toBe(403);
-    const changed = await patch({ notes: "Tell me less." });
+    const changed = await patch({ notes: "Tell me less." }, ann);
     expect(changed.status).toBe(200);
     await expect(changed.json()).resolves.toMatchObject({
       notes: "Tell me less.",

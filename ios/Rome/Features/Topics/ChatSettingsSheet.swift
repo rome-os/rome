@@ -19,8 +19,9 @@ struct ChatSettingsRequest: Identifiable, Equatable {
 /// recorded (docs/domains/chats.md#chat-instructions). The main Chat keeps its
 /// name. Changes wait for Save, which sends only what changed; when the
 /// folders or the notes changed elsewhere meanwhile, they are read again and
-/// the guardian is told. Only the chat's own person changes its instructions:
-/// anyone else reads them. An instance from before working folders has no
+/// the guardian is told. Everyone who opens the chat changes its instructions;
+/// an older instance lets only the chat's own person, and anyone else reads
+/// them. An instance from before working folders has no
 /// settings to read: a topic chat's Settings then renames it only.
 struct ChatSettingsSheet: View {
     let workspace: Workspace
@@ -43,7 +44,8 @@ struct ChatSettingsSheet: View {
     @State private var notice: String?
     @State private var loadFailed = false
 
-    /// The caller changes the instructions: only the chat's own person does.
+    /// The caller changes the instructions. An older instance says so only to
+    /// the chat's own person.
     private var canChange: Bool { loaded?.canChangeInstructions != false }
 
     /// The chat keeps its name: the app's, or a chat on a connection's, as the
@@ -332,7 +334,8 @@ enum ChatSettingsChanges {
 
     /// Only the fields that changed: a topic chat's name, the folders with
     /// the list as read, the notes with the notes as read, and the decisions
-    /// taken out. Instructions go only for the chat's own person.
+    /// taken out. Instructions go only when the instance lets the caller
+    /// change them.
     static func update(loaded: ChatSettings, main: Bool, name: String, folders: [WorkingFolder], notes: String, removed: [String]) -> ChatSettingsUpdate {
         var update = ChatSettingsUpdate()
         if !main, name != loaded.name { update.name = name }

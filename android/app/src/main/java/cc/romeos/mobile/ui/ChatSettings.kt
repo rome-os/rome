@@ -47,8 +47,9 @@ import java.time.format.DateTimeFormatter
  * and its instructions, the guardian's own notes and the decisions the Concierge recorded
  * (docs/domains/chats.md#chat-instructions). The main Chat keeps its name. Changes wait for
  * Save, which sends only what changed; when the folders or the notes changed elsewhere
- * meanwhile, they are read again and the guardian is told. Only the chat's own person changes
- * its instructions: anyone else reads them. What it shows and the edits live in [session],
+ * meanwhile, they are read again and the guardian is told. Everyone who opens the chat changes
+ * its instructions; an older instance lets only the chat's own person, and anyone else reads
+ * them. What it shows and the edits live in [session],
  * which the workspace keeps, so turning the phone keeps them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +64,7 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
     val folders = state.folders
     val notes = state.notes
     val saving = state.saving
-    // The caller changes the instructions: only the chat's own person does.
+    // The caller changes the instructions. An older instance says so only to the chat's own person.
     val canChange = settings?.canChangeInstructions != false
     val canSave = session.canSave(state)
     val notice = when (val n = state.notice) {

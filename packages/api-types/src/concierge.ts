@@ -243,8 +243,9 @@ export interface ConciergeChatSettings {
   /** The chat's instructions' decisions. Absent from servers before them. */
   decisions?: ChatDecision[];
   /**
-   * Whether the caller is the chat's own person, the only one who changes
-   * its notes and removes its decisions. Absent from older servers.
+   * Whether the caller changes its notes and removes its decisions. Always
+   * true: everyone who opens the chat does. False from older servers, which
+   * let only the chat's own person; absent from those before instructions.
    */
   canChangeInstructions?: boolean;
   /**
