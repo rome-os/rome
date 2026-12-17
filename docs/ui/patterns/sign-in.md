@@ -16,7 +16,7 @@ The table gives Rome's `AuthScreen`. Rome Cloud's frame differs where a decision
 
 | Region | Component | Choices |
 |---|---|---|
-| Frame | `AuthScreen` | `app-canvas` ground, no sidebar, no card. One column that fills the width up to 320px, with 16px gutters, centered on both axes. |
+| Frame | `AuthScreen` | `app-canvas` ground, no sidebar, no card. One column that fills the width up to 320px, with 16px gutters, centered across and starting 96px from the top, so an error that appears moves nothing above it. |
 | Mark | `RomeLogo` | 40px, centered above the title. |
 | Title | `h1` | `text-display`, centered, balanced wrap. 20px under the mark, 32px above the content. |
 | Content | children | The action, a form, or the account and what is asking. |
