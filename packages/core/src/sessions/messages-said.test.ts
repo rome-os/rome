@@ -118,6 +118,8 @@ describe("messagesSaid", () => {
       channels?: readonly Channel[];
       /** Whether a channel speaks as one of Rome's own accounts; all do unless given. */
       ownAccount?: (channel: string) => boolean;
+      /** Where a message's chat is found, for its kind. */
+      chats?: Parameters<typeof messagesSaid>[0]["chats"];
     } = {},
   ) {
     events = new ChatEvents();
@@ -137,7 +139,7 @@ describe("messagesSaid", () => {
     );
     recorder = recording;
     return messagesSaid({
-      chats: wiring.chats,
+      chats: overrides.chats ?? wiring.chats,
       sessions: overrides.sessions ?? new ChatsWebChatRepository(testDb.db),
       recording,
       events,
@@ -268,29 +270,56 @@ describe("messagesSaid", () => {
     expect(ownerOfHeard(heard[2])).toBe("visitor:cloud-alice");
   });
 
-  it("leaves a thread of a direct message, and one on a person's own account, without an owner", async () => {
+  it("leaves a thread of a direct message without an owner, and its direct message its own", async () => {
+    const heard: SaidInboundEvent[] = [];
+    // Whatever the platform stored, the chat the thread is in reads as a direct message.
+    said = build({
+      chats: {
+        find: (id) => {
+          const found = wiring.chats.find(id);
+          return found ? { ...found, kind: "dm" } : found;
+        },
+      },
+    });
+    said.subscribe(async (event) => {
+      heard.push(event);
+    });
+    const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
+    await telegram.deliver(message({ ...dm, messageId: "tg-1" }));
+    await telegram.deliver(
+      message({
+        ...dm,
+        messageId: "tg-2",
+        chatId: "alice-tg:5" as ChatId,
+        parentChatId: "alice-tg" as ChatId,
+      }),
+    );
+    await settled();
+    expect(heard).toHaveLength(2);
+    expect(heard[1]?.recorded.chatRecordId).not.toBe(heard[0]?.recorded.chatRecordId);
+    expect(ownerOfHeard(heard[0])).toBe("visitor:cloud-alice");
+    expect(ownerOfHeard(heard[1])).toBeNull();
+  });
+
+  it("leaves a direct message on a person's own account without an owner", async () => {
     const heard: SaidInboundEvent[] = [];
     // The second account speaks as a person's own account, as a delegate does.
     said = build({ ownAccount: (channel) => channel === "telegram" });
     said.subscribe(async (event) => {
       heard.push(event);
     });
-    const dm = { chatId: "alice-tg" as ChatId, thread: { kind: "dm" as const } };
-    await telegram.deliver(
+    await second.deliver(
       message({
-        ...dm,
-        messageId: "tg-1",
-        chatId: "alice-tg:5" as ChatId,
-        parentChatId: "alice-tg" as ChatId,
+        chatId: "alice-tg" as ChatId,
+        thread: { kind: "dm" },
+        account: SECOND,
+        channel: "telegram-2",
+        messageId: "tg-2",
       }),
     );
-    await second.deliver(
-      message({ ...dm, account: SECOND, channel: "telegram-2", messageId: "tg-2" }),
-    );
     await settled();
-    expect(heard).toHaveLength(2);
-    const owners = testDb.db.select({ ownerKey: romeSessions.ownerKey }).from(romeSessions).all();
-    expect(owners.every((row) => row.ownerKey === null)).toBe(true);
+    expect(heard).toHaveLength(1);
+    expect(ownerOfHeard(heard[0])).toBeNull();
   });
 
   it("leaves a group and its threads the guardian's, whoever speaks", async () => {

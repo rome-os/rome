@@ -24,7 +24,9 @@ export type AccountEntry =
   /** An account that belongs to nobody, in a trusted community. */
   | { kind: "community"; account: CommunityActor }
   | { kind: "unknown" }
-  | { kind: "refused" };
+  /** `failed` when Rome could not tell, as when a read failed, not when it
+   *  refused the account. */
+  | { kind: "refused"; failed?: true };
 
 const REFUSED: AccountEntry = { kind: "refused" };
 
@@ -94,7 +96,7 @@ export function accountEntry(deps: AccountEntryDeps) {
         platform,
         error: err instanceof Error ? err.name : "unknown",
       });
-      return REFUSED;
+      return { kind: "refused", failed: true };
     }
   };
 }

@@ -3133,10 +3133,11 @@ async function main() {
   if (membersKnown) {
     const enter = accountEntry({ db });
     await backfillDirectMessageOwners(db, {
-      // A refused account may be one whose lookup failed: asked again next start.
+      // An account whose lookup failed is asked again at the next start.
       personOf: async (account) => {
         const entry = await enter(account);
-        return entry.kind === "entered" ? entry.person : entry.kind === "refused" ? "unsure" : null;
+        if (entry.kind === "entered") return entry.person;
+        return entry.kind === "refused" && entry.failed ? "unsure" : null;
       },
       ownAccount: speaksAsRomesOwnAccount,
     }).catch(logStepFailure("direct message owners backfill failed"));
