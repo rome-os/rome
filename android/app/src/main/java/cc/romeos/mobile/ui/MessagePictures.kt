@@ -162,7 +162,7 @@ private fun Spinner() {
 /**
  * A `pictures` fence in a reply, as on iOS and the web. A grid is two columns of 4:3 tiles,
  * each with its title and note under it in up to two lines each, and one picture alone takes
- * the full width. A list is rows with a 140 dp wide 3:4 picture on the left and the whole
+ * the full width. A list is rows with a 140 dp wide 3:4 picture (180 dp on a wide window) on the left and the whole
  * title and note beside it.
  */
 @Composable
@@ -185,9 +185,11 @@ fun ReplyPictureSet(set: PictureSet) {
             }
         }
         PictureLayout.List -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // A wide window's column has room for bigger pictures, as on an iPad.
+            val width = if (LocalWide.current) 180.dp else 140.dp
             for (item in set.items) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PictureTile(item, aspect = 3f / 4f, modifier = Modifier.width(140.dp))
+                    PictureTile(item, aspect = 3f / 4f, modifier = Modifier.width(width))
                     Caption(item, lines = null, modifier = Modifier.weight(1f))
                 }
             }

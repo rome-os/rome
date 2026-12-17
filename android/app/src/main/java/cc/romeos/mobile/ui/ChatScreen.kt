@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -28,7 +31,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +83,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.saveable.rememberSaveable
 
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
@@ -103,110 +112,147 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val wide = LocalWide.current
+    // A new drawer, closed, each time the window crosses the width: the drawer measures its
+    // closed place from its sheet, which a wide window leaves empty.
+    val drawer = remember(wide) { DrawerState(DrawerValue.Closed) }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over everything while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
     // The app's Settings, over everything while open; the workspace keeps their pages.
     val appSettings by workspace.settings.collectAsStateWithLifecycle()
-    LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
+    // A wide window (an unfolded foldable, a tablet) pins the chat list beside the page, as the
+    // iPad does; the header's menu button slides it away and back. The Agent page takes the
+    // whole window, as iOS covers it, so the list steps aside while it is open.
+    var listShown by rememberSaveable { mutableStateOf(true) }
+    val pinnedShown = wide && listShown && agentPage == null
+    // The list is on screen: pinned, or the drawer open. Showing reads it again.
+    val listOpen = if (wide) pinnedShown else drawer.isOpen
+    LaunchedEffect(listOpen) { if (listOpen) workspace.refreshChats() }
     // The keyboard would stay up over the drawer, as iOS has it too.
     val focusManager = LocalFocusManager.current
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
+    val onMenu: () -> Unit = {
+        if (wide) {
+            focusManager.clearFocus()
+            listShown = !listShown
+        } else {
+            scope.launch { drawer.open() }
+        }
+    }
+    val chatList: @Composable (Boolean) -> Unit = { pinned ->
+        ChatDrawer(
+            workspace = workspace,
+            open = listOpen,
+            currentId = store?.sessionId,
+            pinned = pinned,
+            onOpen = { id ->
+                workspace.open(id)
+                closeDrawer()
+            },
+            onNewChat = {
+                workspace.newChat()
+                closeDrawer()
+            },
+            // Settings rise over the open drawer, which is still there when they close, as on iOS.
+            onAppSettings = workspace::openSettings,
+            onSettings = { chat ->
+                workspace.openChatSettings(ChatSettingsRequest(chat.id, appMain = chat.appMain))
+                closeDrawer()
+            },
+        )
+    }
+    // How far the pinned list has slid in: the page gives up that much of its width.
+    val reveal by animateFloatAsState(if (pinnedShown) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "list")
 
+    // One tree for both widths: the drawer, the pinned list's column and the page keep their
+    // places, so a window resized across the two keeps the open page and its state.
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = task == null && agentPage == null,
-        drawerContent = {
-            ChatDrawer(
-                workspace = workspace,
-                open = drawer.isOpen,
-                currentId = store?.sessionId,
-                onOpen = { id ->
-                    workspace.open(id)
-                    scope.launch { drawer.close() }
-                },
-                onNewChat = {
-                    workspace.newChat()
-                    scope.launch { drawer.close() }
-                },
-                // Settings rise over the open drawer, which is still there when they close, as on iOS.
-                onAppSettings = workspace::openSettings,
-                onSettings = { chat ->
-                    workspace.openChatSettings(ChatSettingsRequest(chat.id, appMain = chat.appMain))
-                    scope.launch { drawer.close() }
-                },
-            )
-        },
+        gesturesEnabled = !wide && task == null && agentPage == null,
+        drawerContent = { if (!wide) chatList(false) },
     ) {
-        // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
-        // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
-        CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
-            // The screens over each other, as the workspace stands: the chat, the Agent page,
-            // a task chat. Each keeps its saved state and its ViewModel while covered.
-            val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
-            val density = LocalDensity.current
-            val taskMotion = remember(density) { ScreenMotion.task(density) }
-            // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
-            if (screens.isNotEmpty()) SharedTransitionLayout {
-                CompositionLocalProvider(LocalAgentZoom provides this) {
-                    NavDisplay(
-                        backStack = screens,
-                        sharedTransitionScope = this,
-                        onBack = workspace::back,
-                        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
-                        entryProvider = entryProvider {
-                            entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
-                                val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
-                                val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
-                                ChatScreen(
-                                    store = current,
-                                    workspace = workspace,
-                                    header = { modifier, onCloseThread ->
-                                        FloatingChatHeader(
-                                            name = agentDisplayName(agentName),
-                                            line = ActivityLine.of(activity[current.sessionId]),
-                                            topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
-                                            needsYou = needsYou,
-                                            onMenu = { scope.launch { drawer.open() } },
-                                            onAgent = workspace::openAgentPage,
-                                            zoomSource = current,
-                                            onCloseThread = onCloseThread,
-                                            modifier = modifier,
-                                            menuDot = !drawer.isOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                            onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
-                                        )
-                                    },
-                                    // An archived chat reads only: a bar offers Unarchive in place of the composer.
-                                    footer = if (chat?.archived == true) {
-                                        { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
-                                    } else {
-                                        null
-                                    },
-                                )
-                            }
-                            entry<Screen.Agent>(metadata = ScreenMotion.agent) {
-                                val tab by workspace.agentTab.collectAsStateWithLifecycle()
-                                // The page grows out of the avatar of the chat under it.
-                                store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab) } } ?: AgentPage(workspace, tab)
-                            }
-                            entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
-                                ChatScreen(
-                                    store = openTask,
-                                    workspace = workspace,
-                                    title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    navigation = {
-                                        IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                                    },
-                                )
-                            }
-                        },
-                    )
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.fillMaxHeight().width(if (wide) Layout.ListWidth * reveal else 0.dp).clipToBounds(),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                if (wide && reveal > 0f) {
+                    Box(Modifier.fillMaxHeight().wrapContentWidth(Alignment.End, unbounded = true).requiredWidth(Layout.ListWidth)) { chatList(true) }
                 }
             }
-            chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
-            if (appSettings.isNotEmpty()) AppSettings(workspace, app, appSettings)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                // A link in a reply opens here: a file of this Rome on the phone, a task chat over the chat, anything else as
+                // the system opens it. Task links show their task chat's live status as the Concierge chat reads it.
+                CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
+                    // The screens over each other, as the workspace stands: the chat, the Agent page,
+                    // a task chat. Each keeps its saved state and its ViewModel while covered.
+                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
+                    val density = LocalDensity.current
+                    val taskMotion = remember(density) { ScreenMotion.task(density) }
+                    // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
+                    if (screens.isNotEmpty()) SharedTransitionLayout {
+                        CompositionLocalProvider(LocalAgentZoom provides this) {
+                            NavDisplay(
+                                backStack = screens,
+                                sharedTransitionScope = this,
+                                onBack = workspace::back,
+                                entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+                                entryProvider = entryProvider {
+                                    entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
+                                        val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
+                                        val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                                        ChatScreen(
+                                            store = current,
+                                            workspace = workspace,
+                                            header = { modifier, onCloseThread ->
+                                                FloatingChatHeader(
+                                                    name = agentDisplayName(agentName),
+                                                    line = ActivityLine.of(activity[current.sessionId]),
+                                                    topic = if (current.blank) stringResource(R.string.new_chat) else chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                                                    needsYou = needsYou,
+                                                    onMenu = onMenu,
+                                                    onAgent = workspace::openAgentPage,
+                                                    zoomSource = current,
+                                                    onCloseThread = onCloseThread,
+                                                    modifier = modifier,
+                                                    menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
+                                                    onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                )
+                                            },
+                                            // An archived chat reads only: a bar offers Unarchive in place of the composer.
+                                            footer = if (chat?.archived == true) {
+                                                { ArchivedBar(onUnarchive = { scope.launch { workspace.restoreTopic(chat.id, movingFollowsBack = false) } }) }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                    entry<Screen.Agent>(metadata = ScreenMotion.agent) {
+                                        val tab by workspace.agentTab.collectAsStateWithLifecycle()
+                                        // The page grows out of the avatar of the chat under it.
+                                        store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab) } } ?: AgentPage(workspace, tab)
+                                    }
+                                    entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
+                                        ChatScreen(
+                                            store = openTask,
+                                            workspace = workspace,
+                                            title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            navigation = {
+                                                IconButton(onClick = workspace::closeTask) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    chatSettings?.let { session -> ChatSettingsPage(workspace, session, onClose = workspace::closeChatSettings) }
+                    if (appSettings.isNotEmpty()) AppSettings(workspace, app, appSettings)
+                }
+            }
         }
     }
 }
@@ -273,7 +319,10 @@ fun ChatScreen(
         // it, seen blurred through its glass, and its last row rests above it.
         val backdrop = rememberBackdrop()
         var composerHeight by remember { mutableStateOf(0.dp) }
-        Box(modifier.imePadding()) {
+        BoxWithConstraints(modifier.imePadding()) {
+            // The conversation keeps one centered column of the readable width at most; the lists
+            // still run the page's full width, so a drag anywhere on it scrolls them.
+            val side = Layout.side(maxWidth)
             Box(Modifier.fillMaxSize().backdropSource(backdrop, MaterialTheme.colorScheme.background)) {
                 when {
                     // Before its first message a Concierge chat shows its blank page, resting on the composer.
@@ -282,6 +331,7 @@ fun ChatScreen(
                         account = account,
                         modifier = Modifier
                             .fillMaxSize()
+                            .readableColumn()
                             .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
                             .padding(top = top, bottom = composerHeight),
                     ) {
@@ -307,6 +357,7 @@ fun ChatScreen(
                             scroll = scroll,
                             top = top,
                             bottom = composerHeight,
+                            side = side,
                             handoff = handoff,
                             covered = layer != null,
                         )
@@ -318,6 +369,7 @@ fun ChatScreen(
                                 chatRows = state.rows,
                                 top = top,
                                 bottom = composerHeight,
+                                side = side,
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
@@ -354,13 +406,13 @@ fun ChatScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = 16.dp),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = side),
                     )
                 }
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
-                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight))
+                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }
-            Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
+            Box(Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).onSizeChanged { composerHeight = with(density) { it.height.toDp() } }) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
                     if (footer != null) footer() else Composer(
                         store = store,
@@ -432,6 +484,8 @@ private fun Transcript(
     covered: Boolean = false,
     /** How far up it ends: over the composer, which it scrolls beneath. */
     bottom: Dp = 0.dp,
+    /** Its padding on each side, which keeps its rows in the readable column. */
+    side: Dp = Layout.PagePadding,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
@@ -455,7 +509,7 @@ private fun Transcript(
         reverseLayout = true,
         userScrollEnabled = !covered,
         modifier = Modifier.fillMaxSize().endsTextSelectionOnTap(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + top, bottom = 12.dp + bottom),
+        contentPadding = PaddingValues(start = side, end = side, top = 12.dp + top, bottom = 12.dp + bottom),
     ) {
         // Under a reply chain each row fades on its own, so a row that glides stays whole.
         val fade = Modifier.graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) }

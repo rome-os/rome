@@ -34,6 +34,10 @@ The release key is a PKCS12 keystore with the key `rome`, kept in the secrets `A
 
 The release app is `cc.romeos.mobile`, named "Rome". The debug app `cc.romeos.mobile.dev`, "Rome Dev", stays installed next to it, signed in on its own. Both take the sign-in callback `cc.romeos.mobile:/oauth/callback`, so with both installed Android asks which app opens it: pick the app that started the sign-in.
 
+## On a foldable or a tablet
+
+Layout goes by the window's width, never by the device, as the iOS app does on an iPad (`ui/Layout.kt`). From Material's medium width (600 dp: an unfolded foldable, a tablet, a wide window) the chat list is pinned beside the page, and the header's menu button slides it away and back; it steps aside while the Agent page is open. A narrower window (a phone, a foldable's outer screen, half of a split screen) slides the list out as a drawer. Both widths are one tree in `ChatShell` that only changes widths, and the activity handles size changes itself, so folding, unfolding and resizing keep the open page, the keyboard and the text being typed. A conversation keeps one centered column of `Layout.ReadableWidth` (720 dp) at most, and on a wide window Settings open as a dialog in the middle rather than over the whole app. A phone stays in portrait, as the iPhone app does; a screen whose shorter side is 600 dp or more turns freely. Check a layout change on a foldable (`pixel_9_pro_fold`, `adb emu fold` and `adb emu unfold`) and a tablet (`pixel_tablet`) emulator too.
+
 ## Run on an emulator
 
 ```bash

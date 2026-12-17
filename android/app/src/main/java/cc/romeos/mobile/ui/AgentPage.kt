@@ -107,7 +107,7 @@ fun AgentPage(workspace: Workspace, tab: AgentTab) {
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).readableColumn()) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // A tap pokes it: the next reaction, as on iOS.
                 var pokes by remember { mutableIntStateOf(0) }
