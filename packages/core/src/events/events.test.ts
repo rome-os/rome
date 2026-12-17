@@ -235,6 +235,22 @@ describe("Events", () => {
     expect(heard).toEqual(["Y"]);
   });
 
+  it("hands nothing of a rolled-back publish on when a publish nobody listens to takes its seq", async () => {
+    const heard: string[] = [];
+    events.listen("b", (e) => {
+      heard.push(String(e.data.subject));
+    });
+    expect(() =>
+      testDb.db.transaction(() => {
+        events.publish("b", { publisher: "test", data: { subject: "X rolled back" } });
+        throw new Error("caller failed");
+      }),
+    ).toThrow("caller failed");
+    events.publish("unheard", { publisher: "test", data: {} });
+    await settle();
+    expect(heard).toEqual([]);
+  });
+
   it("hands on only after the caller's transaction commits", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {

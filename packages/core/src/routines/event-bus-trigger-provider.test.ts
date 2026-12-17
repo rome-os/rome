@@ -5,6 +5,8 @@ import {
   matchesSource,
   matchesFilter,
 } from "./event-bus-trigger-provider.js";
+import { Events } from "../events/events.js";
+import { createTestDb } from "../test/db.js";
 import { eventsHandedOn, testEvents, type TestEvents } from "../test/events.js";
 import type { Routine, Trigger } from "./types.js";
 
@@ -130,6 +132,41 @@ describe("EventBusTriggerProvider", () => {
     await flush();
     await flush();
     expect(fired).toEqual([{ ok: 1 }]);
+  });
+
+  it("lets the deadline win over an event published after it", async () => {
+    // Events whose clock is two hours ahead, so its events come after the deadline.
+    const late = new Events(createTestDb().db, { now: () => Date.now() + 2 * 60 * 60_000 });
+    provider = new EventBusTriggerProvider(late, repo);
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      trigger: { type: "event-bus", eventName: "ci.done", once: true },
+      args: { deadline: new Date(Date.now() + 60 * 60_000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    const timer = deadlineTimerFor(provider, routine.id);
+    late.publish("ci.done", { publisher: "test", data: { ok: 1 } });
+    await flush();
+    await timer.trigger();
+    await flush();
+    expect(fired).toEqual([expect.objectContaining({ deadlinePassed: true })]);
+    late.stop();
+  });
+
+  it("does not end a wait the routine got by activating again after its deadline fired", async () => {
+    const fired: Record<string, unknown>[] = [];
+    const routine = buildRoutine({
+      trigger: { type: "event-bus", eventName: "ci.done", once: true },
+      args: { deadline: new Date(Date.now() + 60 * 60_000).toISOString() },
+    });
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    const first = deadlineTimerFor(provider, routine.id);
+    const fires = first.trigger();
+    await provider.activate(routine, async (payload) => void fired.push(payload));
+    await fires;
+    await flush();
+    expect(fired).toEqual([]);
+    expect(provider.isActive(routine.id)).toBe(true);
   });
 
   it("drops a wait's deadline once its event came", async () => {

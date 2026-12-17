@@ -72,13 +72,18 @@ function checkName(name: string, what: string): void {
  */
 export class Events {
   private readonly listeners = new Map<string, Set<Listener>>();
-  /** Published events not yet handed to listeners, in publish order. */
-  private pending: {
-    seq: number;
-    event: Event;
-    inContext: <R>(fn: () => R) => R;
-    listeners: Listener[];
-  }[] = [];
+  /**
+   * Publishes since the last flush, in publish order. One with no listeners
+   * keeps only its seq: it is there to mark an earlier publish with that seq
+   * as rolled back, and holds no data.
+   */
+  private pending: (
+    | { seq: number; handOn?: undefined }
+    | {
+        seq: number;
+        handOn: { event: Event; inContext: <R>(fn: () => R) => R; listeners: Listener[] };
+      }
+  )[] = [];
   private flushing = false;
   private readonly outside = AsyncLocalStorage.snapshot();
   private stopped = false;
@@ -165,22 +170,29 @@ export class Events {
         .get().seq;
     });
     if (result === "repeat") return result;
-    this.pending.push({
-      seq: result,
-      // Only listeners there at publish time get the event.
-      listeners: [...(this.listeners.get(topic) ?? [])],
-      // Listeners run in the publisher's context, so a trace started by the
-      // publish carries on into what they start.
-      inContext: AsyncLocalStorage.snapshot(),
-      event: {
-        id,
-        topic,
-        publisher,
-        publishedAt: at,
-        ...(orderingKey ? { orderingKey } : {}),
-        data,
-      },
-    });
+    // Only listeners there at publish time get the event.
+    const listeners = [...(this.listeners.get(topic) ?? [])];
+    this.pending.push(
+      listeners.length === 0
+        ? { seq: result }
+        : {
+            seq: result,
+            handOn: {
+              listeners,
+              // Listeners run in the publisher's context, so a trace started by
+              // the publish carries on into what they start.
+              inContext: AsyncLocalStorage.snapshot(),
+              event: {
+                id,
+                topic,
+                publisher,
+                publishedAt: at,
+                ...(orderingKey ? { orderingKey } : {}),
+                data,
+              },
+            },
+          },
+    );
     this.flushSoon();
     return "kept";
   }
@@ -205,8 +217,8 @@ export class Events {
         // were committed is read before any listener runs: a listener may
         // publish, and that publish can take a rolled-back seq of this batch.
         const last = new Map(batch.map((entry, i) => [entry.seq, i]));
-        const mayHandOn = batch.filter(
-          (entry, i) => last.get(entry.seq) === i && entry.listeners.length > 0,
+        const mayHandOn = batch.flatMap((entry, i) =>
+          last.get(entry.seq) === i && entry.handOn ? [{ seq: entry.seq, ...entry.handOn }] : [],
         );
         let committed: Set<number>;
         try {
