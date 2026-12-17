@@ -10,7 +10,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 ## Concepts
 
-**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `gmail:message:received`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
+**How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `provider:event:google.gmail_new_message`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
 
 **Which events must be handled in order?** Events that share an **ordering key** on one topic, such as the mail of one mailbox, are handled one at a time, in the order they were published. Events with different keys, or with none, have no order between them.
 
@@ -20,7 +20,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 | Word | What it is |
 | --- | --- |
-| Topic | One kind of happening, named by a string such as `gmail:message:received`. |
+| Topic | One kind of happening, named by a string such as `provider:event:google.gmail_new_message`. |
 | Event | One happening on a topic, with its data, its publisher, the time it was published, and its event id and ordering key when it has them. |
 | Data | What an event carries: a JSON object. Data over 256 KB is owed to no subscription. |
 | Publisher | Who published an event, by name: an app, or a part of Rome. Events records it and does not check it. |
@@ -50,7 +50,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - Data over 256 KB reaches listeners but is owed to no subscription, as the mail store skipped large mail before; a warning names the topic, the event id and each subscription skipped.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
-   - A repeat published more than eight days after the first is kept as new; a subscription that still owes the first is owed it once.
+   - A repeat published more than eight days after the first is kept as new. Listeners get it, and so does each subscription that has settled the first. A subscription that still owes the first keeps the first, with its data and its place in line, and is not owed the new one.
 
 2. **`subscribe` makes the named subscription on a topic, or finds it again.** Not yet true: W16c makes it true for mail.
    - It owes each event published after the call, and whatever it was still owed when Rome last stopped. An event published in this run before the call is not owed to it.
@@ -121,4 +121,5 @@ It uses no other part of Rome.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
 - **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change (an Outlook id over 200 characters is now hashed; mail with no message id or no mailbox now uses its delivery id). A redelivery of such a mail is kept as new.
 - **A subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.
+- **At the upgrade, mail owed to the one old `core:mail` consumer moves to the subscription of its topic, `core:mail:<topic>`**, so mail owed while a connection is broken across the upgrade is still owed after it.
 - **The upgrade is one way.** Rolling back to an older Rome after it without restoring the database is not supported; mail owed then may be collected twice or not at all.

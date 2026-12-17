@@ -343,6 +343,24 @@ describe("Events", () => {
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
   });
 
+  it("keeps the first of a reused id, with its data, for a subscription that still owes it", async () => {
+    let now = Date.now();
+    await events.stop();
+    events = new Events(testDb.db, { now: () => now, random: () => 0.5 });
+    const subscription = events.subscribe(MAIL, "mail:store");
+    events.publish(MAIL, mail("1", "a@x", "first"));
+    events.publish(MAIL, mail("2", "a@x", "second"));
+    now += 8 * 24 * 60 * 60_000 + 10 * 60_000;
+    expect(events.publish(MAIL, mail("1", "a@x", "again"))).toBe("kept");
+    const subjects: unknown[] = [];
+    subscription.attach((e) => {
+      subjects.push(e.data.subject);
+      return "taken";
+    });
+    await settle();
+    expect(subjects).toEqual(["first", "second"]);
+  });
+
   it("hands nothing to listeners once stopped", async () => {
     const heard: string[] = [];
     events.listen(MAIL, (e) => {
