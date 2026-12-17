@@ -48,5 +48,9 @@ jobs:
           # started before this event may have missed it.
           for run_id in $run_ids; do
             gh run watch "$run_id" >/dev/null
-            gh run rerun "$run_id"
+            if ! gh run rerun "$run_id"; then
+              # GitHub re-runs a run 50 times at most, and for 30 days.
+              echo "::error::Could not re-run the merge gate. Push a commit, or close and reopen the pull request, to get a fresh run."
+              exit 1
+            fi
           done

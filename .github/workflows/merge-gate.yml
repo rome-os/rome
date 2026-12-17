@@ -10,8 +10,8 @@ name: Merge gate
 # is checked out from main, and no step runs code from the pull request.
 
 on:
-  # Every base, not `main` alone: a pull request retargeted to `main` needs a
-  # run for merge-gate-recheck.yml to re-run. The script passes any other base.
+  # Every base, not `main` alone: a pull request retargeted to `main` keeps the
+  # verdict it already has, so that verdict has to be a real one.
   pull_request:
 
 permissions:

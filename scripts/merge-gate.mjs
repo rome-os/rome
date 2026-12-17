@@ -58,7 +58,7 @@ export const RISKY_PATHS = {
 const NOT_A_VIEW = /\.(test|spec|stories)\.[a-z]+$|\/(__tests__|mock|e2e)\//;
 
 /** Files whose added lines nobody reads, so they do not count toward the size. */
-const UNCOUNTED = /(^|\/)pnpm-lock\.yaml$|\.snap$|\/meta\/[^/]+\.json$/;
+const UNCOUNTED = /(^|\/)pnpm-lock\.yaml$|\.snap$/;
 
 /** The whole body of the review an owner posts to release a PR. */
 const RELEASE = /^\s*human-approved\s*$/i;
@@ -242,13 +242,9 @@ export async function writersAmong(logins, lookup) {
 
 async function main() {
   const number = process.env.PR_NUMBER;
+  // Every base is judged alike. Only `main` requires the check, and a PR
+  // retargeted to `main` must not carry a green it got for free.
   const pr = await github(`/pulls/${number}`);
-  // Only `main` requires this check. A PR retargeted to it is judged when
-  // merge-gate-recheck.yml re-runs this run.
-  if (pr.base.ref !== pr.base.repo.default_branch) {
-    console.log("Not a pull request into the default branch, so the gate has no say.");
-    return;
-  }
   const [files, reviews] = await Promise.all([
     everyPage(`/pulls/${number}/files`),
     everyPage(`/pulls/${number}/reviews`),

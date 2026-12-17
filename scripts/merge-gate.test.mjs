@@ -83,6 +83,8 @@ test("a PR over the size limit waits for its owner, and lockfile lines do not co
   assert.equal(verdictOf({ files: big }), "human");
   const locked = [file("packages/core/src/a.ts", MAX_ADDED_LINES), file("pnpm-lock.yaml", 5000)];
   assert.equal(verdictOf({ files: locked }), "merge");
+  const metadata = [file("packages/core/src/meta/config.json", MAX_ADDED_LINES + 1)];
+  assert.equal(verdictOf({ files: metadata }), "human");
 });
 
 test("a file list GitHub cut short holds the PR", () => {
