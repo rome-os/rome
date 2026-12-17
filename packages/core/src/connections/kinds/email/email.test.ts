@@ -292,6 +292,8 @@ describe("EmailAdapter.ingestInbound", () => {
       buildEvent({ from: [{ email: "user@" }] }),
       buildEvent({ from: [{ email: "@host" }] }),
       buildEvent({ from: [{ email: "<@>" }] }),
+      // A stray delimiter is no mailbox.
+      buildEvent({ from: [{ email: "name@>" }] }),
     ];
     const malformed = [
       // A first entry without a usable email names no sender.

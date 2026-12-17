@@ -98,8 +98,11 @@ function normalizeAddress(value: string | undefined): string {
   return raw.trim().toLowerCase();
 }
 
-/** One mailbox: a local part and a domain around a single `@`. */
-const MAILBOX = /^[^@\s]+@[^@\s]+$/;
+/** One mailbox, by the rule the Gmail and Outlook connections use: a local
+ *  part and a domain around one `@`, with no space, bracket, quote or list
+ *  separator. A quoted local part such as `"Jane Doe"@example.com` is valid
+ *  mail but left out, as it is there. */
+const MAILBOX = /^[^\s<>(),;:\\"@]+@[^\s<>(),;:\\"@]+$/;
 
 /** Who sent a mail, or null when its first From entry holds no address: none
  *  at all, a malformed entry, or a bare display name such as `John Doe`. Only
