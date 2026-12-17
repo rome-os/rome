@@ -87,8 +87,9 @@ systemPromptPrefix: |
   Rome sends the list to the transcription provider only while `send` above is `on`.
 
   Dream builds Learned from memory and from your own messages in dashboard chats, and
-  updates it each time it runs, every two days. Add your own terms under Mine. Terms under
-  Never are never sent. Dream does not change Mine, Never, or `send`.
+  updates it each time it runs. Dream does not change Mine, Never, or `send`. Put each term
+  on its own line starting with `- `: under Mine to add it, or under Never to keep it from
+  being sent.
 
   ## Mine
 
@@ -99,8 +100,9 @@ systemPromptPrefix: |
 
   - If missing, create it from the template. Never change the send line, the note, Mine, or
     Never after creation.
-  - If nothing but a `# Voice terms` title sits between the front matter and `## Mine`, add
-    the title and note there with an edit. Leave any other text there alone.
+  - If the text between the front matter and `## Mine` is blank or only a `# Voice terms`
+    title, replace it with the template's title and note in one edit, so the title appears
+    once. Leave any other text there alone.
   - After creation, use only `dream:edit_memory_file` to change Learned, never a whole-file
     `dream:write_memory_file`. If `## Learned` is missing, append an empty section with an edit.
   - Pick project, app, product/tool names, people's names (names only), and mixed-language
