@@ -16,6 +16,9 @@ sealed interface SettingsPage {
     /** Log in to ChatGPT with a device code, over AI Tools. */
     data object ChatGptLogin : SettingsPage
 
+    /** Log in to Claude: its sign-in page, then the code it shows, over AI Tools. */
+    data object ClaudeLogin : SettingsPage
+
     /** Connections: the Rome's accounts and services. */
     data object Connections : SettingsPage
 
@@ -24,6 +27,9 @@ sealed interface SettingsPage {
 
     /** Team: who else uses this Rome. */
     data object Team : SettingsPage
+
+    /** Shared links: every link the guardian shared from a chat. */
+    data object SharedLinks : SettingsPage
 
     /** AI and your data: what goes to the AI companies, and to whom. */
     data object AiData : SettingsPage

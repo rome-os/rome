@@ -458,4 +458,23 @@
     <string name="ai_data_voice">你的语音</string>
     <string name="ai_data_intro">你的 Agent 的回复由其他公司运行的 AI 模型生成。为了回答你，Rome 会把你分享的内容发送到你的 Rome，再由它发送给下面这些公司。</string>
     <string name="ai_data_terms">你的 Rome 可以使用 %1$s 或 %2$s，具体见 AI 工具。适用其条款。绝不出售，也不用于广告。</string>
+    <string name="claude_log_in_title">登录 Claude</string>
+    <string name="claude_logged_in">已登录 Claude</string>
+    <string name="claude_step_open">打开 Claude 登录页，授权访问。</string>
+    <string name="claude_step_paste">粘贴页面上显示的代码。</string>
+    <string name="claude_code">代码</string>
+    <string name="claude_code_rejected">这个代码无效，请重新粘贴。</string>
+    <string name="claude_open_sign_in">打开 Claude 登录页</string>
+    <string name="claude_preparing">正在准备登录…</string>
+    <string name="claude_timed_out">没有拿到登录页面</string>
+    <string name="claude_closed">连接已断开</string>
+    <string name="shared_links">已分享的链接</string>
+    <string name="shared_links_revoke_failed">无法停止分享。</string>
+    <string name="shared_links_stop">停止分享</string>
+    <string name="shared_links_copy">复制链接</string>
+    <string name="shared_links_empty_title">还没有分享的链接</string>
+    <string name="shared_links_empty_text">你在对话中分享的链接会显示在这里。</string>
+    <string name="shared_links_load_failed">无法加载链接。</string>
+    <string name="shared_chat">分享的对话</string>
+    <string name="shared_links_actions">%1$s 的操作</string>
 </resources>

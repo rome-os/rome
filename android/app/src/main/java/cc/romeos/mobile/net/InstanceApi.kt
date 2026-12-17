@@ -22,6 +22,9 @@ import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 
 /** The instance answered with a status the call does not take. */
 class ApiException(val status: Int, val body: String) : IOException("HTTP $status: ${body.take(200)}")
@@ -441,6 +444,40 @@ class InstanceApi(
     /** Removes one person from the team, on the server. */
     suspend fun removeMember(email: String) {
         call("/team/members/${seg(email)}", "DELETE")
+    }
+
+    /** One AI account read again now (`POST /ai-tools/refresh?provider=`), as a login watches for it. */
+    suspend fun refreshAiTools(provider: String): AiToolsStatus =
+        RomeJson.decodeFromString(call("/ai-tools/refresh", "POST", query = mapOf("provider" to provider)))
+
+    /** The instance's terminal socket running `claude /login`, signed in as every request is. */
+    fun claudeLoginSocket(onText: (String) -> Unit, onClosed: () -> Unit): cc.romeos.mobile.settings.LoginSocket {
+        val url = url("").newBuilder().encodedPath("/ws/terminal").addQueryParameter("preset", "claude-login").build()
+        val socket = http.newWebSocket(
+            signed(Request.Builder().url(url)).build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) = onText(text)
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onClosed()
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = onClosed()
+            },
+        )
+        return object : cc.romeos.mobile.settings.LoginSocket {
+            override fun send(text: String) = socket.send(text)
+
+            override fun close() {
+                socket.close(1000, null)
+            }
+        }
+    }
+
+    /** Every live share link of the signed-in person, across their chats. */
+    suspend fun shares(): List<ChatShareLink> = RomeJson.decodeFromString(call("/chat/shares"))
+
+    /** Stops a share link from opening. */
+    suspend fun revokeShare(id: String) {
+        call("/chat/shares/${seg(id)}", "DELETE")
     }
 
     /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */

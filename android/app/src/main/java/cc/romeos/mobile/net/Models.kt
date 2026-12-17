@@ -590,3 +590,15 @@ data class RomeCreditsResponse(val credits: Credits? = null) {
 /** `GET /dashboard-access`: the team's emails, and which of them have signed in at least once. */
 @Serializable
 data class TeamMembers(val cloudEmailAccess: List<String> = emptyList(), val joined: List<String>? = null)
+
+/** A chat's share link (`GET /chat/shares`): what it opens, its title, and the chat it was made from as named now. */
+@Serializable
+data class ChatShareLink(
+    val id: String,
+    val url: String,
+    val title: String? = null,
+    val createdAt: String? = null,
+    val chatId: String? = null,
+    /** The chat's name now; the main Chat's is "Chat". */
+    val chatName: String? = null,
+)

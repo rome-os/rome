@@ -462,4 +462,23 @@
     <string name="ai_data_voice">Your voice</string>
     <string name="ai_data_intro">Your Agent\'s replies come from an AI model run by another company. To answer you, Rome sends what you share to your Rome, and from there to the companies below.</string>
     <string name="ai_data_terms">Your Rome can use %1$s or %2$s, as AI Tools shows. Their terms apply. Never sold or used for ads.</string>
+    <string name="claude_log_in_title">Log in to Claude</string>
+    <string name="claude_logged_in">Logged in to Claude</string>
+    <string name="claude_step_open">Open the Claude sign-in page and approve access.</string>
+    <string name="claude_step_paste">Paste the code the page shows.</string>
+    <string name="claude_code">Code</string>
+    <string name="claude_code_rejected">That code did not work. Paste it again.</string>
+    <string name="claude_open_sign_in">Open Claude sign-in</string>
+    <string name="claude_preparing">Preparing sign-in…</string>
+    <string name="claude_timed_out">The sign-in page did not come</string>
+    <string name="claude_closed">The connection closed</string>
+    <string name="shared_links">Shared links</string>
+    <string name="shared_links_revoke_failed">Could not stop sharing.</string>
+    <string name="shared_links_stop">Stop sharing</string>
+    <string name="shared_links_copy">Copy link</string>
+    <string name="shared_links_empty_title">No shared links</string>
+    <string name="shared_links_empty_text">Links you share from a chat show here.</string>
+    <string name="shared_links_load_failed">Could not load the links.</string>
+    <string name="shared_chat">Shared chat</string>
+    <string name="shared_links_actions">Actions for %1$s</string>
 </resources>
