@@ -582,4 +582,27 @@ describe("a refused password sign-in", () => {
     expect(alert.textContent).toBe("Too many attempts. Try again later.");
     expect(screen.getByLabelText("Password").getAttribute("aria-invalid")).toBeNull();
   });
+
+  it("ignores a refusal of a password the reader has since changed", async () => {
+    let respond: (response: Response) => void = () => {};
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockReturnValue(
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      }),
+    );
+    renderLogin("/login", "local");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "ray" } });
+    const password = screen.getByLabelText("Password");
+    fireEvent.change(password, { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    fireEvent.change(password, { target: { value: "right-pass" } });
+
+    await act(async () => {
+      respond(new Response(JSON.stringify({ error: "Invalid credentials" }), { status: 401 }));
+    });
+
+    expect(screen.queryByText("Wrong username or password.")).toBeNull();
+    expect(password.getAttribute("aria-invalid")).toBeNull();
+  });
 });

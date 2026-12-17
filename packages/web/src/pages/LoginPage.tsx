@@ -222,6 +222,14 @@ function WebLogin() {
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
+          // The fields stay editable while the request is out; a refusal of
+          // what was sent says nothing about what the reader has typed since.
+          const current = form.state.values;
+          if (
+            res.status === 401 &&
+            (current.userId !== value.userId || current.password !== value.password)
+          )
+            return;
           setServerError(
             res.status === 401
               ? { key: INVALID_CREDENTIALS }
