@@ -118,13 +118,14 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **A watched event may go on the bus twice,** when Rome stops between putting it there and noting that it did. Both copies carry the same id.
 - **A repeat that comes more than eight days after the first is put on the bus as new.** A service repeats a delivery for at most seven days.
 - **An event that Rome recorded but could not put on the bus within a day never goes there,** such as after Rome was off for a day. A routine fired for a day-old event does more harm than good. Mail that arrived while Rome was off is recorded when Rome reads the mailbox again, so it is not lost.
+- **An event the bus refuses stays owed until the service delivers it again or Rome starts again, and an event recorded after it may go on the bus first.** If neither comes within a day, it never goes.
 - **An event put on the bus while nothing listens for it is lost.** Connections relies on routines listening before it puts owed events on the bus at start.
 - **An agent looking back at watched events sees every one of the last eight days, and past that the newest 500 in all.**
 - **An app made outside Rome that still provides watch is checked only for the shape of its answers.** It is followed only for the sources it lists. A wrong answer stops its watch until it answers right, and stops no one else's.
 - **An event whose read waits for approval is dropped with a log line naming its source and kind.** The read is not tried again, so one event never asks for approval twice.
-- **While an old GitHub hook and its replacement both exist, an event may be reported twice,** with two different ids, because GitHub gives each hook its own delivery. This happens only when GitHub refuses to delete the old hook; Rome logs it and leaves the old hook.
+- **While an old GitHub hook and its replacement both exist, an event may be put on the bus twice,** with two different ids, because GitHub gives each hook its own delivery. That is the moment between making the new hook and deleting the old one, and for good when GitHub refuses the delete; Rome logs that and leaves the old hook.
 - **Rome does not merge hooks that it finds on a repository.** It keeps one hook of its own per repository, on its own address. An extra hook from before stays until the repository is unfollowed.
-- **While the mailbox is disconnected, gateway watches are not renewed,** so one may lapse after a day. The first renewal after reconnecting sends it again.
+- **While Rome's [mailbox](mailbox.md) is disconnected, GitHub watches through Rome Cloud's gateway are not renewed,** so one may lapse after a day. The first renewal after reconnecting sends it again.
 - **A Rome with no GitHub secret yet watches no repository through the gateway,** since nothing could check the deliveries. The first follow makes the secret.
 - **Only one GitHub connection at a time.** GitHub for the whole account and GitHub by repository give `gh` and `git` the same token, so a grant to one is refused while the other is connected, and a sign-in through one then grants nothing.
 - **Rome's own Notion connection reaches one workspace at a time.** With two workspaces connected, a Notion call is refused until the guardian keeps one.
