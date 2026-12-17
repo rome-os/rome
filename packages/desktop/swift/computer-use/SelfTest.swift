@@ -941,8 +941,19 @@ final class SelfTest {
             try expect(summary.count == 1 && summary["readError"] as? String == expected,
                        "one initial tree can fail without losing the app")
         }
-        for code in ["screen_recording_permission_required", "accessibility_permission_required", "session_stopped", "app_blocked"] {
+        for code in ["screen_recording_permission_required", "accessibility_permission_required", "session_stopped",
+                     "app_blocked", "screen_capture_prompt_active"] {
             try rejects(code) { _ = try Windows.initialTree { throw Failure(code) } }
+        }
+        let legacyConsentInitial = try Windows.initialTree {
+            throw Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: false)
+        }
+        try expect(legacyConsentInitial.count == 1 && legacyConsentInitial["readError"] as? String == "capture_failed",
+                   "legacy hosts keep per-window capture_failed readError during initial bind reads")
+        try rejects("screen_capture_prompt_active") {
+            _ = try Windows.initialTree {
+                throw Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: true)
+            }
         }
         func node(_ index: Int, _ role: String, _ fields: [String: Any] = [:], depth: Int) throws -> String {
             try Windows.treeLine(index: index, role: role, fields: ["actions": []].merging(fields) { $1 }, depth: depth)
@@ -3026,23 +3037,27 @@ final class SelfTest {
 
     @MainActor
     private func permissionAlertGuide(grants: Set<PermissionStep>) throws {
-        let copy: [(HelperLocale, String, String)] = [
+        let copy: [(HelperLocale, String, String, String)] = [
             (.en, "Close the macOS Accessibility alerts",
-             "Close any Accessibility alert still on screen. If an alert names Rome, click Deny to close it and keep both permissions on."),
+             "Close any Accessibility alert still on screen. If an Accessibility alert names Rome, click Deny to close it and keep both permissions on. If macOS asks to confirm screen access for Rome, click “Allow”.",
+             "Rome has both permissions. If macOS asks to confirm screen access for Rome, click “Allow”."),
             (.zhHans, "关闭 macOS 辅助功能提示",
-             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
+             "关闭屏幕上仍显示的辅助功能提示。如果辅助功能提示提到 Rome，请点击「拒绝」关闭提示，两项权限都会保持开启。若 macOS 请求确认 Rome 的屏幕访问权限，请点击「允许」。",
+             "Rome 已获得两项权限。若 macOS 请求确认 Rome 的屏幕访问权限，请点击「允许」。"),
             (.zhHant, "關閉 macOS 輔助使用提示",
-             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
+             "關閉畫面上仍顯示的輔助使用提示。如果輔助使用提示提到 Rome，請點選「拒絕」關閉提示，兩項權限都會保持開啟。若 macOS 要求確認 Rome 的螢幕取用權限，請點選「允許」。",
+             "Rome 已取得兩項權限。若 macOS 要求確認 Rome 的螢幕取用權限，請點選「允許」。"),
             (.ja, "macOS のアクセシビリティの警告を閉じてください",
-             "画面に残っているアクセシビリティの警告を閉じてください。Rome の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
+             "画面に残っているアクセシビリティの警告を閉じてください。Rome の名前が表示されているアクセシビリティの警告は「拒否」で閉じても、両方の権限が維持されます。macOS が Rome の画面アクセス確認を求めた場合は「許可」をクリックしてください。",
+             "Rome に両方の権限が付与されました。macOS が Rome の画面アクセス確認を求めた場合は「許可」をクリックしてください。"),
         ]
-        for (locale, title, detail) in copy {
+        for (locale, title, detail, completeDetail) in copy {
             let request = try PermissionSetupRequest(["--setup-permissions", "--locale", locale.rawValue], preferred: [])
             var terminated = false
             let guide = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: true) { terminated = true }
             let view = guide.renderForSelfTest()
             try expect(view.title == title && view.detail == detail,
-                       "the guide explains how to close any Accessibility alert in \(locale.rawValue)")
+                       "the guide distinguishes Accessibility Deny from screen-access Allow in \(locale.rawValue)")
             let done = view.done
             try expect(done.isEnabled && done.title == locale[.setupDone] &&
                        done.keyEquivalent == "\u{1b}" && done.keyEquivalentModifierMask.isEmpty,
@@ -3052,6 +3067,9 @@ final class SelfTest {
             try expect(panel.isVisible, "the guide is open with a permission alert")
             done.performClick(nil)
             try expect(!panel.isVisible && terminated, "Done closes the guide and requests termination with an alert present")
+            let complete = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: false).renderForSelfTest()
+            try expect(complete.title == locale[.setupComplete] && complete.detail == completeDetail,
+                       "the completion guide keeps the conditional screen-access Allow hint in \(locale.rawValue)")
         }
 
         let request = try PermissionSetupRequest([], preferred: ["en"])
@@ -3187,9 +3205,11 @@ final class SelfTest {
             try expect(prewarm.takeCapturePrewarm(screenRecording: true), "Screen Recording turns on the pre-warm")
             try expect(!prewarm.takeCapturePrewarm(screenRecording: true), "the guide pre-warms only once")
 
-            try expect(Windows.captureTimeoutFailure(alertVisible: true).code == "screen_capture_prompt_active",
-                       "a timed-out capture with a consent alert reports screen_capture_prompt_active")
-            try expect(Windows.captureTimeoutFailure(alertVisible: false).code == "capture_failed",
+            try expect(Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: true).code == "screen_capture_prompt_active",
+                       "a timed-out capture with a consent alert reports screen_capture_prompt_active when negotiated")
+            try expect(Windows.captureTimeoutFailure(alertVisible: true, capturePromptCode: false).code == "capture_failed",
+                       "a timed-out capture with a consent alert stays capture_failed for legacy hosts")
+            try expect(Windows.captureTimeoutFailure(alertVisible: false, capturePromptCode: true).code == "capture_failed",
                        "a timed-out capture without a consent alert stays capture_failed")
             try expect(Windows.settleIgnoresCaptureFailure(Failure("capture_failed")) &&
                        Windows.settleIgnoresCaptureFailure(Failure("screen_capture_prompt_active")) &&

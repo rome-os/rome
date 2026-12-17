@@ -253,6 +253,9 @@ ten seconds. The first available window supplies the capture indicator.
 Reading sibling trees does not switch the stream. A selected window carries
 `tree` and `truncated` or a `readError` of `window_unavailable`,
 `capture_failed` or `budget_exhausted`. Losing permissions fails the call.
+For connections whose `hello` set `capturePromptCode`,
+`screen_capture_prompt_active` also fails the call instead of returning a
+per-window `readError`, while older connections keep `readError: "capture_failed"`.
 
 An app that just launched can list a window before its content mounts. A
 window body with only title bar buttons, toolbars and empty containers reads

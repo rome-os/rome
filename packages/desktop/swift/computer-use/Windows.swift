@@ -741,6 +741,7 @@ final class Windows: @unchecked Sendable {
     private var verifyCaller: (() throws -> Void)?
     private var requestDeadline = TimeInterval.infinity
     private var timeoutCode = "request_timeout"
+    private var capturePromptCode = false
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let accessibilityGranted: () -> Bool
@@ -773,7 +774,11 @@ final class Windows: @unchecked Sendable {
         let startedAt = ProcessInfo.processInfo.systemUptime
         requestDeadline = request.windowBudgetMs.map { startedAt + Double($0) / 1000 } ?? .infinity
         timeoutCode = request.method == "act" ? "action_outcome_unknown" : "request_timeout"
-        defer { requestDeadline = .infinity }
+        capturePromptCode = request.capturePromptCode
+        defer {
+            requestDeadline = .infinity
+            capturePromptCode = false
+        }
         var result: [String: Any] = [:]
         var image: Wire.Image?
         switch request.method {
@@ -1949,8 +1954,8 @@ final class Windows: @unchecked Sendable {
         failure.code == "capture_failed" || failure.code == "screen_capture_prompt_active"
     }
 
-    static func captureTimeoutFailure(alertVisible: Bool) -> Failure {
-        Failure(alertVisible ? "screen_capture_prompt_active" : "capture_failed")
+    static func captureTimeoutFailure(alertVisible: Bool, capturePromptCode: Bool) -> Failure {
+        Failure(alertVisible && capturePromptCode ? "screen_capture_prompt_active" : "capture_failed")
     }
 
     func captureCall<T>(check: () throws -> Void, until limit: TimeInterval = .infinity,
@@ -1970,7 +1975,7 @@ final class Windows: @unchecked Sendable {
                 // macOS 15 and later hold ScreenCaptureKit while its one-time consent alert waits for the person.
                 throw Self.captureTimeoutFailure(alertVisible: Self.onScreen().map {
                     hasScreenCaptureConsentAlert(in: $0, executablePath: WindowServerRows.executablePath)
-                } == true)
+                } == true, capturePromptCode: capturePromptCode)
             }
         }
         guard let value = result.value else { throw Failure("capture_failed") }
