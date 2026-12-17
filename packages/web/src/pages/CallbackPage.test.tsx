@@ -181,7 +181,7 @@ describe("CallbackPage error display", () => {
     renderCallback("?error=access_denied");
 
     await stepClock(2900);
-    expect(screen.getByText(/You declined access/i)).toBeTruthy();
+    expect(screen.queryByText(/Access was denied/i)).toBeNull();
     await stepClock(200);
     // Can't tell counts as signed out, so the sign-in failure and its way back show.
     expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
@@ -198,7 +198,7 @@ describe("CallbackPage error display", () => {
     renderCallback("?error=access_denied&state=s-hung-lookup");
 
     await stepClock(2900);
-    expect(screen.getByText(/You declined access/i)).toBeTruthy();
+    expect(screen.queryByText(/Access was denied/i)).toBeNull();
     await stepClock(200);
     expect(await screen.findByText(/Access was denied/i)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Return to sign-in" })).toBeTruthy();
