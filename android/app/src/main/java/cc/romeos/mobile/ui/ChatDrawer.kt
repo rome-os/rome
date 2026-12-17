@@ -379,7 +379,7 @@ private fun TopicRow(
             )
             if (unread > 0) UnreadBadge(unread)
         }
-        PressMenu(press, menu, { menu = false }, listOf(MenuSection(actions = rowActions(chat, archived, pinned, onSettings, onPin, onArchive, onUnarchive, onDelete))))
+        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, onPin, onArchive, onUnarchive, onDelete))
     }
 }
 
@@ -469,7 +469,7 @@ private fun AccountRow(name: String, host: String, onSignOut: () -> Unit) {
             }
         }
         Box(Modifier.align(Alignment.TopEnd)) {
-            RomeMenu(menu, { menu = false }, listOf(MenuSection(actions = listOf(MenuAction(stringResource(R.string.sign_out), RomeIcons.Logout, onClick = onSignOut)))))
+            RomeMenu(menu, { menu = false }, listOf(MenuAction(stringResource(R.string.sign_out), RomeIcons.Logout, onClick = onSignOut)))
         }
     }
 }

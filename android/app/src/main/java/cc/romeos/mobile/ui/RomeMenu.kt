@@ -3,14 +3,13 @@ package cc.romeos.mobile.ui
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -24,11 +23,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -40,52 +44,96 @@ class MenuAction(
     val onClick: () -> Unit,
 )
 
-/** A run of choices under an optional label; groups stand apart with a gap between them. */
-class MenuSection(val label: String? = null, val actions: List<MenuAction>)
-
 /**
- * The app's menu, as Material 3 Expressive draws one: each section a rounded group, the groups
- * apart, the choices with rounded corners of their own. It opens at its parent, so put it in a
- * `Box` with what opens it. A choice closes the menu, then runs.
+ * The app's menu, as Material 3 Expressive draws a vertical menu: one rounded surface, an optional
+ * label on top, the choices with rounded corners of their own. It opens [MenuAnchorGap] off its
+ * parent, below it when it fits, else above, so put it in a `Box` with what opens it. A choice
+ * closes the menu, then runs.
  */
 @Composable
-fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, sections: List<MenuSection>) {
-    val shown = sections.filter { it.actions.isNotEmpty() || it.label != null }
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
-        shown.forEachIndexed { index, section ->
-            if (index > 0) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, shown.size)) {
-                section.label?.let { label ->
-                    MenuDefaults.DropdownMenuGroupLabel {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 220.dp).padding(end = 12.dp),
-                        )
-                    }
-                }
-                section.actions.forEachIndexed { at, action ->
-                    val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                    DropdownMenuItem(
-                        onClick = {
-                            onDismiss()
-                            action.onClick()
-                        },
-                        text = { Text(action.label) },
-                        shape = itemShape(at, section.actions.size, labelled = section.label != null),
-                        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
-                        colors = if (action.destructive) {
-                            MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
-                        } else {
-                            MenuDefaults.itemColors()
-                        },
+fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>, label: String? = null) {
+    val density = LocalDensity.current
+    val position = remember(density) {
+        AnchoredMenuPosition(gap = with(density) { MenuAnchorGap.roundToPx() }, margin = with(density) { MenuWindowMargin.roundToPx() })
+    }
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            label?.let {
+                MenuDefaults.DropdownMenuGroupLabel {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 220.dp).padding(end = 12.dp),
                     )
                 }
             }
+            actions.forEachIndexed { at, action ->
+                val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                DropdownMenuItem(
+                    onClick = {
+                        onDismiss()
+                        action.onClick()
+                    },
+                    text = { Text(action.label) },
+                    shape = itemShape(at, actions.size, labelled = label != null),
+                    leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
+                    colors = if (action.destructive) {
+                        MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        MenuDefaults.itemColors()
+                    },
+                )
+            }
         }
+    }
+}
+
+/**
+ * Space between a menu and what opened it. Material 3 states no number for it; its vertical menu
+ * figures draw the menu 2 dp off the button, the same as the gap between a menu's groups.
+ */
+internal val MenuAnchorGap = 2.dp
+
+/** The least space between a menu and the window's edge. */
+private val MenuWindowMargin = 8.dp
+
+/**
+ * Puts a menu [gap] below its anchor, or [gap] above it when it does not fit below; its start edge
+ * on the anchor's start edge, or its end on the anchor's end when that does not fit. Material's own
+ * placement keeps 48 dp from the window's top and bottom, which pushed a menu opened from the
+ * composer well above its button.
+ */
+internal class AnchoredMenuPosition(private val gap: Int, private val margin: Int) : DropdownMenuPopupPositionProvider {
+    override var transformOrigin by mutableStateOf(TransformOrigin.Center)
+        private set
+
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val width = popupContentSize.width
+        val height = popupContentSize.height
+        val below = anchorBounds.bottom + gap
+        val above = anchorBounds.top - gap - height
+        val y = when {
+            below + height <= windowSize.height - margin -> below
+            above >= margin -> above
+            else -> (windowSize.height - margin - height).coerceAtLeast(margin)
+        }
+        val ltr = layoutDirection == LayoutDirection.Ltr
+        val startAligned = if (ltr) anchorBounds.left else anchorBounds.right - width
+        val endAligned = if (ltr) anchorBounds.right - width else anchorBounds.left
+        val fits = { x: Int -> x >= margin && x + width <= windowSize.width - margin }
+        val x = when {
+            fits(startAligned) -> startAligned
+            fits(endAligned) -> endAligned
+            else -> startAligned.coerceIn(margin, maxOf(margin, windowSize.width - margin - width))
+        }
+        transformOrigin = TransformOrigin(
+            pivotFractionX = if (width == 0) 0.5f else ((anchorBounds.center.x - x).toFloat() / width).coerceIn(0f, 1f),
+            pivotFractionY = if (y >= anchorBounds.bottom) 0f else 1f,
+        )
+        return IntOffset(x, y)
     }
 }
 
@@ -121,8 +169,8 @@ fun Modifier.notePress(point: PressPoint): Modifier = pointerInput(point) {
 
 /** A menu that opens where the element was pressed. Put it in the element's `Box`. */
 @Composable
-fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, sections: List<MenuSection>) {
+fun PressMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>) {
     Box(Modifier.offset { IntOffset(point.at.x.roundToInt(), point.at.y.roundToInt()) }) {
-        RomeMenu(expanded, onDismiss, sections)
+        RomeMenu(expanded, onDismiss, actions)
     }
 }

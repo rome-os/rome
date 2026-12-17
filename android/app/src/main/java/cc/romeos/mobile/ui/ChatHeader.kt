@@ -267,8 +267,7 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 
 /**
  * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
- * guardian, and ⋮, which holds Outputs under the topic chat's name, then the chat's Settings,
- * as iOS's header menu groups them.
+ * guardian, and ⋮, one menu with Outputs, then the chat's Settings, under the topic chat's name.
  */
 @Composable
 fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit, onSettings: (() -> Unit)? = null) {
@@ -300,12 +299,10 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                 RomeMenu(
                     expanded = menu,
                     onDismiss = { menu = false },
-                    sections = listOf(
-                        MenuSection(
-                            label = topic,
-                            actions = listOf(MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) }),
-                        ),
-                        MenuSection(actions = listOfNotNull(onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) })),
+                    label = topic,
+                    actions = listOfNotNull(
+                        MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) },
+                        onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) },
                     ),
                 )
             }

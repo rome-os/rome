@@ -272,7 +272,7 @@ private fun MessageMenu(point: PressPoint, expanded: Boolean, onDismiss: () -> U
             add(MenuAction(stringResource(R.string.select_text), RomeIcons.SelectText, onClick = select))
         }
     }
-    PressMenu(point, expanded, onDismiss, listOf(MenuSection(actions = actions)))
+    PressMenu(point, expanded, onDismiss, actions)
 }
 
 /** A reply's quote: one line of what it answers; a tap opens the reply chain. Plain text where `onJump` is null. */
