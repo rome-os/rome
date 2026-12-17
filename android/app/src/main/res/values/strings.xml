@@ -441,6 +441,8 @@
     <string name="github_install_app">Install Rome\'s GitHub App on a repository</string>
     <string name="github_approve_personal">Approve the new permissions for %1$s</string>
     <string name="github_approve_org">An owner of %1$s approves the new permissions</string>
+    <string name="connection_about_connected">This connection lets your agent</string>
+    <string name="connection_about_unconnected">This connection will let your agent</string>
     <string name="connection_data_flow">Where your data goes</string>
     <string name="connection_your_rome">Your Rome</string>
     <string name="connection_your_ai_model">Your AI model</string>

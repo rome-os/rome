@@ -1,3 +1,4 @@
+import { aboutLanguageFromHeader, composioAbout } from "@rome/api-types/connection-about";
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { orderTopicChats } from "@rome/api-types/topic-chat-order";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
@@ -2614,7 +2615,12 @@ export const handlers = [
     }
     return HttpResponse.json({ ok: true, connection: null });
   }),
-  http.get("/api/integrations/composio/status", () => HttpResponse.json(composioStatus)),
+  http.get("/api/integrations/composio/status", ({ request }) =>
+    HttpResponse.json({
+      ...composioStatus,
+      about: composioAbout(aboutLanguageFromHeader(request.headers.get("accept-language")) ?? "en"),
+    }),
+  ),
   http.get("/api/chat-settings", ({ request }) => {
     const search = new URL(request.url).searchParams;
     const connectionId = search.get("connectionId");

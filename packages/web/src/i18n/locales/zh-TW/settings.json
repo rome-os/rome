@@ -254,184 +254,92 @@
       "telegram": {
         "bot": {
           "titleFallback": "代理的 Telegram 帳號",
-          "subtitle": "透過 @BotFather 建立帳號。",
-          "bullets": {
-            "reply": "有人給 {{identity}} 發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          },
-          "bulletsFallback": {
-            "reply": "有人給這個帳號發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          }
+          "subtitle": "透過 @BotFather 建立帳號。"
         }
       },
       "telegram_user": {
         "bot": {
-          "title": "你的帳號",
-          "bullets": {
-            "send": "以你的身分從你的帳號發訊息——像你本人一樣聯絡供應商和客戶",
-            "read": "閱讀並總結你的聊天和群組",
-            "notice": "群裡有需要你關注的事情時及時提醒你"
-          },
-          "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的活動會話中看到。隨時可斷開。"
+          "title": "你的帳號"
         }
       },
       "line": {
         "bot": {
-          "titleFallback": "代理的 LINE 帳號",
-          "bullets": {
-            "reply": "有人給 {{identity}} 發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          },
-          "bulletsFallback": {
-            "reply": "有人給這個帳號發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          }
+          "titleFallback": "代理的 LINE 帳號"
         }
       },
       "whatsapp": {
         "bot": {
-          "title": "你的 WhatsApp",
-          "bullets": {
-            "reply": "有人在 WhatsApp 上給你發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          }
+          "title": "你的 WhatsApp"
         }
       },
       "linkedin": {
         "bot": {
-          "title": "你的LinkedIn",
-          "bullets": {
-            "read": "保持同步你的LinkedIn收件匣副本",
-            "recap": "閱讀並總結你的LinkedIn聊天"
-          }
+          "title": "你的LinkedIn"
         }
       },
       "discord": {
         "bot": {
-          "titleFallback": "代理的 Discord 帳號",
-          "bullets": {
-            "reply": "有人在你的伺服器裡給 {{identity}} 發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          },
-          "bulletsFallback": {
-            "reply": "有人在你的伺服器裡給這個帳號發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          }
+          "titleFallback": "代理的 Discord 帳號"
         }
       },
       "slack_app": {
         "bot": {
-          "title": "Slack 裡的 Rome",
-          "bullets": {
-            "reply": "在你的 Slack 工作區裡回覆你的私訊和提及",
-            "tasks": "在那裡幫你做事，做完把結果發回原處"
-          }
+          "title": "Slack 裡的 Rome"
         }
       },
       "discord_app": {
         "bot": {
-          "title": "Discord 裡的 Rome",
-          "bullets": {
-            "reply": "回覆你的私訊，以及你在伺服器裡的 @提及",
-            "tasks": "在那裡幫你做事，做完把結果發回原處"
-          }
+          "title": "Discord 裡的 Rome"
         }
       },
       "feishu": {
         "bot": {
-          "title": "代理的飛書帳號",
-          "bullets": {
-            "reply": "有人在飛書上給你的 agent 發訊息時自動回覆",
-            "start": "收到新訊息時啟動任務"
-          }
+          "title": "代理的飛書帳號"
         }
       },
       "email": {
         "bot": {
-          "title": "你 agent 的電子郵件地址",
-          "bullets": {
-            "reply": "給你的 agent 發郵件，它會回覆",
-            "start": "收到新郵件時啟動任務"
-          }
+          "title": "你 agent 的電子郵件地址"
         }
       },
       "agents": {
         "bot": {
-          "title": "與你的其他 agent 互發訊息",
-          "bullets": {
-            "reply": "你的 dot 透過 Rome Cloud 給你的 agent 發訊息",
-            "start": "有事需要處理時，你的 agent 給 dot 發訊息"
-          }
+          "title": "與你的其他 agent 互發訊息"
         }
       },
       "github": {
         "user": {
-          "title": "你的 GitHub 帳號",
-          "bullets": {
-            "work": "以你的身分處理你的儲存庫、issue、pull request 和專案看板",
-            "watch": "你的儲存庫裡發生變化時做出回應"
-          },
-          "privacyNote": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
+          "title": "你的 GitHub 帳號"
         }
       },
       "github_app": {
         "user": {
-          "title": "你的 GitHub 帳號（依儲存庫授權）",
-          "bullets": {
-            "work": "以你的身分處理裝了 Rome GitHub App 的儲存庫",
-            "watch": "這些儲存庫裡發生變化時做出回應，不需要你是儲存庫管理員",
-            "install": "連線後接著在 GitHub 上選好儲存庫；存取權限每 8 小時自動續期"
-          },
-          "privacyNote": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
+          "title": "你的 GitHub 帳號（依儲存庫授權）"
         }
       },
       "google": {
         "user": {
-          "title": "你的 Gmail 帳號",
-          "bullets": {
-            "read": "查詢和閱讀你的任何郵件，包括舊郵件和已傳送的郵件，並儲存附件",
-            "send": "傳送新郵件和回覆，可以帶副本、密件副本和附件；每封都要你核准原文後才發出",
-            "watch": "收件匣來了重要郵件馬上告訴你；其他值得一看的郵件，在你開啟簡報後放進簡報"
-          },
-          "privacyNote": "你在 Google 上授權存取。Rome 不會修改、加標籤或刪除你的郵件，你隨時可以在這裡中斷連線。"
+          "title": "你的 Gmail 帳號"
         }
       },
       "microsoft": {
         "user": {
-          "title": "你的 Outlook 帳號",
-          "bullets": {
-            "read": "查詢和閱讀你的任何郵件，包括舊郵件和已傳送的郵件",
-            "send": "傳送新的純文字郵件；每封都要你核准原文後才發出",
-            "watch": "收件匣來了重要郵件馬上告訴你；其他值得一看的郵件，在你開啟簡報後放進簡報"
-          },
-          "privacyNote": "你在 Microsoft 上授權存取。Rome 不會修改、移動或刪除你的郵件，你隨時可以在這裡中斷連線。"
+          "title": "你的 Outlook 帳號"
         }
       },
       "notion": {
         "user": {
-          "title": "你的 Notion 工作區",
-          "bullets": {
-            "work": "讀取和編輯你分享給 Rome 的頁面；移進回收站和發評論每次都要你核准"
-          },
-          "privacyNote": "你在 Notion 上選擇分享哪些頁面，隨時可以在這裡斷開。"
+          "title": "你的 Notion 工作區"
         }
       },
       "shopify": {
         "user": {
-          "title": "你的 Shopify 商店",
-          "bullets": {
-            "work": "更新你商店的商品和庫存，並讀取訂單"
-          },
-          "privacyNote": "你在 Shopify 上授權存取，隨時可以在這裡中斷連線。"
+          "title": "你的 Shopify 商店"
         }
       },
       "composio": {
         "user": {
-          "title": "你的 Composio 帳號",
-          "bullets": {
-            "act": "透過你在 Composio 上連線的第三方應用程式執行操作"
-          }
+          "title": "你的 Composio 帳號"
         }
       }
     },

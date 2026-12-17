@@ -3,7 +3,9 @@ package cc.romeos.mobile.net
 import cc.romeos.mobile.romeupdate.UpgradeBackend
 import cc.romeos.mobile.romeupdate.UpgradeCheck
 import cc.romeos.mobile.romeupdate.UpgradeStarted
+import cc.romeos.mobile.settings.LanguageSync
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,6 +73,9 @@ class InstanceApi(
         builder
             .header("Cookie", "${session.cookieName}=$token")
             .header("Origin", originOf(originUrl))
+            // OkHttp names no language; the instance writes words for the reader, such as what a
+            // connection lets the agent do, in the one this names, as the app tells it its language.
+            .header("Accept-Language", LanguageSync.code(Locale.getDefault().language))
 
     fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
         val builder = originUrl.newBuilder().encodedPath("/api$path")

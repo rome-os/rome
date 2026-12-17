@@ -35,6 +35,8 @@ data class ConnectionKind(
     /** Other kinds that reach the same accounts, such as GitHub's whole account next to Rome's GitHub App. */
     val otherWays: List<ConnectionKind> = emptyList(),
     val accounts: List<ConnectionAccount> = emptyList(),
+    /** What a connection of the kind lets the agent do, in the language the request named; null from an instance that predates it. */
+    val about: ConnectionAbout? = null,
 ) {
     /** The row leads somewhere: the kind needs the guardian, has an account, or has a setup to start. */
     val addable: Boolean
@@ -56,6 +58,7 @@ data class ConnectionKind(
                 connect = ConnectAction.of(o["connect"]),
                 otherWays = o["otherWays"].arr().mapNotNull(::of),
                 accounts = o["accounts"].arr().mapNotNull(ConnectionAccount::of),
+                about = ConnectionAbout.of(o["about"]),
             )
         }
 
@@ -75,6 +78,8 @@ data class ConnectionAccount(
     val reconnect: ConnectAction? = null,
     /** The instance is still asking the platform how the account stands, so its status may change within seconds. */
     val checking: Boolean = false,
+    /** What the account lets the agent do, for a kind whose lines name the account ("Reply when people message @rome_bot"). */
+    val about: ConnectionAbout? = null,
 ) {
     /** How a person tells it apart: its handle, else its name. */
     val label: String? get() = handle ?: name
@@ -89,7 +94,24 @@ data class ConnectionAccount(
                 status = ConnectionStatus.of(o["status"]) ?: return null,
                 reconnect = ConnectAction.of(o["reconnect"]),
                 checking = (o["checking"] as? JsonPrimitive)?.booleanOrNull == true,
+                about = ConnectionAbout.of(o["about"]),
             )
+        }
+    }
+}
+
+/**
+ * What a kind lets the agent do, as the instance writes it in the app's language: a few lines,
+ * and a note on how the access is given and taken back where the kind has one.
+ */
+data class ConnectionAbout(val lines: List<String>, val note: String? = null) {
+    companion object {
+        /** Null without a line. */
+        fun of(json: JsonElement?): ConnectionAbout? {
+            val o = json.obj() ?: return null
+            val lines = o["lines"].arr().mapNotNull { it.str() }
+            if (lines.isEmpty()) return null
+            return ConnectionAbout(lines, o["note"].str())
         }
     }
 }

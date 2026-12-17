@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 import type { ApiConnection, Capability, Kind } from "@/lib/connections-api";
 import { composioKindEntries, composioServices } from "@rome/api-types/connection-kind-entries";
+import { aboutLanguageFromHeader, withAbout } from "@rome/api-types/connection-about";
 import { kindsOf } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
@@ -515,8 +516,16 @@ function reconnect(id: string) {
 /** Connect, reconnect and disconnect, enough for the Connections page to
  *  move a tile between its lists. */
 export const connectionKindHandlers = [
-  http.get("/api/connections", () =>
-    HttpResponse.json({ kinds: connectionKinds(), connections: connections.connections }),
+  // As core, in the language the request asks for, else English (mock mode
+  // has no guardian language setting).
+  http.get("/api/connections", ({ request }) =>
+    HttpResponse.json({
+      kinds: withAbout(
+        connectionKinds(),
+        aboutLanguageFromHeader(request.headers.get("accept-language")) ?? "en",
+      ),
+      connections: connections.connections,
+    }),
   ),
   // Core's one start route: an account's id gives its access again, a kind's
   // name adds an account of it.

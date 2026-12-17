@@ -463,9 +463,16 @@ final class APIClient: Sendable {
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // The app's own language, not the one URLSession would name from the
+        // phone's languages, so words the instance writes for the reader,
+        // such as what a connection lets the agent do, match the screen.
+        request.setValue(Self.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         signIn(&request)
         return request
     }
+
+    /// The language the app shows, as the instance names it ("en" or "zh-CN").
+    static var acceptLanguage: String { LanguageSync.code(Bundle.main.preferredLocalizations.first) }
 
     private func send(_ request: URLRequest, reportsUnauthorized: Bool = true, limit: Int? = nil, retried: Bool = false) async throws -> Data {
         try await exchange(request, reportsUnauthorized: reportsUnauthorized, limit: limit, retried: retried).0
