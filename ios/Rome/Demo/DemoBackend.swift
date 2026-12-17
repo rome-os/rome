@@ -1166,7 +1166,7 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts.
-    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
+    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi", "discord_app": "Rome"]
     /// Connected services whose access stopped working. Each one also has an
     /// account in `connected`, since only an account can be broken.
     private var brokenServices: Set<String> = ["google"]
@@ -1277,6 +1277,13 @@ final class DemoBackend: RomeBackend {
     private func connectionKindsCall(method: String, apiPath: String) -> ConnectReply? {
         if method == "GET", apiPath == "/api/connections" {
             return ConnectReply(ok: true, body: .object(["kinds": .array(Self.services.compactMap(demoKind))]))
+        }
+        // The servers Rome's Discord bot is in, as the dashboard lists them.
+        if method == "GET", apiPath == "/api/connections/discord-app/servers" {
+            let servers = [demoText("华尔街", "Wall Street"), demoText("读书会", "Book Club")].enumerated().map { index, name in
+                JSONValue.object(["serverId": .string("90\(index)"), "serverName": .string(name), "serverIcon": .null, "installationId": .null, "trusted": .bool(false)])
+            }
+            return ConnectReply(ok: true, body: .object(["servers": .array(servers), "users": .array([])]))
         }
         if method == "POST", apiPath.hasPrefix("/api/connections/"), apiPath.hasSuffix("/start") {
             let target = String(apiPath.dropFirst("/api/connections/".count).dropLast("/start".count))

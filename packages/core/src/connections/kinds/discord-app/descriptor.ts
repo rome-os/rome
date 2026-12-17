@@ -29,13 +29,14 @@ const log = createLogger("discord-app");
 
 export const DISCORD_APP_KIND = "discord_app";
 
-/** How often a connected bot asks the Worker which servers it is in. */
+/** How often a connected bot asks the Worker where it is bound. */
 export const SERVERS_REREAD_MS = 10 * 60_000;
-/** While it is in none, the soonest a status read asks again, so a server
- *  added on Discord shows within about the dashboard's refresh. */
+/** The soonest a status read asks again, so a server added or removed shows
+ *  within about the dashboard's refresh. */
 export const SERVERS_RECHECK_MS = 30_000;
 
-/** The setting a bot in no server needs: it hears nothing until it is in one. */
+/** The setting a bot bound nowhere needs: in no server and taking no one's
+ *  direct messages, it hears nothing until it is in a server. */
 export const ADD_TO_SERVER: NeededSetting = {
   id: "discord-app.add-to-server",
   params: {},
@@ -207,9 +208,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           let adapter = makeAdapter();
           let unregister: (() => void) | null = null;
           let fault: ((err: CredentialRejected) => void) | null = null;
-          // How many servers the bot is in for this Rome, as the Worker last
-          // said; null until it has, so an unread count needs nothing.
-          let servers: number | null = null;
+          // Whether the Worker binds the bot anywhere for this Rome: a server,
+          // or a person's direct messages. Null until it has said, so an
+          // unread answer needs nothing.
+          let bound: boolean | null = null;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
           let rereading: ReturnType<typeof setInterval> | null = null;
@@ -255,20 +257,17 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             }
           };
 
-          // A failed read keeps the last count: a Worker that is down says
-          // nothing of the servers.
-          const readServers = async () => {
+          // A failed read keeps the last answer, refused or not: the status
+          // only reports, and sends and reads say when the grant is refused.
+          const readBindings = async () => {
             if (reading) return;
             reading = true;
             lastRead = Date.now();
             try {
-              servers = (await deps.cloud.bindings()).servers.length;
+              const { servers, users } = await deps.cloud.bindings();
+              bound = servers.length > 0 || users.length > 0;
             } catch (error) {
-              if (isDiscordAppCredentialError(error)) {
-                fault?.(new CredentialRejected({ grant: "bot", cause: error }));
-                return;
-              }
-              log.warn("discord servers read failed; keeping the last count", {
+              log.warn("discord bindings read failed; keeping the last answer", {
                 error: describe(error),
               });
             } finally {
@@ -287,8 +286,8 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
                   headerOf(request.headers, DISCORD_SIGNATURE_HEADER) ?? "",
                 ),
               );
-              void refresh().then(readServers);
-              rereading = setInterval(() => void readServers(), SERVERS_REREAD_MS);
+              void refresh().then(readBindings);
+              rereading = setInterval(() => void readBindings(), SERVERS_REREAD_MS);
               rereading.unref?.();
             },
             stop() {
@@ -297,12 +296,13 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               unregister?.();
               unregister = null;
             },
-            // A bot in no server hears nothing, so it needs adding to one
-            // before it is of use (docs/design/connections.md).
+            // A bot bound nowhere hears nothing, so it needs adding to a
+            // server before it is of use (docs/design/connections.md). Each
+            // status read past the recheck asks again, so the last server
+            // removed shows too.
             neededSettings(): NeededSetting[] {
-              if (servers !== 0) return [];
-              if (Date.now() - lastRead > SERVERS_RECHECK_MS) void readServers();
-              return [ADD_TO_SERVER];
+              if (Date.now() - lastRead > SERVERS_RECHECK_MS) void readBindings();
+              return bound === false ? [ADD_TO_SERVER] : [];
             },
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).

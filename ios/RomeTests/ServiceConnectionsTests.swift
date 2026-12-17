@@ -383,6 +383,24 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.webPage("t-1")?.absoluteString == "https://rome.example.com/settings/connections/t-1")
     }
 
+    /// Rome's Discord bot's page lists every server it is in, by name, and
+    /// by id where Discord gave no name.
+    @Test func readsTheDiscordBotsServers() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections/discord-app/servers"] = [ConnectReply(ok: true, body: .object([
+            "servers": .array([
+                .object(["serverId": .string("1"), "serverName": .string("Wall Street")]),
+                .object(["serverId": .string("2"), "serverName": .string("")]),
+                .object(["serverId": .string("3"), "serverName": .string("Book Club")]),
+            ]),
+            "users": .array([]),
+        ]))]
+        let store = store(backend)
+        #expect(await store.discordServers() == ["Wall Street", "2", "Book Club"])
+        backend.replies["/api/connections/discord-app/servers"] = [ConnectReply(ok: false, body: .object(["error": .string("Discord is unavailable")]))]
+        #expect(await store.discordServers() == nil)
+    }
+
     /// Rome's Discord bot in no server needs adding to one, which its
     /// dashboard page does: the setting names no page of Discord's.
     @Test func aDiscordBotInNoServerNeedsSetup() async {

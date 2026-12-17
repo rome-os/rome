@@ -170,6 +170,16 @@ final class ServiceConnectionsStore {
         (kinds ?? []).filter(\.accounts.isEmpty)
     }
 
+    /// The servers Rome's Discord bot is in for this Rome, by name, as the
+    /// dashboard lists them; nil when the instance cannot say.
+    func discordServers() async -> [String]? {
+        guard let reply = try? await backend.connectCall(method: "GET", apiPath: "/api/connections/discord-app/servers", body: nil), reply.ok else { return nil }
+        return (reply.body["servers"]?.array ?? []).compactMap { server in
+            guard let name = server["serverName"]?.string, !name.isEmpty else { return server["serverId"]?.string }
+            return name
+        }
+    }
+
     /// The dashboard's page for a kind or an account, by its id, where a
     /// connection only the web finishes is made; nil with no real instance,
     /// as in the demo.
@@ -551,8 +561,12 @@ struct ServiceConnectionScreen: View {
     @State private var confirming: ConnectionAccount?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openInstancePage) private var openInstancePage
+    /// Rome's Discord bot's servers, on its account's page; nil until read.
+    @State private var discordServers: [String]?
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
+    /// Rome's Discord bot, whose page lists the servers it is in.
+    private static let discordKind = "discord_app"
 
     /// The account this page shows: the one its key names, or a kind's only
     /// one. Nil on a kind's page with none or with several.
@@ -571,6 +585,9 @@ struct ServiceConnectionScreen: View {
                 VStack(alignment: .leading, spacing: 26) {
                     header(kind, account)
                     afterDisconnectNote
+                    if kind.kind == Self.discordKind, account != nil, let discordServers, !discordServers.isEmpty {
+                        ServerList(names: discordServers)
+                    }
                     if let account {
                         accountActions(account)
                     } else if kind.accounts.count > 1 || (key.contains("#") && !kind.accounts.isEmpty) {
@@ -611,6 +628,12 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
+        // Read again as the account changes, such as once a server is added
+        // on the dashboard and the account needs no setup any more.
+        .task(id: discordAccountState) {
+            guard kindId == Self.discordKind, discordAccountState != nil else { return }
+            discordServers = await store.discordServers() ?? discordServers
+        }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await store.load() }
@@ -677,6 +700,13 @@ struct ServiceConnectionScreen: View {
         // Clear of the header's fade, so the mark's top edge stays sharp.
         .padding(.top, 16)
         .padding(.bottom, 4)
+    }
+
+    /// The Discord account this page shows and how it stands, which the
+    /// servers are read again on; nil on any other page.
+    private var discordAccountState: String? {
+        guard kindId == Self.discordKind, let kind = store.kind(kindId), let account = account(of: kind) else { return nil }
+        return "\(account.id):\(account.status.words)"
     }
 
     /// One account: the settings it needs, or its reconnect, then Disconnect.
@@ -799,10 +829,32 @@ struct ServiceConnectionScreen: View {
     }
 }
 
+/// The servers an account is in, by name, such as Rome's Discord bot's.
+private struct ServerList: View {
+    let names: [String]
+
+    var body: some View {
+        SettingsGroup(header: "Servers") {
+            ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+                Text(verbatim: name)
+                    .romeFont(17)
+                    .foregroundStyle(Palette.fg)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .overlay(alignment: .bottom) {
+                        if index < names.count - 1 { Rectangle().fill(Palette.hair).frame(height: 0.5) }
+                    }
+                    .padding(.horizontal, 14)
+            }
+        }
+    }
+}
+
 /// What an account that needs setup asks the guardian to change on the
-/// platform, each opening the platform's page for it. A setting its
-/// platform names no page for, as adding Rome's Discord bot to a server,
-/// opens the account's page on the dashboard, which makes the change.
+/// platform, each opening the platform's page for it. Adding Rome's Discord
+/// bot to a server names no page of Discord's: the account's page on the
+/// dashboard makes the link, so that setting opens it. Any other setting
+/// with no page stays text.
 private struct NeededSettingsGroup: View {
     let settings: [ConnectionStatus.NeededSetting]
     /// The account's page on the dashboard; nil with no real instance.
@@ -815,7 +867,7 @@ private struct NeededSettingsGroup: View {
                 if let url = setting.url {
                     Link(destination: url) { row(setting, opens: true, last: index == settings.count - 1) }
                         .buttonStyle(RowPressStyle())
-                } else if let web {
+                } else if let web, Self.madeOnTheDashboard.contains(setting.id) {
                     Button { openInstancePage(web) } label: { row(setting, opens: true, last: index == settings.count - 1) }
                         .buttonStyle(RowPressStyle())
                 } else {
@@ -824,6 +876,9 @@ private struct NeededSettingsGroup: View {
             }
         }
     }
+
+    /// Settings whose change starts on the dashboard's page for the account.
+    static let madeOnTheDashboard: Set<String> = ["discord-app.add-to-server"]
 
     private func row(_ setting: ConnectionStatus.NeededSetting, opens: Bool, last: Bool) -> some View {
         HStack(spacing: 10) {

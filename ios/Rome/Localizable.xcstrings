@@ -10302,6 +10302,16 @@
           }
         }
       }
+    },
+    "Servers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
