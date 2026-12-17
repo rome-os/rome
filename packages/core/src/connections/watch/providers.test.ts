@@ -104,6 +104,10 @@ describe("appWatchProviders", () => {
     );
     await expect(normalize(undefined)).rejects.toThrow("connector:j answered no event");
     await expect(normalize({ keep: false })).resolves.toEqual({ keep: false, reason: "dropped" });
+    await expect(normalize({ keep: true, event: { id: 123, kind: "issue" } })).resolves.toEqual({
+      keep: true,
+      event: { id: "123", kind: "issue" },
+    });
     await expect(
       normalize({ keep: true, event: { id: "e1", kind: "pr", actor: "al" } }),
     ).resolves.toEqual({ keep: true, event: { id: "e1", kind: "pr", actor: "al" } });

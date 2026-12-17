@@ -236,16 +236,18 @@ function normalizedOf(name: string, data: unknown): WatchNormalized {
     return { keep: false, reason: typeof answer.reason === "string" ? answer.reason : "dropped" };
   }
   const event = answer.event as Record<string, unknown> | undefined;
+  // An app may give a number for the id, as a platform's own id often is.
+  const id =
+    typeof event?.id === "number" && Number.isFinite(event.id) ? String(event.id) : event?.id;
   if (
     answer.keep !== true ||
-    typeof event !== "object" ||
-    event === null ||
-    typeof event.id !== "string" ||
+    !isObject(event) ||
+    typeof id !== "string" ||
     typeof event.kind !== "string"
   ) {
     throw new Error(`${name} answered no event with an id and a kind`);
   }
-  return { keep: true, event: event as WatchedEvent };
+  return { keep: true, event: { ...event, id } as WatchedEvent };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
