@@ -169,6 +169,27 @@ describe("EventDeliveries", () => {
     expect(rows()).toEqual([]);
   });
 
+  it("keeps a key's next event waiting while a slow handler has not answered", async () => {
+    let finish: (answer: DeliveryAnswer) => void = () => {};
+    const slow = consumer((event) =>
+      event.payload.id === "1"
+        ? new Promise<DeliveryAnswer>((resolve) => {
+            finish = resolve;
+          })
+        : "taken",
+    );
+    deliveries.register(slow);
+    deliveries.start();
+    deliveries.accept(mail("a", "1"));
+    deliveries.accept(mail("a", "2"));
+    await rs.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(slow.seen).toEqual(["1"]);
+    finish("taken");
+    await settle();
+    expect(slow.seen).toEqual(["1", "2"]);
+    expect(rows()).toEqual([]);
+  });
+
   it("delivers after a restart what the last run left owed", async () => {
     deliveries.register(consumer(() => new Promise<DeliveryAnswer>(() => {})));
     deliveries.start();

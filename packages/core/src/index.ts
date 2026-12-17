@@ -2278,8 +2278,8 @@ async function main() {
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
   const mailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
   startConciergeFollowing(concierge, {
-    collectMail: (source, account, event) =>
-      collectMailRecord(sourceRecords, connectionRegistry, source, account, event),
+    collectMail: (source, account, event, publishedAt) =>
+      collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
     deliveries: eventDeliveries,
     mailTopics: Array.isArray(mailTopics)
       ? mailTopics.filter((topic): topic is string => typeof topic === "string")

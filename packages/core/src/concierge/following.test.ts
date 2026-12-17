@@ -2830,6 +2830,25 @@ describe("always-on mail collector", () => {
     s.stop();
   });
 
+  it("holds mail while the mailbox is not connected, reading nothing", async () => {
+    const catalog = mailCatalog();
+    catalog.watch[0]!.status = "not_connected";
+    const s = setup({ catalog, collectMail: () => "record" });
+    expect(await mailConsumer(s).handle(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
+      "not_yet",
+    );
+    expect(s.calls.some(([n]) => n === "connector_watch_normalize")).toBe(false);
+    s.stop();
+  });
+
+  it("drops mail an earlier connection was owed", async () => {
+    const s = setup({ catalog: mailCatalog(), collectMail: () => null });
+    expect(await mailConsumer(s).handle(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
+      "rejected",
+    );
+    s.stop();
+  });
+
   it("leaves mail to the consumer when an old mail follow routine fires", async () => {
     const catalog = mailCatalog();
     const account = catalog.watch[0]!.account!;

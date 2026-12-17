@@ -37,11 +37,15 @@ export const MAX_DELIVERY_PAYLOAD_BYTES = 64 * 1024;
 const FIRST_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 60 * 60_000;
 /** How long `not_yet` waits before asking again, unless `kick` asks sooner. */
-export const NOT_YET_RETRY_MS = 5 * 60_000;
+export const NOT_YET_RETRY_MS = 30 * 60_000;
 /** An event owed this long is logged as stuck once, and still tried. */
 export const STUCK_AFTER_MS = 24 * 60 * 60_000;
-/** A handler that has not answered by then counts as a failure, so its key moves on. */
-export const HANDLE_TIMEOUT_MS = 15 * 60_000;
+/**
+ * A handler that has not answered by then is logged as slow. Its key waits
+ * for it all the same: delivering the key's next event beside it would break
+ * one at a time per key.
+ */
+export const SLOW_HANDLER_MS = 15 * 60_000;
 
 /** The wait after the `attempts`th failure: 30 s doubling to an hour, give or take a fifth. */
 export function retryDelayMs(attempts: number, random: () => number = Math.random): number {
@@ -248,22 +252,20 @@ export class EventDeliveries {
     };
     let answer: DeliveryAnswer | null = null;
     let error: string | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = setTimeout(() => {
+      log.warn("event consumer slow to answer, its key waits", {
+        consumer: row.consumer,
+        eventId: row.eventId,
+        minutes: SLOW_HANDLER_MS / 60_000,
+      });
+    }, SLOW_HANDLER_MS);
+    slow.unref?.();
     try {
-      answer = await Promise.race([
-        consumer.handle(event),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`no answer within ${HANDLE_TIMEOUT_MS / 60_000} minutes`)),
-            HANDLE_TIMEOUT_MS,
-          );
-          timer.unref?.();
-        }),
-      ]);
+      answer = await consumer.handle(event);
     } catch (thrown) {
       error = messageOf(thrown);
     } finally {
-      clearTimeout(timer);
+      clearTimeout(slow);
     }
     const fields = { consumer: row.consumer, eventId: row.eventId, topic: row.topic };
     if (answer === "taken" || answer === "rejected") {

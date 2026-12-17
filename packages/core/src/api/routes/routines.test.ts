@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { routinesRoutes } from "./routines.js";
-import { runWithSessionActor } from "../../access/session-actor.js";
+import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
 import { createTestDb, buildTestDeps, type TestDb } from "../../test/helpers.js";
 import { RoutineRunsRepository } from "../../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../../db/repositories/routines.js";
@@ -902,7 +902,12 @@ describe("Routines API", () => {
         name: "Follow rome-os/rome (GitHub)",
       },
       { id: "brief", key: "concierge-brief:daily", name: "Daily briefs" },
-      { id: "visitor-brief", key: "concierge-brief:concierge-v-1:daily", name: "Daily briefs" },
+      {
+        id: "visitor-brief",
+        key: "concierge-brief:concierge-v-1:daily",
+        name: "Daily briefs",
+        createdBy: { kind: "visitor", accountId: "ann", email: "ann@example.com" },
+      },
       { id: "held", key: 'concierge-brief-held:["guardian"]', name: "Brief after quiet hours" },
     ];
     // An owner whose custom schedule stayed on the digest path keeps it as a routine.
@@ -924,14 +929,26 @@ describe("Routines API", () => {
       });
     }
 
-    const listed = (await (await app.request("/routines")).json()) as {
-      id: string;
-      system?: string;
-    }[];
-    expect(listed.map((r) => [r.id, r.system ?? null]).sort()).toEqual([
+    // Each person sees only their own briefs.
+    const listAs = async (actor: SessionActor) =>
+      (
+        (await (await runWithSessionActor(actor, () => app.request("/routines"))).json()) as {
+          id: string;
+          system?: string;
+        }[]
+      )
+        .map((r) => [r.id, r.system ?? null])
+        .sort();
+    expect(await listAs({ kind: "guardian", userId: "g", via: "cookie" })).toEqual([
       ["brief", "brief"],
       ["digest", null],
       ["held", "brief"],
+      ["mine", null],
+    ]);
+    expect(
+      await listAs({ kind: "visitor", accountId: "ann", email: "ann@example.com" } as SessionActor),
+    ).toEqual([
+      ["digest", null],
       ["mine", null],
       ["visitor-brief", "brief"],
     ]);

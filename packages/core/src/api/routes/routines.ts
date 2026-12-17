@@ -2,6 +2,11 @@ import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { routines } from "../../db/schema.js";
 import { publicRoutineRow } from "../../db/repositories/routines.js";
+import {
+  currentSessionActor,
+  type SessionActor,
+  sessionOwnerKey,
+} from "../../access/session-actor.js";
 import { ownerOfChat } from "../../webchat/owner.js";
 import { isTaskChat } from "../../webchat/privacy.js";
 import { resolveOneOffDate } from "../../routines/schedule-trigger-provider.js";
@@ -44,6 +49,11 @@ interface UpdateRoutineBody {
   enabled?: boolean;
 }
 
+/** Whose a routine is, as owner keys go: its creator's, the guardian's when it names none. */
+function routineOwnerKey(row: { createdBy?: unknown }): string | null {
+  return row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : "guardian";
+}
+
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -53,6 +63,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
   // `system`, which the page shows read-only; a follow's routines are left
   // out, since each shows where its record is, such as a chat's Tasks.
   app.get("/routines", async (c) => {
+    const viewer = sessionOwnerKey(await currentSessionActor());
     const listed = await listRoutinesWithLastRun({
       routines: deps.routinesRepo,
       routineRuns: deps.routineRunsRepo,
@@ -61,6 +72,9 @@ export function routinesRoutes(deps: ApiDeps): Hono {
       listed.flatMap(({ row, lastRun }) => {
         const system = systemRoutineOf(row.key);
         if (system && !listedOnRoutinesPage(system)) return [];
+        // Each person sees only their own briefs. A routine kept with no
+        // creator is the guardian's.
+        if (system && routineOwnerKey(row) !== viewer) return [];
         return [
           {
             ...publicRoutineRow(row),

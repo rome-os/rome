@@ -263,7 +263,17 @@ interface StoredFollowing extends ConciergeFollowRules {
 
 export interface ConciergeFollowingDeps {
   onCollectorReady?(reconcile: () => void): void;
-  collectMail?(source: string, account: string, event: Record<string, unknown>): string;
+  /**
+   * Stores a mail's metadata and answers its record key, or null when the
+   * mail was published before its connection was made: an earlier connection's,
+   * whose records went when it was disconnected.
+   */
+  collectMail?(
+    source: string,
+    account: string,
+    event: Record<string, unknown>,
+    publishedAt?: Date,
+  ): string | null;
   /** Where mail is taken from the bus: each mail event is owed to {@link MAIL_CONSUMER} until stored. */
   deliveries?: Pick<EventDeliveries, "register" | "kick">;
   /** The mail event types kept under {@link MAIL_TOPICS_SETTING_KEY} before this boot. */
@@ -2228,6 +2238,9 @@ export function startConciergeFollowing(
     if (!source) throw new Error(`No mail source reads ${event.name} now`);
     const account = source.account ?? mailboxOf(event);
     if (!account) return "rejected";
+    // Not connected: the mail waits without reading anything, and a
+    // connection change asks again (reconcile's kick).
+    if (source.status === "not_connected") return "not_yet";
     // A read that fails throws out of the connection's action, or answers an error.
     const outcome = await run(
       source.provider,
@@ -2262,7 +2275,16 @@ export function startConciergeFollowing(
       });
       return "rejected";
     }
-    const recordKey = deps.collectMail!(source.source, account, normalized.event);
+    const recordKey = deps.collectMail!(
+      source.source,
+      account,
+      normalized.event,
+      new Date(event.emittedAt),
+    );
+    if (recordKey === null) {
+      log.info("mail of an earlier connection not collected", { source: source.source });
+      return "rejected";
+    }
     const kind = String(normalized.event.kind);
     // Each person who follows the mailbox hears it once, through their own follow.
     for (const follow of (await readStored()).follows) {

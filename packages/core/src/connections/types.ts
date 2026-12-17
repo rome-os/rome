@@ -316,6 +316,8 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
+  /** When it was made. A disconnect ends it, and connecting again makes another. */
+  readonly createdAt: Date;
   readonly auth: AuthState;
   /**
    * Broken when the grant is degraded, working when it is authorized. Null

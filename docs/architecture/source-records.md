@@ -15,8 +15,9 @@ Publishing a mail event stores it for `core:mail` before the bus hands it to any
 `core:mail` answers taken only once the metadata is stored, and only then hands the mail to Following.
 It reads one mail of a mailbox at a time, and the connection's read waits for a free action worker rather than failing.
 A failure is tried again after 30 seconds, doubling to an hour, also after a restart.
-A mailbox that is not connected, or must be reconnected, holds its mail without counting failures. It is asked again every five minutes, and at once after a connection change.
-Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected.
+A mailbox that is not connected, or must be reconnected, holds its mail without counting failures. It is asked again every 30 minutes, and at once after a connection change. While it is not connected, nothing is read.
+A handler that is slow to answer is logged, and its mailbox's next mail waits for it.
+Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected, and so is mail published before the current connection was made: its records went when the earlier connection was disconnected.
 The mail event types read from the sources are kept (`mailCollectionTopics`), so mail published after a restart, before the sources are read again, is still taken.
 
 The raw provider event remains available to routines and event waits unchanged.
