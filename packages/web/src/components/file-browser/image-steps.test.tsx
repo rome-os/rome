@@ -1,0 +1,143 @@
+// @rstest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import i18n from "@/i18n";
+import { ThemeProvider } from "@/hooks/use-theme";
+import { FileBrowserPage } from "@/components/file-browser-page";
+
+rs.mock("@/components/monaco-file-editor", () => ({
+  MonacoFileEditor: () => <div data-testid="editor" />,
+}));
+
+const FOLDER = "projects/demo";
+const A = `${FOLDER}/a.png`;
+const B = `${FOLDER}/b.jpg`;
+const C = `${FOLDER}/c.webp`;
+
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
+
+afterEach(() => {
+  cleanup();
+  rs.unstubAllGlobals();
+});
+
+function json(body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** A folder holding three pictures, with a note and a subfolder between them. */
+function stubApi(pictures = [A, B, C]) {
+  const children = [
+    { name: "art", path: `${FOLDER}/art`, type: "directory" },
+    ...pictures.map((path) => ({ name: path.split("/").pop(), path, type: "file" })),
+    { name: "b.md", path: `${FOLDER}/b.md`, type: "file" },
+  ].sort((left, right) => left.name!.localeCompare(right.name!));
+  rs.stubGlobal(
+    "fetch",
+    rs.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/projects/tree") {
+        if (url.searchParams.get("path") === FOLDER) return json(children);
+        return json([{ name: "demo", path: FOLDER, type: "directory", children }]);
+      }
+      if (url.pathname === "/api/projects/file") {
+        const path = url.searchParams.get("path") ?? "";
+        return json({
+          assetUrl: `/files/${path}`,
+          content: null,
+          editable: false,
+          kind: "image",
+          mimeType: "image/png",
+          path,
+          size: 10,
+        });
+      }
+      return new Response("{}", { status: 404 });
+    }),
+  );
+}
+
+function renderBrowser(path: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider>
+        <MemoryRouter>
+          <FileBrowserPage
+            apiBasePath="/api/projects"
+            embedded
+            externalSelection={{ path, type: "file" }}
+            logicalRootPath="projects"
+            rootLabel="Projects"
+            searchPlaceholder="Search projects"
+          />
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const shown = () => screen.getByRole("img").getAttribute("alt");
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+describe("stepping through a folder's pictures", () => {
+  it("moves to the picture before or after by the arrow keys, skipping other files", async () => {
+    stubApi();
+    renderBrowser(B);
+    await waitFor(() => expect(shown()).toBe(B));
+    await screen.findByRole("button", { name: "Next picture" });
+
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    await waitFor(() => expect(shown()).toBe(C));
+    // The last picture is the end: no wrapping round to the first.
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(shown()).toBe(C);
+
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(shown()).toBe(B));
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(shown()).toBe(A));
+  });
+
+  it("offers buttons to tap, turned off at the first and the last picture", async () => {
+    stubApi();
+    renderBrowser(A);
+    await waitFor(() => expect(shown()).toBe(A));
+    await waitFor(() => expect(button("Previous picture").disabled).toBe(true));
+    fireEvent.click(button("Next picture"));
+    await waitFor(() => expect(shown()).toBe(B));
+    expect(button("Previous picture").disabled).toBe(false);
+    fireEvent.click(button("Next picture"));
+    await waitFor(() => expect(shown()).toBe(C));
+    expect(button("Next picture").disabled).toBe(true);
+  });
+
+  it("leaves the keys alone while typing or with a modifier held", async () => {
+    stubApi();
+    renderBrowser(A);
+    await screen.findByRole("button", { name: "Next picture" });
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "ArrowRight" });
+    fireEvent.keyDown(document.body, { key: "ArrowRight", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "ArrowRight", shiftKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shown()).toBe(A);
+    field.remove();
+  });
+
+  it("shows no arrows for the only picture in its folder", async () => {
+    stubApi([A]);
+    renderBrowser(A);
+    await waitFor(() => expect(shown()).toBe(A));
+    await screen.findByText("b.md");
+    expect(screen.queryByRole("button", { name: "Next picture" })).toBeNull();
+  });
+});
