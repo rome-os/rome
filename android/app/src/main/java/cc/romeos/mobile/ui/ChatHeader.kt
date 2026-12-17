@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
+import cc.romeos.mobile.chat.ChatStore
 
 /** The Concierge's name, or "Rome" when the guardian named it nothing. */
 @Composable
@@ -123,6 +124,8 @@ fun FloatingChatHeader(
     /** A reply chain is in focus: a close button takes the place of Tasks and the menu. */
     onCloseThread: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** The chat whose Agent page grows out of the avatar ([agentZoomSource]); null for none. */
+    zoomSource: ChatStore? = null,
     /** A reply waits unread in another chat of the drawer: an orange dot on its button, like the Tasks dot. */
     menuDot: Boolean = false,
     /** The chat's Settings, in the overflow menu; null while the chat has none to show (a blank new chat). */
@@ -156,7 +159,7 @@ fun FloatingChatHeader(
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                ChatIdentity(name, line, onOpen = { onAgent(AgentTab.Tasks) })
+                ChatIdentity(name, line, zoomSource = zoomSource, onOpen = { onAgent(AgentTab.Tasks) })
             }
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
                 if (onCloseThread != null) {
@@ -195,7 +198,7 @@ internal fun glass() = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alp
  * of its own below. A tap opens the Agent page.
  */
 @Composable
-fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
+fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = null, onOpen: () -> Unit) {
     val status = line?.let { activityText(it) }
     // Each tap pokes the mascot as the Agent page opens, as on iOS.
     var pokes by remember { mutableIntStateOf(0) }
@@ -217,7 +220,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, onOpen: () -> Unit) {
         MascotAvatar(
             50.dp,
             busy = line?.busy == true,
-            modifier = Modifier.shadow(3.dp, CircleShape),
+            modifier = Modifier.agentZoomSource(zoomSource).shadow(3.dp, CircleShape),
             pokes = pokes,
         )
         Capsule(Modifier.offset(y = (-6).dp)) {
