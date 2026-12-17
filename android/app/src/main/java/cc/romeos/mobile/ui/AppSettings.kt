@@ -46,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,7 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.AppModel
@@ -86,6 +87,7 @@ import cc.romeos.mobile.chat.TopicFold
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.settings.Appearance
+import cc.romeos.mobile.settings.ConnectBrowser
 import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -101,6 +103,20 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 @Composable
 fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
+    // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
+    val activity = LocalActivity.current
+    DisposableEffect(workspace, activity) {
+        workspace.connections.browser = activity?.let { host ->
+            object : ConnectBrowser {
+                override fun open(url: String) = openInTab(host, url)
+
+                override fun close() {
+                    host.startActivity(Intent(host, host::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }
+            }
+        }
+        onDispose { workspace.connections.browser = null }
+    }
     FullScreenDialog(onDismiss = workspace::closeSettings) {
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             SettingsPages(workspace, app, pages)
@@ -116,14 +132,19 @@ private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<Setti
         backStack = pages,
         onBack = workspace::settingsBack,
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        entryProvider = entryProvider {
-            entry<SettingsPage>(metadata = motion) { page ->
+        // Every page comes in the same way; one entry for them all, whatever the page's class.
+        entryProvider = { page ->
+            NavEntry(page, metadata = motion) {
                 when (page) {
                     SettingsPage.Main -> SettingsMain(workspace, app)
                     SettingsPage.Instances -> InstancesPage(workspace, app)
                     SettingsPage.Feedback -> FeedbackPage(workspace)
                     SettingsPage.AiTools -> AiToolsPage(workspace)
                     SettingsPage.ChatGptLogin -> ChatGptLoginPage(workspace)
+                    SettingsPage.Connections -> ConnectionsPage(workspace)
+                    is SettingsPage.Service -> ServicePage(workspace, page.key)
+                    SettingsPage.Team -> TeamPage(workspace)
+                    SettingsPage.AiData -> AiDataPage(workspace)
                 }
             }
         },
@@ -144,6 +165,11 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
         )
         FormSection(header = stringResource(R.string.settings_rome)) {
             AiToolsRow(workspace) { workspace.openSettingsPage(SettingsPage.AiTools) }
+            FormDivider(start = RowTextStart)
+            SettingsRow(RomeIcons.Connections, stringResource(R.string.settings_connections)) { workspace.openSettingsPage(SettingsPage.Connections) }
+            FormDivider(start = RowTextStart)
+            // Who else uses this Rome, and removing them.
+            SettingsRow(RomeIcons.Team, stringResource(R.string.settings_team)) { workspace.openSettingsPage(SettingsPage.Team) }
         }
         FormSection(header = stringResource(R.string.settings_general)) {
             AppearanceRow()
@@ -154,6 +180,9 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             }
         }
         FormSection(header = stringResource(R.string.settings_data_privacy)) {
+            // What goes to the AI companies, as iOS's consent page says it.
+            SettingsRow(RomeIcons.Shield, stringResource(R.string.settings_ai_data)) { workspace.openSettingsPage(SettingsPage.AiData) }
+            FormDivider(start = RowTextStart)
             SettingsRow(RomeIcons.Lock, stringResource(R.string.privacy_policy), outside = true) {
                 openCloudPage(context, "privacy")
             }

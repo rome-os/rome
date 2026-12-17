@@ -1,0 +1,212 @@
+package cc.romeos.mobile.net
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+// `GET /api/connections` as Settings › Connections reads it: one entry per kind, with its
+// accounts inside, and every rule already answered by the instance
+// (`packages/api-types/src/connection-kinds.ts`), as ios/Rome/Networking/ConnectionKinds.swift
+// reads it. The app draws what it reads and works out no state, name or offer of its own.
+
+private fun JsonElement?.obj(): JsonObject? = this as? JsonObject
+
+private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private fun JsonElement?.arr(): List<JsonElement> = (this as? JsonArray).orEmpty()
+
+/** One kind of connection, drawn as one row: "Telegram", "Gmail". */
+data class ConnectionKind(
+    /** The kind's id, such as `telegram` or `composio:gmail`. */
+    val kind: String,
+    val name: String,
+    /** Its mark for a light page, and for a dark one when it has its own. */
+    val iconUrl: String? = null,
+    val iconDarkUrl: String? = null,
+    /** Who holds the access: Rome, or the guardian's Composio account. */
+    val composio: Boolean = false,
+    /** The account that most needs the guardian; null with no account. */
+    val status: ConnectionStatus? = null,
+    /** How to connect a new account; null when none can be added. */
+    val connect: ConnectAction? = null,
+    /** Other kinds that reach the same accounts, such as GitHub's whole account next to Rome's GitHub App. */
+    val otherWays: List<ConnectionKind> = emptyList(),
+    val accounts: List<ConnectionAccount> = emptyList(),
+) {
+    /** The row leads somewhere: the kind needs the guardian, has an account, or has a setup to start. */
+    val addable: Boolean
+        get() = (status != null && status != ConnectionStatus.Working) || accounts.isNotEmpty() || connect is ConnectAction.Start
+
+    companion object {
+        fun of(json: JsonElement?): ConnectionKind? {
+            val o = json.obj() ?: return null
+            val kind = o["kind"].str() ?: return null
+            val name = o["name"].str() ?: return null
+            val icon = o["icon"].obj()
+            return ConnectionKind(
+                kind = kind,
+                name = name,
+                iconUrl = icon?.get("url").str(),
+                iconDarkUrl = icon?.get("darkUrl").str(),
+                composio = o["origin"].str() == "composio",
+                status = ConnectionStatus.of(o["status"]),
+                connect = ConnectAction.of(o["connect"]),
+                otherWays = o["otherWays"].arr().mapNotNull(::of),
+                accounts = o["accounts"].arr().mapNotNull(ConnectionAccount::of),
+            )
+        }
+
+        /** `GET /api/connections`'s `kinds`; null when the answer has none. */
+        fun list(body: JsonElement?): List<ConnectionKind>? = (body.obj()?.get("kinds") as? JsonArray)?.mapNotNull(::of)
+    }
+}
+
+/** One account a kind reaches: a Telegram bot, a Gmail address. */
+data class ConnectionAccount(
+    /** The connection's id, which Disconnect names. */
+    val id: String,
+    val name: String? = null,
+    val handle: String? = null,
+    val status: ConnectionStatus = ConnectionStatus.Working,
+    /** What fixes a broken account; null otherwise. */
+    val reconnect: ConnectAction? = null,
+    /** The instance is still asking the platform how the account stands, so its status may change within seconds. */
+    val checking: Boolean = false,
+) {
+    /** How a person tells it apart: its handle, else its name. */
+    val label: String? get() = handle ?: name
+
+    companion object {
+        fun of(json: JsonElement?): ConnectionAccount? {
+            val o = json.obj() ?: return null
+            return ConnectionAccount(
+                id = o["id"].str() ?: return null,
+                name = o["name"].str(),
+                handle = o["handle"].str(),
+                status = ConnectionStatus.of(o["status"]) ?: return null,
+                reconnect = ConnectAction.of(o["reconnect"]),
+                checking = (o["checking"] as? JsonPrimitive)?.booleanOrNull == true,
+            )
+        }
+    }
+}
+
+/** How a connection stands, and so the one step that fixes it: none, a setting changed on the platform, or a reconnect. */
+sealed interface ConnectionStatus {
+    data object Working : ConnectionStatus
+
+    data class NeedsSetup(val settings: List<NeededSetting>) : ConnectionStatus
+
+    data object Broken : ConnectionStatus
+
+    /** A state a newer instance answers that this app does not know: it needs the guardian, and the web says what to do. */
+    data object Unknown : ConnectionStatus
+
+    /** A setting on the platform that stops some or all of what the connection does. */
+    data class NeededSetting(
+        /** Which setting, such as `github-app.install`, for wording it here. */
+        val id: String,
+        val params: Map<String, String> = emptyMap(),
+        /** The instance's English wording, for an id this app does not know. */
+        val text: String,
+        /** The platform's page where it is changed. */
+        val url: String? = null,
+    )
+
+    companion object {
+        /** Null for null; [Unknown] for a state this app does not know, so an account in it still shows. */
+        fun of(json: JsonElement?): ConnectionStatus? {
+            val o = json.obj() ?: return null
+            return when (o["state"].str() ?: return null) {
+                "working" -> Working
+                "broken" -> Broken
+                "needs-setup" -> NeedsSetup(
+                    o["settings"].arr().mapNotNull { setting ->
+                        val s = setting.obj() ?: return@mapNotNull null
+                        NeededSetting(
+                            id = s["id"].str() ?: return@mapNotNull null,
+                            params = s["params"].obj()?.mapNotNull { (key, value) -> value.str()?.let { key to it } }?.toMap().orEmpty(),
+                            text = s["text"].str() ?: return@mapNotNull null,
+                            url = s["url"].str()?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+                        )
+                    },
+                )
+                else -> Unknown
+            }
+        }
+    }
+}
+
+/** How to connect or reconnect: a setup to start, or why this Rome cannot. */
+sealed interface ConnectAction {
+    /** The path to POST to start the setup. */
+    data class Start(val path: String) : ConnectAction
+
+    data class Unavailable(val reason: String) : ConnectAction
+
+    companion object {
+        fun of(json: JsonElement?): ConnectAction? {
+            val o = json.obj() ?: return null
+            o["start"].str()?.let { return Start(it) }
+            o["unavailable"].str()?.let { return Unavailable(it) }
+            return null
+        }
+    }
+}
+
+/** What a setup asks next, as `GET /api/setups/:cid` answers it. */
+sealed interface SetupStep {
+    /** Open this page: a sign-in or an install. It may be relative to the instance. */
+    data class OpenPage(val url: String) : SetupStep
+
+    /** The setup works on its own; ask again. */
+    data object Wait : SetupStep
+
+    /** It asks for a form or shows a view that only the web draws. */
+    data object OnTheWeb : SetupStep
+
+    /** The account is connected; a reconnect that wrote a new account says which one it ended. */
+    data class Done(val connectionId: String?, val ended: String?) : SetupStep
+
+    data class Failed(val reason: String?) : SetupStep
+
+    data object Cancelled : SetupStep
+
+    companion object {
+        fun of(state: JsonElement?): SetupStep {
+            val o = state.obj()
+            return when (o?.get("status").str()) {
+                "awaiting-redirect" -> o?.get("url").str()?.let(::OpenPage) ?: Failed(null)
+                "presenting" -> {
+                    // A working view still waits on the guardian when it gives them something to open,
+                    // follow or scan. A view that only offers one page on the web to approve on, as
+                    // Slack's install does, opens it here and keeps waiting.
+                    val view = o?.get("view").obj()
+                    val links = view?.get("links").arr()
+                    val steps = view?.get("steps").arr()
+                    val qr = view?.get("qr").str() != null
+                    val working = (view?.get("progress") as? JsonPrimitive)?.booleanOrNull == true
+                    val link = links.singleOrNull()?.obj()?.get("url").str()
+                    when {
+                        working && steps.isEmpty() && !qr && links.isEmpty() -> Wait
+                        working && steps.isEmpty() && !qr && link != null && link.lowercase().startsWith("https://") -> OpenPage(link)
+                        else -> OnTheWeb
+                    }
+                }
+                "awaiting-input" -> OnTheWeb
+                "done" -> o?.get("grant").obj().let { Done(it?.get("connectionId").str(), it?.get("ended").str()) }
+                "failed" -> Failed(o?.get("reason").str())
+                "cancelled" -> Cancelled
+                else -> Failed(null)
+            }
+        }
+    }
+}
+
+/** A connect call's answer, whatever its status: whether it was 2xx, and its JSON. */
+data class ConnectReply(val ok: Boolean, val body: JsonElement?) {
+    fun string(key: String): String? = body.obj()?.get(key).str()
+}
