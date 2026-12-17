@@ -57,6 +57,7 @@ beforeEach(() => {
   rs.stubGlobal("fetch", request);
 });
 afterEach(() => {
+  rs.restoreAllMocks();
   request.mockReset();
   rs.unstubAllGlobals();
   rs.unstubAllEnvs();
@@ -133,6 +134,7 @@ it("rejects header injection, unsafe names, excess recipients and oversized send
 });
 
 it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send", async () => {
+  const timeout = rs.spyOn(AbortSignal, "timeout");
   const payload = Buffer.alloc(10 * 1024 * 1024, 0xab);
   writeFileSync(file().path, payload);
   const attachment = {
@@ -151,6 +153,7 @@ it("uploads 10 MiB once and reports a non-JSON 413 instead of an uncertain send"
   expect(result).toMatchObject({ status: "error", error: expect.stringContaining("413") });
   expect(request).toHaveBeenCalledTimes(2);
   const [url, init] = request.mock.calls[1];
+  expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([30_000, 150_000]);
   expect(url.pathname).toBe("/upload/gmail/v1/users/me/messages/send");
   expect(init.body).toContain("\r\n\r\n{}\r\n");
   expect(Buffer.byteLength(init.body)).toBeLessThan(15 * 1024 * 1024);

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { openRegularFile, resolveShowablePath } from "../../assets/store.js";
 import { getAssetsDir, getProjectsRoot } from "../../paths.js";
 
+// A 10 MiB attachment takes about 115 seconds at 1 Mbit/s after MIME encoding.
+export const GMAIL_UPLOAD_TIMEOUT_MS = 150_000;
 const MAX_BYTES = 10 * 1024 * 1024;
 const filename = z
   .string()
