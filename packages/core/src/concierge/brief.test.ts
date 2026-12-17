@@ -170,6 +170,7 @@ describe("brief publication validation", () => {
       "[wrote](item:1). Sign in [here][1].\n\n[[1]](item:1):\t//attacker.test/login",
       "[wrote](item:1). Sign in [here](//evil.test/login now)",
       '[wrote](item:1 "title")',
+      "[wrote](item:1). Get it at ftp://evil.test/login",
     ]) {
       expect(() => validateBriefDraft(say([draft("0")], text), pool)).toThrow();
     }

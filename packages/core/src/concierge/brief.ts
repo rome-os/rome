@@ -113,7 +113,8 @@ export interface BriefDraft {
   items: BriefDraftItem[];
 }
 
-const REFUSED_LINK = "Write no URLs, images or HTML; link words only as [words](item:N)";
+const REFUSED_LINK =
+  "Write no URLs, email addresses, images, HTML, < or square brackets; link words only as [words](item:N)";
 
 /** The one link form the Concierge writes: a ref on words with no brackets. */
 const ITEM_LINK = /\[([^[\]\n]*)\]\((item:\d+)\)/g;
@@ -124,7 +125,7 @@ const ITEM_LINK = /\[([^[\]\n]*)\]\((item:\d+)\)/g;
  * HTML, a URL, `www.` or an email address. The check reads characters, not one
  * parser's tokens, because the web, iOS and Android each parse in their own way.
  */
-const LINK_SYNTAX = /[[\]]|<[^\s>]|https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[a-z]/i;
+const LINK_SYNTAX = /[[\]]|<[^\s>]|[a-z][a-z\d+.-]*:\/\/|www\.|[^\s@]+@[^\s@]+\.[a-z]/i;
 
 /** The item refs of `text`, after checking that its words can form no other link. */
 function itemLinks(text: string): { raw: string; label: string; href: string }[] {
