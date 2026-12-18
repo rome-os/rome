@@ -1275,6 +1275,18 @@
       }
     }
   },
+  "voice": {
+    "title": "語音",
+    "terms": {
+      "title": "語音詞表",
+      "description": "開啟後，語音輸入和語音對話會把你的專有詞表發給語音識別服務，識別更準。",
+      "toggleLabel": "使用語音詞表",
+      "edit": "編輯",
+      "editLabel": "編輯語音詞表",
+      "loadFailed": "無法讀取語音詞表設定。",
+      "saveFailed": "無法儲存語音詞表設定。"
+    }
+  },
   "easterEgg": {
     "closeLabel": "關閉進階彩蛋",
     "console": "控制台",

@@ -1275,6 +1275,18 @@
       }
     }
   },
+  "voice": {
+    "title": "Voice",
+    "terms": {
+      "title": "Voice terms",
+      "description": "When on, voice input and voice conversations send your terms list to the speech recognition service, so names and jargon are recognized more accurately.",
+      "toggleLabel": "Use voice terms",
+      "edit": "Edit",
+      "editLabel": "Edit voice terms",
+      "loadFailed": "Couldn't load the voice terms setting.",
+      "saveFailed": "Couldn't save the voice terms setting."
+    }
+  },
   "easterEgg": {
     "closeLabel": "Close advanced easter egg",
     "console": "Console",
