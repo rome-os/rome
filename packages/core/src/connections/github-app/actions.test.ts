@@ -327,7 +327,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     await s.renew();
     expect(s.kept()).toHaveLength(2);
     await s.run({ repo: "acme/a", stop: true });
-    expect(s.kept()).toEqual([{ repo: "acme/b", aliases: ["acme/a"] }]);
+    expect(s.kept()).toEqual([{ repo: "acme/b" }]);
     await s.run({ repo: "acme/b", stop: true });
     expect(s.kept()).toEqual([]);
   });
@@ -346,7 +346,14 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(sent(s.fetchImpl).body.repo).toBe("org/a");
     expect(s.kept()).toHaveLength(2);
     await s.run({ repo: "org/a", stop: true });
+    await s.run({ repo: "org/a", stop: true });
     expect(s.kept().map((w) => w.repo)).toEqual(["org/b"]);
+    s.fetchImpl.mockClear();
+    s.fetchImpl.mockImplementationOnce(async () =>
+      Response.json({ repo: "org/b", repositoryId: 1 }),
+    );
+    await s.renew();
+    expect(sent(s.fetchImpl)).toMatchObject({ method: "POST", body: { repo: "org/b" } });
   });
 
   it("renews one GitHub ID once across multiple aliases and can stop through any name", async () => {
