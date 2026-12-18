@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "path";
 import type Database from "better-sqlite3";
 import { migrate as migrateSqlite } from "drizzle-orm/better-sqlite3/migrator";
@@ -60,11 +61,46 @@ export async function runMigrations(
     migrationsFolder: getSystemMigrationsPath(),
     migrationsTable: "__drizzle_migrations_system",
   });
-  if (config?.type !== "postgresql") reportLinksMigration(db);
+  if (config?.type !== "postgresql") {
+    finishLegacyMailKeys(db);
+    reportLinksMigration(db);
+  }
 
   for (const meta of options.appDbMetadata ?? []) {
     await migrateAppByMetadata(db, meta, config);
   }
+}
+
+/** Finish 0177 atomically so a failed upgrade leaves its work list for the next boot. */
+export function finishLegacyMailKeys(db: DrizzleDb): void {
+  const sqlite = (db as DrizzleDb & { $client: Database.Database }).$client;
+  sqlite
+    .transaction(() => {
+      if (
+        !sqlite
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__legacy_mail_keys'",
+          )
+          .get()
+      )
+        return;
+      const keys = sqlite
+        .prepare("SELECT subscription, ordering_key FROM __legacy_mail_keys")
+        .all() as { subscription: string; ordering_key: string }[];
+      const updateEvents = sqlite.prepare(`UPDATE events SET ordering_key = ?
+      WHERE seq IN (SELECT seq FROM event_deliveries WHERE subscription = ? AND ordering_key = ?)`);
+      const updateDeliveries = sqlite.prepare(
+        "UPDATE event_deliveries SET ordering_key = ? WHERE subscription = ? AND ordering_key = ?",
+      );
+      for (const { subscription, ordering_key: key } of keys) {
+        if (key.length <= 200) continue;
+        const digest = createHash("sha256").update(key).digest("hex");
+        updateEvents.run(digest, subscription, key);
+        updateDeliveries.run(digest, subscription, key);
+      }
+      sqlite.exec("DROP TABLE __legacy_mail_keys");
+    })
+    .immediate();
 }
 
 /**

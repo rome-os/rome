@@ -55,8 +55,16 @@ describe("system:publish_event as a coordination root", () => {
     if (!row) throw new Error("routine not stored");
     await routineEngine.activate(toRoutine(row));
 
+    const keys: (string | undefined)[] = [];
+    bus.listen("order.created", (event) => {
+      keys.push(event.orderingKey);
+    });
     await expect(
-      engine.run("system:publish_event", { name: "order.created", payload: { id: 7 } }),
+      engine.run("system:publish_event", {
+        name: "order.created",
+        payload: { id: 7 },
+        orderingKey: "alice@example.com",
+      }),
     ).resolves.toMatchObject({ status: "ok", data: { accepted: true } });
 
     // The fire is detached from the publish: wait for its run to settle.
@@ -67,6 +75,7 @@ describe("system:publish_event as a coordination root", () => {
       runs = await routineRuns.findByRoutineId(routineId);
     }
     expect(runs.map((run) => run.status)).toEqual(["success"]);
+    expect(keys).toEqual(["alice@example.com"]);
     expect(target.calls).toHaveLength(1);
     expect(actionWorkerFork).not.toHaveBeenCalled();
     provider.stop();

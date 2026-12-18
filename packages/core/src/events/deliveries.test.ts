@@ -1,3 +1,4 @@
+import { finishLegacyMailKeys } from "../db/migrate.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -471,6 +472,19 @@ it.each([
         123,
       );
     db.transaction(() => db.exec(migration("0177_subscriptions")))();
+    if (mailbox.length > 200) {
+      db.exec(
+        "CREATE TRIGGER interrupt BEFORE UPDATE ON event_deliveries BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
+      );
+      expect(() => finishLegacyMailKeys(drizzle(db))).toThrow("interrupted");
+      expect(db.prepare("SELECT ordering_key FROM events LIMIT 1").pluck().get()).toBe(mailbox);
+      db.exec("DROP TRIGGER interrupt");
+    }
+    finishLegacyMailKeys(drizzle(db));
+    expect(
+      db.prepare("SELECT 1 FROM sqlite_master WHERE name = '__legacy_mail_keys'").get(),
+    ).toBeUndefined();
+    finishLegacyMailKeys(drizzle(db));
     const events = new Events(drizzle(db));
     expect(
       db

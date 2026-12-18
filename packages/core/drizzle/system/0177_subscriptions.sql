@@ -28,6 +28,11 @@ SELECT consumer || ':' || topic, seq, mailbox,
     mailbox IS NULL OR row_number() OVER (PARTITION BY consumer, topic, mailbox ORDER BY seq) = 1,
     attempts, next_attempt_at, last_error FROM owed_mail;
 --> statement-breakpoint
+-- SQLite lacks SHA-256. Keep the work list until runMigrations commits both updates.
+CREATE TABLE __legacy_mail_keys AS
+SELECT DISTINCT subscription, ordering_key FROM __new_event_deliveries
+WHERE subscription GLOB 'core:mail:*' AND length(cast(ordering_key AS blob)) > 200;
+--> statement-breakpoint
 DROP TABLE owed_mail;
 --> statement-breakpoint
 DROP TABLE `event_deliveries`;--> statement-breakpoint

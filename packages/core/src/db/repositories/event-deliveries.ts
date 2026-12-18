@@ -1,5 +1,4 @@
-import { and, eq, gt, inArray, notExists, notInArray, sql } from "drizzle-orm";
-import { createHash } from "node:crypto";
+import { and, eq, gt, notExists, notInArray, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
 import { eventDeliveries as owed, events } from "../schema.js";
 
@@ -26,34 +25,6 @@ export class EventDeliveriesRepository {
       .where(sql`${owed.subscription} GLOB 'core:mail:*'`)
       .all()
       .map((row) => row.name.slice(prefix.length));
-  }
-
-  /** Migration 0177 copies the legacy mailbox verbatim. SQLite has no SHA-256,
-   * so finish the conversion before any subscription can receive new mail.
-   * The two updates commit together and a restart can safely repeat the scan. */
-  normalizeLegacyMailKeys() {
-    const keys = this.db
-      .selectDistinct({ subscription: owed.subscription, key: owed.orderingKey })
-      .from(owed)
-      .where(
-        and(
-          sql`${owed.subscription} GLOB 'core:mail:*'`,
-          sql`length(cast(${owed.orderingKey} as blob)) > 200`,
-        ),
-      )
-      .all();
-    for (const { subscription, key } of keys) {
-      if (!key || key.length <= 200) continue;
-      const orderingKey = createHash("sha256").update(key).digest("hex");
-      this.db.transaction((tx) => {
-        const rows = and(eq(owed.subscription, subscription), eq(owed.orderingKey, key));
-        tx.update(events)
-          .set({ orderingKey })
-          .where(inArray(events.seq, tx.select({ seq: owed.seq }).from(owed).where(rows)))
-          .run();
-        tx.update(owed).set({ orderingKey }).where(rows).run();
-      });
-    }
   }
 
   heads(name: string, running: number[], limit: number) {

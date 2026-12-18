@@ -112,7 +112,6 @@ export class Events {
     private readonly options: { now?: () => number } = {},
   ) {
     this.repo = new EventDeliveriesRepository(db);
-    this.repo.normalizeLegacyMailKeys();
     this.prune();
     this.pruneTimer = setInterval(() => this.prune(), PRUNE_EVERY_MS);
     this.pruneTimer.unref?.();
