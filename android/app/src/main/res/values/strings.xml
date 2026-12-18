@@ -619,4 +619,25 @@
     <string name="retry">Retry</string>
     <string name="loading">Loading</string>
     <string name="check_network_hint">Check the network and try again</string>
+    <!-- Routine card (iOS RoutineDraftCardView) -->
+    <string name="routine_kind_schedule">Scheduled routine</string>
+    <string name="routine_kind_event">Event routine</string>
+    <string name="routine_kind_manual">Manual routine</string>
+    <string name="routine_runs">Runs</string>
+    <string name="routine_watches">Watches</string>
+    <string name="routine_only_when">Only when</string>
+    <string name="routine_then">Then</string>
+    <string name="routine_details">Details</string>
+    <string name="routine_action">Action</string>
+    <string name="routine_when_you_run_it">When you run it</string>
+    <string name="routine_send_a_message">Send a message</string>
+    <string name="routine_not_on">Not on</string>
+    <string name="routine_on">On</string>
+    <string name="routine_paused">Paused</string>
+    <string name="routine_turn_on">Turn it on</string>
+    <string name="routine_turning_on">Turning it on…</string>
+    <string name="routine_open_in_routines">Open in Routines</string>
+    <string name="routine_already_on">Already on. Open Routines to see it.</string>
+    <string name="routine_turn_on_failed">Could not turn it on</string>
+    <string name="routine_turn_on_offline">Could not reach your Rome</string>
 </resources>

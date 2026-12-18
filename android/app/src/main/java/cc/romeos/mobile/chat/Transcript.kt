@@ -78,6 +78,8 @@ sealed interface Row {
     data class Approval(override val key: String, val part: ApprovalPart) : Row
     /** A card described as data; one the agent waits on folds to a [Settled] line once answered. */
     data class Widget(override val key: String, val messageId: String, val part: WidgetPart) : Row
+    /** A routine the Chat proposed: Turn it on makes it here. */
+    data class RoutineDraft(override val key: String, val part: RoutineDraftPart) : Row
     /** A question card that was answered or dismissed, folded to one line. */
     data class Settled(override val key: String, val title: String, val outcome: Outcome) : Row
 
@@ -188,6 +190,7 @@ object Transcript {
                             Row.Widget(key, message.id, part.part)
                         }
                     }
+                    is Part.RoutineDraft -> rows += Row.RoutineDraft(key, part.part)
                     Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
                     is Part.Answer, is Part.ReplyTo, Part.Hidden -> Unit
                 }
@@ -206,7 +209,7 @@ object Transcript {
         !message.isUser && !message.isTrace && parts.any {
             when (it) {
                 is Part.Text -> it.text.isNotBlank()
-                is Part.TaskChat, is Part.Approval, is Part.Widget, Part.WebOnly -> true
+                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly -> true
                 is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden -> false
             }
         }

@@ -11,6 +11,7 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.RoutineRef
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +99,9 @@ data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: S
         }
     }
 }
+
+/** Cards that show within this long of a read share it; later ones read the routines again (iOS: 5 s). */
+private const val ROUTINES_FRESH_MILLIS = 5_000L
 
 /** The longest wait between two automatic tries of a failed read (iOS `autoRetryMost`). */
 private const val AUTO_RETRY_MOST = 30_000L
@@ -831,6 +835,62 @@ class ChatStore(
     } catch (e: Exception) {
         if (e is CancellationException) throw e
         false
+    }
+
+    private val _routineCards = MutableStateFlow(RoutineCards())
+    /** The routines the chat's routine cards read, and their presses. */
+    val routineCards: StateFlow<RoutineCards> = _routineCards.asStateFlow()
+    private var routinesRead: Pair<Long, Job>? = null
+
+    /**
+     * Reads the routines for the routine cards on screen (TranscriptStore.loadRoutines on iOS).
+     * Cards that appear together share one read, and a card seen again a few seconds later reads
+     * them again, so a routine turned on in the dashboard shows as on. A failed read keeps what
+     * was read before; with nothing, the state line stays out.
+     */
+    suspend fun loadRoutines() {
+        val now = System.currentTimeMillis()
+        val held = routinesRead
+        val job = if (held != null && now - held.first < ROUTINES_FRESH_MILLIS) {
+            held.second
+        } else {
+            scope.launch {
+                runCatching { api.routines() }.onSuccess { list -> _routineCards.update { it.copy(routines = list) } }
+            }.also { routinesRead = now to it }
+        }
+        job.join()
+    }
+
+    /**
+     * A routine card's Turn it on: makes the routine as the dashboard's card does, in this chat.
+     * The card shows it on at once.
+     */
+    suspend fun turnOn(part: RoutineDraftPart) {
+        val body = RoutineCard.createBody(part, sessionId) ?: return
+        val id = part.toolUseId
+        if (id in _routineCards.value.turningOn) return
+        _routineCards.update { it.copy(turningOn = it.turningOn + id, failures = it.failures - id) }
+        try {
+            val made = api.createRoutine(body)
+            val ref = RoutineRef(made.id, made.name ?: part.name, made.key ?: part.routineKey, made.enabled ?: true)
+            _routineCards.update { cards -> cards.copy(routines = cards.routines.orEmpty().filter { it.id != made.id } + ref) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (e is ApiException && e.status == 409 && part.routineKey != null) {
+                // Made already, by another press or device, and left as it is, perhaps paused:
+                // its own state is read rather than taken as on.
+                routinesRead = null
+                loadRoutines()
+                // Not read back: say so rather than offer a press that answers 409 again.
+                if (_routineCards.value.status(part)?.routineId == null) {
+                    _routineCards.update { it.copy(failures = it.failures + (id to TurnOnFailure.AlreadyOn)) }
+                }
+            } else {
+                _routineCards.update { it.copy(failures = it.failures + (id to TurnOnFailure.of(e))) }
+            }
+        } finally {
+            _routineCards.update { it.copy(turningOn = it.turningOn - id) }
+        }
     }
 
     /** Whether an approval is answered; null when the instance cannot say now. */

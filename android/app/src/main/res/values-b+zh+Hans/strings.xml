@@ -611,4 +611,25 @@
     <string name="retry">重试</string>
     <string name="loading">加载中</string>
     <string name="check_network_hint">检查网络后再试一次</string>
+    <!-- Routine card (iOS RoutineDraftCardView) -->
+    <string name="routine_kind_schedule">定时例程</string>
+    <string name="routine_kind_event">事件例程</string>
+    <string name="routine_kind_manual">手动例程</string>
+    <string name="routine_runs">运行</string>
+    <string name="routine_watches">监听</string>
+    <string name="routine_only_when">仅当</string>
+    <string name="routine_then">然后</string>
+    <string name="routine_details">详情</string>
+    <string name="routine_action">动作</string>
+    <string name="routine_when_you_run_it">手动运行时</string>
+    <string name="routine_send_a_message">发送消息</string>
+    <string name="routine_not_on">未开启</string>
+    <string name="routine_on">已开启</string>
+    <string name="routine_paused">已暂停</string>
+    <string name="routine_turn_on">开启</string>
+    <string name="routine_turning_on">正在开启…</string>
+    <string name="routine_open_in_routines">在「例程」中打开</string>
+    <string name="routine_already_on">已经开启了，可在「例程」中查看。</string>
+    <string name="routine_turn_on_failed">开启失败</string>
+    <string name="routine_turn_on_offline">连接不上你的 Rome</string>
 </resources>

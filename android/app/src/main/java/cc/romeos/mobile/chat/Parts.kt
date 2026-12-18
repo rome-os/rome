@@ -68,10 +68,12 @@ sealed interface Part {
     data class TaskChat(val chatId: String, val title: String, val show: String?, val card: JsonObject?) : Part
     data class Approval(val part: ApprovalPart) : Part
     data class Widget(val part: WidgetPart) : Part
+    /** A routine the Chat proposed (`routine_draft_card`). */
+    data class RoutineDraft(val part: RoutineDraftPart) : Part
     /** The guardian's answer to a card; `messageId` is the message that holds the card. */
     data class Answer(val toolUseId: String, val messageId: String?, val output: JsonElement) : Part
     data class ReplyTo(val quote: Quote) : Part
-    /** A part only the web draws (a connect card, a routine draft, an app's own component). */
+    /** A part only the web draws (a connect card, an app's own component). */
     data object WebOnly : Part
     /** A part that draws nothing in the transcript. */
     data object Hidden : Part
@@ -94,6 +96,7 @@ sealed interface Part {
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
                 ?.let(::Widget) ?: WebOnly
             "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly
+            "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly
             "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
             "reply_to" -> value.str("messageId")?.let { ReplyTo(Quote(it, value.str("author"), value.str("name"), value.str("text").orEmpty())) }
             "comment", "turn_recap" -> Hidden

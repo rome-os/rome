@@ -152,6 +152,15 @@ data class ChatSession(
     val awaitingGuardian: Boolean? = null,
 )
 
+/** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */
+@Serializable
+data class RoutineRef(
+    val id: String,
+    val name: String? = null,
+    val key: String? = null,
+    val enabled: Boolean? = null,
+)
+
 /** `GET /approvals/:id`: whether an approval is answered. A stored `approval_card` part always says `pending`. */
 @Serializable
 data class ApprovalRecord(
