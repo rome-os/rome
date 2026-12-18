@@ -348,6 +348,19 @@ describe("publishPendingEvents", () => {
     expect(calls.map((c) => c.args.id)).toEqual(["held"]);
   });
 
+  it("allows disable to interrupt a backlog of expired rows", async () => {
+    const stop = new AbortController();
+    const log = silentLog();
+    for (let n = 0; n < 65; n++) await store("old-" + n, at(-MAX_EVENT_AGE_MS - 60000));
+    const { run, calls } = recordingRunAction();
+    setImmediate(() => stop.abort());
+    await publishPendingEvents(harness.repo, run, log, () => receivedAt, stop.signal);
+    expect(stop.signal.aborted).toBe(true);
+    expect(log.error).toHaveBeenCalledTimes(32);
+    expect(await harness.repo.nextPending()).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
   it("wakes when a lease ends just before expiry", async () => {
     const stop = new AbortController();
     const { run, calls } = recordingRunAction();

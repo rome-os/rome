@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate as yieldTurn, setTimeout as sleep } from "node:timers/promises";
 import type { ActionResult, Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -80,7 +80,16 @@ export async function publishPendingEvents(
   now: () => Date = () => new Date(),
   signal?: AbortSignal,
 ): Promise<void> {
+  let batch = 0;
   while (!signal?.aborted) {
+    // Expired rows only await synchronous SQLite operations. Let disable
+    // and other daemon requests run between batches of startup work.
+    if (signal && batch === 32) {
+      batch = 0;
+      await yieldTurn();
+      continue;
+    }
+    batch++;
     const claimedAt = now();
     const event = await repo.claimNextUnpublished(claimedAt);
     if (!event) return;
