@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -449,6 +450,25 @@ class ChatStoreTest {
     }
 
     private fun drafts() = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+
+    @Test fun aRevealWhoseScreenLeftStillLands() {
+        answer(MESSAGES, page("a1"))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.loaded }
+        // The screen asks for an older message, then leaves (Settings cover the chat) before the page comes.
+        val held = CountDownLatch(1)
+        holdPage = held
+        answer(MESSAGES, page("old1", "a1"))
+        val screen = scope.launch { store.reveal("old1") }
+        waitFor { requests.any { it.url.queryParameter("through") == "old1" } }
+        screen.cancel()
+        held.countDown()
+        holdPage = null
+        // The page still lands in the store, for when the chat comes back.
+        waitFor { "old1" in ids(store) }
+        store.stop()
+    }
 
     private fun waitFor(check: () -> Boolean) = runBlocking { withTimeout(5_000) { while (!check()) delay(20) } }
 

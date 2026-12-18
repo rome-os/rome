@@ -389,7 +389,9 @@ class ChatStore(
      * The pill was tapped: older pages come in until the line is drawn. True when it is,
      * false when the start of the run cannot be found, null when the chat closed meanwhile.
      */
-    suspend fun revealUnread(): Boolean? {
+    suspend fun revealUnread(): Boolean? = owned { revealUnreadNow() }
+
+    private suspend fun revealUnreadNow(): Boolean? {
         if (unread == null) return null
         var stalled = 0
         while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
@@ -496,16 +498,20 @@ class ChatStore(
             cursor = page.nextCursor
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+        } finally {
+            // Cancelled too (the store stopped): the next read of older pages must not wait on this one.
+            summarizeUnread()
+            publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
         }
-        summarizeUnread()
-        publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
     }
 
     /**
      * Makes sure `messageId` is held, reading the history down from it when it is not, and
      * says whether it is. A quote's tap goes to the message it quotes.
      */
-    suspend fun reveal(messageId: String): Boolean {
+    suspend fun reveal(messageId: String): Boolean = owned { revealNow(messageId) }
+
+    private suspend fun revealNow(messageId: String): Boolean {
         if (messages.any { it.id == messageId }) return true
         val page = runCatching { api.messagesThrough(sessionId, messageId) }.getOrNull() ?: return false
         messages = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null).messages.let { merged ->
@@ -550,9 +556,8 @@ class ChatStore(
         val focus = ThreadFocus(from, original, root, row, ThreadFocus.memory(messages, root, from))
         thread = focus
         publish { it }
-        // The read runs in the store's scope: a screen over the chat (Settings) that takes it out of
-        // composition cancels only the wait, and the chain still fills in for when the chat comes back.
-        return scope.async { readThread(focus) }.await()
+        // The chain still fills in for when the chat comes back from under a screen over it.
+        return owned { readThread(focus) }
     }
 
     private suspend fun readThread(focus: ThreadFocus): String? {
@@ -815,7 +820,9 @@ class ChatStore(
      * the card declares the event, calls the app for a card the agent does not wait on, and
      * answers the agent for one it does.
      */
-    suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = try {
+    suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = owned { cardEventNow(widgetId, name, context) }
+
+    private suspend fun cardEventNow(widgetId: String, name: String, context: JsonObject?): CardReply = try {
         CardReply.of(api.widgetEvent(widgetId, name, context)).also { refresh() }
     } catch (e: Exception) {
         if (e is CancellationException) throw e
@@ -830,7 +837,9 @@ class ChatStore(
     }
 
     /** Approves or rejects, then reads the page again so the card shows the outcome. */
-    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = try {
+    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = owned { resolveApprovalNow(id, approve) }
+
+    private suspend fun resolveApprovalNow(id: String, approve: Boolean): Boolean = try {
         api.resolveApproval(id, approve)
         refresh()
         true
@@ -867,7 +876,9 @@ class ChatStore(
      * A routine card's Turn it on: makes the routine as the dashboard's card does, in this chat.
      * The card shows it on at once.
      */
-    suspend fun turnOn(part: RoutineDraftPart) {
+    suspend fun turnOn(part: RoutineDraftPart) = owned { turnOnNow(part) }
+
+    private suspend fun turnOnNow(part: RoutineDraftPart) {
         val body = RoutineCard.createBody(part, sessionId) ?: return
         val id = part.toolUseId
         if (id in _routineCards.value.turningOn) return
@@ -984,6 +995,13 @@ class ChatStore(
     suspend fun sendReport(target: ReportTarget, note: String) {
         api.sendFeedback(target.body(note), BuildConfig.VERSION_NAME, target.context)
     }
+
+    /**
+     * Runs `work` in the store's scope and waits for it. The chat's screen leaves composition
+     * while a screen over it (Settings, a task chat) shows, which cancels what it launched: that
+     * cancels only the wait, and the work the guardian started still lands in the store.
+     */
+    private suspend fun <T> owned(work: suspend () -> T): T = scope.async { work() }.await()
 
     private fun publish(change: (ChatState) -> ChatState) {
         val stored = messages.map { it.id }.toSet()
