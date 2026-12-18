@@ -117,38 +117,6 @@ One-way only for the old email-only records, which a revert does not restore. Th
 - Old email-only record: counts once, then the field is gone. Fails without the fix.
 ````
 
-## Merging
-
-The `merge-gate` trial covers only PRs opened by `zhangfand`. Other authors can ignore the gate labels on their existing PRs. The rules below describe the trial.
-
-GitHub merges a PR, not the agent that wrote it. Once `main` requires CI and the `merge-gate` check, a PR with auto-merge turned on merges when both are green. Until then the check only reports, and each owner merges their own PRs. The gate starts from "do not merge", so that a PR nobody looked at cannot reach `main` by default.
-
-A person judges the direction of a PR, and the review bot judges its code. So the gate keeps two states apart.
-
-**The owner's word** belongs to the whole PR, and a push never changes it. The owner is the person whose account opened the PR, or any account with write access when the author has none.
-
-| State | Label | Meaning |
-|---|---|---|
-| `ordinary` | neither | Nobody needs to look. |
-| `held` | `needs-human` | The PR waits for its owner to look at its direction. |
-| `released` | `human-approved` alone | The owner has said the direction is right. |
-
-Three events change it, and nothing else does:
-
-- **The gate finds a risk in an `ordinary` PR, and marks it `held`.** A risk is a risky path, more than 400 added lines not counting lockfiles and snapshots, or an author without write access. The risky paths are a database schema or migration, a design or domain doc, a view a person sees, an app SDK or the API types, and the gate's own files. The list is `RISKY_PATHS` in [`scripts/merge-gate.mjs`](../../scripts/merge-gate.mjs).
-- **The owner releases a `held` PR** by adding `human-approved` first and then removing `needs-human`. A `human-approved` from anyone else counts for nothing, and so does one older than the PR's last hold: to release a PR that was held again, the owner takes `human-approved` off and adds it again.
-- **Anyone holds a PR** by adding `needs-human`. With both labels a PR is `held`. On a PR in which the gate finds no risk, the hold is only as strong as the label: whoever removes it makes the PR `ordinary` again. To be sure a PR does not merge, turn its auto-merge off.
-
-A released PR stays released when its agent pushes again: the owner approved a direction, not a commit. A held PR leaves that state only through its owner's release.
-
-**Whether the head commit passed** is judged afresh for each commit. It passed when a `Code Review` from an account other than the author's approves it, no reviewer's latest verdict is short of APPROVE, no person's request for changes is open, and the PR is not a draft. Only a review from an account with write access counts, and a dismissed review counts for nothing.
-
-**The gate is green when the owner's word is `ordinary` or `released`, and the head commit passed.** A release does not replace the review: the owner does not read the fixes that follow it, so the bot still approves the last commit.
-
-The gate judges again after every event that can change either state: a push, a review, either label, a new base, and a draft's state. A hold stops a PR that has not merged yet. GitHub merges a PR the moment its checks are green, so to stop one that is about to merge, turn its auto-merge off.
-
-An agent adds `human-approved` or removes `needs-human` only when its owner said to merge that PR. GitHub cannot tell an owner from their agent, since both use one account, so this rule holds only because agents keep it.
-
 ## Tone
 
 A PR title and description follow the prose rules in [WRITING.md](WRITING.md) — word choice, verbs, sentences, punctuation, structure.
