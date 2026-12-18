@@ -5,6 +5,7 @@ import { beforeEach, afterEach, it, expect, rs } from "@rstest/core";
 import { runWithSessionActor } from "../access/session-actor.js";
 import { requireEntry } from "../access/require-entry.js";
 import { remoteMcpRoutes } from "../api/routes/remote-mcp.js";
+import { privateOwnerOf } from "../webchat/privacy.js";
 import { limitResponse } from "./transport.js";
 import { RemoteMcp, connectionInput } from "./index.js";
 
@@ -43,6 +44,8 @@ function fixture(
   const calls: string[] = [];
   let challenge = "";
   let expired = false;
+  let accessToken = "secret";
+  let reorder = false;
   let delayedCall: Promise<void> | undefined;
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   let notifications = false;
@@ -55,7 +58,12 @@ function fixture(
   let issuer = "https://login.example";
   const mcp = new RemoteMcp(
     async () => seat,
-    async (key) => key === context.channelThreadKey,
+    async (key) =>
+      privateOwnerOf({
+        id: key,
+        agentName: key === context.channelThreadKey ? "core:concierge" : "core:main",
+        ownerKey: "guardian",
+      }) === "guardian",
     async (target, init) => {
       const { pathname } = new URL(target);
       if (pathname === "/custom-metadata")
@@ -80,12 +88,13 @@ function fixture(
           if (refresh === "invalid")
             return Response.json({ error: "invalid_grant" }, { status: 400 });
           expired = false;
+          accessToken = "rotated";
         }
         challenge = createHash("sha256")
           .update(form.get("code_verifier") ?? "")
           .digest("base64url");
         return Response.json({
-          access_token: "secret",
+          access_token: accessToken,
           token_type: "Bearer",
           refresh_token: refresh ? "refresh" : undefined,
         });
@@ -110,7 +119,7 @@ function fixture(
       const needsAuth = !publicCatalog || JSON.parse(String(init.body)).method === "tools/call";
       if (
         needsAuth &&
-        (expired || new Headers(init.headers).get("authorization") !== "Bearer secret")
+        (expired || new Headers(init.headers).get("authorization") !== "Bearer " + accessToken)
       )
         return new Response(null, {
           status: 401,
@@ -141,6 +150,10 @@ function fixture(
                 ],
               }
             : { content: [{ type: "text", text: params.arguments.text }] };
+      if (reorder && result.tools) {
+        result.tools.push({ ...result.tools[0]!, name: "second" });
+        if (calls.filter((c) => c === "tools/list").length % 2 === 0) result.tools.reverse();
+      }
       return Response.json({ jsonrpc: "2.0", id, result });
     },
     timeout,
@@ -165,6 +178,9 @@ function fixture(
     add,
     mcp,
     calls,
+    reorderTools: () => {
+      reorder = true;
+    },
     loseSession: (gone = true) => {
       sessionGone = gone;
     },
@@ -723,4 +739,52 @@ it("stops an unauthorized notification GET before the SDK can start a refresh lo
   expect(calls.filter((c) => c === "refused")).toHaveLength(1);
   expect(calls.filter((c) => c === "https://login.example")).toHaveLength(1);
   await mcp.remove(server.id);
+});
+
+it("excludes shared guardian-owned chats from MCP", async () => {
+  const { mcp } = fixture();
+  expect(await mcp.tools({ ...context, channelThreadKey: "webchat:shared" })).toEqual([]);
+  expect(await mcp.tools(context)).toHaveLength(3);
+});
+
+it("keeps a stable connection across tool reordering and uses the refreshed token", async () => {
+  const { mcp, add, expire, calls, reorderTools } = fixture(guardian, "success");
+  reorderTools();
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  await mcp.finish(
+    new URL(server.authorize!).searchParams.get("state")!,
+    "code",
+    "https://login.example",
+  );
+  expire();
+  const tools = await mcp.tools(context);
+  const result = await tools[2]!.handler({
+    connectionId: server.id,
+    tool: "echo",
+    args: { text: "hello" },
+  });
+  expect(result.isError).toBe(false);
+  expect(calls.filter((c) => c === "https://login.example")).toHaveLength(2);
+  await mcp.remove(server.id);
+});
+
+it("offers fresh consent on the first reconnect when a saved grant is rejected", async () => {
+  for (const refresh of [undefined, "invalid"] as const) {
+    const { mcp, add, expire, loseSession } = fixture(guardian, refresh);
+    await add({ kind: "oauth" });
+    const server = mcp.list()[0]!;
+    await mcp.finish(
+      new URL(server.authorize!).searchParams.get("state")!,
+      "code",
+      "https://login.example",
+    );
+    loseSession();
+    await mcp.call(server.id, "echo", {}, { actor: guardian, live: () => true });
+    loseSession(false);
+    expire();
+    expect(await mcp.reconnect(server.id)).toBe(true);
+    expect(mcp.list()[0]!.status).toBe("authorizing");
+    await mcp.remove(mcp.list()[0]!.id);
+  }
 });

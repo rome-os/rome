@@ -1754,10 +1754,7 @@ async function main() {
       )[0],
     async (key) => {
       const id = webchatConversationOfKey(key);
-      return (
-        !!id &&
-        (await ownerOfChat((chatId) => webchatRepo.getSession(chatId), id)) === GUARDIAN_OWNER
-      );
+      return !!id && (await privateOwnerOfChat(id)) === GUARDIAN_OWNER;
     },
   );
   const agentSessionManager = createSessions(

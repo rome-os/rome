@@ -57,3 +57,36 @@ it("sends a bearer credential only on connect and removes the server", async () 
   fireEvent.click(screen.getByText("Confirm disconnect"));
   await waitFor(() => expect(screen.queryByText("echo")).toBeNull());
 });
+
+it("keeps desktop OAuth in the signed-in browser dashboard", async () => {
+  await i18n.changeLanguage("en");
+  window.rome = {};
+  try {
+    rs.stubGlobal("fetch", async () =>
+      Response.json([
+        {
+          id: "one",
+          name: "docs",
+          host: "tools.example",
+          status: "authorizing",
+          auth: "oauth",
+          authorize: "https://login.example/consent",
+          tools: [],
+        },
+      ]),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RemoteMcpPanel />
+      </QueryClientProvider>,
+    );
+    await screen.findByText(/Sign in to Rome Cloud in your browser/);
+    expect(document.querySelector('a[href^="https://login.example"]')).toBeNull();
+    fireEvent.click(screen.getByText("Add server"));
+    expect((screen.getByText("Connect").closest("button") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  } finally {
+    delete window.rome;
+  }
+});

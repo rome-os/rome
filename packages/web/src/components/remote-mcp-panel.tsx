@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { fetchJson, FetchJsonError } from "@/lib/fetch-json";
+import { isElectronShell } from "@/lib/electron-shell";
 import { cn } from "@/lib/utils";
 
 const api = "/api/remote-mcp";
@@ -83,6 +84,20 @@ function ConnectionArt() {
       <div className="grid size-12 place-items-center rounded-12 border border-primary/20 bg-primary/10">
         <ServerIcon className="size-6" />
       </div>
+    </div>
+  );
+}
+
+function BrowserSetup() {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="text-muted-foreground">{t("mcp.browserHelp")}</span>
+      {window.location.protocol === "https:" && (
+        <Button type="button" onClick={() => window.open(window.location.origin + "/settings/mcp")}>
+          {t("mcp.browser")}
+        </Button>
+      )}
     </div>
   );
 }
@@ -258,22 +273,32 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
       )}
       {s.status === "failed" && (
         <div className="border-t border-border p-4">
-          <Button disabled={pending} onClick={() => void updateConnection(true)}>
-            {t("mcp.reconnect")}
-          </Button>
+          {s.auth === "oauth" && isElectronShell() ? (
+            <BrowserSetup />
+          ) : (
+            <Button disabled={pending} onClick={() => void updateConnection(true)}>
+              {t("mcp.reconnect")}
+            </Button>
+          )}
         </div>
       )}
-      {s.status === "authorizing" && s.authorize && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
-          <span className="text-muted-foreground">{t("mcp.oauthHelp")}</span>
-          <Button asChild>
-            <a href={s.authorize} referrerPolicy="no-referrer">
-              {t("mcp.signIn")}
-              <ArrowUpRight />
-            </a>
-          </Button>
-        </div>
-      )}
+      {s.status === "authorizing" &&
+        s.authorize &&
+        (isElectronShell() ? (
+          <div className="p-4">
+            <BrowserSetup />
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
+            <span className="text-muted-foreground">{t("mcp.oauthHelp")}</span>
+            <Button asChild>
+              <a href={s.authorize} referrerPolicy="no-referrer">
+                {t("mcp.signIn")}
+                <ArrowUpRight />
+              </a>
+            </Button>
+          </div>
+        ))}
       {ready && (
         <div className="border-t border-border px-4 sm:px-5">
           <button
@@ -370,12 +395,14 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const browserOnly = mode === "oauth" && isElectronShell();
   const callback = window.location.origin + api + "/callback";
   useSettingsBack(() => {
     if (!pending) back();
   });
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (browserOnly) return;
     const fields = new FormData(e.currentTarget);
     setPending(true);
     setError(false);
@@ -475,33 +502,36 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
             );
           })}
         </div>
-        {mode === "oauth" && (
-          <div className="space-y-3">
-            <p className="text-aux text-muted-foreground">{t("mcp.oauthHelp")}</p>
-            <button
-              type="button"
-              onClick={() => setAdvanced(!advanced)}
-              aria-expanded={advanced}
-              className="flex items-center gap-1 text-aux text-primary-text"
-            >
-              <ChevronRight className={cn("size-4", advanced && "rotate-90")} />
-              {t("mcp.advanced")}
-            </button>
-            <div hidden={!advanced} className="space-y-3 rounded-12 bg-surface-muted/60 p-4">
-              <label className="flex flex-col gap-2">
-                {t("mcp.client")}
-                <Input name="clientId" autoComplete="off" />
-              </label>
-              <div className="text-aux text-muted-foreground">
-                {t("mcp.callback")}
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <code className="break-all text-foreground">{callback}</code>
-                  <CopyValue value={callback} />
+        {mode === "oauth" &&
+          (browserOnly ? (
+            <BrowserSetup />
+          ) : (
+            <div className="space-y-3">
+              <p className="text-aux text-muted-foreground">{t("mcp.oauthHelp")}</p>
+              <button
+                type="button"
+                onClick={() => setAdvanced(!advanced)}
+                aria-expanded={advanced}
+                className="flex items-center gap-1 text-aux text-primary-text"
+              >
+                <ChevronRight className={cn("size-4", advanced && "rotate-90")} />
+                {t("mcp.advanced")}
+              </button>
+              <div hidden={!advanced} className="space-y-3 rounded-12 bg-surface-muted/60 p-4">
+                <label className="flex flex-col gap-2">
+                  {t("mcp.client")}
+                  <Input name="clientId" autoComplete="off" />
+                </label>
+                <div className="text-aux text-muted-foreground">
+                  {t("mcp.callback")}
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <code className="break-all text-foreground">{callback}</code>
+                    <CopyValue value={callback} />
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          ))}
         {mode === "bearer" && (
           <label className="flex flex-col gap-2">
             {t("mcp.token")}
@@ -523,7 +553,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
           <Button type="button" disabled={pending} variant="outline" onClick={back}>
             {t("mcp.cancel")}
           </Button>
-          <Button type="submit" disabled={pending}>
+          <Button type="submit" disabled={pending || browserOnly}>
             {pending ? <LoaderCircle className="animate-spin" /> : <PlugZap />}
             {t(pending ? "mcp.connecting" : "mcp.connect")}
           </Button>

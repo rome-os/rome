@@ -2,7 +2,11 @@ import { checkAccountGate } from "@rome-os/libs/feature-flags";
 import type { SessionActor } from "../access/session-actor.js";
 import { Mutex, withTimeout } from "async-mutex";
 import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { isDeepStrictEqual } from "node:util";
+import {
+  ListToolsResultSchema,
+  ToolListChangedNotificationSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -109,11 +113,16 @@ class Grant implements OAuthClientProvider {
     this.manual = !!clientId;
     if (clientId) this.client = { client_id: clientId };
   }
+  private restoring = false;
+  connected() {
+    this.restoring = false;
+  }
   restore(previous: Grant) {
     if (!previous.token) return;
     this.client = previous.client;
     this.discovery = previous.discovery;
     this.token = previous.token;
+    this.restoring = true;
   }
   get clientMetadata() {
     return {
@@ -147,8 +156,9 @@ class Grant implements OAuthClientProvider {
   saveCodeVerifier(value: string) {
     this.verifier = value;
   }
-  invalidateCredentials() {
+  invalidateCredentials(scope: string) {
     this.token = undefined;
+    if (this.restoring && scope === "tokens") return;
     this.onReauthorize();
     throw new UnauthorizedError();
   }
@@ -156,8 +166,10 @@ class Grant implements OAuthClientProvider {
     if (!publicEndpoint(url)) throw new Error("Invalid authorization endpoint");
     if (this.token) {
       this.token = undefined;
-      this.onReauthorize();
-      throw new UnauthorizedError();
+      if (!this.restoring) {
+        this.onReauthorize();
+        throw new UnauthorizedError();
+      }
     }
     this.authorize = url.href;
   }
@@ -367,9 +379,21 @@ export class RemoteMcp {
           if (dispatch && ++call.attempts > 2) throw new UnauthorizedError();
           if (dispatch && call.chat && server.client) {
             const fresh = await this.readCatalog(server, server.client);
-            if (server.id === call.id && JSON.stringify(fresh) !== JSON.stringify(server.tools)) {
+            const previous = new Map(server.tools.map((t) => [t.name, t]));
+            const same =
+              fresh.length === previous.size &&
+              fresh.every((t) => isDeepStrictEqual(t, previous.get(t.name)));
+            if (server.id === call.id && !same) {
               this.rotate(server);
               server.tools = fresh;
+            }
+            // listTools can rotate the OAuth token after the SDK has
+            // already built the headers for the outer call.
+            const token = server.grant?.tokens();
+            if (token) {
+              const headers = new Headers(init?.headers);
+              headers.set("Authorization", "Bearer " + token.access_token);
+              init = { ...init, headers };
             }
           }
           if (
@@ -410,7 +434,13 @@ export class RemoteMcp {
     const names = new Set<string>();
     for (let page = 0; page < 10; page++) {
       server.abort.signal.throwIfAborted();
-      const result = await client.listTools({ cursor }, { timeout: 15000 });
+      // Validate the MCP envelope without compiling arbitrary remote
+      // output schemas into the SDK client's long-lived Ajv cache.
+      const result = await client.request(
+        { method: "tools/list", params: { cursor } },
+        ListToolsResultSchema,
+        { timeout: 15000 },
+      );
       remaining -= Buffer.byteLength(JSON.stringify(result.tools));
       if (remaining < 0 || tools.length + result.tools.length > 128)
         throw new Error("MCP catalog too large");
@@ -475,6 +505,7 @@ export class RemoteMcp {
     try {
       await client.connect(transport, { timeout: 15000 });
       await this.loadCatalog(server, client);
+      grant?.connected();
       server.client = client;
       server.status = "ready";
       client.onclose = () => {
