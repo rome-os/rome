@@ -23,7 +23,12 @@ async function* pages(client: Client, expiresAt: number) {
   throw new Error("MCP tool catalog exceeds 100 pages");
 }
 
-/** Internal to Connections. The operator must trust the endpoint and its tool schemas. */
+/**
+ * Internal to Connections. The operator must trust the endpoint and its tool schemas.
+ * A successful call does not guarantee that the result satisfies JSON Schema 2020-12.
+ * The default validator in MCP SDK 1.29.0 ignores `dependentRequired`. For example,
+ * it accepts `{"id":1}` when `{"dependentRequired":{"id":["status"]}}` requires a status.
+ */
 export function remoteMcp(endpoint: string, bearer?: string) {
   const url = new URL(endpoint);
   if (url.protocol !== "https:" || url.username || url.password || url.hash) {
