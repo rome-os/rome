@@ -275,7 +275,7 @@ export function startRomeSpan(name: string, attrs: Attributes = {}): Span {
  * HTTP, undici and TCP spans auto-instrumentation records for outgoing calls,
  * and no trace context propagates from it.
  *
- * Use only for a readiness poll whose refused attempts are the expected path
+ * Use for credential-bearing remote MCP requests or a readiness poll whose refused attempts are the expected path
  * while its target starts, and whose caller logs or throws the real failure.
  * Anything `fn` creates that outlives it, such as a client, socket or timer,
  * keeps the suppressed context, so its later calls go untraced too.
