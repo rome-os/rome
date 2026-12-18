@@ -97,9 +97,11 @@ function found(answer: GithubAnswer, preview: (body: unknown) => LinkPreview | n
 /**
  * An issue or a pull request. GitHub's issue endpoint answers for both but has
  * no line counts, so a link that says `pull` reads the pull request's own
- * endpoint, which has everything. Only its 404, as for an issue's number,
- * sends the read on to the issue endpoint: any other failure, a rate limit
- * included, is the read's answer. A pull request found through the issue
+ * endpoint, which has everything. Only its 404, as for an issue's number, and
+ * its refusal to a token that may not read pull requests, as for a GitHub App
+ * installation that has not approved that permission, send the read on to the
+ * issue endpoint: any other failure, a rate limit included, is the read's
+ * answer. A pull request found through the issue
  * endpoint reads its counts after, and goes without them when that read fails.
  */
 async function readItem(
@@ -110,7 +112,11 @@ async function readItem(
 ): Promise<GithubRead> {
   if (pull) {
     const answer = await get(`/pulls/${number}`);
-    if (answer.result !== "gone" || answer.status !== 404) {
+    const elsewhere =
+      answer.result === "gone"
+        ? answer.status === 404
+        : answer.result === "failed" && answer.denied;
+    if (!elsewhere) {
       return found(answer, (body) => pullPreview(body, repo));
     }
   }
@@ -143,7 +149,13 @@ async function readCommit(sha: string, repo: string, get: Get): Promise<GithubRe
 type GithubAnswer =
   | { result: "body"; body: unknown }
   | { result: "gone"; status: number }
-  | { result: "failed"; status?: number };
+  /** `denied`: a 403 that names a permission the token lacks, not a limit. */
+  | { result: "failed"; status?: number; denied?: boolean };
+
+/** How GitHub's 403 starts for a token without the permission an endpoint
+ *  needs ("Resource not accessible by integration", "… by personal access
+ *  token"), as against a rate limit's. */
+const DENIED = "Resource not accessible by";
 
 async function getJson(
   path: string,
@@ -168,6 +180,12 @@ async function getJson(
   // hash the repository does not have, or a diff too large to count.
   if (res.status === 404 || res.status === 410 || res.status === 422) {
     return { result: "gone", status: res.status };
+  }
+  if (res.status === 403) {
+    const message = record(await res.json().catch(() => null))?.message;
+    return typeof message === "string" && message.startsWith(DENIED)
+      ? { result: "failed", status: 403, denied: true }
+      : { result: "failed", status: 403 };
   }
   if (!res.ok) return { result: "failed", status: res.status };
   try {

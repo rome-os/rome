@@ -157,6 +157,27 @@ describe("readGithubTarget", () => {
     ]);
   });
 
+  it("reads a pull link from the issue endpoint when the token may not read pull requests", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      asked.push(String(input));
+      return String(input).includes("/pulls/")
+        ? Response.json({ message: "Resource not accessible by integration" }, { status: 403 })
+        : Response.json({ ...issue, state: "open", pull_request: { merged_at: null } });
+    }) as typeof fetch;
+    const read = await readGithubTarget(pullLink, "t", fetchImpl);
+    expect(read).toMatchObject({
+      result: "found",
+      preview: { kind: "github_pull", status: "open" },
+    });
+    expect(read.result === "found" && "changes" in read.preview).toBe(false);
+    // The pull endpoint is not asked again for counts.
+    expect(asked).toEqual([
+      "https://api.github.com/repos/rome-os/rome/pulls/7",
+      "https://api.github.com/repos/rome-os/rome/issues/7",
+    ]);
+  });
+
   it.each([
     ["a 403", 403, {}],
     ["a secondary rate limit", 403, { message: "You have exceeded a secondary rate limit." }],
