@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import { parse as parseYaml } from "yaml";
 import {
-  ADAPTERS,
   EVENT_ADAPTERS,
   adapterForEvent,
   adapterOf,
@@ -14,7 +13,7 @@ import {
 } from "./registry.js";
 import { eventNameOf } from "./shared/event.js";
 
-const WATCHABLES = ADAPTERS.map((adapter) => adapter.catalog);
+const WATCHABLES = followedAdapters().map((adapter) => adapter.catalog);
 /** Adapters whose events are each declared by exact name. */
 const exact = EVENT_ADAPTERS.filter((a) => !a.events.some((pattern) => pattern.endsWith("*")));
 
@@ -118,9 +117,9 @@ describe("the watch catalog", () => {
 });
 
 describe("retired sources", () => {
-  it("lets only Gmail be followed, and lists the rest as retired with their labels", () => {
+  it("lets only Gmail and Outlook be followed, and lists the rest as retired with their labels", () => {
     const followed = followedAdapters().map((a) => a.source);
-    expect(followed).toContain("google");
+    expect(followed).toEqual(["google", "microsoft"]);
     expect(followed.filter((source) => isRetired(source))).toEqual([]);
     expect(retiredSources()).toEqual([
       { source: "github", label: "GitHub" },
@@ -141,7 +140,12 @@ describe("retired sources", () => {
   it("keeps a retired source's events reaching a defer", () => {
     // defer subscribes through the adapter that delivers the event, retired or not.
     expect(adapterForEvent("provider:event:github.workflow_run")?.source).toBe("github");
-    for (const { source } of retiredSources()) expect(adapterOf(source)).toBeDefined();
+    for (const { source } of retiredSources()) {
+      const adapter = adapterOf(source);
+      expect(adapter?.ensureEvent).toBeTypeOf("function");
+      expect(adapter).not.toHaveProperty("normalize");
+      expect(adapter).not.toHaveProperty("ensure");
+    }
   });
 });
 
