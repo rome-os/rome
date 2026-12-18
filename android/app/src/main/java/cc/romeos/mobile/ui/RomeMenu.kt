@@ -46,6 +46,8 @@ class MenuAction(
     val icon: ImageVector? = null,
     val destructive: Boolean = false,
     val checked: Boolean = false,
+    /** Off when it cannot be done now, such as a photo when four are picked: shown dimmed. */
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
 
@@ -89,7 +91,6 @@ fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>
 /** One choice: a destructive one in the error color, a checked one with a check after it. */
 @Composable
 private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
-    val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     DropdownMenuItem(
         onClick = {
             onDismiss()
@@ -97,8 +98,10 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         },
         text = { Text(action.label) },
         shape = shape,
+        enabled = action.enabled,
         modifier = if (action.checked) Modifier.semantics { selected = true } else Modifier,
-        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
+        // No tint of its own: the item's colors dim it with the label when the item is off.
+        leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
         trailingContent = if (action.checked) {
             { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
         } else {
@@ -107,7 +110,7 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         colors = if (action.destructive) {
             MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
         } else {
-            MenuDefaults.itemColors()
+            MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant)
         },
     )
 }

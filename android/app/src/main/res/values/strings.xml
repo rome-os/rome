@@ -136,6 +136,11 @@
     <string name="yesterday_at">Yesterday %1$s</string>
 
     <string name="attachment">Attachment</string>
+    <string name="take_photo">Take photo</string>
+    <string name="photo_limit">Up to 4 photos go with one message</string>
+    <string name="camera_unavailable">Couldn\'t open the camera</string>
+    <string name="expand_input">Expand input</string>
+    <string name="collapse_input">Collapse input</string>
     <string name="add_photos">Add photos</string>
     <string name="files">Files</string>
     <string name="remove">Remove</string>

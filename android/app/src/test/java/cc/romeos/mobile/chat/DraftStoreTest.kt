@@ -292,6 +292,24 @@ class DraftStoreTest {
         assertFalse(root.exists())
     }
 
+    @Test fun aPastedPictureIsCopiedWhereTheComposerDrawsIt() = runBlocking {
+        val address = store().keepShown("p1", byteArrayOf(4, 5))!!
+        assertTrue(address.startsWith("file://" + shown.absolutePath))
+        assertArrayEquals(byteArrayOf(4, 5), File(address.removePrefix("file://")).readBytes())
+    }
+
+    @Test fun aPictureReadAfterSignOutLeavesNothingBehind() = runBlocking {
+        val store = store()
+        store.flush()
+        store.close()
+        DraftStore.removeAll(root, shown)
+        // A paste still being read when the account signed out ends now.
+        assertNull(store.keepShown("late", byteArrayOf(1)))
+        // Past the wipe in the disk queue (a store of its own, which leaves `shown` alone).
+        DraftStore(File(dir, "other"), "other", this, File(dir, "other-shown")).flush()
+        assertFalse(shown.exists())
+    }
+
     @Test fun draftsOfAGoneRomeGoWithIt() = runBlocking {
         for (instance in listOf("kept.example.com", "gone.example.com", DraftStore.localInstance("main.rome.localhost"))) {
             val store = store(instance)

@@ -50,8 +50,11 @@ object ImageAuth : Interceptor {
         for (folder in OPENED) File(context.cacheDir, folder).deleteRecursively()
     }
 
-    /** Where the picture viewer and opened files and outputs are downloaded, under the app's cache. */
-    private val OPENED = listOf("pictures", "outputs")
+    /**
+     * Where the picture viewer and opened files and outputs are downloaded, and where the camera
+     * leaves a photo the composer has not read yet, under the app's cache.
+     */
+    private val OPENED = listOf("pictures", "outputs", "camera")
 
     /** A Markdown text whose own-site links (`/api/...`) point at the open Rome. */
     fun absolute(markdown: String): String {
