@@ -2027,12 +2027,12 @@ const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
 
 export const handlers = [
   ...appConnectionAccessHandlers,
-  // The asset store's pictures, at any thumbnail width.
+  // The fixture pictures, at any thumbnail width. Any other asset falls through
+  // to the proxy, or to strict E2E mode's catch-all.
   http.get("/api/assets/:name", ({ params }) => {
     const picture = mockAssetPicture(String(params.name));
-    return picture
-      ? new HttpResponse(picture, { headers: { "Content-Type": "image/svg+xml" } })
-      : new HttpResponse(null, { status: 404 });
+    if (!picture) return undefined;
+    return new HttpResponse(picture, { headers: { "Content-Type": "image/svg+xml" } });
   }),
   http.get("/api/health", () => HttpResponse.json({ status: "ok" })),
   // A healthy snapshot for the Advanced tab. Identity is already enrolled, so the
