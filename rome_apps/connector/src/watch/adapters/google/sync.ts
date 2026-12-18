@@ -12,13 +12,11 @@ import type { RomeAppContext } from "@rome-os/app-runtime";
 import { EventsRepo } from "../../../api/events-repo.js";
 import { publishPendingEvents } from "../../../api/process-webhook.js";
 import { SettingsStore } from "../../../api/settings-store.js";
-import {
-  GOOGLE_PROVIDER,
-  GMAIL_NEW_MESSAGE_TYPE,
-  GMAIL_NEW_MESSAGE_EVENT,
-} from "../../../api/topic.js";
+import { buildTopic } from "../../../api/topic.js";
 
-export { GOOGLE_PROVIDER, GMAIL_NEW_MESSAGE_TYPE, GMAIL_NEW_MESSAGE_EVENT };
+export const GOOGLE_PROVIDER = "google";
+export const GMAIL_NEW_MESSAGE_TYPE = "gmail_new_message";
+export const GMAIL_NEW_MESSAGE_EVENT = buildTopic(GOOGLE_PROVIDER, GMAIL_NEW_MESSAGE_TYPE);
 export const GMAIL_READ_ACTION = "core:gmail_read";
 export const GMAIL_WATCH_ACTION = "core:gmail_watch";
 /** A history page as large as Gmail gives. */

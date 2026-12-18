@@ -13,13 +13,11 @@ import type { RomeAppContext } from "@rome-os/app-runtime";
 import { EventsRepo } from "../../../api/events-repo.js";
 import { publishPendingEvents } from "../../../api/process-webhook.js";
 import { SettingsStore } from "../../../api/settings-store.js";
-import {
-  MICROSOFT_PROVIDER,
-  OUTLOOK_NEW_MESSAGE_TYPE,
-  OUTLOOK_NEW_MESSAGE_EVENT,
-} from "../../../api/topic.js";
+import { buildTopic } from "../../../api/topic.js";
 
-export { MICROSOFT_PROVIDER, OUTLOOK_NEW_MESSAGE_TYPE, OUTLOOK_NEW_MESSAGE_EVENT };
+export const MICROSOFT_PROVIDER = "microsoft";
+export const OUTLOOK_NEW_MESSAGE_TYPE = "outlook_new_message";
+export const OUTLOOK_NEW_MESSAGE_EVENT = buildTopic(MICROSOFT_PROVIDER, OUTLOOK_NEW_MESSAGE_TYPE);
 export const OUTLOOK_READ_ACTION = "core:outlook_read";
 export const OUTLOOK_WATCH_ACTION = "core:outlook_watch";
 export const INBOX_DELTA_PATH = "/v1.0/me/mailFolders/inbox/messages/delta";

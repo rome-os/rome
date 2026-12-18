@@ -40,7 +40,7 @@ if (!image) {
 }
 
 const BOOT_TIMEOUT_MS = Number(process.env.ROME_SMOKE_BOOT_TIMEOUT_S ?? "600") * 1000;
-const STOP_GRACE_S = 60;
+const STOP_GRACE_S = 30;
 const RECOVERY_TIMEOUT_MS = 60_000;
 const EXTRA_RUN_ARGS = (process.env.ROME_SMOKE_RUN_ARGS ?? "").split(/\s+/).filter(Boolean);
 const STARTED_MARKER = '"message":"Rome started"';

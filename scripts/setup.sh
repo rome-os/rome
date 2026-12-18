@@ -128,7 +128,6 @@ generate_compose() {
   cat >"$compose_file" <<EOF
 services:
   rome:
-    stop_grace_period: 60s
     image: $ROME_IMAGE
     ports:
       - "$WEB_PORT:8080"

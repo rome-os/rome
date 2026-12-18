@@ -2,7 +2,6 @@ name: rome
 
 services:
   rome:
-    stop_grace_period: 60s
     image: yunfanye/rome
     build:
       context: .
