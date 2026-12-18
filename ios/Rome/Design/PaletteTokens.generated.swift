@@ -3,55 +3,71 @@
 import SwiftUI
 
 extension Palette {
-    /// The page: Chat, Apps, the Agent page. The lowest surface; nothing in dark mode sits below
-    /// it.
-    static let bg = dynamic(0xF4F3EF, 0x0B0907)
-    /// A half-height sheet over a page.
-    static let sheet = dynamic(0xF4F3EF, 0x14110F)
-    /// A raised layer on the page: the header's avatar disc, a card in a chat, the drawer's
-    /// selected row.
-    static let elevated = dynamic(0xFFFFFF, 0x1A130F)
-    /// The status mark's badge: lighter than the page in dark mode, so the emoji reads.
-    static let markFill = dynamic(0xFFFFFF, 0x4C4643)
-    /// The Agent's message bubble, a step off the page.
-    static let bubble = dynamic(0xECE6DE, 0x1C1916)
-    /// A recessed fill on the page or a bubble: a track, a chip, a code block.
-    static let fill = dynamic(0xEFE9E1, 0x2A211B)
+    /// Semantic. The page: the lowest layer every screen starts from. In dark nothing sits below it
+    /// (web `chat-canvas`).
+    static let canvas = dynamic(0xF4F3EF, 0x1C1714)
+    /// Semantic. A region recessed into the page or into a raised surface: darker than what holds
+    /// it (web `surface-muted`).
+    static let surfaceSunken = dynamic(0xEFE9E1, 0x201C19)
+    /// Semantic. One layer up from the page: a card, a bubble, a grouped list (web `surface`).
+    static let surfaceRaised = dynamic(0xFFFFFF, 0x25211E)
+    /// Semantic. Two layers up: a control or a sheet floating over scrolling content (web
+    /// `surface-elevated`). In light it is told apart by a shadow, in dark by its step and a
+    /// hairline.
+    static let surfaceFloating = dynamic(0xFFFFFF, 0x2F2A27)
+    /// Semantic. The top layer: a menu or a popover over floating controls.
+    static let surfaceOverlay = dynamic(0xFFFFFF, 0x393431)
+    /// Semantic. The text color, faint: a field or a track on any layer.
+    static let fillSubtle = dynamic(rgba: (0x1A130F, 0.05), (0xF4F3EF, 0.07))
+    /// Semantic. The text color at a stronger alpha: a secondary button, a chip, a pressed row, on
+    /// any layer.
+    static let fill = dynamic(rgba: (0x1A130F, 0.08), (0xF4F3EF, 0.1))
+    /// Semantic. The strongest fill: a selected track, a chart's plain bars.
+    static let fillStrong = dynamic(rgba: (0x1A130F, 0.12), (0xF4F3EF, 0.14))
+    /// Component. The page of Chat, Apps and the Agent page.
+    static let bg = dynamic(0xF4F3EF, 0x1C1714)
+    /// Component. A half-height sheet over a page.
+    static let sheet = dynamic(0xF4F3EF, 0x2F2A27)
+    /// Component. A raised layer on the page: the header's avatar disc, a card in a chat.
+    static let elevated = dynamic(0xFFFFFF, 0x25211E)
+    /// Component. The status mark's badge: lighter than the page in dark mode, so the emoji reads.
+    static let markFill = dynamic(0xFFFFFF, 0x393431)
+    /// Component. The Agent's message bubble: a well in the light page, a raised layer in the dark
+    /// one, as the web's received bubble.
+    static let bubble = dynamic(0xEFE9E1, 0x25211E)
     /// Behind a task link's name: the text color, faint, so it reads on any bubble, as the web's
     /// chip does.
     static let taskChip = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.12))
-    /// A fill a step stronger than `fill`.
-    static let fillStrong = dynamic(0xE5DFD6, 0x2A2522)
-    /// A row while it is pressed.
-    static let pressed = dynamic(0xEFE9E1, 0x2A211B)
-    /// The drawer's board: a step below the page in light, a step above it in dark, so the open
-    /// drawer and the page stay apart.
-    static let drawer = dynamic(0xECE6DE, 0x1A130F)
-    /// The drawer's selected row: a step above the board.
-    static let drawerSelected = dynamic(0xFFFFFF, 0x2A2522)
-    /// A field or disc on the drawer's board: the search field, the account row's gear.
-    static let drawerField = dynamic(0xE5DFD6, 0x2A2522)
-    /// The page pushed aside by the open drawer: a step above the page, below the Agent's bubble in
-    /// dark.
-    static let drawerPage = dynamic(0xE5DFD6, 0x14110F)
-    /// A second-level page (Settings, an app): grey in light, so white cards stand out; a step
-    /// above the page in dark.
-    static let secondaryPage = dynamic(0xEAE6DF, 0x1C1916)
-    /// A card on a second-level page: a step above `secondary-page`.
-    static let secondaryCard = dynamic(0xFFFFFF, 0x2A2522)
-    /// An icon tile or a track inside a `secondary-card`.
-    static let secondaryFill = dynamic(0xEFE9E1, 0x37322F)
-    /// The picked segment raised out of a `secondary-fill` track.
-    static let segmentThumb = dynamic(0xFFFFFF, 0x4C4643)
+    /// Component. A row while it is pressed.
+    static let pressed = dynamic(rgba: (0x1A130F, 0.08), (0xF4F3EF, 0.1))
+    /// Component. The drawer's board: a step below the page in light, a step above it in dark, so
+    /// the open drawer and the page stay apart.
+    static let drawer = dynamic(0xEFE9E1, 0x25211E)
+    /// Component. The drawer's selected row: a layer above the board.
+    static let drawerSelected = dynamic(0xFFFFFF, 0x2F2A27)
+    /// Component. A field or disc on the drawer's board: the search field, the account row's gear.
+    static let drawerField = dynamic(rgba: (0x1A130F, 0.05), (0xF4F3EF, 0.07))
+    /// Component. The page pushed aside by the open drawer: dimmed in light, kept at the page in
+    /// dark so the raised board stands a full step above it.
+    static let drawerPage = dynamic(0xE5DFD6, 0x1C1714)
+    /// Component. A second-level page (Settings, an app): the same page as Chat, with its groups on
+    /// `secondary-card`.
+    static let secondaryPage = dynamic(0xF4F3EF, 0x1C1714)
+    /// Component. A grouped list's card on a second-level page.
+    static let secondaryCard = dynamic(0xFFFFFF, 0x25211E)
+    /// Component. An icon tile or a track inside a `secondary-card`.
+    static let secondaryFill = dynamic(rgba: (0x1A130F, 0.08), (0xF4F3EF, 0.1))
+    /// Component. The picked segment raised out of a `secondary-fill` track.
+    static let segmentThumb = dynamic(0xFFFFFF, 0x393431)
     /// Text.
     static let fg = dynamic(0x1A130F, 0xF4F3EF)
-    /// Secondary text. Clears AA on every fill it lands on, the darkest being `secondary-page`.
-    static let sub = dynamic(0x6F5C50, 0xB0A294)
-    /// A step fainter than `sub`: a recessive note, such as a pinned chat's hint. Below AA by
-    /// design; never carries a fact the reader needs.
-    static let faint = dynamic(0xB0A294, 0x8A7868)
-    /// A hairline: the text color, or white, faint, so it reads on any fill.
-    static let hair = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.08))
+    /// Secondary text (web `muted-foreground`).
+    static let sub = dynamic(0x6F5C50, 0xC0B4A7)
+    /// A step fainter than `sub`: a recessive note, such as a pinned chat's hint (web
+    /// `subtle-foreground`). Below AA in light by design; never carries a fact the reader needs.
+    static let faint = dynamic(0xB0A294, 0xB0A294)
+    /// Semantic. A hairline: the text color, or white, faint, so it reads on any layer.
+    static let hair = dynamic(rgba: (0x1A130F, 0.09), (0xFFFFFF, 0.1))
     /// A sheet's grabber.
     static let grabber = dynamic(rgba: (0x1A130F, 0.18), (0xFFFFFF, 0.22))
     /// The dim behind the drawer and full sheets.
@@ -76,8 +92,8 @@ extension Palette {
     static let primaryIcon = dynamic(0xD86F4C, 0xD86F4C)
     /// The accent, faint, behind an accent glyph.
     static let primarySoft = dynamic(rgba: (0xD86F4C, 0.14), (0xD86F4C, 0.2))
-    /// A link in a message (web `primary-text`): 4.6:1 in a light bubble.
-    static let primaryText = dynamic(0xB0421A, 0xD86F4C)
+    /// A link in a message (web `primary-text`).
+    static let primaryText = dynamic(0xB0421A, 0xF4A268)
     /// A destructive action or an error (web `destructive`).
     static let destructive = dynamic(0xE80010, 0xFF6056)
     /// The drawer's unread counts: the web sidebar's one red, the same in light and dark, with
@@ -103,8 +119,8 @@ extension Palette {
     static let success = dynamic(0x5B7A4A, 0x4AC06C)
     /// The success hue, faint.
     static let successSoft = dynamic(rgba: (0x5B7A4A, 0.12), (0x4AC06C, 0.14))
-    /// A chart's plain bars, beside the highlighted ones.
-    static let chartBar = dynamic(0xE0D8CD, 0x4C4643)
+    /// Component. A chart's plain bars, beside the highlighted ones.
+    static let chartBar = dynamic(rgba: (0x1A130F, 0.12), (0xF4F3EF, 0.14))
     /// Under the picture viewer's round buttons. The viewer is dark in both appearances, and
     /// achromatic over any picture.
     static let viewerButton = dynamic(0x242424, 0x242424)

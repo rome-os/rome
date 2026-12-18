@@ -1,104 +1,131 @@
 {
   "native": {
-    "$description": "The iOS and Android apps' colors, one set per appearance. Names follow the iOS `Palette`. Each aliases a step of the Ember palette unless it carries `offScale`.",
+    "$description": "The iOS and Android apps' colors, one set per appearance. The semantic layers (canvas, surface-sunken, surface-raised, surface-floating, surface-overlay, the fills, hair) alias Ember's steps; a component color (bubble, drawer, secondary-card) aliases a semantic layer of the same appearance. A literal carries `offScale` with its reason. Component names follow the iOS `Palette`.",
     "$type": "color",
     "light": {
-      "bg": {
+      "canvas": {
         "$value": "{ember.neutral.50}",
-        "$description": "The page: Chat, Apps, the Agent page. The lowest surface; nothing in dark mode sits below it."
+        "$description": "Semantic. The page: the lowest layer every screen starts from. In dark nothing sits below it (web `chat-canvas`)."
       },
-      "sheet": {
-        "$value": "{ember.neutral.50}",
-        "$description": "A half-height sheet over a page."
+      "surface-sunken": {
+        "$value": "{ember.neutral.100}",
+        "$description": "Semantic. A region recessed into the page or into a raised surface: darker than what holds it (web `surface-muted`)."
       },
-      "elevated": {
+      "surface-raised": {
         "$value": "{ember.neutral.0}",
-        "$description": "A raised layer on the page: the header's avatar disc, a card in a chat, the drawer's selected row."
+        "$description": "Semantic. One layer up from the page: a card, a bubble, a grouped list (web `surface`)."
       },
-      "mark-fill": {
+      "surface-floating": {
         "$value": "{ember.neutral.0}",
-        "$description": "The status mark's badge: lighter than the page in dark mode, so the emoji reads."
+        "$description": "Semantic. Two layers up: a control or a sheet floating over scrolling content (web `surface-elevated`). In light it is told apart by a shadow, in dark by its step and a hairline."
       },
-      "bubble": {
-        "$value": "{ember.neutral.150}",
-        "$description": "The Agent's message bubble, a step off the page."
+      "surface-overlay": {
+        "$value": "{ember.neutral.0}",
+        "$description": "Semantic. The top layer: a menu or a popover over floating controls."
+      },
+      "fill-subtle": {
+        "$value": "{ember.neutral.900}",
+        "$description": "Semantic. The text color, faint: a field or a track on any layer.",
+        "$extensions": { "cc.romeos": { "alpha": 0.05 } }
       },
       "fill": {
-        "$value": "{ember.neutral.100}",
-        "$description": "A recessed fill on the page or a bubble: a track, a chip, a code block."
+        "$value": "{ember.neutral.900}",
+        "$description": "Semantic. The text color at a stronger alpha: a secondary button, a chip, a pressed row, on any layer.",
+        "$extensions": { "cc.romeos": { "alpha": 0.08 } }
+      },
+      "fill-strong": {
+        "$value": "{ember.neutral.900}",
+        "$description": "Semantic. The strongest fill: a selected track, a chart's plain bars.",
+        "$extensions": { "cc.romeos": { "alpha": 0.12 } }
+      },
+      "bg": {
+        "$value": "{native.light.canvas}",
+        "$description": "Component. The page of Chat, Apps and the Agent page."
+      },
+      "sheet": {
+        "$value": "{native.light.canvas}",
+        "$description": "Component. A half-height sheet over a page."
+      },
+      "elevated": {
+        "$value": "{native.light.surface-raised}",
+        "$description": "Component. A raised layer on the page: the header's avatar disc, a card in a chat."
+      },
+      "mark-fill": {
+        "$value": "{native.light.surface-raised}",
+        "$description": "Component. The status mark's badge: lighter than the page in dark mode, so the emoji reads."
+      },
+      "bubble": {
+        "$value": "{native.light.surface-sunken}",
+        "$description": "Component. The Agent's message bubble: a well in the light page, a raised layer in the dark one, as the web's received bubble."
       },
       "task-chip": {
         "$value": "{ember.neutral.900}",
         "$description": "Behind a task link's name: the text color, faint, so it reads on any bubble, as the web's chip does.",
         "$extensions": { "cc.romeos": { "alpha": 0.09 } }
       },
-      "fill-strong": {
-        "$value": "{ember.neutral.250}",
-        "$description": "A fill a step stronger than `fill`."
-      },
       "pressed": {
-        "$value": "{ember.neutral.100}",
-        "$description": "A row while it is pressed."
+        "$value": "{native.light.fill}",
+        "$description": "Component. A row while it is pressed."
       },
       "drawer": {
-        "$value": "{ember.neutral.150}",
-        "$description": "The drawer's board: a step below the page in light, a step above it in dark, so the open drawer and the page stay apart."
+        "$value": "{native.light.surface-sunken}",
+        "$description": "Component. The drawer's board: a step below the page in light, a step above it in dark, so the open drawer and the page stay apart."
       },
       "drawer-selected": {
-        "$value": "{ember.neutral.0}",
-        "$description": "The drawer's selected row: a step above the board."
+        "$value": "{native.light.surface-raised}",
+        "$description": "Component. The drawer's selected row: a layer above the board."
       },
       "drawer-field": {
-        "$value": "{ember.neutral.250}",
-        "$description": "A field or disc on the drawer's board: the search field, the account row's gear."
+        "$value": "{native.light.fill-subtle}",
+        "$description": "Component. A field or disc on the drawer's board: the search field, the account row's gear."
       },
       "drawer-page": {
         "$value": "{ember.neutral.250}",
-        "$description": "The page pushed aside by the open drawer: a step above the page, below the Agent's bubble in dark."
+        "$description": "Component. The page pushed aside by the open drawer: dimmed in light, kept at the page in dark so the raised board stands a full step above it."
       },
       "secondary-page": {
-        "$value": "{ember.neutral.200}",
-        "$description": "A second-level page (Settings, an app): grey in light, so white cards stand out; a step above the page in dark."
+        "$value": "{native.light.canvas}",
+        "$description": "Component. A second-level page (Settings, an app): the same page as Chat, with its groups on `secondary-card`."
       },
       "secondary-card": {
-        "$value": "{ember.neutral.0}",
-        "$description": "A card on a second-level page: a step above `secondary-page`."
+        "$value": "{native.light.surface-raised}",
+        "$description": "Component. A grouped list's card on a second-level page."
       },
       "secondary-fill": {
-        "$value": "{ember.neutral.100}",
-        "$description": "An icon tile or a track inside a `secondary-card`."
+        "$value": "{native.light.fill}",
+        "$description": "Component. An icon tile or a track inside a `secondary-card`."
       },
       "segment-thumb": {
-        "$value": "{ember.neutral.0}",
-        "$description": "The picked segment raised out of a `secondary-fill` track."
+        "$value": "{native.light.surface-raised}",
+        "$description": "Component. The picked segment raised out of a `secondary-fill` track."
       },
       "fg": { "$value": "{ember.neutral.900}", "$description": "Text." },
       "sub": {
         "$value": "{ember.neutral.600}",
-        "$description": "Secondary text. Clears AA on every fill it lands on, the darkest being `secondary-page`."
+        "$description": "Secondary text (web `muted-foreground`)."
       },
       "faint": {
         "$value": "{ember.neutral.450}",
-        "$description": "A step fainter than `sub`: a recessive note, such as a pinned chat's hint. Below AA by design; never carries a fact the reader needs."
+        "$description": "A step fainter than `sub`: a recessive note, such as a pinned chat's hint (web `subtle-foreground`). Below AA in light by design; never carries a fact the reader needs."
       },
       "hair": {
         "$value": "{ember.neutral.900}",
-        "$description": "A hairline: the text color, or white, faint, so it reads on any fill.",
+        "$description": "Semantic. A hairline: the text color, or white, faint, so it reads on any layer.",
         "$extensions": { "cc.romeos": { "alpha": 0.09 } }
       },
       "glass": {
         "$value": "{ember.neutral.0}",
-        "$description": "A control floating over the page (header buttons, composer, status capsule): lighter than the page in both modes. iOS draws system glass instead.",
+        "$description": "Component. A control floating over the page (header buttons, composer, status capsule): `surface-floating` at 88%. iOS draws system glass instead.",
         "$extensions": { "cc.romeos": { "alpha": 0.88, "platforms": ["android"] } }
       },
       "glass-edge": {
-        "$value": "{ember.neutral.250}",
-        "$description": "The hairline around a floating control or a menu: a shadow does not show on a dark page.",
+        "$value": "{native.light.hair}",
+        "$description": "Component. The hairline around a floating control or a menu: a shadow does not show on a dark page.",
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "menu": {
-        "$value": "{ember.neutral.100}",
-        "$description": "A menu's groups, a step above a glass control. iOS draws system menus.",
+        "$value": "{native.light.surface-overlay}",
+        "$description": "Component. A menu's groups. iOS draws system menus.",
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "grabber": {
@@ -154,7 +181,7 @@
       },
       "primary-text": {
         "$value": "{ember.orange.700}",
-        "$description": "A link in a message (web `primary-text`): 4.6:1 in a light bubble."
+        "$description": "A link in a message (web `primary-text`)."
       },
       "primary-container": {
         "$value": {
@@ -232,8 +259,8 @@
         "$extensions": { "cc.romeos": { "alpha": 0.12 } }
       },
       "chart-bar": {
-        "$value": "{ember.neutral.300}",
-        "$description": "A chart's plain bars, beside the highlighted ones."
+        "$value": "{native.light.fill-strong}",
+        "$description": "Component. A chart's plain bars, beside the highlighted ones."
       },
       "viewer-button": {
         "$value": {
@@ -349,43 +376,58 @@
       }
     },
     "dark": {
-      "bg": { "$value": "{ember.neutral.950}" },
-      "sheet": { "$value": "{ember.neutral.925}" },
-      "elevated": { "$value": "{ember.neutral.900}" },
-      "mark-fill": { "$value": "{ember.neutral.650}" },
-      "bubble": { "$value": "{ember.neutral.850}" },
-      "fill": { "$value": "{ember.neutral.800}" },
+      "canvas": { "$value": "{ember.charcoal.900}" },
+      "surface-sunken": { "$value": "{ember.charcoal.800}" },
+      "surface-raised": { "$value": "{ember.charcoal.700}" },
+      "surface-floating": { "$value": "{ember.charcoal.500}" },
+      "surface-overlay": { "$value": "{ember.charcoal.300}" },
+      "fill-subtle": {
+        "$value": "{ember.neutral.50}",
+        "$extensions": { "cc.romeos": { "alpha": 0.07 } }
+      },
+      "fill": {
+        "$value": "{ember.neutral.50}",
+        "$extensions": { "cc.romeos": { "alpha": 0.1 } }
+      },
+      "fill-strong": {
+        "$value": "{ember.neutral.50}",
+        "$extensions": { "cc.romeos": { "alpha": 0.14 } }
+      },
+      "bg": { "$value": "{native.dark.canvas}" },
+      "sheet": { "$value": "{native.dark.surface-floating}" },
+      "elevated": { "$value": "{native.dark.surface-raised}" },
+      "mark-fill": { "$value": "{native.dark.surface-overlay}" },
+      "bubble": { "$value": "{native.dark.surface-raised}" },
       "task-chip": {
         "$value": "{ember.neutral.0}",
         "$extensions": { "cc.romeos": { "alpha": 0.12 } }
       },
-      "fill-strong": { "$value": "{ember.neutral.750}" },
-      "pressed": { "$value": "{ember.neutral.800}" },
-      "drawer": { "$value": "{ember.neutral.900}" },
-      "drawer-selected": { "$value": "{ember.neutral.750}" },
-      "drawer-field": { "$value": "{ember.neutral.750}" },
-      "drawer-page": { "$value": "{ember.neutral.925}" },
-      "secondary-page": { "$value": "{ember.neutral.850}" },
-      "secondary-card": { "$value": "{ember.neutral.750}" },
-      "secondary-fill": { "$value": "{ember.neutral.700}" },
-      "segment-thumb": { "$value": "{ember.neutral.650}" },
+      "pressed": { "$value": "{native.dark.fill}" },
+      "drawer": { "$value": "{native.dark.surface-raised}" },
+      "drawer-selected": { "$value": "{native.dark.surface-floating}" },
+      "drawer-field": { "$value": "{native.dark.fill-subtle}" },
+      "drawer-page": { "$value": "{native.dark.canvas}" },
+      "secondary-page": { "$value": "{native.dark.canvas}" },
+      "secondary-card": { "$value": "{native.dark.surface-raised}" },
+      "secondary-fill": { "$value": "{native.dark.fill}" },
+      "segment-thumb": { "$value": "{native.dark.surface-overlay}" },
       "fg": { "$value": "{ember.neutral.50}" },
-      "sub": { "$value": "{ember.neutral.450}" },
-      "faint": { "$value": "{ember.neutral.500}" },
+      "sub": { "$value": "{ember.neutral.400}" },
+      "faint": { "$value": "{ember.neutral.450}" },
       "hair": {
         "$value": "{ember.neutral.0}",
-        "$extensions": { "cc.romeos": { "alpha": 0.08 } }
+        "$extensions": { "cc.romeos": { "alpha": 0.1 } }
       },
       "glass": {
-        "$value": "{ember.neutral.750}",
+        "$value": "{ember.charcoal.500}",
         "$extensions": { "cc.romeos": { "alpha": 0.88, "platforms": ["android"] } }
       },
       "glass-edge": {
-        "$value": "{ember.neutral.0}",
-        "$extensions": { "cc.romeos": { "alpha": 0.1, "platforms": ["android"] } }
+        "$value": "{native.dark.hair}",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "menu": {
-        "$value": "{ember.neutral.700}",
+        "$value": "{native.dark.surface-overlay}",
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "grabber": {
@@ -425,7 +467,7 @@
         "$value": "{ember.orange.300}",
         "$extensions": { "cc.romeos": { "alpha": 0.2 } }
       },
-      "primary-text": { "$value": "{ember.orange.300}" },
+      "primary-text": { "$value": "{ember.orange.200}" },
       "primary-container": {
         "$value": { "colorSpace": "srgb", "components": [0.2902, 0.149, 0.0941], "hex": "#4a2618" },
         "$extensions": {
@@ -466,7 +508,7 @@
         "$value": "{ember.green.200}",
         "$extensions": { "cc.romeos": { "alpha": 0.14 } }
       },
-      "chart-bar": { "$value": "{ember.neutral.650}" },
+      "chart-bar": { "$value": "{native.dark.fill-strong}" },
       "viewer-button": {
         "$value": {
           "colorSpace": "srgb",

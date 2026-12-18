@@ -324,18 +324,15 @@ const KNOWN_FAILURES: KnownFailure[] = [
   {
     pair: "subtle-foreground/background",
     why: "The third text tier was never held to AA. It carries 12px sidebar labels and empty-state prose, and it is the resting state of rows that only reach `foreground` on hover, so no decorative exemption applies. Raising it needs a call on whether three text tiers can coexist above 4.5:1.",
-    measured: { "ember/light": 2.24, "ash/light": 4.05, "slate/light": 2.48, "slate/dark": 4.18 },
+    measured: { "ember/light": 2.24, "ash/light": 4.05, "slate/light": 2.48 },
   },
   {
     pair: "subtle-foreground/surface",
     why: "Same tier as the pairing above, measured on cards and the Stepper.",
     measured: {
       "ember/light": 2.42,
-      "ember/dark": 4.45,
       "ash/light": 4.16,
-      "ash/dark": 4.45,
       "slate/light": 2.59,
-      "slate/dark": 3.97,
     },
   },
 
