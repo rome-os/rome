@@ -132,7 +132,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The Rome the preview shows, by id. */
     private var previewOf: String? = null
 
-    /** The app is in front: an open retried while a preview shows waits for it. */
+    /**
+     * The app is in front: a workspace made meanwhile starts knowing it, and an open retried while a
+     * preview shows waits for it. Declared before `init`, which makes the preview.
+     */
     private val front = MutableStateFlow(true)
 
     /** Failed opens in a row while a preview shows; the next retry waits longer. */
@@ -205,12 +208,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * its last writes land before the wipe, not after it.
      */
     private var starting: Workspace? = null
-
-    /**
-     * The app is in front; a workspace made meanwhile starts knowing it. Set before `init`, whose
-     * cached launch can make the workspace before its first suspension.
-     */
-    private var inFront = true
 
     /** Starts an open, replacing the one under way. */
     private fun opening(block: suspend CoroutineScope.() -> Unit): Job {
@@ -629,9 +626,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun foreground(on: Boolean) {
         front.value = on
-        // The workspace still opening hears it too: it shows in the state the app is in.
-        starting?.foreground(on)
-        ((_phase.value as? Phase.Ready)?.workspace ?: _preview.value)?.foreground(on)
+        // The workspace still opening (the preview too) hears it: it shows in the state the app is in.
+        listOfNotNull((_phase.value as? Phase.Ready)?.workspace ?: _preview.value, starting).distinct().forEach { it.foreground(on) }
         if (!on) return
         update?.foreground()
         syncLanguage()

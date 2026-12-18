@@ -141,7 +141,7 @@ class WorkspaceLifecycleTest {
         space.close()
     }
 
-    @Test fun aCachedLaunchWhoseRestoreOutlastsTheAppsStartStillGoesLive() = runBlocking {
+    @Test fun aPreviewWhoseRestoreOutlastsTheAppsStartStillGoesLive() = runBlocking {
         cache().apply {
             keepLaunch(TranscriptCache.Launch(listOf(ConciergeChat("concierge", main = true)), voiceInput = false, agentName = "Hex"))
             save("concierge", listOf(ChatMessage("k1", "concierge", "t1", "assistant", """[{"type":"text","content":"kept"}]""", "2026-12-17T10:00:00Z")))
@@ -155,7 +155,8 @@ class WorkspaceLifecycleTest {
             val main = space.restore()!!
             space.open(main)
             space.current.value!!.cachedShown()
-            space.catchUp()
+            // The open picked it: the chats are read, as `start` does.
+            runCatching { space.load() }
         }
         space.foreground(true)
         disk.countDown()
