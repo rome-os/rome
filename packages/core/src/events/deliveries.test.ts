@@ -325,6 +325,31 @@ describe("subscriptions", () => {
     expect(seen).toEqual(["1", "1", "2"]);
   });
 
+  it("keeps the stored retry deadline and mailbox order across a restart", async () => {
+    const mail = new MailSubscriptions(events, []);
+    mail.register(() => "not_yet");
+    mail.start();
+    publish("failed", "a");
+    await settle();
+    const due = owed()[0]!.nextAttemptAt.getTime();
+    await events.stop();
+    events = new Events(test.db);
+    const next = new MailSubscriptions(events, []);
+    const seen: string[] = [];
+    next.register((event) => {
+      seen.push(event.id);
+      return "taken";
+    });
+    next.start();
+    publish("later", "a");
+    publish("independent", "b");
+    await rs.advanceTimersByTimeAsync(due - Date.now() - 1);
+    expect(seen).toEqual(["independent"]);
+    await settle();
+    expect(seen).toEqual(["independent", "failed", "later"]);
+    expect(owed()).toEqual([]);
+  });
+
   it("resumes old mail across restart and expiry even after its id was reused", async () => {
     const mail = new MailSubscriptions(events, []);
     publish("same", "a");

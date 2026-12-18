@@ -654,8 +654,15 @@ export function startConciergeFollowing(
     for (const source of watch.filter(mailSource)) {
       for (const kind of source.kinds) {
         for (const trigger of kind.triggers) {
-          deps.deliveries?.add(trigger.eventName);
-          mailTopics.add(trigger.eventName);
+          try {
+            deps.deliveries?.add(trigger.eventName);
+            mailTopics.add(trigger.eventName);
+          } catch (error) {
+            log.warn("could not subscribe to mail topic", {
+              topic: trigger.eventName,
+              error: messageOf(error),
+            });
+          }
         }
       }
     }

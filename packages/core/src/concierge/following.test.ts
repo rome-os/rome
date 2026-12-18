@@ -205,8 +205,6 @@ function setup(
     /** The guardian's language setting. */
     language?: string;
     collectMail?: ConciergeFollowingDeps["collectMail"];
-    /** The mail event types kept before this boot. */
-    mailTopics?: string[];
     firstParty?: boolean;
   } = {},
 ) {
@@ -238,7 +236,7 @@ function setup(
   /** The actions run that may wait for a worker. */
   const queued: string[] = [];
   /** The consumers registered for acknowledged deliveries, and the ones asked again. */
-  const topics = new Set(options.mailTopics);
+  const topics = new Set<string>();
   const consumers: Handler[] = [];
   const kicks: string[] = [];
   const omitted: [string, string[]][] = [];
@@ -325,7 +323,6 @@ function setup(
           },
         }
       : {}),
-    mailTopics: options.mailTopics,
     actions: { register: (action) => void actions.push(action) },
     providers: () => [
       {
@@ -2709,10 +2706,26 @@ describe("always-on mail collector", () => {
     s.stop();
   });
 
-  it("takes mail of the types kept before the sources are read", () => {
-    const s = setup({ catalog: mailCatalog(), mailTopics: [MAIL_EVENT], collectMail: () => "r" });
-    expect(s.topics.has(MAIL_EVENT)).toBe(true);
-    s.stop();
+  it("keeps reading sources when a mail subscription fails and retries discovery", async () => {
+    const s = setup({ catalog: mailCatalog(), collectMail: () => "r" });
+    const add = rs.spyOn(s.topics, "add").mockImplementation(() => {
+      throw new Error("Events stopped");
+    });
+    try {
+      await s.following().reconcile();
+      expect(add).toHaveBeenCalledWith(MAIL_EVENT);
+      expect(s.settings.get("mailCollectionTopics")).toBeUndefined();
+      expect(
+        s.calls.some(
+          ([name, args]) => name === "connector_watch_ensure" && args.source === "google",
+        ),
+      ).toBe(true);
+      add.mockRestore();
+      await s.following().reconcile();
+      expect(s.topics.has(MAIL_EVENT)).toBe(true);
+    } finally {
+      s.stop();
+    }
   });
 
   it("normalizes mail once, hands it to each follow, and keeps collecting after unfollow", async () => {

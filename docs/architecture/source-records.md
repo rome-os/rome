@@ -10,12 +10,13 @@ The watch catalog declares collection capability, so Following does not branch o
 
 ## Collection acknowledges each mail
 
-The collector is core's `core:mail` consumer of [acknowledged event deliveries](../adrs/consumers-acknowledge-events-in-core.md), not a routine.
-Publishing a mail event stores it for `core:mail` before the bus hands it to anyone else, and it stays stored until `core:mail` answers.
-`core:mail` answers taken only once the metadata is stored, and only then hands the mail to Following.
-It reads one mail of a mailbox at a time, and the connection's read waits for a free action worker rather than failing.
-A failure is tried again after 30 seconds, doubling to an hour, also after a restart.
-A mailbox that is not connected, or must be reconnected, holds its mail without logging a failure. It is asked again after the same doubling wait, up to an hour, and at once after a connection change (Events' `retryNow`). Not yet true: W16c makes it true; today it is asked every 30 minutes. While it is not connected, nothing is read.
+The collector uses a durable `core:mail:<topic>` [subscription](../design/events.md) for each mail topic.
+Publishing stores the event and its pending deliveries together. The collector answers `taken` once it stores the metadata, then hands the mail to Following.
+It reads one message at a time per mailbox and waits for a free action worker.
+After a failure, the retry delay starts at 30 seconds and doubles with up to 20% jitter, capped at one hour.
+The stored retry time survives a restart. Other mailboxes can continue while one waits.
+A disconnected mailbox returns `not_yet` without logging a failure or reading mail.
+It follows the same retry schedule. Following calls `retryNow()` when it reconciles after startup, periodically, or after a connection change. This makes pending mail eligible immediately.
 A handler that is slow to answer is logged, and its mailbox's next mail waits for it.
 Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected, and so is mail published before the current connection was made: its records went when the earlier connection was disconnected.
 The mail event types read from the sources are kept (`mailCollectionTopics`), so mail published after a restart, before the sources are read again, is still taken.
