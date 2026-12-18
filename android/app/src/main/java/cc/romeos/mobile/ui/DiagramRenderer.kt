@@ -84,6 +84,14 @@ object DiagramRenderer {
         if (again) failed += key
     }
 
+    /** Sign-out: the drawings made from the account's chats go, and what failed or crashed is forgotten. */
+    fun forgetAll(context: Context) {
+        synchronized(this) { index = null }
+        failed.clear()
+        crashes(context).edit().clear().apply()
+        folder(context).deleteRecursively()
+    }
+
     /**
      * The drawing of `source` in `theme`, kept under `key`, drawn now if it is not kept yet;
      * null when it stays code. `density` is the screen's pixels per dp.

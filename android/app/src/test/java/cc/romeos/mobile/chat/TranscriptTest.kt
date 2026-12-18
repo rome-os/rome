@@ -216,6 +216,22 @@ class TranscriptTest {
         assertEquals(listOf("x", "a"), Transcript.mergeLatest(held, page, pageHasOlder = false).messages.map { it.id })
     }
 
+    @Test fun aPageOverTheKeptCopyDropsWhatTheServerNoLongerHas() {
+        val a = msg("a", "user", text("a"))
+        val b = msg("b", "assistant", text("b"))
+        val deleted = msg("deleted", "assistant", text("gone"))
+        val c = msg("c", "assistant", text("c"))
+        val live = msg("live", "assistant", text("came while it read"))
+        val kept = setOf("a", "b", "deleted")
+        // Kept above the page's first message while older history remains: it stays. A live message stays too.
+        val merged = Transcript.mergeLatest(listOf(a, b, deleted, live), listOf(b, c), pageHasOlder = true, dropping = kept)
+        assertEquals(listOf("a", "b", "c", "live"), merged.messages.map { it.id })
+        // The page holds the whole history: a kept message above it that it does not list was deleted.
+        assertEquals(listOf("b"), Transcript.mergeLatest(listOf(deleted, b), listOf(b), pageHasOlder = false, dropping = setOf("deleted", "b")).messages.map { it.id })
+        // A page sharing nothing, with nothing older: the page, and the live message.
+        assertEquals(listOf("x", "live"), Transcript.mergeLatest(listOf(a, live), listOf(msg("x", "user", text("x"))), pageHasOlder = false, dropping = setOf("a")).messages.map { it.id })
+    }
+
     @Test fun liveAndOlderMerges() {
         val a = msg("a", "user", text("a"))
         val b = msg("b", "assistant", text("b"))
