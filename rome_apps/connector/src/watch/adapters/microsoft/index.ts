@@ -1,3 +1,4 @@
+import { outlookMessage } from "../../../api/mail-events.js";
 // Outlook through Rome's own Outlook connection (kind `microsoft`): new mail
 // in the inbox, notified by Microsoft Graph through Rome Cloud's Microsoft
 // gateway instead of polled. The source is named after the connection
@@ -14,7 +15,6 @@ import {
   baseline,
   ensureMicrosoftWebhookSecret,
   MICROSOFT_PROVIDER,
-  OUTLOOK_NEW_MESSAGE_EVENT,
   OUTLOOK_NEW_MESSAGE_TYPE,
   OUTLOOK_READ_ACTION,
   OUTLOOK_WATCH_ACTION,
@@ -101,7 +101,7 @@ export function createMicrosoftAdapter(): WatchAdapter {
   return {
     source: MICROSOFT_PROVIDER,
     catalog: MICROSOFT_WATCHABLE,
-    events: [OUTLOOK_NEW_MESSAGE_EVENT],
+    events: [outlookMessage.topic],
     connected: async (env) => {
       try {
         await mailbox(env);
@@ -114,9 +114,11 @@ export function createMicrosoftAdapter(): WatchAdapter {
     ensure: (env, { dryRun }) => ensureWatch(env, dryRun),
     ensureEvent: (env, { dryRun }) => ensureWatch(env, dryRun),
     async normalize(env, { eventName, payload, account, kinds }) {
-      if (eventName !== OUTLOOK_NEW_MESSAGE_EVENT) return null;
+      if (eventName !== outlookMessage.topic) return null;
       if (!kinds.includes("new_mail")) return { keep: false, reason: KIND_OFF };
-      return normalizeOutlookMail(env.app.appContext, payload, account);
+      const mail = outlookMessage.schema.safeParse(payload);
+      if (!mail.success) return { keep: false, reason: "invalid mail payload" };
+      return normalizeOutlookMail(env.app.appContext, mail.data, account);
     },
   };
 }

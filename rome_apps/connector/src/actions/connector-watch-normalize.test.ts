@@ -20,6 +20,18 @@ const deps = {
 } as unknown as AppActionRuntimeDeps;
 
 describe("connector_watch_normalize action", () => {
+  it("drops a Gmail-shaped payload on the Outlook topic before reading Graph", async () => {
+    expect(
+      await createAction(config, deps).execute({
+        source: "microsoft",
+        eventName: "provider:event:microsoft.outlook_new_message",
+        payload: { messageId: "m1", emailAddress: "me@example.com" },
+        account: "me@example.com",
+        kinds: ["new_mail"],
+      }),
+    ).toEqual({ status: "ok", data: { keep: false, reason: "invalid mail payload" } });
+  });
+
   it("throws when a read the event needs fails, so the routine retries it", async () => {
     await expect(
       createAction(config, deps).execute({

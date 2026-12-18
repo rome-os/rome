@@ -1,3 +1,4 @@
+import type { OutlookMessage } from "../../../api/mail-events.js";
 // A new message in the Outlook inbox in the common shape. The stored event
 // names only the message, so its sender, recipients, preview and headers are
 // read from Graph through core's `core:outlook_read`, then described by the
@@ -61,10 +62,10 @@ function headersOf(message: Json): Map<string, string> {
  */
 export async function normalizeOutlookMail(
   ctx: Pick<SyncContext, "runAction">,
-  payload: Json,
+  payload: OutlookMessage,
   account: string,
 ): Promise<Normalized> {
-  const messageId = str(payload.messageId);
+  const messageId = payload.messageId;
   // Graph's ids are base64. A `+` or `/` is sent percent-encoded, as one path
   // segment; no `.` is let through, so no id can climb out of the path.
   if (!messageId || !/^[A-Za-z0-9_=+/-]+$/.test(messageId)) return drop("no message id");

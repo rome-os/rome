@@ -1,3 +1,4 @@
+import type { GmailMessage } from "../../../api/mail-events.js";
 // A new message in the Google mailbox in the common shape. The stored event
 // names only the message, so its headers and snippet are read from Gmail
 // through core's `core:gmail_read`, then read by the same rules as Gmail's
@@ -26,10 +27,10 @@ const unescape = (text: string) =>
  */
 export async function normalizeGoogleMail(
   ctx: Pick<SyncContext, "runAction">,
-  payload: Json,
+  payload: GmailMessage,
   account: string,
 ): Promise<Normalized> {
-  const messageId = str(payload.messageId);
+  const messageId = payload.messageId;
   if (!messageId || !/^[A-Za-z0-9_-]+$/.test(messageId)) return drop("no message id");
   // A follow of the mailbox Google connected before reads only that mailbox's mail: the
   // connection may read another one now.
@@ -50,7 +51,7 @@ export async function normalizeGoogleMail(
   const read = normalizeGmail(
     {
       message_id: str(message.id) ?? messageId,
-      thread_id: str(message.threadId) ?? str(payload.threadId),
+      thread_id: str(message.threadId) ?? payload.threadId,
       label_ids: Array.isArray(message.labelIds) ? message.labelIds : payload.labelIds,
       payload: message.payload,
       message_text: typeof message.snippet === "string" ? unescape(message.snippet) : undefined,
@@ -64,7 +65,7 @@ export async function normalizeGoogleMail(
       ...read.event,
       connectionId: String((result.data as { connectionId?: string })?.connectionId ?? ""),
       messageId,
-      threadId: str(message.threadId) ?? str(payload.threadId),
+      threadId: str(message.threadId) ?? payload.threadId,
       occurredAt: Number(message.internalDate) || Date.now(),
       id: `${GOOGLE_PROVIDER}:${account.toLowerCase()}:${messageId}`,
       source: GOOGLE_PROVIDER,
