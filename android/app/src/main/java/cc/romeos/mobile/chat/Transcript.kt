@@ -58,7 +58,10 @@ sealed interface Row {
         val quote: Quote?,
         val position: Position,
     ) : Row
-    data class Error(override val key: String, val text: String) : Row
+    /** A failed turn, or an error a turn stored, with the next step the guardian has. */
+    data class Error(override val key: String, val error: TurnError) : Row
+    /** A faint centered line: the chat moving to another model. */
+    data class Notice(override val key: String, val switch: ModelSwitch) : Row
     data class WebOnly(override val key: String) : Row
     /**
      * A task's card: its name, live state and a tap into its task chat. `card` is the question
@@ -107,6 +110,15 @@ object Transcript {
             .toSet()
         val guardianTurns = messages.filter { it.isUser && !it.isAutomated }.mapNotNull { it.turnId }.toSet()
         val answers = answers(messages, parsed)
+        // Whether a later message of another turn says something a guardian reads: the chat
+        // recovered from a failure (a switch of model, a retry), so the failure needs no line.
+        val recovered = BooleanArray(messages.size)
+        val replyTurns = mutableListOf<String?>()
+        for (index in messages.indices.reversed()) {
+            val turn = messages[index].turnId
+            recovered[index] = replyTurns.any { it != turn }
+            if (isReply(messages[index], parsed[index]) && replyTurns.size < 2 && turn !in replyTurns) replyTurns += turn
+        }
         // Only the newest card of each task, a task card or a question or approval, takes an answer.
         val latestTaskCard = mutableMapOf<String, String>()
         for ((index, message) in messages.withIndex()) {
@@ -124,8 +136,17 @@ object Transcript {
             if (message.isTrace) {
                 val summary = message.traceSummary
                 val turn = message.turnId
-                if (summary?.turnStatus == "error" && turn != null && (turn in guardianTurns || !concierge) && turn !in storedErrors) {
-                    rows += Row.Error("failed-${message.id}", summary.terminalError?.trim().orEmpty())
+                if (summary?.turnStatus == "error" && turn != null && (turn in guardianTurns || !concierge) && turn !in storedErrors && !recovered[index]) {
+                    rows += Row.Error(
+                        "failed-${message.id}",
+                        TurnError(
+                            text = summary.terminalError?.trim().orEmpty(),
+                            code = summary.terminalErrorCode,
+                            provider = summary.terminalErrorProvider,
+                            reason = summary.terminalErrorReason,
+                            didntFinish = true,
+                        ),
+                    )
                 }
                 continue
             }
@@ -147,7 +168,8 @@ object Transcript {
                             Row.AgentText(key, message.id, part.text, shows, Position.Single)
                         }
                     }
-                    is Part.Error -> rows += Row.Error(key, part.text)
+                    is Part.Error -> rows += Row.Error(key, part.error)
+                    is Part.Notice -> rows += Row.Notice(key, part.switch)
                     is Part.TaskChat -> {
                         val latest = latestTaskCard[part.chatId] == key
                         rows += when (part.show) {
@@ -176,7 +198,28 @@ object Transcript {
             if (send.id in stored) continue
             rows += Row.UserText("pending-${send.id}", null, send.text, send.uploads, if (send.failed) SendState.Failed else SendState.Sending, null, send.replyTo)
         }
-        return withPositions(rows, parsed.withIndex().associate { (i, p) -> messages[i].id to p })
+        return withoutResolvedErrors(withPositions(rows, parsed.withIndex().associate { (i, p) -> messages[i].id to p }))
+    }
+
+    /** An agent message with something to read: text or a card. An error and a model switch do not count. */
+    private fun isReply(message: ChatMessage, parts: List<Part>): Boolean =
+        !message.isUser && !message.isTrace && parts.any {
+            when (it) {
+                is Part.Text -> it.text.isNotBlank()
+                is Part.TaskChat, is Part.Approval, is Part.Widget, Part.WebOnly -> true
+                is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden -> false
+            }
+        }
+
+    /**
+     * A stored error that a model switch follows draws nothing: the switch line says what
+     * happened. A failed turn's own line (`failed-…`) always stays.
+     */
+    private fun withoutResolvedErrors(rows: List<Row>): List<Row> = rows.filterIndexed { index, row ->
+        if (row !is Row.Error || row.key.startsWith("failed-")) return@filterIndexed true
+        var next = index + 1
+        while (next < rows.size && (rows[next] is Row.Error || rows[next] is Row.Time || rows[next] == Row.UnreadDivider)) next++
+        rows.getOrNull(next) !is Row.Notice
     }
 
     /**

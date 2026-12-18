@@ -308,6 +308,16 @@ class ChatStoreTest {
         assertTrue(store().cardEvent("m1", "send", null).answered)
     }
 
+    @Test fun aFailedStopSaysSoAndLetsStopGoAgain() {
+        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
+        answer("/api/chat/turns/t1/interrupt", json("{}", 500))
+        val store = store()
+        store.stopTurn()
+        assertTrue(store.state.value.stopping)
+        waitFor { store.state.value.notice == ChatNotice.StopFailed }
+        assertFalse(store.state.value.stopping)
+    }
+
     @Test fun aFailedSendGoesAgainWhole() {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val store = store()
