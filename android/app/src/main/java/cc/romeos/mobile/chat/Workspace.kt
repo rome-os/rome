@@ -392,6 +392,9 @@ class Workspace(
     /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
     val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))
 
+    /** The chats' cards that connect a service or an AI account: their runs and answers. */
+    val cards = ChatCards(api, scope, InstanceApi.originOf(api.originUrl))
+
     private val _chatGptLogin = MutableStateFlow<ChatGptLogin?>(null)
     /** A ChatGPT login in progress on Settings' page; kept here, so turning the phone keeps its code. */
     val chatGptLogin: StateFlow<ChatGptLogin?> = _chatGptLogin.asStateFlow()
@@ -450,6 +453,12 @@ class Workspace(
         setSettings(_settings.value + page)
     }
 
+    /** Settings, at the AI Tools page: an AI card's Connect. */
+    fun openAiTools() {
+        openSettings()
+        openSettingsPage(SettingsPage.AiTools)
+    }
+
     /** Back from Settings' page on top; from Settings itself, it closes. */
     fun settingsBack() {
         setSettings(_settings.value.dropLast(1))
@@ -504,6 +513,7 @@ class Workspace(
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
+            cards.returned()
             live.resume()
             refreshChats()
         } else {
@@ -596,6 +606,7 @@ class Workspace(
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()
+        cards.stop()
         _current.value?.stop()
         _task.value?.stop()
         _tasks.value?.stop()

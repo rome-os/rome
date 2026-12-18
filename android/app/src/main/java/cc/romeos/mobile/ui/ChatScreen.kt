@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -105,6 +107,12 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val notices = remember { SnackbarHostState() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask)
+    // A connect card's sign-in opens in a Custom Tab over the app, which the app takes back once the service works.
+    val host = LocalActivity.current
+    DisposableEffect(workspace, host) {
+        workspace.cards.browser = host?.let(::tabBrowser)
+        onDispose { workspace.cards.browser = null }
+    }
     val wide = LocalWide.current
     // A new drawer, closed, each time the window crosses the width: the drawer measures its
     // closed place from its sheet, which a wide window leaves empty.
@@ -622,6 +630,8 @@ private fun TranscriptRowView(
         // An archived chat reads only: no Back to default.
         is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web))
+        is TranscriptRow.Connect -> Box(card) { ConnectCard(row, workspace) }
+        is TranscriptRow.AiTools -> Box(card) { AiToolsCard(row, workspace, store) }
         is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }

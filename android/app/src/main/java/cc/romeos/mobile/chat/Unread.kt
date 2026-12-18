@@ -61,7 +61,7 @@ object UnreadAtOpen {
         return Part.parse(message.content).any { part ->
             when (part) {
                 is Part.Text -> part.text.isNotBlank()
-                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft -> true
+                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, is Part.Connect, is Part.AiTools -> true
                 else -> false
             }
         }
