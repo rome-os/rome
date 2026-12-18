@@ -486,6 +486,11 @@ export interface ConciergeDeps {
     messageId: string,
     emoji: string,
   ) => Promise<void>;
+  /** Whether the account a chat on a connection is on takes a reaction now,
+   *  read as a turn starts: one that takes none, such as Rome's Slack app,
+   *  gives the Concierge no `react` there. Absent, every account takes one
+   *  where `reactInChat` is given. */
+  takesReaction?: (channel: string) => boolean;
   /** Says a message of turn `turnId` in a chat on a connection: to the
    *  platform, quoting the message keyed `replyTo` when given, and recorded in
    *  the chat. Answers the platform's key for it. Absent, nothing can be said

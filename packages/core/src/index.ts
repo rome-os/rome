@@ -1644,6 +1644,10 @@ async function main() {
       if (!added) throw new Error("This chat's account takes no reaction.");
       await added;
     },
+    // An account whose talker offers no reactions takes none, and one whose
+    // connection is not running takes none for now.
+    takesReaction: (channel) =>
+      connectionOfChannel(channel)?.withTalker((talker) => talker.reactions !== undefined) === true,
     sayInChat: (chat, message) => sayAsConcierge(chat, message),
     // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the

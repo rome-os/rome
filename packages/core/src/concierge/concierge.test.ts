@@ -932,8 +932,9 @@ describe("Concierge tools", () => {
     expect((await call("show_card", { ui, text: "Ordinary card" })).isError).toBeFalsy();
   });
 
-  it("register the same tools for the Concierge in a chat on a connection", async () => {
+  it("register the same tools for the Concierge in a chat on a connection that takes a reaction", async () => {
     const on = setup();
+    on.deps.reactInChat = async () => {};
     const telegram = {
       ...on.context(),
       getThreadContext: () => ({ channel: "telegram", threadId: "123", channelUserId: "456" }),
@@ -1335,6 +1336,108 @@ describe("Concierge tools", () => {
         threadContext: { channel: "discord_app", threadId: "900" },
       });
       await rs.waitFor(() => expect(reacted).toEqual([["900", "800000000000000002", "✅"]]));
+    });
+
+    it("gives no react where the chat's account takes no reaction", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.reactInChat = async () => {};
+      const takes = new Map([["discord_app", true]]);
+      s.deps.takesReaction = (channel) => takes.get(channel) === true;
+      const names = async () =>
+        (await buildConciergeTools(s.service, there(s, chatId))).map((tool) => tool.name);
+      expect(await names()).toContain("react");
+      expect(await names()).toContain("say");
+      // An account that takes none, such as Rome's Slack app, gets no react:
+      // the Concierge answers in one short line instead.
+      takes.set("discord_app", false);
+      expect(await names()).not.toContain("react");
+      expect(await names()).toContain("say");
+      // Without a way to react at all, no chat on a connection takes one.
+      takes.set("discord_app", true);
+      s.deps.reactInChat = undefined;
+      expect(await names()).not.toContain("react");
+    });
+
+    it("asks for a short line when the platform refuses a reaction", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.reactInChat = async () => {
+        throw new Error("This chat's account takes no reaction.");
+      };
+      s.deps.webchatRepo.getTurnChatMessages = (async () => [
+        { id: "800000000000000001", role: "user" },
+      ]) as never;
+      const result = await run(there(s, chatId), s, "react", { emoji: "😂" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toContain("Answer it in one short line with say instead.");
+    });
+
+    it("says ✅ to a message a turn there left without any sign where the account takes no reaction", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      const reacted: unknown[] = [];
+      s.deps.reactInChat = async (_chat, messageId, emoji) => {
+        reacted.push([messageId, emoji]);
+      };
+      s.deps.takesReaction = () => false;
+      const said: unknown[] = [];
+      s.deps.sayInChat = async (chat, message) => {
+        said.push([chat.threadId, message.text, message.replyTo, message.turnId]);
+        return "800000000000000099";
+      };
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-quiet-slack",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000005",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-quiet-slack",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        text: "done",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(() =>
+        expect(said).toEqual([["900", "✅", "800000000000000005", "c-quiet-slack"]]),
+      );
+      expect(reacted).toEqual([]);
+      // Said, the message is answered: no second ✅ follows.
+      expect(await s.taskRepo.silentAmong(chatId, ["800000000000000005"])).toEqual([]);
+    });
+
+    it("says ✅ instead when the platform refuses the reaction", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {
+        throw new Error("missing_scope");
+      };
+      const said: unknown[] = [];
+      s.deps.sayInChat = async (_chat, message) => {
+        said.push([message.text, message.replyTo]);
+        return "800000000000000098";
+      };
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-quiet-refused",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000006",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-quiet-refused",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        text: "done",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(() => expect(said).toEqual([["✅", "800000000000000006"]]));
     });
 
     it("fails the message a turn there took when the turn could not start", async () => {
