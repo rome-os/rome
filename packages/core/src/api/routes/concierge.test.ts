@@ -1006,6 +1006,26 @@ describe("chats on connections", () => {
     expect(chats.map((chat) => chat.id).slice(0, 2)).toEqual(["concierge", thread]);
   });
 
+  it("counts nothing unread in them, on their rows or in the total", async () => {
+    const routes = mount(testDb, service(), webchatRepo);
+    const counted: string[] = [];
+    rs.spyOn(webchatRepo, "countUnreadAgentMessages").mockImplementation(async (id) => {
+      counted.push(id);
+      return 4;
+    });
+    const res = await routes.request("/concierge/chats?includeChannelChats=1", guardian);
+    const { chats, unreadTotal } = (await res.json()) as {
+      chats: { id: string; unread: number; connection?: unknown }[];
+      unreadTotal: number;
+    };
+    expect(chats.filter((chat) => chat.connection).map((chat) => chat.unread)).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(chats.find((chat) => chat.id === "concierge")?.unread).toBe(4);
+    expect(unreadTotal).toBe(4);
+    expect(counted).toEqual(["concierge"]);
+  });
+
   it("reads and changes their settings, never their name", async () => {
     const routes = mount(testDb, service(), webchatRepo);
     const at = `/concierge/chats/${encodeURIComponent(thread)}/settings`;

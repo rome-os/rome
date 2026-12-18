@@ -100,6 +100,28 @@ describe("a chat on a connection on the chat routes", () => {
     expect((await request(guardian, at("/messages"))).status).toBe(200);
   });
 
+  it("keeps no read mark, so nothing in it reads as unread", async () => {
+    await deps.webchatRepo.markSessionRead(chatId);
+    await expect((await request(guardian, at())).json()).resolves.toMatchObject({
+      lastSeenActivityAt: null,
+      unread: false,
+    });
+    const mark = rs.spyOn(deps.webchatRepo, "markSessionRead");
+    const read = await request(guardian, at("/read"), { method: "POST" });
+    expect(read.status).toBe(200);
+    await expect(read.json()).resolves.toEqual({
+      sessionId: chatId,
+      lastSeenActivityAt: null,
+      unread: false,
+    });
+    expect(mark).not.toHaveBeenCalled();
+    // Nor does any other answer about it, such as its pin's.
+    await deps.webchatRepo.addBackendMessage(chatId, "turn-1", [{ type: "text", content: "Hi." }]);
+    await expect(
+      (await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).json(),
+    ).resolves.toMatchObject({ lastSeenActivityAt: null, unread: false });
+  });
+
   it("reads as a topic chat, a channel and a platform thread in it alike", async () => {
     // Both rows record the main agent, and the thread names the channel as its parent.
     await expect((await request(guardian, at())).json()).resolves.toMatchObject({

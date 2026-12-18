@@ -277,14 +277,13 @@ describe("Older topic chats", () => {
 describe("Chats on connections", () => {
   const on = { platform: "discord", reachable: true } as const;
 
-  it("go in a collapsed Channels group before Older, counted, with no unread or running state on it", async () => {
+  it("go in a collapsed Channels group before Older, counted, with no running state on it", async () => {
     const user = userEvent.setup();
     topic("pinned-channel", { connection: on, pinnedAt: "2026-12-01T00:00:00.000Z" });
     topic("recent");
     topic("busy-channel", {
       connection: on,
       channels: true,
-      unread: 3,
       activity: { kind: "working" },
     });
     // Old enough for Older too, a mark only clients before Channels read.
