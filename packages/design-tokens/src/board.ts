@@ -33,22 +33,17 @@ export type Board = { id: string; page: string; title: string; w: number; h: num
 // ─── Ladders, contrast, scales ────────────────────────────────────────────────
 
 const APP_LADDER = [
-  "drawer",
-  "bg",
-  "sheet",
-  "drawer-page",
-  "elevated",
-  "bubble",
-  "secondary-page",
-  "fill",
-  "pressed",
-  "fill-strong",
-  "drawer-selected",
-  "secondary-card",
+  "canvas",
+  "surface-sunken",
+  "surface-raised",
+  "surface-floating",
+  "surface-overlay",
   "glass",
-  "menu",
-  "secondary-fill",
-  "segment-thumb",
+  "drawer",
+  "drawer-selected",
+  "fill-subtle",
+  "fill",
+  "fill-strong",
 ];
 const WEB_LADDER = [
   "chat-canvas",
