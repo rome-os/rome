@@ -1,5 +1,3 @@
-import { EventBusProxy } from "./service-proxies.js";
-import { setWorkerRpcInProcessDispatcher } from "../apps/actions/worker-rpc-client.js";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { describe, it, expect, rs } from "@rstest/core";
@@ -792,31 +790,6 @@ describe("WorkerRpcServer calls from other contexts", () => {
 });
 
 describe("WorkerRpcServer events.publish", () => {
-  it("passes a mailbox ordering key from the worker proxy through RPC to the bus", async () => {
-    const bus = testEvents().events;
-    const keys: (string | undefined)[] = [];
-    bus.listen("mail.received", (event) => {
-      keys.push(event.orderingKey);
-    });
-    const { server } = makeServer({ eventBus: bus });
-    const worker = connect(server);
-    const send = process.send;
-    try {
-      process.send = undefined;
-      setWorkerRpcInProcessDispatcher((method, params) => worker.call(method, params));
-      await new EventBusProxy().publish({
-        name: "mail.received",
-        source: "connector",
-        orderingKey: "alice@example.com",
-      });
-      await eventsHandedOn();
-      expect(keys).toEqual(["alice@example.com"]);
-    } finally {
-      process.send = send;
-      setWorkerRpcInProcessDispatcher(null);
-    }
-  });
-
   it("publishes a well-formed event and acks", async () => {
     const bus = testEvents().events;
     const received: Event[] = [];

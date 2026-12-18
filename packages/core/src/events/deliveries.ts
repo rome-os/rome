@@ -84,12 +84,12 @@ export class Subscription {
     const token = this.attached;
     if (!token || this.stopped || this.running.size >= MAX_RUNNING) return;
     try {
-      const heads = this.repo.heads(
+      const pending = this.repo.pending(
         this.name,
         [...this.running.keys()],
         MAX_RUNNING - this.running.size,
       );
-      for (const { seq, at, attempts } of heads) {
+      for (const { seq, at, attempts } of pending) {
         if (this.attached !== token || this.stopped) return;
         const wait = at.getTime() - this.now();
         if (wait > 0) return this.later(wait);
@@ -101,7 +101,6 @@ export class Subscription {
           publisher: row.publisher,
           publishedAt: row.publishedAt,
           data: row.data as EventData,
-          ...(row.orderingKey === null ? {} : { orderingKey: row.orderingKey }),
         };
         const work = Promise.resolve()
           .then(async () => {
@@ -160,7 +159,7 @@ export class Subscription {
       answer !== "taken" && answer !== "rejected"
         ? new Date(this.now() + retryDelayMs(attempts + 1))
         : null;
-    // Keep the slot and the ordering key while SQLite is busy. Calling the
+    // Keep the slot while SQLite is busy. Calling the
     // handler again could repeat an external effect it already completed.
     let wait = 100;
     while (this.attached === token && performance.now() < this.stopDeadline) {

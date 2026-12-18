@@ -1,6 +1,4 @@
-import { finishLegacyMailKeys } from "../db/migrate.js";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
@@ -43,8 +41,12 @@ describe("subscriptions", () => {
     test.close();
     rs.useRealTimers();
   });
-  const publish = (id: string, orderingKey?: string) =>
-    events.publish(topic, { id, publisher: "connector", orderingKey, data: { subject: id } });
+  const publish = (id: string, emailAddress?: string) =>
+    events.publish(topic, {
+      id,
+      publisher: "connector",
+      data: { subject: id, ...(emailAddress ? { emailAddress } : {}) },
+    });
   const owed = () => test.db.select().from(eventDeliveries).all();
   const kept = () => test.db.select().from(eventsTable).all();
 
@@ -96,7 +98,7 @@ describe("subscriptions", () => {
     expect(repo.mailTopics()).toEqual([topic]);
   });
 
-  it("updates only future retries, including delayed rows behind a head", () => {
+  it("updates only future retries, leaving due rows untouched", () => {
     const sub = events.subscribe(topic, "sub");
     publish("one", "a");
     publish("two", "a");
@@ -264,7 +266,7 @@ describe("subscriptions", () => {
     expect(kept()[0]?.data).toEqual({});
   });
 
-  it("holds only the failed mailbox and retries it before its next mail", async () => {
+  it("lets later mail in the same mailbox proceed during a failed read", async () => {
     const sub = events.subscribe(topic, "sub");
     const seen: string[] = [];
     sub.attach((e) => {
@@ -276,15 +278,61 @@ describe("subscriptions", () => {
     publish("2", "a");
     publish("3", "b");
     await settle();
-    expect(seen).toEqual(["1", "3"]);
+    expect(seen).toEqual(["1", "2", "3"]);
     expect(owed()[0]?.attempts).toBe(1);
     await rs.advanceTimersByTimeAsync(37_000);
-    expect(seen).toEqual(["1", "3", "1", "2"]);
+    expect(seen).toEqual(["1", "2", "3", "1"]);
     expect(retryDelayMs(2, () => 0.5)).toBe(60_000);
     expect(retryDelayMs(20, () => 1)).toBe(3600000);
   });
 
-  it("limits unkeyed work to ten concurrent calls", async () => {
+  it("limits active reads per mailbox but lets urgent mail pass a failed read", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const gate = deferred<DeliveryAnswer>();
+    const seen: string[] = [];
+    mail.register(async (e) => {
+      seen.push(e.id);
+      if (e.id === "old") {
+        await gate.promise;
+        throw new Error("message unavailable");
+      }
+      return "taken" as const;
+    });
+    mail.start();
+    publish("old", "A");
+    publish("urgent", "a");
+    publish("other", "b");
+    await settle();
+    expect(seen).toEqual(["old", "other"]);
+    gate.resolve("taken");
+    await settle();
+    expect(seen).toEqual(["old", "other", "urgent"]);
+    expect(owed().map((row) => row.seq)).toEqual([1]);
+  });
+
+  it("pauses a disconnected mailbox until a connection change", async () => {
+    const mail = new MailSubscriptions(events, []);
+    let offline = true;
+    const seen: string[] = [];
+    mail.register((e) => {
+      seen.push(e.id);
+      return offline && e.data.emailAddress === "a" ? "not_yet" : "taken";
+    });
+    mail.start();
+    publish("1", "a");
+    publish("2", "a");
+    publish("3", "b");
+    await settle();
+    expect(seen).toEqual(["1", "3"]);
+    expect(owed()).toHaveLength(2);
+    offline = false;
+    mail.retryNow();
+    await settle();
+    expect(owed()).toHaveLength(0);
+    expect(seen.slice(2).sort()).toEqual(["1", "2"]);
+  });
+
+  it("limits work to ten concurrent calls", async () => {
     let calls = 0;
     const gate = deferred<void>();
     events.subscribe(topic, "sub").attach(async () => {
@@ -301,7 +349,7 @@ describe("subscriptions", () => {
     expect(owed()).toHaveLength(0);
   });
 
-  it("honors retryNow during a call and ignores a detached answer without freeing its key early", async () => {
+  it("honors retryNow during a call and ignores a detached answer until the old call returns", async () => {
     const sub = events.subscribe(topic, "sub");
     const gate = deferred<DeliveryAnswer>();
     const detach = sub.attach(() => gate.promise);
@@ -322,10 +370,10 @@ describe("subscriptions", () => {
     expect(seen).toEqual([]);
     gate.resolve("taken");
     await settle();
-    expect(seen).toEqual(["1", "1", "2"]);
+    expect(seen).toEqual(["1", "2", "1"]);
   });
 
-  it("keeps the stored retry deadline and mailbox order across a restart", async () => {
+  it("keeps the stored retry deadline without holding newer mail across a restart", async () => {
     const mail = new MailSubscriptions(events, []);
     mail.register(() => "not_yet");
     mail.start();
@@ -344,9 +392,9 @@ describe("subscriptions", () => {
     publish("later", "a");
     publish("independent", "b");
     await rs.advanceTimersByTimeAsync(due - Date.now() - 1);
-    expect(seen).toEqual(["independent"]);
+    expect(seen).toEqual(["later", "independent"]);
     await settle();
-    expect(seen).toEqual(["independent", "failed", "later"]);
+    expect(seen).toEqual(["later", "independent", "failed"]);
     expect(owed()).toEqual([]);
   });
 
@@ -463,13 +511,17 @@ describe("subscriptions", () => {
 
   it("keeps an in-flight answer during shutdown and leaves the next event owed", async () => {
     const gate = deferred<DeliveryAnswer>();
-    events.subscribe(topic, "sub").attach(() => gate.promise);
+    const mail = new MailSubscriptions(events, []);
+    const handle = rs.fn(() => gate.promise);
+    mail.register(handle);
+    mail.start();
     publish("1", "a");
     publish("2", "a");
     await settle();
     const done = events.stop();
     gate.resolve("taken");
     await done;
+    expect(handle).toHaveBeenCalledTimes(1);
     expect(owed().map((row) => row.seq)).toEqual([2]);
   });
 
@@ -495,7 +547,7 @@ function makeLegacyQueue(db: Database.Database) {
   db.exec(migration("0176_events"));
 }
 
-it("reads only eligible heads in due order without sorting the backlog", () => {
+it("reads only pending deliveries in due order without sorting the backlog", () => {
   const db = new Database(":memory:");
   try {
     makeLegacyQueue(db);
@@ -516,8 +568,8 @@ it("reads only eligible heads in due order without sorting the backlog", () => {
     repo.mailTopics();
     expect(plans.join(" ")).not.toMatch(/\bevents\b/);
     plans.length = 0;
-    repo.heads("mail", [1], 9);
-    expect(plans.join(" ")).toContain("event_deliveries_heads_idx");
+    repo.pending("mail", [1], 9);
+    expect(plans.join(" ")).toContain("event_deliveries_due_idx");
     expect(plans.join(" ")).not.toMatch(/TEMP B-TREE|SCAN |CORRELATED/);
   } finally {
     db.close();
@@ -528,7 +580,6 @@ it.each([
   "alice",
   "a".repeat(205) + "@example.com",
 ])("upgrades a mailbox in queue order without reusing a deleted seq (%#)", async (mailbox) => {
-  const key = mailbox.length > 200 ? createHash("sha256").update(mailbox).digest("hex") : mailbox;
   rs.useFakeTimers({ now: new Date("2026-12-18T00:00:00Z") });
   const db = new Database(":memory:");
   try {
@@ -550,19 +601,6 @@ it.each([
         123,
       );
     db.transaction(() => db.exec(migration("0177_subscriptions")))();
-    if (mailbox.length > 200) {
-      db.exec(
-        "CREATE TRIGGER interrupt BEFORE UPDATE ON event_deliveries BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
-      );
-      expect(() => finishLegacyMailKeys(drizzle(db))).toThrow("interrupted");
-      expect(db.prepare("SELECT ordering_key FROM events LIMIT 1").pluck().get()).toBe(mailbox);
-      db.exec("DROP TRIGGER interrupt");
-    }
-    finishLegacyMailKeys(drizzle(db));
-    expect(
-      db.prepare("SELECT 1 FROM sqlite_master WHERE name = '__legacy_mail_keys'").get(),
-    ).toBeUndefined();
-    finishLegacyMailKeys(drizzle(db));
     const events = new Events(drizzle(db));
     expect(
       db
@@ -577,7 +615,7 @@ it.each([
         published_at: Date.parse("2026-12-12T00:00:00.123Z"),
         data: JSON.stringify({ id }),
         subscription: `core:mail:${topic}`,
-        ordering_key: key,
+        ordering_key: null,
         attempts: 2,
         next_attempt_at: 999,
       })),
@@ -591,15 +629,14 @@ it.each([
     events.publish(topic, {
       id: "new",
       publisher: "connector",
-      orderingKey: key,
       data: { id: "new" },
     });
     mail.start();
     await settle();
-    expect(seen).toEqual(["a"]);
+    expect(seen).toEqual(["a", "b", "new"]);
     mail.retryNow();
     await settle();
-    expect(seen).toEqual(["a", "a", "b", "new"]);
+    expect(seen).toEqual(["a", "b", "new", "a"]);
     expect(db.prepare("SELECT seq FROM event_deliveries").all()).toEqual([]);
     await events.stop();
   } finally {

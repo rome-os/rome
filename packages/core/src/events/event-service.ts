@@ -38,12 +38,10 @@ export class EventService implements EventPublisher, EventCatalogReader {
     source: string;
     payload?: Record<string, unknown>;
     id?: string;
-    orderingKey?: string;
   }): Promise<{ accepted: true }> {
     const payload = event.payload ?? {};
     const result = this.events.publish(event.name, {
       id: event.id,
-      orderingKey: event.orderingKey,
       publisher: event.source,
       data: payload,
     });

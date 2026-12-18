@@ -17,7 +17,6 @@ export type EventData = { [k: string]: Json };
 export type NewEvent = {
   /** Leave it out for an event that is new each time it is published. */
   id?: string;
-  orderingKey?: string;
   /** Who publishes it: an app's id or the name of a part of Rome. Not checked. */
   publisher: string;
   /** Kept as JSON writes it: a `Date` becomes its string, an `undefined` field is left out. */
@@ -29,7 +28,6 @@ export type Event = {
   topic: string;
   publisher: string;
   publishedAt: Date;
-  orderingKey?: string;
   data: EventData;
 };
 
@@ -105,6 +103,10 @@ export class Events {
   private flushing = false;
   private readonly outside = AsyncLocalStorage.snapshot();
   private stopped = false;
+
+  get isStopped() {
+    return this.stopped;
+  }
   private readonly pruneTimer: ReturnType<typeof setInterval>;
 
   constructor(
@@ -125,7 +127,7 @@ export class Events {
    * Keeps an event on a topic; answers "repeat", and keeps nothing, when the
    * topic had this id first published less than eight days ago. Inside a
    * caller's transaction it is kept, and reaches listeners, only when that
-   * commits. Throws an EventsError for a bad name, id, key, publisher or data.
+   * commits. Throws an EventsError for a bad name, id, publisher or data.
    */
   publish(topic: string, event: NewEvent): "kept" | "repeat" {
     checkName(topic, "topic");
@@ -135,19 +137,7 @@ export class Events {
     ) {
       throw new EventsError("invalid_event", `event id must be 1–${MAX_ID} characters`);
     }
-    const { orderingKey, publisher } = event;
-    if (
-      orderingKey !== undefined &&
-      (typeof orderingKey !== "string" ||
-        orderingKey.length < 1 ||
-        orderingKey.length > MAX_ID ||
-        !NAME.test(orderingKey))
-    ) {
-      throw new EventsError(
-        "invalid_event",
-        `ordering key must be 1–${MAX_ID} characters with no control characters`,
-      );
-    }
+    const { publisher } = event;
     if (typeof publisher !== "string" || publisher.length < 1 || publisher.length > MAX_ID) {
       throw new EventsError("invalid_event", `publisher must be 1–${MAX_ID} characters`);
     }
@@ -188,7 +178,6 @@ export class Events {
           topic,
           eventId: id,
           publisher,
-          orderingKey: orderingKey ?? null,
           data: subscribers.length && !oversized ? data : {},
           publishedAt: at,
         })
@@ -206,22 +195,7 @@ export class Events {
         tx.insert(eventDeliveries)
           .values({
             subscription: sub.name,
-            // A key has one head until its last answer. Unkeyed events run independently.
-            isHead:
-              orderingKey === undefined ||
-              !tx
-                .select({ seq: eventDeliveries.seq })
-                .from(eventDeliveries)
-                .where(
-                  and(
-                    eq(eventDeliveries.subscription, sub.name),
-                    eq(eventDeliveries.orderingKey, orderingKey),
-                  ),
-                )
-                .limit(1)
-                .get(),
             seq,
-            orderingKey: orderingKey ?? null,
             nextAttemptAt: at,
           })
           .run();
@@ -247,7 +221,6 @@ export class Events {
                 topic,
                 publisher,
                 publishedAt: at,
-                ...(orderingKey ? { orderingKey } : {}),
                 data,
               },
             },

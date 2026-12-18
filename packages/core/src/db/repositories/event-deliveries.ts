@@ -27,14 +27,13 @@ export class EventDeliveriesRepository {
       .map((row) => row.name.slice(prefix.length));
   }
 
-  heads(name: string, running: number[], limit: number) {
+  pending(name: string, running: number[], limit: number) {
     return this.db
       .select({ seq: owed.seq, at: owed.nextAttemptAt, attempts: owed.attempts })
       .from(owed)
       .where(
         and(
           eq(owed.subscription, name),
-          eq(owed.isHead, true),
           running.length ? notInArray(owed.seq, running) : undefined,
         ),
       )
@@ -70,22 +69,7 @@ export class EventDeliveriesRepository {
 
   finish(name: string, seq: number, deadline: number) {
     this.writeAnswer(deadline, (tx) => {
-      const removed = tx
-        .delete(owed)
-        .where(matches(name, seq))
-        .returning({ key: owed.orderingKey })
-        .get();
-      if (!removed) return;
-      if (removed.key !== null) {
-        const next = tx
-          .select({ seq: owed.seq })
-          .from(owed)
-          .where(and(eq(owed.subscription, name), eq(owed.orderingKey, removed.key)))
-          .orderBy(owed.seq)
-          .limit(1)
-          .get();
-        if (next) tx.update(owed).set({ isHead: true }).where(matches(name, next.seq)).run();
-      }
+      if (!tx.delete(owed).where(matches(name, seq)).run().changes) return;
       tx.update(events)
         .set({ data: {} })
         .where(

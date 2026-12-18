@@ -3309,7 +3309,6 @@ export interface EventPublisher {
      * published again; a repeat within eight days is not kept again. Without
      * one, each publish is a new event. */
     id?: string;
-    orderingKey?: string;
   }): Promise<{ accepted: true }>;
 }
 

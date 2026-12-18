@@ -34,7 +34,6 @@ describe("Events", () => {
   };
   const mail = (id: string, mailbox = "a@x", subject = id) => ({
     id,
-    orderingKey: mailbox,
     publisher: "gmail",
     data: { mailbox, subject },
   });
@@ -54,12 +53,10 @@ describe("Events", () => {
     expect(events.publish(MAIL, mail("1"))).toBe("kept");
     expect(events.publish(MAIL, mail("1"))).toBe("repeat");
     await settle();
-    expect(heard.map((e) => [e.id, e.publisher, e.orderingKey, e.data])).toEqual([
-      ["1", "gmail", "a@x", { mailbox: "a@x", subject: "1" }],
+    expect(heard.map((e) => [e.id, e.publisher, e.data])).toEqual([
+      ["1", "gmail", { mailbox: "a@x", subject: "1" }],
     ]);
-    expect(keptRows()).toMatchObject([
-      { topic: MAIL, eventId: "1", publisher: "gmail", orderingKey: "a@x" },
-    ]);
+    expect(keptRows()).toMatchObject([{ topic: MAIL, eventId: "1", publisher: "gmail" }]);
   });
 
   it("keeps one id on two topics as two events", () => {
@@ -86,9 +83,6 @@ describe("Events", () => {
       "invalid_event",
     );
     expect(codeOf(() => events.publish(MAIL, { publisher: "", data }))).toBe("invalid_event");
-    expect(
-      codeOf(() => events.publish(MAIL, { orderingKey: "\0x", publisher: "gmail", data })),
-    ).toBe("invalid_event");
     expect(codeOf(() => events.publish("a\nb", { publisher: "shop", data }))).toBe("invalid_name");
     expect(codeOf(() => events.listen("a\nb", () => {}))).toBe("invalid_name");
     expect(

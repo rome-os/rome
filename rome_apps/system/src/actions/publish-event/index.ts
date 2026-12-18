@@ -31,7 +31,6 @@ export const publishEventInputSchema = z.object({
     .describe(
       "Optional producer id (matched against a routine's sourcePattern). Defaults to the app id.",
     ),
-  orderingKey: z.string().min(1).max(200).optional(),
   id: z
     .string()
     .min(1)
@@ -52,12 +51,11 @@ export function createPublishEventAction(
   return defineAction({
     config,
     schema: publishEventInputSchema,
-    execute: async ({ name, payload, source: inputSource, id, orderingKey }) => {
+    execute: async ({ name, payload, source: inputSource, id }) => {
       const result = await deps.eventBus.publish({
         name,
         source: inputSource ?? source,
         payload: payload ?? {},
-        ...(orderingKey ? { orderingKey } : {}),
         ...(id ? { id } : {}),
       });
       log.info("published event", { name, source: inputSource ?? source });
