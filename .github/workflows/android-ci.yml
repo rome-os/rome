@@ -12,6 +12,7 @@ on:
       - "android/**"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/vault-grants.json"
       - ".github/workflows/android-ci.yml"
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - "android/**"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/vault-grants.json"
       - ".github/workflows/android-ci.yml"
   workflow_dispatch:
 

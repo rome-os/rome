@@ -1,6 +1,126 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Vault access" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权使用保险库密钥"
+          }
+        }
+      }
+    },
+    "Access applies to all chats for %lld min." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权在所有聊天中生效，有效期为 %lld 分钟。"
+          }
+        }
+      }
+    },
+    "Vault PIN" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保险库 PIN"
+          }
+        }
+      }
+    },
+    "Allow for %lld min" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许使用 %lld 分钟"
+          }
+        }
+      }
+    },
+    "Incorrect PIN. Attempts left: %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PIN 不正确，还可尝试 %lld 次。"
+          }
+        }
+      }
+    },
+    "Check your six-digit PIN and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查六位 PIN 后重试。"
+          }
+        }
+      }
+    },
+    "Vault locked. Try again later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保险库已锁定，请稍后重试。"
+          }
+        }
+      }
+    },
+    "Vault locked. Try again at %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保险库已锁定，请在 %@ 后重试。"
+          }
+        }
+      }
+    },
+    "Set a vault PIN in Settings on the web first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在网页版的设置中设定保险库 PIN。"
+          }
+        }
+      }
+    },
+    "This request changed or was already answered." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求已变更或已处理。"
+          }
+        }
+      }
+    },
+    "Could not confirm vault access. Check the approval before entering your PIN again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法确认授权结果。请先查看审批状态，再决定是否重新输入 PIN 码。"
+          }
+        }
+      }
+    },
+    "Couldn't grant access. Check your connection and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权失败，请检查网络连接后重试。"
+          }
+        }
+      }
+    },
     "Stop “%@”?" : {
       "localizations" : {
         "zh-Hans" : {

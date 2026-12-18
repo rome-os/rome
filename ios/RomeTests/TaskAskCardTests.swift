@@ -44,16 +44,16 @@ private func message(_ id: String, _ content: String, at seconds: TimeInterval) 
         #expect(skipped.outcome == .dismissed && SettledOutcome.answer(skipped.outcome!.output) == "Dismissed")
     }
 
-    /// A request for vault secrets takes the PIN, which only the dashboard
-    /// takes: the card sends the guardian there instead of offering buttons.
-    /// A task's forwarded card and a chat's own card read it alike.
-    @Test func aVaultRequestIsApprovedOnTheWeb() throws {
-        let forwarded = try #require(card(#"{"kind":"approval","id":"ap-v","title":"Use a secret","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","title":"Use PUBLISHER_LOGIN"}}"#))
+    @Test func aForwardedVaultRequestKeepsItsScopeWhenUsingTheTaskTitle() throws {
+        let forwarded = try #require(card(#"{"kind":"approval","id":"ap-v","title":"Use a secret","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","names":["PUBLISHER_LOGIN"],"ttlMinutes":15}}"#))
+        #expect(forwarded.approvalPart?.vault?.names == ["PUBLISHER_LOGIN"])
+        #expect(forwarded.approvalPart?.vault?.ttlMinutes == 15)
         #expect(forwarded.approvalPart?.needsPIN == true)
         #expect(try #require(card(approval())).approvalPart?.needsPIN == false)
         let stored = #"[{"type":"approval_card","approvalId":"ap-v","actionName":"system:vault_apply","status":"pending","preview":{"kind":"secret_access","title":"Use PUBLISHER_LOGIN"}}]"#
         guard case .approval(let part) = MessagePart.parse(stored).first else { Issue.record("no approval"); return }
         #expect(part.needsPIN && part.title == "Use PUBLISHER_LOGIN")
+        #expect(part.vault == nil)
     }
 
     @Test func anApprovalAndItsOutcomesAreRead() throws {
@@ -175,6 +175,59 @@ private func message(_ id: String, _ content: String, at seconds: TimeInterval) 
               case .approval(let value) = card.kind
         else { Issue.record("no ask row"); return }
         #expect(value.outcome == .approved)
+    }
+
+    private func vault(outcome: String = "null") -> String {
+        #"{"kind":"approval","id":"ap","title":"Use key","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","name":"KEY","ttlMinutes":15},"outcome":\#(outcome)}"#
+    }
+
+    @Test func aLostGrantReplyReloadsTheForwardedCard() async throws {
+        let backend = FakeBackend()
+        let grant = try #require(card(vault())?.approvalPart?.vault)
+        backend.stored = [message("a", content(show: "ask", card: vault()), at: 0)]
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        await store.reload()
+        let committed = vault(outcome: #"{"kind":"approved","execution":{"state":"succeeded"}}"#)
+        backend.beforeGrantReply = { [weak backend] in
+            backend?.stored = [message("a", content(show: "ask", card: committed), at: 0)]
+            throw APIError.network
+        }
+        await #expect(throws: VaultFailure.unconfirmed) {
+            try await store.grantVault(grant, pin: "012345", watch: false)
+        }
+        for _ in 0..<50 where store.messages.first?.content != backend.stored.first?.content {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.messages.first?.content == backend.stored.first?.content)
+        #expect(backend.grants == [grant])
+        #expect(backend.approvalReads.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func aForwardedGrantKeepsTheExecutionResult(eventFirst: Bool) async throws {
+        let backend = FakeBackend()
+        let pending = vault()
+        let grant = try #require(card(pending)?.approvalPart?.vault)
+        backend.stored = [message("a", content(show: "ask", card: pending), at: 0)]
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        await store.reload()
+        let resultCard = vault(outcome: #"{"kind":"approved","execution":{"state":"failed"}}"#)
+        let failed = try JSONDecoder().decode(JSONValue.self, from: Data(resultCard.utf8))
+        func approval() -> TaskAskCard.Approval? {
+            guard case .taskChat(_, _, _, let result?)? = store.messages.first?.parts.first,
+                  case .approval(let value) = result.kind else { return nil }
+            return value
+        }
+        if eventFirst { backend.beforeGrantReply = { [weak store] in store?.settle(failed) } }
+        try await store.grantVault(grant, pin: "012345", watch: false)
+        if !eventFirst {
+            #expect(approval()?.outcome == .approved)
+            store.settle(failed)
+        }
+        let value = try #require(approval())
+        #expect(value.outcome == .approved)
+        #expect(value.execution == .failed)
+        #expect(backend.approvalReads.isEmpty)
     }
 
     /// A task that ends sends `chat_card_settled` with `closed: true` for each

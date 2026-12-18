@@ -172,7 +172,16 @@ fun ApprovalCard(part: ApprovalPart, store: ChatStore, onWeb: () -> Unit, forwar
             Text(stringResource(R.string.loading_approval), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ApprovalStatus.Pending -> CardFrame {
-            ApprovalButtons(part, view.decision, onWeb, approval::resolve)
+            val request = part.vault
+            if (request != null) {
+                VaultPinCard(
+                    request, part.summary, view.decision, view.vaultFailure,
+                    reject = { approval.resolve(false) },
+                    submit = { store.grantVault(request, it) },
+                )
+            } else {
+                ApprovalButtons(part, view.decision, onWeb, approval::resolve)
+            }
         }
         else -> {
             val (text, mark) = when (status) {
@@ -191,7 +200,7 @@ fun ApprovalCard(part: ApprovalPart, store: ChatStore, onWeb: () -> Unit, forwar
 @Composable
 private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWeb: () -> Unit, onResolve: (Boolean) -> Unit) {
     val busy = decision == ApprovalDecision.Sending
-    val needsPin = part.needsPin || decision == ApprovalDecision.NeedsPin
+    val needsWeb = part.needsPin || decision == ApprovalDecision.NeedsPin
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.approval), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text(part.title, style = MaterialTheme.typography.titleMedium)
@@ -206,7 +215,7 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
             Text(stringResource(R.string.approval_answered), style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        if (needsPin) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall)
+        if (needsWeb) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall)
         val error = when (decision) {
             ApprovalDecision.Forbidden -> R.string.approval_forbidden
             ApprovalDecision.Failed -> R.string.approval_failed
@@ -215,10 +224,12 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
         if (error != null) Text(stringResource(error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             OutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
-            if (needsPin) {
+            if (needsWeb) {
                 Button(onClick = onWeb, enabled = !busy) { Text(stringResource(R.string.approval_open_web)) }
             } else {
-                Button(onClick = { onResolve(true) }, enabled = !busy) { Text(stringResource(R.string.approve)) }
+                Button(onClick = { onResolve(true) }, enabled = !busy) {
+                    Text(stringResource(R.string.approve))
+                }
             }
         }
     }

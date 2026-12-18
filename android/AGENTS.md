@@ -27,7 +27,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **The server sends every message list in its final order.** `ChatStore` never sorts: a page is held as it came, an older page goes above, and a live message goes last or replaces the held one with its id (`Transcript.mergeLatest`, `mergeLive`, `prepend`).
 
-**An `approval_card` message changes as its action runs.** Use its non-pending status on a live edit or a page read. Older instances can leave a settled card marked `pending`, so read `GET /approvals/:id` before offering a decision. Only `system:vault_apply` needs the dashboard for approval. The phone can still reject it.
+**An `approval_card` message changes as its action runs.** Use its non-pending status on a live edit or a page read. Older instances can leave a settled card marked `pending`, so read `GET /approvals/:id` before offering a decision. For `system:vault_apply`, send the PIN, names and duration to `POST /vault/grants`. Open the dashboard if the preview lacks the scope. Reject needs no PIN.
 
 **A task's question or approval in the Chat comes from its `task_chat` part's `card`, which the server fills on each read.** Only the newest card of a task takes an answer, and `chat_card_settled` makes the chat read its page again.
 

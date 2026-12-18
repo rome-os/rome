@@ -35,6 +35,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 
 /** The instance answered with a status the call does not take. */
 class ApiException(val status: Int, val body: String) : IOException("HTTP $status: ${body.take(200)}")
@@ -121,6 +122,9 @@ class InstanceApi(
     /** Every request to the Rome, the live socket's too, waits for a held session to open. */
     val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
 
+    // A redirect could forward the PIN and session cookie to another origin.
+    private val grantHttp by lazy { http.newBuilder().followRedirects(false).build() }
+
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
         builder
             .header("Cookie", "${session.cookieName}=$token")
@@ -144,11 +148,12 @@ class InstanceApi(
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
         return withContext(Dispatchers.IO) {
+            val client = if (path == VAULT_GRANTS) grantHttp else http
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
                 val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token).build()
-                http.newCall(request).execute().use { response ->
+                client.newCall(request).execute().use { response ->
                     val text = response.body.string()
                     if (response.code == 401 && attempt == 0) {
                         token = session.renewed(token) ?: throw ApiException(401, "session expired")
@@ -287,6 +292,23 @@ class InstanceApi(
     }
 
     suspend fun approval(id: String): ApprovalRecord = RomeJson.decodeFromString(call("/approvals/${seg(id)}"))
+
+    suspend fun grantVault(request: VaultGrant, pin: String) {
+        require(VaultGrant.accepts(pin))
+        val body = JsonObject(mapOf(
+            "approvalId" to JsonPrimitive(request.approvalId),
+            "names" to JsonArray(request.names.map { JsonPrimitive(it) }),
+            "ttlMinutes" to JsonPrimitive(request.ttlMinutes),
+            "pin" to JsonPrimitive(pin),
+        )).toString().toRequestBody(JSON)
+        // A lost response can still cost a PIN attempt. Only an explicit 401 permits resubmission.
+        call(VAULT_GRANTS, "POST", object : RequestBody() {
+            override fun isOneShot() = true
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        })
+    }
 
     suspend fun resolveApproval(id: String, approve: Boolean) {
         call("/approvals/${seg(id)}/${if (approve) "approve" else "reject"}", "POST")
@@ -592,6 +614,7 @@ class InstanceApi(
 
     companion object {
         const val PAGE = 50
+        private const val VAULT_GRANTS = "/vault/grants"
         private val JSON = "application/json".toMediaType()
 
         fun originOf(url: HttpUrl): String {

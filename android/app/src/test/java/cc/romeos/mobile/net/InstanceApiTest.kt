@@ -24,6 +24,59 @@ class InstanceApiTest {
 
     private fun ok(body: String = "{}") = MockResponse.Builder().code(200).body(body).build()
 
+    @Test fun vaultGrantSendsTheExactScopeAndPinInOneAuthenticatedPost() = runTest {
+        val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(
+            """{"kind":"secret_access","names":["Z","A"],"ttlMinutes":15}""",
+        )))
+        val client = api()
+        assertTrue(runCatching { client.grantVault(grant, "12345") }.exceptionOrNull() is IllegalArgumentException)
+        server.enqueue(ok("""{"ok":true}"""))
+        client.grantVault(grant, "012345")
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/vault/grants", request.url.encodedPath)
+        assertEquals("rome_session=tok", request.headers["Cookie"])
+        assertEquals("http://127.0.0.1:${server.port}", request.headers["Origin"])
+        assertEquals(RomeJson.parseToJsonElement("""{"approvalId":"ap","names":["Z","A"],"ttlMinutes":15,"pin":"012345"}"""),
+            RomeJson.parseToJsonElement(request.body!!.utf8()))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun aTimeoutDoesNotReplayThePin() = runTest {
+        val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(
+            """{"kind":"secret_access","name":"KEY","ttlMinutes":15}""",
+        )))
+        server.enqueue(MockResponse.Builder().code(408).build())
+        server.enqueue(ok())
+        val error = runCatching { api().grantVault(grant, "012345") }.exceptionOrNull()
+        assertEquals(1, server.requestCount)
+        assertEquals(408, (error as? ApiException)?.status)
+    }
+
+    @Test fun vaultGrantsNeverFollowRedirectsEvenAfterSessionRenewal() = runTest {
+        val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(
+            """{"kind":"secret_access","name":"KEY","ttlMinutes":15}""",
+        )))
+        MockWebServer().use { other ->
+            other.start()
+            suspend fun checkRedirect(status: Int, renew: Boolean) {
+                val client = api { "new" }
+                if (renew) server.enqueue(MockResponse.Builder().code(401).build())
+                server.enqueue(MockResponse.Builder().code(status).addHeader("Location", other.url("/elsewhere")).build())
+                other.enqueue(ok())
+                val error = runCatching { client.grantVault(grant, "012345") }.exceptionOrNull()
+                assertEquals(0, other.requestCount)
+                assertEquals(status, (error as? ApiException)?.status)
+                assertEquals("rome_session=tok", server.takeRequest().headers["Cookie"])
+                if (renew) assertEquals("rome_session=new", server.takeRequest().headers["Cookie"])
+            }
+            for (status in listOf(307, 308)) {
+                checkRedirect(status, renew = false)
+                checkRedirect(status, renew = true)
+            }
+        }
+    }
+
     @Test fun everyRequestCarriesTheCookieAndTheInstancesOrigin() = runTest {
         server.enqueue(ok("""{"turnId":"t"}"""))
         api().send("c1", "hi", "in-1", replyTo = "m0")

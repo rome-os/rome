@@ -11,6 +11,7 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.VaultGrant
 import cc.romeos.mobile.net.RoutineRef
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -921,6 +922,11 @@ class ChatStore(
         Approval(scope, reconnects, { api.approval(id) }, { api.resolveApproval(id, it) }) {
             if (!stopped) refresh()
         }
+    }
+
+    internal fun grantVault(request: VaultGrant, pin: String) {
+        if (!VaultGrant.accepts(pin)) return
+        approval(request.approvalId).grant { api.grantVault(request, pin) }
     }
 
     private val _routineCards = MutableStateFlow(RoutineCards())

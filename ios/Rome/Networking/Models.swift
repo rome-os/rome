@@ -819,7 +819,7 @@ struct PendingApproval: Hashable, Sendable {
         if let preview = payload?["preview"] { fields["preview"] = preview }
         var part = MessagePart.approval(.object(fields), id: id)
         if part.title == nil, let description = row["description"]?.string, !description.isEmpty {
-            part = .init(approvalId: id, actionName: part.actionName, title: description, summary: part.summary, fields: part.fields, storedStatus: part.storedStatus)
+            part = .init(approvalId: id, actionName: part.actionName, title: description, summary: part.summary, fields: part.fields, storedStatus: part.storedStatus, vault: part.vault)
         }
         self.part = part
         createdAt = row["createdAt"]?.string.flatMap(RomeDate.parse) ?? .distantPast

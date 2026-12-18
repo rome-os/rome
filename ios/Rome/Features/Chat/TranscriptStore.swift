@@ -1523,7 +1523,10 @@ final class TranscriptStore {
     private func readApproval(_ id: String) async -> Bool {
         let shown = approvalShown[id, default: 0]
         guard let record = try? await backend.approval(id: id) else { return false }
-        if approvalShown[id, default: 0] == shown { approvals[id] = record }
+        if approvalShown[id, default: 0] == shown {
+            if record.status == "pending", let held = approvals[id], held.status != "pending" { return true }
+            approvals[id] = record
+        }
         return true
     }
 
@@ -1573,6 +1576,42 @@ final class TranscriptStore {
             }
             await group.next()
             group.cancelAll()
+        }
+    }
+
+    /// A grant resolves the approval in the same request. Never follow it with an approve POST.
+    func grantVault(_ request: VaultGrant, pin: String, watch: Bool = true) async throws {
+        let id = request.approvalId
+        guard VaultGrant.accepts(pin) else { throw VaultFailure.invalid }
+        guard resolvingApproval[id] == nil, (approvals[id]?.status ?? "pending") == "pending" else { throw VaultFailure.stale }
+        resolvingApproval[id] = true
+        approvalErrors[id] = nil
+        defer { resolvingApproval[id] = nil }
+        do {
+            try await backend.grantVault(request, pin: pin)
+        } catch APIError.network, APIError.offline, VaultFailure.unconfirmed {
+            // A lost reply can still mean the signer issued the grant.
+            refresh(readsTurns: false, readsChat: false)
+            if watch {
+                await readApproval(id)
+                if approvals[id]?.status == "approved" { return }
+            }
+            throw VaultFailure.unconfirmed
+        } catch VaultFailure.stale {
+            refresh(readsTurns: false, readsChat: false)
+            if watch { Task { await readApproval(id) } }
+            throw VaultFailure.stale
+        }
+        settle(kind: "approval", id: id, outcome: .object(["kind": .string("approved")]))
+        guard watch, !approvalEnded(id) else { return }
+        approvalShown[id, default: 0] += 1
+        approvals[id] = ApprovalRecord(id: id, status: "approved")
+        Task {
+            for wait in [0.0, 0.25, 0.75] {
+                try? await Task.sleep(for: .seconds(wait))
+                if approvalEnded(id) { break }
+                await readApproval(id)
+            }
         }
     }
 

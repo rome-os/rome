@@ -1,0 +1,36 @@
+[
+  {
+    "preview": { "kind": "secret_access", "name": "Z", "names": ["Z", "_A2"], "ttlMinutes": 15 },
+    "names": ["Z", "_A2"],
+    "minutes": 15
+  },
+  {
+    "preview": { "kind": "secret_access", "name": "PUBLISHER_LOGIN", "ttlMinutes": 180 },
+    "names": ["PUBLISHER_LOGIN"],
+    "minutes": 180
+  },
+  {
+    "preview": { "kind": "secret_access", "names": ["A"], "ttlMinutes": 1 },
+    "names": ["A"],
+    "minutes": 1
+  },
+  { "preview": { "kind": "generic", "names": ["A"], "ttlMinutes": 15 } },
+  { "preview": { "kind": "secret_access", "ttlMinutes": 15 } },
+  { "preview": { "kind": "secret_access", "name": "A", "names": [], "ttlMinutes": 15 } },
+  { "preview": { "kind": "secret_access", "name": "A", "names": null, "ttlMinutes": 15 } },
+  { "preview": { "kind": "secret_access", "names": ["A", 1], "ttlMinutes": 15 } },
+  { "preview": { "kind": "secret_access", "names": ["A", "A"], "ttlMinutes": 15 } },
+  { "preview": { "kind": "secret_access", "names": ["A", "bad name"], "ttlMinutes": 15 } },
+  {
+    "preview": {
+      "kind": "secret_access",
+      "names": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"],
+      "ttlMinutes": 1
+    }
+  },
+  { "preview": { "kind": "secret_access", "names": ["A"] } },
+  { "preview": { "kind": "secret_access", "names": ["A"], "ttlMinutes": 0 } },
+  { "preview": { "kind": "secret_access", "names": ["A"], "ttlMinutes": 181 } },
+  { "preview": { "kind": "secret_access", "names": ["A"], "ttlMinutes": 1.5 } },
+  { "preview": { "kind": "secret_access", "names": ["A"], "ttlMinutes": "15" } }
+]
