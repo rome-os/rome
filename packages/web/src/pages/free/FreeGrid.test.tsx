@@ -73,6 +73,16 @@ function PathProbe() {
   return <output data-testid="location-path">{useLocation().pathname}</output>;
 }
 
+/** Opens another chat in the same page, as browser Back does. */
+function OpenAnotherChat() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate("/chat/chat-a")}>
+      Open chat A
+    </button>
+  );
+}
+
 function NavigationProbe({ withProject }: { withProject: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -238,6 +248,7 @@ describe("FreeGrid mobile header", () => {
             <SlotProvider>
               {shell ? null : <SlotOutlet name="mobileHeader" className="header" />}
               <PathProbe />
+              <OpenAnotherChat />
               <Routes>
                 <Route element={shell ? <RomeShellLayout /> : <Outlet />}>
                   <Route path="/chat/*" element={<FreeGrid />} />
@@ -373,7 +384,29 @@ describe("FreeGrid mobile header", () => {
     const { container } = renderAt("/chat/some-other-chat");
     await user.click(await moreButton(container));
     await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    // It asks first, as the navbar's Delete does, and stays until answered.
+    const dialog = await screen.findByRole("dialog", { name: "Delete" });
+    expect(screen.getByTestId("location-path").textContent).toBe("/chat/some-other-chat");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.getByTestId("location-path").textContent).toBe(path));
+  });
+
+  it("drops the phone header's Delete prompt when another chat opens, and deletes nothing", async () => {
+    identity.current = { sessionName: "Plan the launch", forkable: true };
+    const user = userEvent.setup();
+    const { container } = renderAt("/chat/some-other-chat");
+    await user.click(await moreButton(container));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await screen.findByRole("dialog", { name: "Delete" });
+    fireEvent.click(screen.getByRole("button", { name: "Open chat A", hidden: true }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location-path").textContent).toBe("/chat/chat-a"),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete" })).toBeNull());
+    const deletes = rs
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE");
+    expect(deletes).toEqual([]);
   });
 });
 

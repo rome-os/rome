@@ -31,6 +31,7 @@ import type {
 } from "@rome/api-types/chat-settings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { FieldGroupLabel, FieldLabel } from "@/components/ui/field";
@@ -566,6 +567,7 @@ function ChatRow({
   const supported = new Set(snapshot.supportedFields);
   const agentOverridden = settingSource(snapshot, "routing.agentName") === "overridden";
   const [resetting, setResetting] = useState(false);
+  const { confirm, dialog } = useConfirm();
   const [draft, setDraft] = useState<ChatSettings>(() => structuredClone(snapshot.effective));
   const [saving, setSaving] = useState(false);
   // Whether the conversation follows its account's agent, kept beside
@@ -973,13 +975,30 @@ function ChatRow({
             )}
           </SettingSection>
           <div className="flex justify-end pt-3">
-            <Button variant="ghost" size="sm" disabled={resetting} onClick={() => void reset()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={resetting}
+              onClick={() =>
+                confirm(
+                  {
+                    title: t("channels.conversationSettings.resetTitle", {
+                      name: conversation.displayName,
+                    }),
+                    description: t("channels.conversationSettings.resetBody"),
+                    confirmLabel: t("channels.conversationSettings.resetToDefaults"),
+                  },
+                  () => void reset(),
+                )
+              }
+            >
               <RotateCcw data-icon="inline-start" aria-hidden />
               {t("channels.conversationSettings.resetToDefaults")}
             </Button>
           </div>
         </fieldset>
       )}
+      {dialog}
     </article>
   );
 }

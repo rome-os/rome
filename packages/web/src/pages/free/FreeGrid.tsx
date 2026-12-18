@@ -33,6 +33,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
+import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { AppWidget } from "./AppWidget";
 import { ChatWidget } from "./ChatWidget";
@@ -448,6 +450,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     reasoningEffort,
     pinnedAgentMention,
     forkable,
+    archivedAt,
   } = useSessionIdentity(chatSessionId);
   const conciergeName = useConciergeName();
   const openKind = useChatKind(chatSessionId);
@@ -464,19 +467,35 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   useDocumentTitle(chatName);
 
   // Delete the active chat from the mobile header's "⋯" menu, mirroring the
-  // desktop navbar: drop the session, refresh the sidebar list, land on a new
-  // chat after an ordinary chat and on the main chat after any other. The main
-  // chat's page would switch the chat list to Concierge mode.
-  const handleDeleteSession = useCallback(async () => {
-    if (!chatSessionId) return;
-    try {
-      await deleteSession(chatSessionId);
-    } catch {
-      // best-effort — the list refresh below reconciles either way
-    }
-    emitSessionsChanged();
-    navigate(forkable ? "/chat" : MAIN_CHAT_PATH);
-  }, [chatSessionId, forkable, navigate]);
+  // desktop navbar: ask first, as it does, then drop the session, refresh the
+  // sidebar list, land on a new chat after an ordinary chat and on the main
+  // chat after any other. The main chat's page would switch the chat list to
+  // Concierge mode. `stopWork` ends a topic chat's follows and open tasks
+  // instead of moving them to the main chat.
+  // The chat the prompt asks about. This page stays mounted from one chat to
+  // the next, so the prompt is that chat's alone: it closes when another chat
+  // opens, and a confirm deletes only the chat it was opened on.
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const deleteConfirmOpen = pendingDeleteId !== null && pendingDeleteId === chatSessionId;
+  useEffect(() => {
+    setPendingDeleteId((pending) => (pending === chatSessionId ? pending : null));
+  }, [chatSessionId]);
+  const handleDeleteSession = useCallback(
+    async (stopWork?: boolean) => {
+      const id = pendingDeleteId;
+      setPendingDeleteId(null);
+      if (!id || id !== chatSessionId) return;
+      try {
+        if (stopWork) await deleteSession(id, { followsAndTasks: "stop" });
+        else await deleteSession(id);
+      } catch {
+        // best-effort — the list refresh below reconciles either way
+      }
+      emitSessionsChanged();
+      navigate(forkable ? "/chat" : MAIN_CHAT_PATH);
+    },
+    [chatSessionId, forkable, navigate, pendingDeleteId],
+  );
 
   // Ask Rome in a file's preview beside the chat puts its comment in the
   // chat's composer, as an app's tab does. A chat not made yet takes none.
@@ -574,7 +593,29 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
                     // The main chat is never deleted.
                     deletable={!isMainConcierge}
                     onShare={() => eventBus.emit("share:start", {})}
-                    onDelete={() => void handleDeleteSession()}
+                    onDelete={() => setPendingDeleteId(chatSessionId ?? null)}
+                  />
+                )}
+                {/* A topic chat asks, as the navbar does, what becomes of its
+                    follows and open tasks. */}
+                {chatSessionId && isConcierge && !isMainConcierge ? (
+                  <TopicChatDeleteDialog
+                    open={deleteConfirmOpen}
+                    chatId={chatSessionId}
+                    name={sessionName?.trim() || t("recentChats.newChat")}
+                    archived={archivedAt != null}
+                    onCancel={() => setPendingDeleteId(null)}
+                    onConfirm={(stopWork) => void handleDeleteSession(stopWork)}
+                  />
+                ) : (
+                  <RomeConfirmDialog
+                    open={deleteConfirmOpen}
+                    destructive
+                    title={t("recentChats.delete")}
+                    description={t("recentChats.deleteConfirm")}
+                    confirmLabel={t("recentChats.delete")}
+                    onCancel={() => setPendingDeleteId(null)}
+                    onConfirm={() => void handleDeleteSession()}
                   />
                 )}
                 <ToolsToggle unread={toolView.unreadIds.length > 0} />

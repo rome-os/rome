@@ -200,9 +200,9 @@ export function ChannelConnectCard({
   const broken = slot.status?.state === "broken";
 
   const [disconnecting, setDisconnecting] = useState(false);
-  // Disconnecting an account removes it, so the guardian confirms the cost first.
+  // Disconnecting cannot be undone, so the guardian confirms the cost first.
+  // An account an agent is linked to is removed with its chats.
   const [confirming, setConfirming] = useState(false);
-  const confirmsDisconnect = Boolean(slot.link);
   const [error, setError] = useState<string | null>(null);
 
   // A connect started from a click that also opens a page: whether the page is
@@ -286,7 +286,7 @@ export function ChannelConnectCard({
     <Button
       variant="destructive"
       size="sm"
-      onClick={() => (confirmsDisconnect ? setConfirming(true) : void handleDisconnect())}
+      onClick={() => setConfirming(true)}
       disabled={disconnecting}
     >
       {disconnecting ? t("common.disconnecting") : t("common.disconnect")}
@@ -345,7 +345,11 @@ export function ChannelConnectCard({
             ? t("channels.disconnectConfirmTitle", { name: slot.identity })
             : t("channels.disconnectConfirmTitleUnnamed")
         }
-        description={t("channels.disconnectConfirmBody")}
+        description={
+          slot.link
+            ? t("channels.disconnectConfirmBody")
+            : t("channels.disconnectConfirmBodyAccess")
+        }
         confirmLabel={t("common.disconnect")}
         confirmDisabled={disconnecting}
         onCancel={() => setConfirming(false)}
@@ -361,9 +365,7 @@ export function ChannelConnectCard({
       {connected && !(broken && activeSetup) ? (
         config.connectedSection && !broken ? (
           <config.connectedSection
-            onDisconnect={() =>
-              confirmsDisconnect ? setConfirming(true) : void handleDisconnect()
-            }
+            onDisconnect={() => setConfirming(true)}
             disconnecting={disconnecting}
           />
         ) : config.connectedBelow && !broken ? (

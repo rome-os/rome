@@ -154,6 +154,10 @@ describe("the servers Rome's Discord bot was added to", () => {
     section();
     const menu = await openMenuOf("Ray's Lab");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove" }));
+    // Removing asks first, and nothing goes before the answer.
+    const dialog = await screen.findByRole("dialog", { name: "Remove Rome from Ray's Lab?" });
+    expect(calls).not.toContain("DELETE /api/connections/discord-app/servers/5");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(calls.filter((call) => call.startsWith("GET")).length).toBeGreaterThan(1),
     );

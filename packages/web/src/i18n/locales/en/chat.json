@@ -198,6 +198,16 @@
       "unfollowConfirm": {
         "title": "Unfollow {{target}}?",
         "description": "Its alerts and digest entries stop coming here. To follow it again, ask the Concierge."
+      },
+      "stopScheduled": {
+        "title": "Stop “{{name}}”?",
+        "description": "The task stops now and its schedule ends, so it does not run again. This cannot be undone."
+      },
+      "cancelReminder": {
+        "title": "Cancel the reminder “{{name}}”?",
+        "description": "It is removed and never comes. This cannot be undone.",
+        "confirm": "Cancel reminder",
+        "keep": "Keep"
       }
     },
     "menu": {
@@ -300,7 +310,9 @@
     "creating": "Creating…",
     "tagline": "Your personal assistant",
     "unavailableTitle": "This shared chat is unavailable",
-    "unavailableBody": "The link may have been revoked or is no longer valid."
+    "unavailableBody": "The link may have been revoked or is no longer valid.",
+    "revokeTitle": "Revoke this link?",
+    "revokeBody": "The link stops opening for everyone who has it. A new link for this chat gets a new address."
   },
   "timeline": {
     "label": "Question timeline"

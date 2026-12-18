@@ -365,7 +365,7 @@ describe("ChannelConnectCard — config variations", () => {
     }
   });
 
-  it("disconnects an account of a kind that takes no agent without asking", async () => {
+  it("asks first for an account of a kind that takes no agent too, with what it costs", async () => {
     const fetchMock = stubFetch();
     renderCard(
       <ChannelConnectCard
@@ -376,7 +376,11 @@ describe("ChannelConnectCard — config variations", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const dialog = screen.getByRole("dialog");
+    // It names no chats lost: the account is not one an agent is linked to.
+    expect(within(dialog).getByText(/Rome can no longer use this account/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true),
     );

@@ -353,8 +353,20 @@ enum TaskListAction: String, Hashable, Sendable, CaseIterable {
         }
     }
 
-    /// Whether it asks first: it cannot be undone from the list.
-    var confirms: Bool { self == .delete || self == .unfollow }
+    /// Whether it asks first on `item`: it cannot be undone from the list.
+    /// A scheduled task's Stop ends its schedule; a one-off task's is undone
+    /// by writing in its chat, so it does not ask.
+    func confirms(on item: TaskListItem) -> Bool {
+        switch self {
+        case .delete, .unfollow, .cancel:
+            return true
+        case .stop:
+            if case .task(let task) = item { return task.schedule != nil }
+            return false
+        case .markDone, .pause, .resume:
+            return false
+        }
+    }
 
     /// Whether the row stays pending until its task reads as ended, not
     /// just until the next read.

@@ -248,7 +248,9 @@
       }
     },
     "composio": {
-      "unavailable": "此主機上無法使用 Composio。"
+      "unavailable": "此主機上無法使用 Composio。",
+      "disconnectTitle": "中斷 Composio 連線？",
+      "disconnectBody": "Rome 會退出 Composio，在重新連線之前，無法再使用通過它連線的服務。"
     },
     "cards": {
       "telegram": {
@@ -651,7 +653,9 @@
         "days_one": "{{count}} 天",
         "days_other": "{{count}} 天"
       },
-      "allListed": "這裡的聊天都已有單獨的規則。"
+      "allListed": "這裡的聊天都已有單獨的規則。",
+      "resetTitle": "將 {{name}} 恢復預設？",
+      "resetBody": "這個聊天改過的每條規則都會恢復為預設值。要再改，需要在這裡重新設定。"
     },
     "restartNeededFallback": "無法連線至後端 — 需要重新啟動以套用變更",
     "disconnectFailedFallback": "中斷連線失敗。",
@@ -696,7 +700,9 @@
       "servers": "伺服器",
       "empty": "加到伺服器後，就能在頻道裡 @Rome。",
       "manage": "更多",
-      "disconnect": "中斷連線： Discord"
+      "disconnect": "中斷連線： Discord",
+      "removeTitle": "從 {{name}} 移除 Rome？",
+      "removeBody": "Rome 將不再在這個伺服器裡回覆，那裡的人也無法再 @它。要恢復，需要重新把它新增到伺服器。"
     },
     "community": {
       "trust": {
@@ -752,7 +758,9 @@
     "feishu": {
       "title": "飛書",
       "guardianLinked": "你的飛書帳號已繫結為守護者。"
-    }
+    },
+    "disconnectConfirmBodyAccess": "Rome 將無法再使用這個帳號。用到它的聊天、任務和關注都會停止，直到重新連線。",
+    "disconnectConfirmBodyMail": "Rome 將無法再讀取、傳送或關注這個電子郵件。Rome 從中收集的郵件會在這裡刪除，重新連線也不會恢復。郵件本身仍留在你的電子郵件裡。"
   },
   "favors": {
     "payingApprovalRequest": "正在支付核准請求",
@@ -804,7 +812,9 @@
       "noEmail": "這個 Rome 不能發郵件",
       "handOverBody": "對方可以用受邀電子郵件直接登入此 Rome，也可以使用下面的連結。",
       "undeliveredMeta": "郵件未送達 · 可用受邀電子郵件直接登入",
-      "retryAction": "重發郵件"
+      "retryAction": "重發郵件",
+      "revokeTitle": "撤銷給 {{name}} 的邀請？",
+      "revokeBody": "邀請連結會立刻失效。要重新邀請，請傳送新的邀請。"
     },
     "discord": {
       "connect": "連線 Discord",
@@ -816,7 +826,9 @@
       "notConnected": "未連線",
       "guardian": "守護者",
       "morePlatforms": "連線更多平台",
-      "comingSoonAll": "更多平台敬請期待。"
+      "comingSoonAll": "更多平台敬請期待。",
+      "disconnectTitle": "中斷你的 Discord 帳號連線？",
+      "disconnectBody": "你在 Discord 上給 Rome 的私訊將不再發到這個 Rome，Rome 也不再認得這個 Discord 帳號是你的。之後可以重新連線。"
     },
     "slack": {
       "connect": "連線 Slack",
@@ -826,7 +838,10 @@
       "connectFailed": "無法開啟 Slack，請重試。",
       "disconnectFailed": "無法中斷與 Slack 的連線，請重試。",
       "notConnected": "未連線",
-      "notConnectedIn": "未連線 · {{workspace}}"
+      "notConnectedIn": "未連線 · {{workspace}}",
+      "disconnectTitle": "中斷你的 Slack 帳號連線？",
+      "disconnectBody": "Rome 將不再認得這個 Slack 帳號是你的。之後可以重新連線。",
+      "disconnectBodyIn": "Rome 將不再認得你在 {{workspace}} 的 Slack 帳號是你的。之後可以重新連線。"
     }
   },
   "aiTools": {
@@ -1510,6 +1525,7 @@
       "pending": "待核准",
       "approved": "已核准",
       "rejected": "已拒絕"
-    }
+    },
+    "revokeAllBody": "{{app}} 將無法再使用這個帳號。要恢復，需要逐項重新授權。"
   }
 }

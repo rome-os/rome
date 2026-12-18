@@ -69,12 +69,20 @@ export function ChangedFilesDialog({
   const [error, setError] = useState<string | null>(null);
   const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
+  // The Undo waiting for its confirmation: every change, or one file's. Undo
+  // discards edits for good, so it asks first on a line of its own under the
+  // pressed Undo. That Undo stays where it was and takes the question back, so
+  // a double press never lands on Discard however the dialog lays out. This
+  // is already a dialog, and no dialog opens from one. It lasts one opening of
+  // one folder.
+  const [asking, setAsking] = useState<{ all: true } | { row: string } | null>(null);
   const [selectedFile, setSelectedFile] = useState<ChangedFile | null>(null);
   const [diff, setDiff] = useState<ChangeDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
 
   useEffect(() => {
+    setAsking(null);
     if (!open) return;
     let cancelled = false;
     setLoading(true);
@@ -133,6 +141,7 @@ export function ChangedFilesDialog({
   const total = files?.length ?? 0;
 
   async function restore(file: ChangedFile): Promise<void> {
+    setAsking(null);
     setRestoringPath(file.path);
     setError(null);
     try {
@@ -146,6 +155,7 @@ export function ChangedFilesDialog({
   }
 
   async function restoreAll(): Promise<void> {
+    setAsking(null);
     setRestoringAll(true);
     setError(null);
     try {
@@ -270,7 +280,10 @@ export function ChangedFilesDialog({
                     size="xs"
                     disabled={restoringPath !== null || restoringAll}
                     aria-label={restoringAll ? "Undoing all changes" : undefined}
-                    onClick={() => void restoreAll()}
+                    aria-expanded={asking !== null && "all" in asking}
+                    onClick={() =>
+                      setAsking((current) => (current && "all" in current ? null : { all: true }))
+                    }
                   >
                     {restoringAll ? (
                       <Spinner size="xs" label="Undoing all changes" />
@@ -280,13 +293,24 @@ export function ChangedFilesDialog({
                     Undo all
                   </Button>
                 </div>
+                {asking && "all" in asking ? (
+                  <UndoConfirm
+                    text="Every file goes back to how it was in the last commit, and files added since then are deleted. Discarded changes cannot be recovered."
+                    confirmLabel="Discard all"
+                    onConfirm={() => void restoreAll()}
+                    onCancel={() => setAsking(null)}
+                  />
+                ) : null}
 
                 <ul className="space-y-1">
                   {files.map((file) => {
                     const meta = CHANGE_META[file.change];
                     const { dir, name } = splitPath(file.path);
+                    // A path can be listed twice, as deleted and as new: the
+                    // question belongs to the row pressed.
+                    const row = `${file.change}:${file.path}`;
                     return (
-                      <li key={`${file.change}:${file.path}`}>
+                      <li key={row}>
                         <div className="group flex items-center gap-1 rounded-8 transition hover:bg-surface-muted focus-within:bg-surface-muted">
                           <button
                             type="button"
@@ -328,7 +352,12 @@ export function ChangedFilesDialog({
                                 ? `Undoing changes to ${file.path}`
                                 : `Undo ${file.path}`
                             }
-                            onClick={() => void restore(file)}
+                            aria-expanded={asking !== null && "row" in asking && asking.row === row}
+                            onClick={() =>
+                              setAsking((current) =>
+                                current && "row" in current && current.row === row ? null : { row },
+                              )
+                            }
                           >
                             {restoringPath === file.path ? (
                               <Spinner size="xs" label={`Undoing changes to ${file.path}`} />
@@ -338,6 +367,24 @@ export function ChangedFilesDialog({
                             Undo
                           </Button>
                         </div>
+                        {asking && "row" in asking && asking.row === row ? (
+                          // An added file has no committed copy: undoing deletes it.
+                          <UndoConfirm
+                            text={
+                              file.change === "added"
+                                ? `${file.path} was added since the last commit, so undoing deletes it. It cannot be recovered.`
+                                : `${file.path} goes back to how it was in the last commit. Discarded changes cannot be recovered.`
+                            }
+                            confirmLabel={file.change === "added" ? "Delete" : "Discard"}
+                            confirmAriaLabel={
+                              file.change === "added"
+                                ? `Delete ${file.path}`
+                                : `Discard the changes to ${file.path}`
+                            }
+                            onConfirm={() => void restore(file)}
+                            onCancel={() => setAsking(null)}
+                          />
+                        ) : null}
                       </li>
                     );
                   })}
@@ -348,5 +395,43 @@ export function ChangedFilesDialog({
         )}
       </DialogBody>
     </Dialog>
+  );
+}
+
+/**
+ * The line under a pressed Undo that confirms it: what is lost, then the
+ * destructive action and Cancel, on a row of their own.
+ */
+function UndoConfirm({
+  text,
+  confirmLabel,
+  confirmAriaLabel,
+  onConfirm,
+  onCancel,
+}: {
+  text: string;
+  confirmLabel: string;
+  confirmAriaLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 rounded-8 bg-destructive-bg/40 px-2 py-1">
+      <p className="min-w-0 flex-1 basis-48 text-aux text-destructive-fg">{text}</p>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          size="xs"
+          aria-label={confirmAriaLabel}
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </Button>
+        <Button type="button" variant="outline" size="xs" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
