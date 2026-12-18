@@ -28,7 +28,8 @@ export const readMcpTools = agentTool({
   async run(input, { deps }) {
     if (input.selection) {
       const result = await deps.inspect(input.selection);
-      if ("error" in result) return toolError(result.error);
+      if ("error" in result)
+        return toolError(result.error ?? "Unknown outcome. Check the service before another call.");
       return { untrustedTool: result };
     }
     const { tools, unavailable } = await deps.list();
@@ -59,7 +60,8 @@ export const runMcpTool = agentTool({
   }),
   async run({ selection, args }, { deps }) {
     const result = await deps.run(selection, args);
-    if ("error" in result) return toolError(result.error);
+    if ("error" in result)
+      return toolError(result.error ?? "Unknown outcome. Check the service before another call.");
     if (result.isError)
       return toolError("Remote tool reported an error. Check the service before trying again.");
     return { untrustedRemoteResult: result };
