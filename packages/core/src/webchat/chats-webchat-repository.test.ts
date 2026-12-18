@@ -35,6 +35,38 @@ describe("ChatsWebChatRepository", () => {
     testDb.db.select().from(romeAgentMessages).where(eq(romeAgentMessages.sessionId, id)).all();
 
   it.each([
+    ["the guardian", undefined, undefined, true],
+    ["the Concierge, for the guardian", "guardian", "core:concierge", true],
+    ["the Concierge, for a teammate", "visitor", "core:concierge", true],
+    ["another agent", "guardian", "coding:coding", false],
+  ] as const)("whether a turn started by %s answers a request", async (_who, kind, senderId, answers) => {
+    await repo.createSession("asked-chat", "Asked");
+    const actor =
+      kind === "visitor"
+        ? { kind: "visitor" as const, accountId: "acct-t", email: "t@example.com" }
+        : kind === "guardian"
+          ? { kind: "guardian" as const, userId: "seat", via: "loopback" as const }
+          : undefined;
+    await repo.recordUserInput(
+      "asked-input",
+      "asked-chat",
+      text("Go on"),
+      actor,
+      senderId ? { platform: "webchat", id: senderId } : undefined,
+    );
+    const turn = { sessionId: "asked-chat", turnId: "asked-turn" };
+    // Not one of the turn's prompts yet.
+    expect(repo.turnAnswersRequest(turn)).toBe(false);
+    await repo.updateUserInput("asked-chat", {
+      type: "input_status",
+      inputId: "asked-input",
+      turnId: "asked-turn",
+      state: "consumed",
+    });
+    expect(repo.turnAnswersRequest(turn)).toBe(answers);
+  });
+
+  it.each([
     "automated::1::agent:core:main",
     "automated::1::app:daily-report",
     "automated::0::agent:coding:coding",

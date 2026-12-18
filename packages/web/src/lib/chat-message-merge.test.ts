@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatMessage } from "./chat-types";
 import {
+  inUnloadedHistory,
   mergeChatMessage,
   mergeLatestMessagePage,
   prependChatMessages,
@@ -55,6 +56,27 @@ describe("a live message", () => {
       "a",
       "db-user",
     ]);
+  });
+});
+
+describe("a live message from history not loaded yet", () => {
+  const held = [message("b", "2026-01-02T00:00:00.000Z"), message("c", "2026-01-03T00:00:00.000Z")];
+
+  it("is one when older pages remain and it was said before the oldest held message", () => {
+    expect(inUnloadedHistory(held, message("a", "2026-01-01T00:00:00.000Z"), true)).toBe(true);
+  });
+
+  it("is not one once the start of the chat is loaded, whatever time it carries", () => {
+    expect(inUnloadedHistory(held, message("a", "2026-01-01T00:00:00.000Z"), false)).toBe(false);
+  });
+
+  it("is not one when it is held, or said after the oldest held message", () => {
+    expect(inUnloadedHistory(held, message("b", "2026-01-01T00:00:00.000Z"), true)).toBe(false);
+    expect(inUnloadedHistory(held, message("d", "2026-01-04T00:00:00.000Z"), true)).toBe(false);
+  });
+
+  it("is not one when nothing is held yet", () => {
+    expect(inUnloadedHistory([], message("a"), true)).toBe(false);
   });
 });
 

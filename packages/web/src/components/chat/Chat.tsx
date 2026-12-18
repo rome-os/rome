@@ -221,6 +221,7 @@ import {
   TURN_RESUME_MAX_DELAY_MS,
 } from "@/lib/chat-sse";
 import {
+  inUnloadedHistory,
   mergeChatMessage,
   mergeLatestMessagePage,
   startsNewHistory,
@@ -1701,6 +1702,9 @@ export function Chat({
   const handleMessageInsert = useCallback(
     (sid: string, message: ChatMessage) => {
       if (message.sessionId !== sid) return;
+      // A message rewritten in history not loaded yet shows when its page does.
+      const held = messagesRef.current.get(sid) ?? [];
+      if (inUnloadedHistory(held, message, olderRef.current.hasOlder(sid))) return;
       // A provider failure card says why the turn stopped and what to do, so
       // the composer's error banner would only repeat it.
       if (message.content.includes('"provider_failure"')) {

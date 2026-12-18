@@ -1179,6 +1179,49 @@ describe("unattended chats", () => {
     expect(h.settings.get(PROVIDER_OUTAGES_SETTING_KEY)).toEqual([]);
   });
 
+  it("ends a usage limit's notice once the limit has reset, and the next limit opens its own", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      openai: reportOf("available"),
+    };
+    const h = harness(
+      { a: { triggerKind: "concierge" }, b: { triggerKind: "concierge" }, main: {} },
+      reports,
+    );
+    await h.fail("a", quota);
+    reports.anthropic = reportOf("available");
+    await h.accountChanged("anthropic");
+    expect(h.notice()?.resolved).toMatchObject({ by: "recovered", continued: false });
+    expect(h.notice()?.chatIds).toEqual(["a"]);
+    expect(h.settings.get(PROVIDER_OUTAGES_SETTING_KEY)).toEqual([]);
+    // The task's own card waits for a turn of its chat.
+    expect((await h.failures.cards()).map((card) => card.chatId)).toEqual(["a"]);
+    reports.anthropic = reportOf("usage_limit_reached");
+    await h.fail("b", quota);
+    const notices = [...h.messages.values()]
+      .filter((message) => message.chatId === "main")
+      .flatMap((message) => message.parts as ProviderOutagePart[]);
+    expect(notices.map((part) => [part.chatIds, part.resolved?.by])).toEqual([
+      [["a"], "recovered"],
+      [["b"], undefined],
+    ]);
+    expect(h.pushes).toHaveLength(2);
+  });
+
+  it("ends a usage limit's notice that reset while Rome was down", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached"),
+      openai: reportOf("available"),
+    };
+    const chats = { a: { triggerKind: "concierge" }, main: {} };
+    const before = harness(chats, reports);
+    await before.fail("a", quota);
+    reports.anthropic = reportOf("available");
+    const after = harness(chats, reports, { settings: before.settings });
+    await flush();
+    expect(after.settings.get(PROVIDER_OUTAGES_SETTING_KEY)).toEqual([]);
+  });
+
   it("groups a visitor's stopped task in that visitor's main chat, with a push to the visitor", async () => {
     const h = harness(
       {

@@ -989,12 +989,41 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       if (changed) await writeCards(cards);
     });
 
+  /**
+   * A usage limit that has reset ends its incident: the notice reads as one
+   * line, and the next limit opens a notice of its own. A task's card stays
+   * open until a turn of its chat runs.
+   */
+  const endLimits = (provider: DefaultModelProvider) =>
+    serial(async () => {
+      const outages = await readOutages();
+      const ended = (outage: ProviderOutage) =>
+        outage.provider === provider && outage.reason === "quota";
+      if (!outages.some(ended)) return;
+      const at = now().toISOString();
+      for (const outage of outages.filter(ended)) {
+        await deps.webchatRepo
+          .updateMessageContent(
+            outage.noticeMessageId,
+            JSON.stringify([noticePart(outage, { at, by: "recovered", continued: false })]),
+          )
+          .catch(() => undefined);
+      }
+      await writeOutages(outages.filter((outage) => !ended(outage)));
+    });
+
   // A usage limit names when it ends: a quota card written without that time
   // learns it from the account read, for its copy, and what it may promise.
   const stopAccounts = deps.accounts.onChanged((provider, _change, succeeded) => {
     if (stopped || succeeded === false) return;
     if (provider !== "anthropic" && provider !== "openai") return;
     const report = deps.accounts.read()[provider];
+    if (report?.state === "available") {
+      void endLimits(provider).catch((error: unknown) =>
+        log.warn("provider outages could not end", { error: String(error) }),
+      );
+      return;
+    }
     const until = report?.state === "usage_limit_reached" ? report.usageLimitUntil : undefined;
     if (!until) return;
     const waiting = (card: OpenProviderCard) =>
@@ -1013,6 +1042,13 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       await writeCards(cards);
     }).then(() => repromise(waiting));
   });
+  // A limit that reset before this started, such as while Rome was down, has no read to report.
+  for (const provider of ["anthropic", "openai"] as const) {
+    if (deps.accounts.read()[provider]?.state !== "available") continue;
+    void endLimits(provider).catch((error: unknown) =>
+      log.warn("provider outages could not end", { error: String(error) }),
+    );
+  }
 
   // The open cards, known at once, so a read of the chat can ask synchronously.
   void readCards()
