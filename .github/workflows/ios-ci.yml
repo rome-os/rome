@@ -61,14 +61,11 @@ jobs:
         run: |
           name=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+( Pro)?' | sort -V | tail -1)
           echo "name=$name" >> "$GITHUB_OUTPUT"
-      # Swift Testing runs the cases in one app. Cloning the simulator for
-      # that single test host adds another device to prepare.
       - name: Build and test
         run: |
           xcodebuild test \
             -project Rome.xcodeproj \
             -scheme Rome \
-            -parallel-testing-enabled NO \
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
             -skipPackagePluginValidation \
             -skipMacroValidation \
