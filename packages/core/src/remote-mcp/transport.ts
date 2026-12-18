@@ -15,6 +15,14 @@ export function publicEndpoint(url: URL) {
   );
 }
 
+const benchmarking = ipaddr.IPv4.parseCIDR("198.18.0.0/15");
+
+export function isPublicAddress(address: string) {
+  if (isIP(address) !== 4) return false;
+  const ip = ipaddr.IPv4.parse(address);
+  return ip.range() === "unicast" && !ip.match(benchmarking);
+}
+
 // Check the address at socket creation so a second DNS answer cannot change the destination.
 const dispatcher = new Agent({
   autoSelectFamily: false,
@@ -22,7 +30,7 @@ const dispatcher = new Agent({
     lookup(host, _options, done) {
       lookup(host, { family: 4 }, (error, address, family) => {
         if (error) return done(error, address, family);
-        if (ipaddr.parse(address).range() !== "unicast") {
+        if (!isPublicAddress(address)) {
           return done(new Error("Private destination"), "", 4);
         }
         done(null, address, family);
@@ -48,15 +56,18 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
     };
     // Even the path can contain a signed credential. Suppress Undici URL attributes.
     const response = await withTracingSuppressed(() => fetch(input, options));
-    // Only the standalone notifications stream can outlive the request
-    // deadline. Its lifetime is still bounded by disconnect.
+    // The SDK sets the total deadline for streamed calls. Bound idle
+    // time between chunks, allowing progress to keep a POST alive.
+    // OAuth and ordinary JSON requests retain the hard deadline.
     if (
-      stream &&
       response.ok &&
-      response.headers.get("content-type")?.split(";")[0].trim() === "text/event-stream"
+      response.body &&
+      response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ===
+        "text/event-stream"
     ) {
       clearTimeout(timer);
-      return limitResponse(response, undefined, true);
+      if (stream) return limitResponse(response, undefined, true);
+      return limitResponse(response, undefined, false, 30000);
     }
     return limitResponse(response);
   } catch (error) {
@@ -70,36 +81,43 @@ export function limitResponse(
   response: Response,
   limit = 2 * 1024 * 1024,
   events = false,
+  idleMs?: number,
 ): Response {
   if (!response.body) return response;
   let remaining = limit;
   let lineEmpty = true;
   let previousCR = false;
-  const body = response.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        if (!events) {
-          remaining -= chunk.byteLength;
-          if (remaining < 0) throw new Error("MCP response too large");
-        } else {
-          for (const byte of chunk) {
-            if (--remaining < 0) throw new Error("MCP event too large");
-            if (byte === 10 && previousCR) {
-              previousCR = false;
-              continue;
-            }
-            previousCR = byte === 13;
-            if (previousCR || byte === 10) {
-              if (lineEmpty) remaining = limit;
-              lineEmpty = true;
-            } else lineEmpty = false;
+  const idle = new AbortController();
+  const timer = idleMs ? setTimeout(() => idle.abort(), idleMs).unref() : undefined;
+  const transform = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      timer?.refresh();
+      if (!events) {
+        remaining -= chunk.byteLength;
+        if (remaining < 0) throw new Error("MCP response too large");
+      } else {
+        for (const byte of chunk) {
+          if (--remaining < 0) throw new Error("MCP event too large");
+          if (byte === 10 && previousCR) {
+            previousCR = false;
+            continue;
           }
+          previousCR = byte === 13;
+          if (previousCR || byte === 10) {
+            if (lineEmpty) remaining = limit;
+            lineEmpty = true;
+          } else lineEmpty = false;
         }
-        controller.enqueue(chunk);
-      },
-    }),
-  );
-  return new Response(body, {
+      }
+      controller.enqueue(chunk);
+    },
+  });
+  // pipeTo propagates failures to the readable side, including idle aborts.
+  void response.body
+    .pipeTo(transform.writable, { signal: idle.signal })
+    .finally(() => clearTimeout(timer))
+    .catch(() => {});
+  return new Response(transform.readable, {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,
