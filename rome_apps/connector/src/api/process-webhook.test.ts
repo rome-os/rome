@@ -279,7 +279,7 @@ describe("publishPendingEvents", () => {
       },
     );
     expect(calls.map((c) => c.args.id)).toEqual(["old"]);
-    await publishPendingEvents(harness.repo, run, silentLog(), undefined, () => at(3000));
+    await publishPendingEvents(harness.repo, run, silentLog(), () => at(3000));
     expect(calls.map((c) => c.args.id)).toEqual(["old", "later"]);
   });
 
