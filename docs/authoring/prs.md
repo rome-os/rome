@@ -133,13 +133,14 @@ A person judges the direction of a PR, and the review bot judges its code. So th
 | `held` | `needs-human` | The PR waits for its owner to look at its direction. |
 | `released` | `human-approved` alone | The owner has said the direction is right. |
 
-Three events change it, and nothing else does:
+These events change it, and a push never does:
 
 - **The gate finds a risk in an `ordinary` PR, and marks it `held`.** A risk is a risky path, more than 400 added lines not counting lockfiles and snapshots, or an author without write access. The risky paths are a database schema or migration, a design or domain doc, a view a person sees, an app SDK or the API types, and the gate's own files. The list is `RISKY_PATHS` in [`scripts/merge-gate.mjs`](../../scripts/merge-gate.mjs).
 - **The owner releases a `held` PR** by adding `human-approved` first and then removing `needs-human`. A `human-approved` from anyone else counts for nothing, and so does one older than the PR's last hold: to release a PR that was held again, the owner takes `human-approved` off and adds it again.
+- **The owner releases an `ordinary` PR ahead of any hold** by adding `human-approved`.
 - **Anyone holds a PR** by adding `needs-human`. With both labels a PR is `held`. On a PR in which the gate finds no risk, the hold is only as strong as the label: whoever removes it makes the PR `ordinary` again. To be sure a PR does not merge, turn its auto-merge off.
 
-A released PR stays released when its agent pushes again: the owner approved a direction, not a commit. A held PR leaves that state only through its owner's release.
+A released PR stays released when its agent pushes again: the owner approved a direction, not a commit. The gate never lifts a hold by itself.
 
 **Whether the head commit passed** is judged afresh for each commit. It passed when a `Code Review` from an account other than the author's approves it, no reviewer's latest verdict is short of APPROVE, no person's request for changes is open, and the PR is not a draft. Only a review from an account with write access counts, and a dismissed review counts for nothing.
 
