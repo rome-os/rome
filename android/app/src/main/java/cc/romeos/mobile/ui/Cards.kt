@@ -302,7 +302,7 @@ private fun StoreWidgetCard(
         pressing = messageId in presses && presses[messageId] == null,
         reply = presses[messageId],
         onEvent = { name, context -> store.pressCard(messageId, name, context) },
-        onReplyTaken = { store.cardReplyTaken(messageId) },
+        takeReply = { store.takeCardReply(messageId) },
         read = read,
     )
 }

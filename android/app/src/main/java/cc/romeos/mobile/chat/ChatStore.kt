@@ -914,7 +914,8 @@ class ChatStore(
      * the card declares the event, calls the app for a card the agent does not wait on, and
      * answers the agent for one it does.
      */
-    suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = owned { cardEventNow(widgetId, name, context) }
+    /** One press's round trip, as [pressCard] makes it; tests call it directly. */
+    internal suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = cardEventNow(widgetId, name, context)
 
     private val _cardPresses = MutableStateFlow<Map<String, CardReply?>>(emptyMap())
     /**
@@ -934,9 +935,17 @@ class ChatStore(
         }
     }
 
-    /** The card took its press's reply: it can be pressed again. */
-    fun cardReplyTaken(widgetId: String) {
-        _cardPresses.update { if (it[widgetId] != null) it - widgetId else it }
+    /**
+     * Takes a press's reply for the card to act on, once: a card drawn twice (in the chat and in a
+     * reply chain over it) gets it in one copy only, so a link opens once. The card can be pressed again.
+     */
+    fun takeCardReply(widgetId: String): CardReply? {
+        var taken: CardReply? = null
+        _cardPresses.update { presses ->
+            taken = presses[widgetId]
+            if (taken != null) presses - widgetId else presses
+        }
+        return taken
     }
 
     private suspend fun cardEventNow(widgetId: String, name: String, context: JsonObject?): CardReply = try {

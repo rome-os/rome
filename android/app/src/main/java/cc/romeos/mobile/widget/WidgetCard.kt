@@ -77,10 +77,11 @@ fun WidgetCard(
     waits: Boolean,
     /** A press is under way: the card's controls wait for its reply. */
     pressing: Boolean,
-    /** Core's reply to the last press, until the card takes it ([onReplyTaken]). */
+    /** Core's reply to the last press is there, until a card takes it ([takeReply]). */
     reply: CardReply?,
     onEvent: (name: String, context: JsonObject?) -> Unit,
-    onReplyTaken: () -> Unit,
+    /** Takes the reply to act on; null when another copy of the card took it first. */
+    takeReply: () -> CardReply?,
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
 ) {
@@ -101,8 +102,8 @@ fun WidgetCard(
     val failed = stringResource(R.string.card_press_failed)
     // A reply is taken once, by the card that shows when it comes: back from under a screen too.
     LaunchedEffect(reply) {
-        val got = reply ?: return@LaunchedEffect
-        onReplyTaken()
+        if (reply == null) return@LaunchedEffect
+        val got = takeReply() ?: return@LaunchedEffect
         when {
             !got.ok -> error = got.error ?: failed
             // Only an answer ends the card: a link (Connect) leaves it open for its next press.

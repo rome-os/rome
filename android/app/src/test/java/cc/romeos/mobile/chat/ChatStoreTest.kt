@@ -721,9 +721,10 @@ class ChatStoreTest {
         store.pressCard("m1", "connect", null)
         assertTrue("m1" in store.cardPresses.value)
         waitFor { store.cardPresses.value["m1"] != null }
-        assertEquals("https://romeos.cc/connect", store.cardPresses.value["m1"]?.open)
         assertEquals(1, requests.count { it.method == "POST" })
-        store.cardReplyTaken("m1")
+        // Two copies of the card (the chat's, a reply chain's): only the first to take the reply acts on it.
+        assertEquals("https://romeos.cc/connect", store.takeCardReply("m1")?.open)
+        assertEquals(null, store.takeCardReply("m1"))
         assertTrue(store.cardPresses.value.isEmpty())
     }
 
