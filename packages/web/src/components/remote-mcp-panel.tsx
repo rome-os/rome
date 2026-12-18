@@ -102,9 +102,44 @@ function BrowserSetup() {
   );
 }
 
+type Invocation = {
+  server: Server;
+  tool: string;
+  args: string;
+};
+type RunProps = { busy: boolean; run: (invocation: Invocation) => Promise<void> };
+
 export function RemoteMcpPanel() {
   const { t } = useTranslation("settings");
   const [editing, setEditing] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [call, setCall] = useState<{
+    label: string;
+    args: string;
+    output?: string;
+    err?: boolean;
+  }>();
+  const busy = !!call && call.output === undefined;
+  async function run({ server, tool, args }: Invocation) {
+    if (busy) return;
+    const submitted = { label: server.name + " · " + server.host + " / " + tool, args };
+    setCall(submitted);
+    try {
+      const response = await fetchJson<{ isError?: boolean; content: { text: string }[] }>(
+        api + "/" + encodeURIComponent(server.id) + "/call",
+        { method: "POST", json: { tool, args: JSON.parse(args) }, fallback: t("mcp.callError") },
+      );
+      setCall({
+        ...submitted,
+        err: !!response.isError,
+        output: response.content.map((item) => item.text).join("\n") || "∅",
+      });
+    } catch {
+      setCall({ ...submitted, err: true, output: t("mcp.callError") });
+    } finally {
+      await refresh();
+    }
+  }
   const servers = useQuery({
     queryKey: ["remote-mcp"],
     gcTime: 0,
@@ -131,7 +166,7 @@ export function RemoteMcpPanel() {
       />
     );
   const add = (
-    <Button onClick={() => setEditing(true)}>
+    <Button disabled={busy} onClick={() => setEditing(true)}>
       <Plus data-icon="inline-start" />
       {t("mcp.add")}
     </Button>
@@ -145,6 +180,46 @@ export function RemoteMcpPanel() {
         </div>
         <p className="mt-1 text-ui text-muted-foreground">{t("mcp.hint")}</p>
       </header>
+      {failure && (
+        <p role="alert" className="text-destructive">
+          {failure} · {t("mcp.actionError")}
+        </p>
+      )}
+      {call && !servers.isError && (
+        <div className="space-y-2 rounded-12 border border-border bg-surface-muted/60 p-4">
+          <div className="flex items-center gap-2 text-aux">
+            {busy ? (
+              <LoaderCircle className="size-4 animate-spin" />
+            ) : call.err ? (
+              <CircleAlert className="size-4 text-destructive" />
+            ) : (
+              <Check className="size-4 text-success-fg" />
+            )}
+            <span className="break-all">
+              {call.label} · {t(busy ? "mcp.running" : "mcp.result")}
+            </span>
+            {call.output && (
+              <span className="ml-auto">
+                <CopyValue value={call.output} />
+              </span>
+            )}
+          </div>
+          <details>
+            <summary className="cursor-pointer text-aux text-muted-foreground">
+              {t("mcp.args")}
+            </summary>
+            <pre className="max-h-40 overflow-auto text-aux">{call.args}</pre>
+          </details>
+          {call.output && (
+            <pre
+              role="status"
+              className="max-h-52 overflow-auto whitespace-pre-wrap break-all font-mono text-ui"
+            >
+              {call.output}
+            </pre>
+          )}
+        </div>
+      )}
       {servers.isLoading ? (
         <LoaderCircle className="mx-auto size-5 animate-spin text-muted-foreground" />
       ) : servers.isError ? (
@@ -159,7 +234,14 @@ export function RemoteMcpPanel() {
       ) : servers.data?.length ? (
         <div className="flex flex-col gap-4">
           {servers.data.map((s) => (
-            <ServerCard key={s.id} server={s} refresh={refresh} />
+            <ServerCard
+              key={s.id}
+              server={s}
+              refresh={refresh}
+              setFailure={setFailure}
+              busy={busy}
+              run={run}
+            />
           ))}
         </div>
       ) : (
@@ -180,27 +262,37 @@ export function RemoteMcpPanel() {
   );
 }
 
-function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Promise<void> }) {
+function ServerCard({
+  server: s,
+  refresh,
+  setFailure,
+  busy,
+  run,
+}: RunProps & {
+  setFailure: (name: string) => void;
+  server: Server;
+  refresh: () => Promise<void>;
+}) {
   const { t } = useTranslation("settings");
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
+
   const [expanded, setExpanded] = useState(true);
   const [filter, setFilter] = useState("");
   const [active, setActive] = useState("");
   const ready = s.status === "ready";
   async function updateConnection(reconnect = false) {
     setPending(true);
-    setError(false);
+    setFailure("");
     try {
       await fetchJson(api + "/" + encodeURIComponent(s.id) + (reconnect ? "/reconnect" : ""), {
         method: reconnect ? "POST" : "DELETE",
         fallback: t("mcp.error"),
       });
-      await refresh();
     } catch {
-      setError(true);
+      setFailure(s.name);
     } finally {
+      await refresh();
       setPending(false);
     }
   }
@@ -265,11 +357,6 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
             </Button>
           </div>
         </div>
-      )}
-      {error && (
-        <p className="p-4 text-destructive" role="alert">
-          {t("mcp.error")}
-        </p>
       )}
       {s.status === "failed" && (
         <div className="border-t border-border p-4">
@@ -371,7 +458,9 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
                       </button>
                       {active === name && (
                         <ToolCall
-                          server={s.id}
+                          server={s}
+                          busy={busy}
+                          run={run}
                           tool={name}
                           schema={s.schemas?.[index]}
                           close={() => setActive("")}
@@ -393,7 +482,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
   const { t } = useTranslation("settings");
   const [mode, setMode] = useState<Server["auth"]>("oauth");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const browserOnly = mode === "oauth" && isElectronShell();
   const callback = window.location.origin + api + "/callback";
@@ -405,7 +494,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
     if (browserOnly) return;
     const fields = new FormData(e.currentTarget);
     setPending(true);
-    setError(false);
+    setError("");
     try {
       await fetchJson(api, {
         method: "POST",
@@ -421,8 +510,14 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
         },
       });
       await done();
-    } catch {
-      setError(true);
+    } catch (cause) {
+      setError(
+        t(
+          cause instanceof FetchJsonError && cause.code === "issuer_required"
+            ? "mcp.issuerRequired"
+            : "mcp.error",
+        ),
+      );
     } finally {
       setPending(false);
     }
@@ -493,7 +588,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
                   checked={mode === kind}
                   onChange={() => {
                     setMode(kind);
-                    setError(false);
+                    setError("");
                   }}
                 />
                 <Icon className="size-4" />
@@ -541,7 +636,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
       </fieldset>
       {error && (
         <p role="alert" className="text-destructive">
-          {t("mcp.error")}
+          {error}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5">
@@ -565,50 +660,35 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
 
 function ToolCall({
   server,
+  busy,
+  run,
   tool,
   schema,
   close,
-}: {
-  server: string;
+}: RunProps & {
+  server: Server;
   tool: string;
   schema?: Record<string, unknown>;
   close: () => void;
 }) {
   const { t } = useTranslation("settings");
   const [args, setArgs] = useState("{}");
-  const [busy, setBusy] = useState(false);
-  const [output, setOutput] = useState("");
-  const [err, setErr] = useState(false);
+  const [invalid, setInvalid] = useState(false);
   const [showSchema, setShowSchema] = useState(false);
   useSettingsBack(close);
   const noArgs =
-    schema?.additionalProperties === false && Object.keys(schema.properties ?? {}).length === 0;
-  async function call() {
-    let input;
+    schema?.additionalProperties === false &&
+    !schema.patternProperties &&
+    Object.keys(schema.properties ?? {}).length === 0;
+  function call() {
     try {
-      input = JSON.parse(args);
+      const input = JSON.parse(args);
       if (!input || Array.isArray(input) || typeof input !== "object") throw new Error();
     } catch {
-      setErr(true);
-      setOutput(t("mcp.invalid"));
+      setInvalid(true);
       return;
     }
-    setBusy(true);
-    setOutput("");
-    setErr(false);
-    try {
-      const response = await fetchJson<{ isError?: boolean; content: { text: string }[] }>(
-        api + "/" + encodeURIComponent(server) + "/call",
-        { method: "POST", json: { tool, args: input }, fallback: t("mcp.callError") },
-      );
-      setErr(!!response.isError);
-      setOutput(response.content.map((item) => item.text).join("\n") || "∅");
-    } catch {
-      setErr(true);
-      setOutput(t("mcp.callError"));
-    } finally {
-      setBusy(false);
-    }
+    void run({ server, tool, args });
   }
   return (
     <div className="mb-4 space-y-3 rounded-12 bg-surface-muted/60 p-4">
@@ -634,10 +714,11 @@ function ToolCall({
           className="max-h-48 bg-app-canvas font-mono"
           aria-label={t("mcp.args")}
           spellCheck={false}
+          readOnly={busy}
           value={args}
           onChange={(e) => {
             setArgs(e.target.value);
-            setOutput("");
+            setInvalid(false);
           }}
         />
       )}
@@ -648,27 +729,10 @@ function ToolCall({
           {t(busy ? "mcp.running" : "mcp.run")}
         </Button>
       </div>
-      {output && (
-        <div className="rounded-8 border border-border bg-app-canvas px-3 py-2">
-          <div
-            className={cn(
-              "flex items-center gap-2 text-aux",
-              err ? "text-destructive" : "text-success-fg",
-            )}
-          >
-            {err ? <CircleAlert className="size-4" /> : <Check className="size-4" />}
-            {t("mcp.result")}
-            <span className="ml-auto">
-              <CopyValue value={output} />
-            </span>
-          </div>
-          <pre
-            role="status"
-            className="max-h-52 overflow-auto whitespace-pre-wrap break-all py-1 font-mono text-ui"
-          >
-            {output}
-          </pre>
-        </div>
+      {invalid && (
+        <p role="alert" className="text-destructive">
+          {t("mcp.invalid")}
+        </p>
       )}
     </div>
   );

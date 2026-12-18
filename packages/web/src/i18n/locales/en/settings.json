@@ -1,5 +1,7 @@
 {
   "mcp": {
+    "actionError": "Could not update this connection. Check its status before retrying.",
+    "issuerRequired": "This provider does not identify its issuer in callbacks. Remove the client ID to try automatic registration.",
     "args": "Arguments (JSON)",
     "warning": "Running this tool may change data on the server.",
     "run": "Run tool",

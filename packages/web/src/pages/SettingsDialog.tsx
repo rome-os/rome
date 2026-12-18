@@ -42,8 +42,11 @@ export default function SettingsDialog({
     retry: false,
     gcTime: 0,
     staleTime: 0,
-    refetchInterval: 30000,
-    refetchOnWindowFocus: "always",
+    // An open panel enforces access on every request. Keep pending results
+    // mounted across transient gate outages until the user leaves the tab.
+    refetchInterval: activeTab === "MCP" ? false : 30000,
+    refetchOnWindowFocus: activeTab === "MCP" ? false : "always",
+    refetchOnReconnect: activeTab !== "MCP",
   });
   const mcpEnabled = access.data?.enabled === true;
   useDocumentTitle([activeTab ? t(`tabs.${activeTab}` as const) : null, t("page.title")], "dialog");
