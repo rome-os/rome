@@ -8,7 +8,7 @@ A pnpm monorepo. All TypeScript code lives under `packages/*` and `rome_apps/*`;
 - `packages/app-runtime-sdk/` (`@rome-os/app-runtime`) and `packages/app-web-sdk/` (`@rome-os/app-web-sdk`) — SDKs consumed by apps.
 - `packages/desktop/` (`rome-desktop`) — Electron shell.
 - `packages/cdp-client/` (`rome-cdp-client`) — standalone CDP client.
-- `packages/design-tokens/` (`@rome/design-tokens`) — the color tokens the web, iOS and Android share, and their generators.
+- `packages/design-tokens/` (`@rome/design-tokens`) — the color tokens the web, iOS and Android share, their generators and the ArtiDeck board.
 - `rome_apps/*` — runtime-loaded apps (plugins), each a workspace package.
 - `ios/` — native iOS app (SwiftUI, Xcode project). Not a pnpm workspace member; read [`ios/AGENTS.md`](ios/AGENTS.md) before working in it.
 - `android/` — native Android app (Kotlin, Jetpack Compose, Gradle project). Not a pnpm workspace member; read [`android/AGENTS.md`](android/AGENTS.md) before working in it.
@@ -32,7 +32,7 @@ A pnpm monorepo. All TypeScript code lives under `packages/*` and `rome_apps/*`;
 - When adding a runtime dependency, declare it in `packages/core`.
 - When accessing the database, go through a repository. Core schema is `packages/core/src/db/schema.ts`, app schemas are `rome_apps/*/db/schema.ts`.
 - When changing an API route or event that the iOS app reads (calls in `ios/Rome/Networking`), keep it backward compatible: add fields, never rename or remove them, and never change a field's type. Older app builds stay installed on phones, and the app runs against older instances.
-- When changing a color on any platform, edit the token source in `packages/design-tokens` and run `pnpm tokens`; read its [`README.md`](packages/design-tokens/README.md).
+- When changing a color on any platform, edit the token source in `packages/design-tokens` and run `pnpm tokens`; read its [`README.md`](packages/design-tokens/README.md). The ArtiDeck board under `.artideck/artifacts/artboard/rome-design-tokens/` is generated and shows the current tokens; exploratory boards go in an ignored `draft-*` folder.
 - When adding config, validate it with Zod in `packages/core/src/config.ts` and add it to `packages/core/.env.example`.
 - When logging, use `createLogger(component)` from `packages/core/src/logger.ts`.
 

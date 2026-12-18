@@ -25,6 +25,9 @@ data/
 !scripts/docker/s6-rc.d/*/data/
 scratch/sessions/
 .scratch/
+# ArtiDeck boards are tracked (`.artideck/.gitignore` keeps drafts and local
+# state out); this re-includes the folder where a local exclude drops it.
+!/.artideck/
 *.tsbuildinfo
 .next/
 **/next-env.d.ts

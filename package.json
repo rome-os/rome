@@ -16,6 +16,7 @@
     "build:web:mock": "pnpm --filter rome-web build:mock",
     "tokens": "pnpm --filter @rome/design-tokens generate",
     "tokens:check": "pnpm --filter @rome/design-tokens check",
+    "tokens:images": "pnpm --filter @rome/design-tokens images",
     "storybook": "pnpm --filter rome-web storybook",
     "build:storybook": "pnpm --filter rome-web build:storybook",
     "start:cdp": "pnpm --filter rome-cdp-client start",

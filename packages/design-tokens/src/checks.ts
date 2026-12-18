@@ -1,4 +1,5 @@
-// The app colors' measured rules: which text pairs clear which WCAG bar.
+// The app colors' measured rules, shared by the tests and the board: which
+// text pairs clear which WCAG bar.
 
 import type { Platform } from "./tokens.ts";
 import { contrast, over, type Rgba } from "./color.ts";

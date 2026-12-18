@@ -21,8 +21,20 @@ Rome's own fields sit under `$extensions["cc.romeos"]`: `alpha` on an aliased co
 | `packages/web/src/lib/palettes.generated.ts` | `themes.ts`, as each theme's `palette` |
 | `ios/Rome/Design/PaletteTokens.generated.swift` | the iOS app, as `Palette.<name>` |
 | `android/app/src/main/java/cc/romeos/mobile/ui/RomeColors.kt` | the Android app, as `RomeColors`; `Theme.kt` lays it on Material's roles |
+| `.artideck/artifacts/artboard/rome-design-tokens/` | the ArtiDeck board |
 
 The generated files are committed. Xcode and Gradle build them with no step of their own, and the web imports one module.
+
+## The board
+
+The board draws the main screens of all three platforms in light and dark from the tokens: the dashboard's chat with a menu and its Settings under a dialog; each app's Chat, drawer, a menu with a sheet, Settings and Agent page. Lists, buttons, cards, menus and sheets show how the tokens combine. It also shows both surface ladders, the apps' text contrast and every theme's scale. Open it in ArtiDeck, or render it to PNG files:
+
+```sh
+pnpm tokens:images                 # into the board's images/ folder, which Git ignores
+pnpm tokens:images --out <dir> --only android-dark
+```
+
+The images need Chrome or Chromium; set `CHROME` to its binary when it is not in a usual place. Exploratory boards go in an ArtiDeck `draft-*` folder, which Git ignores.
 
 ## Checks
 

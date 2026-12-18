@@ -1,0 +1,11 @@
+# ArtiDeck's local state stays out of Git. Tracked boards under artifacts/artboard/
+# show the current design; exploratory boards go in draft-* folders and stay local.
+config.json
+artifacts/*
+!artifacts/artboard/
+artifacts/artboard/*/.artifact-id
+artifacts/artboard/*/comments.json
+artifacts/artboard/draft-*/
+!artifacts/document/
+artifacts/document/*/.artifact-id
+artifacts/artboard/*/images/
