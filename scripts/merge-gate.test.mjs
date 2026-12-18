@@ -278,7 +278,7 @@ test("completion rechecks each linked PR with its own concurrency key", () => {
   assert.match(workflow, /PR_NUMBER:.*matrix\.pr/);
 });
 
-test("the recheck looks for the name the gate gives its run", () => {
+test("the recheck finds ruleset runs through the repository run list", () => {
   const read = (name) =>
     readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
   // Unquoted, YAML reads ` #` as the start of a comment and drops the number.
@@ -286,7 +286,39 @@ test("the recheck looks for the name the gate gives its run", () => {
     read("merge-gate.yml"),
     /^run-name: "Merge gate #\$\{\{ github\.event\.pull_request\.number \}\}"$/m,
   );
-  assert.match(read("merge-gate-recheck.yml"), /RUN_NAME="Merge gate #\$PR_NUMBER"/);
+  const recheck = read("merge-gate-recheck.yml");
+  assert.match(recheck, /actions\/runs\?event=pull_request/);
+  assert.match(recheck, /actions\/runs\/\$run_id\/rerun/);
+  assert.doesNotMatch(recheck, /actions\/workflows\/merge-gate/);
+  const filter = recheck.split('--argjson number "$PR_NUMBER" \'')[1].split("'")[0];
+  const run = {
+    event: "pull_request",
+    path: ".github/workflows/merge-gate.yml",
+    repository: { id: 1343438200 },
+    head_repository: { id: 1343438200 },
+    head_sha: HEAD,
+    pull_requests: [{ number: 8 }],
+    workflow_id: 457616143,
+    run_number: 1,
+    id: 1,
+  };
+  const rule = { ...run, workflow_id: 999, id: 2 };
+  const out = execFileSync(
+    "jq",
+    ["-sr", "--arg", "sha", HEAD, "--argjson", "number", "8", filter],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        workflow_runs: [
+          run,
+          rule,
+          { ...rule, id: 3, run_number: 2 },
+          { ...rule, id: 4, run_number: 3, pull_requests: [{ number: 9 }] },
+        ],
+      }),
+    },
+  );
+  assert.deepEqual(out.trim().split("\n").sort(), ["1", "3"]);
 });
 
 test("CI and title results belong to the latest run for this PR and head", () => {
@@ -503,11 +535,31 @@ test("only a verdict that opens the review counts", () => {
 test("only request native squash auto-merge for the owner's required gate", () => {
   const gate = {
     name: "merge-gate",
-    isRequired: true,
+    isRequired: false,
     conclusion: null,
+    checkSuite: {
+      databaseId: 22,
+      workflowRun: {
+        databaseId: 33,
+        file: { repositoryName: "rome-os/rome", path: ".github/workflows/merge-gate.yml" },
+        workflow: { databaseId: 999 },
+      },
+    },
+  };
+  const ordinary = {
+    ...gate,
     checkSuite: { workflowRun: { workflow: { databaseId: 457616143 } } },
   };
-  const contexts = { pageInfo: { hasNextPage: false }, nodes: [gate] };
+  const contexts = { pageInfo: { hasNextPage: false }, nodes: [ordinary, gate] };
+  const runData = {
+    id: 33,
+    workflow_id: 999,
+    check_suite_id: 22,
+    path: ".github/workflows/merge-gate.yml",
+    head_sha: HEAD,
+    event: "pull_request",
+    pull_requests: [{ number: 1, base: { ref: "main" } }],
+  };
   const pullRequest = {
     id: "PR_1",
     state: "OPEN",
@@ -538,6 +590,7 @@ test("only request native squash auto-merge for the owner's required gate", () =
     gh() {
       case "$*" in
         *rules/branches/main*) printf '%s' "$RULES" ;;
+        *actions/runs/33*) printf '%s' "$RUN" ;;
         *mutation*) printf '%s' "$*" ;;
         *) printf '%s' "$RESPONSE" ;;
       esac
@@ -551,6 +604,7 @@ test("only request native squash auto-merge for the owner's required gate", () =
         env: {
           PATH: process.env.PATH,
           RULES: JSON.stringify([rule]),
+          RUN: JSON.stringify(runData),
           RESPONSE: JSON.stringify({ data }),
         },
       },
@@ -573,7 +627,12 @@ test("only request native squash auto-merge for the owner's required gate", () =
     [pullRequest, "timelineItems", { nodes: [{ __typename: "AutoMergeDisabledEvent" }] }],
     [pullRequest, "headRefOid", "new"],
     [repository, "autoMergeAllowed", false],
-    [gate, "isRequired", false],
+    [contexts, "nodes", [ordinary]],
+    [runData, "check_suite_id", 42],
+    [runData, "head_sha", "other"],
+    [runData, "pull_requests", []],
+    [runData, "workflow_id", 457616143],
+    [gate.checkSuite.workflowRun.file, "repositoryName", "other/rome"],
     [gate, "conclusion", "SKIPPED"],
     [contexts, "nodes", [gate, gate]],
     [contexts, "nodes", []],

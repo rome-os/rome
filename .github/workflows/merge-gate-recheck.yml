@@ -39,6 +39,7 @@ jobs:
       || github.event.label.name == 'needs-human'
       || github.event.label.name == 'human-approved')
       || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number
+      && !(github.event.workflow_run.name == 'PR title' && github.event.action == 'in_progress')
     strategy:
       fail-fast: false
       matrix:
@@ -67,23 +68,27 @@ jobs:
           ' >/dev/null; then
             exit 0
           fi
-          RUN_NAME="Merge gate #$PR_NUMBER"
-          # Two pull requests can share a head commit, and a reopened one has
-          # an older run for the same commit. The newest run with this pull
-          # request's name is the one GitHub reads.
-          run_id="$(gh api "repos/$GH_REPO/actions/workflows/merge-gate.yml/runs?head_sha=$HEAD_SHA&per_page=100" \
-            --jq "[.workflow_runs[] | select(.display_title == \"$RUN_NAME\")] | sort_by(.created_at) | last | .id // empty")"
-          if [ -z "$run_id" ]; then
-            # The gate has not started for this commit. When it does, it reads
-            # the pull request as it is then.
-            echo "::notice::No merge gate run named '$RUN_NAME' for $HEAD_SHA yet."
-            exit 0
-          fi
-          # GitHub refuses to re-run a run that has not finished, and a run that
-          # started before this event may have missed it.
-          gh run watch "$run_id" >/dev/null
-          if ! gh run rerun "$run_id"; then
-            # GitHub re-runs a run 50 times at most, and for 30 days.
-            echo "::error::Could not re-run the merge gate. Push a commit, or close and reopen the pull request, to get a fresh run."
-            exit 1
-          fi
+          # The filename endpoint omits runs that organization rules launch.
+          # Refresh the latest run per workflow, including the ordinary one.
+          ids=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
+            jq -sr --arg sha "$HEAD_SHA" --argjson number "$PR_NUMBER" '
+              [.[].workflow_runs[] | select(
+                .event == "pull_request" and .head_sha == $sha and
+                .repository.id == 1343438200 and .head_repository.id == 1343438200 and
+                (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
+                any(.pull_requests[]; .number == $number))]
+              | group_by(.workflow_id)[] | max_by(.run_number) | .id')
+          failed=0
+          for run_id in $ids; do
+            # A run already in flight may have missed this event.
+            while true; do
+              status=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .status)
+              [[ "$status" == completed ]] && break
+              sleep 5
+            done
+            if ! gh api -X POST "repos/$GH_REPO/actions/runs/$run_id/rerun"; then
+              echo "::error::Could not re-run the gate. Push a commit or reopen the PR."
+              failed=1
+            fi
+          done
+          exit "$failed"

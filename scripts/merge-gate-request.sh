@@ -23,8 +23,8 @@ query($n:Int!) {
       commits(last:1) { nodes { commit { oid statusCheckRollup {
         contexts(first:100) { pageInfo { hasNextPage } nodes {
           ... on CheckRun {
-            name conclusion isRequired(pullRequestNumber:$n)
-            checkSuite { workflowRun { workflow { databaseId } } }
+            name conclusion
+            checkSuite { databaseId workflowRun { databaseId file { repositoryName path } workflow { databaseId } } }
           }
         } }
       } } } }
@@ -32,22 +32,27 @@ query($n:Int!) {
   }
 }')
 
-# A skipped check counts as green on GitHub. A teammate's skip must never
-# stand in for this author's gate on a shared commit.
-if ! jq -e '
+# Ruleset runs have a different workflow ID from the ordinary workflow.
+# isRequired describes status checks and can be false for a ruleset workflow.
+if ! gate=$(jq -ce '
   .data | .repository as $repo | $repo.pullRequest as $pr |
   $pr.commits.nodes[0].commit as $commit | $commit.statusCheckRollup.contexts as $checks |
-  .viewer.login == "zhangfand" and $pr.author.login == "zhangfand" and
+  select(.viewer.login == "zhangfand" and $pr.author.login == "zhangfand" and
   $pr.headRepository.nameWithOwner == "rome-os/rome" and $pr.baseRefName == "main" and
   $repo.autoMergeAllowed and $repo.squashMergeAllowed and $pr.viewerCanEnableAutoMerge and
   $pr.state == "OPEN" and $pr.isDraft == false and $pr.autoMergeRequest == null and
   $pr.timelineItems.nodes == [] and
-  $pr.headRefOid == $commit.oid and $checks.pageInfo.hasNextPage == false and
-  ([$checks.nodes[] | select(.name == "merge-gate")] |
-    length == 1 and .[0].isRequired and
-    .[0].checkSuite.workflowRun.workflow.databaseId == 457616143 and
-    .[0].conclusion != "SKIPPED" and .[0].conclusion != "NEUTRAL")
-' <<<"$result" >/dev/null; then
+  $pr.headRefOid == $commit.oid and $checks.pageInfo.hasNextPage == false) |
+  [$checks.nodes[] | select(.name == "merge-gate" and
+    (.checkSuite.workflowRun.workflow.databaseId | type) == "number" and
+    .checkSuite.workflowRun.workflow.databaseId != 457616143 and
+    .checkSuite.workflowRun.file.repositoryName == "rome-os/rome" and
+    .checkSuite.workflowRun.file.path == ".github/workflows/merge-gate.yml")] |
+  select(length == 1) | .[0] |
+  select(.conclusion != "SKIPPED" and .conclusion != "NEUTRAL") |
+  {sha:$pr.headRefOid, suite:.checkSuite.databaseId, run:.checkSuite.workflowRun.databaseId,
+    workflow:.checkSuite.workflowRun.workflow.databaseId}
+' <<<"$result"); then
   echo "No request. Check the trial author, repository settings and required merge-gate run."
   exit 0
 fi
@@ -61,6 +66,18 @@ if ! jq -e '
     .ref == "refs/heads/main" and .sha == null)
 ' <<<"$rules" >/dev/null; then
   echo "No request. The active rules must require merge-gate.yml from rome-os/rome main."
+  exit 0
+fi
+
+run_id=$(jq -er '.run | numbers' <<<"$gate")
+run=$(gh api "repos/rome-os/rome/actions/runs/$run_id")
+if ! jq -e --argjson gate "$gate" --argjson number "$1" '
+  .event == "pull_request" and .head_sha == $gate.sha and .id == $gate.run and
+  .workflow_id == $gate.workflow and .check_suite_id == $gate.suite and
+  (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
+  any(.pull_requests[]; .number == $number and .base.ref == "main")
+' <<<"$run" >/dev/null; then
+  echo "No request. The ruleset run does not match this PR and commit."
   exit 0
 fi
 

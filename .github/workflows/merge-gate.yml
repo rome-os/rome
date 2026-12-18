@@ -1,6 +1,5 @@
 name: Merge gate
 
-# The recheck workflow finds a pull request's run by this name.
 run-name: "Merge gate #${{ github.event.pull_request.number }}"
 
 # Decides whether a pull request may merge without a person. Once `main`
@@ -28,7 +27,7 @@ permissions:
 # run reads the pull request as it is when the run starts, so the last one to
 # finish, which is the one GitHub reads, saw the latest state.
 concurrency:
-  group: merge-gate-${{ github.event.pull_request.number }}
+  group: merge-gate-${{ github.event.pull_request.number }}-${{ github.workflow_ref }}
   cancel-in-progress: false
 
 jobs:
