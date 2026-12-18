@@ -471,6 +471,8 @@ class Workspace(
     suspend fun deleteTopic(chatId: String, stoppingWork: Boolean): Boolean {
         if (runCatching { api.deleteChat(chatId, stoppingWork) }.isFailure) return false
         dropTopic(chatId)
+        // Gone for good: its messages kept on the phone go too. An archived chat keeps them.
+        transcripts?.remove(chatId)
         _archived.value = _archived.value.filter { it.id != chatId }
         return true
     }

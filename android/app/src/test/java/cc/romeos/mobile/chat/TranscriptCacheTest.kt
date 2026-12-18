@@ -102,6 +102,18 @@ class TranscriptCacheTest {
         assertNull(cache().mainChat())
     }
 
+    @Test fun aChatDeletedForGoodLosesItsKeptMessagesAndItsWaitingSave() = runBlocking {
+        val cache = cache()
+        cache.save("c1", listOf(msg("a")))
+        cache.written()
+        cache.save("c1", listOf(msg("a"), msg("b")))
+        cache.remove("c1")
+        cache.flush()
+        TranscriptCache.settle()
+        assertNull(cache().messages("c1"))
+        assertNull(cache.messages("c1"))
+    }
+
     @Test fun signOutRemovesEveryRomesChatsAfterTheWritesBeforeIt() = runBlocking {
         val one = cache()
         val two = cache("two.example.com")

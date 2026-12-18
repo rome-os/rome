@@ -24,6 +24,7 @@ import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
 import cc.romeos.mobile.settings.LanguageSync
+import cc.romeos.mobile.ui.DiagramRenderer
 import cc.romeos.mobile.ui.StackGameLaunch
 import cc.romeos.mobile.update.AppUpdater
 import cc.romeos.mobile.update.ReleaseFeed
@@ -175,6 +176,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     private var opening: Job? = null
 
+    /**
+     * The workspace an open is starting, until it shows. A sign-out meanwhile closes it at once, so
+     * its last writes land before the wipe, not after it.
+     */
+    private var starting: Workspace? = null
+
     /** Starts an open, replacing the one under way. */
     private fun opening(block: suspend CoroutineScope.() -> Unit): Job {
         opening?.cancel()
@@ -260,7 +267,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         TranscriptCache.removeAll(transcriptRoot)
         val app = getApplication<Application>()
         val images = SingletonImageLoader.get(app)
-        viewModelScope.launch(Dispatchers.IO) { ImageAuth.forget(app, images) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ImageAuth.forget(app, images)
+            DiagramRenderer.forgetAll(app)
+        }
     }
 
     // Instances
@@ -421,6 +431,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
         val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore, transcripts = transcripts, covered = true)
+        starting = workspace
         var shown = false
         try {
             workspace.load()
@@ -436,6 +447,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // Restarting into the upgrade this phone started: it opens again once the upgrade lands.
             _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(Phase.NoRome.Wait.Updating) else Phase.Failed(null)
         } finally {
+            if (starting === workspace) starting = null
             if (!shown) workspace.close()
         }
     }
@@ -494,6 +506,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun closeWorkspace() {
+        starting?.close()
+        starting = null
         (_phase.value as? Phase.Ready)?.workspace?.close()
         ImageAuth.session = null
     }

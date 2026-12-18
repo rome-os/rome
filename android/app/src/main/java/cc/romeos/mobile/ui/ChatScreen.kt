@@ -425,7 +425,7 @@ fun ChatScreen(
                             store = store,
                             workspace = workspace,
                             running = state.running,
-                            loaded = state.loaded,
+                            loaded = state.readOnce,
                             replyTo = replyTo,
                             inThread = layer != null,
                             onCancelReply = { replyTo = null },

@@ -30,6 +30,12 @@ import kotlinx.serialization.json.JsonObject
 data class ChatState(
     val rows: List<Row> = emptyList(),
     val loaded: Boolean = false,
+    /**
+     * A read of the server's newest page worked (or the chat is known to be empty): only then are
+     * the unsent messages kept as drafts checked against what got through. Rows kept on the phone
+     * show the chat (`loaded`) but say nothing of sends since.
+     */
+    val readOnce: Boolean = false,
     val failed: Boolean = false,
     val hasOlder: Boolean = false,
     val loadingOlder: Boolean = false,
@@ -128,8 +134,13 @@ class ChatStore(
     private var making: Job? = null
     /** The read of the kept messages [showCached] started; one per store. */
     private var cacheRead: Job? = null
-    /** The messages shown came from [cache]: the first read sets the paging and replaces what it covers. */
-    private var fromCache = false
+    /**
+     * The ids of the messages the kept copy showed, until a read replaced it: the first read sets the
+     * paging and drops those it no longer lists. Live messages that came meanwhile stay.
+     */
+    private var cachedIds: Set<String>? = null
+    /** The server said the chat does not exist: nothing kept of it shows. */
+    private var gone = false
     /** The messages last handed to [cache], so only a change is kept again. */
     private var kept: List<ChatMessage> = messages
 
@@ -171,7 +182,7 @@ class ChatStore(
 
     /** `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read. */
     fun start(empty: Boolean = false) {
-        if (blank || empty) publish { it.copy(loaded = true) }
+        if (blank || empty) publish { it.copy(loaded = true, readOnce = true) }
         if (blank) return
         showCached()
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
@@ -189,11 +200,13 @@ class ChatStore(
         if (_state.value.loaded || messages.isNotEmpty() || cacheRead != null) return
         cacheRead = scope.launch {
             val found = cache.messages(sessionId)
-            if (found == null || stopped || _state.value.loaded || messages.isNotEmpty()) return@launch
-            messages = found
-            kept = found
+            if (found == null || stopped || gone || _state.value.loaded) return@launch
+            // Live messages that came before the kept copy join it by id; only then is anything kept again.
+            val live = messages
+            messages = live.fold(found) { held, message -> Transcript.mergeLive(held, message) }
+            if (live.isEmpty()) kept = messages
             cursor = null
-            fromCache = true
+            cachedIds = found.map { it.id }.toSet()
             publish { it.copy(loaded = true, failed = false, hasOlder = false) }
         }
     }
@@ -315,9 +328,9 @@ class ChatStore(
                     // Replies a read brings count like live ones; the first read only shows the chat.
                     val arrived = _state.value.loaded && page.messages.any { it.id !in known && !it.isUser && !it.isTrace }
                     // The server wins over the copy kept on the phone: a kept message the page does not hold was deleted.
-                    val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null, dropsUnlisted = fromCache)
-                    if (merged.restarted || !_state.value.loaded || fromCache) cursor = page.nextCursor
-                    fromCache = false
+                    val merged = Transcript.mergeLatest(messages, page.messages, page.nextCursor != null, dropping = cachedIds.orEmpty())
+                    if (merged.restarted || !_state.value.loaded || cachedIds != null) cursor = page.nextCursor
+                    cachedIds = null
                     messages = merged.messages
                     if (thread?.catchUp(page.messages) == true) loadThread(ThreadFocus.Side.After, reconcile = true)
                     if (openRead != null && !openFetched) {
@@ -329,6 +342,7 @@ class ChatStore(
                         val running = turns?.any { turn -> turn.quiet != true } ?: it.running
                         it.copy(
                             loaded = true,
+                            readOnce = true,
                             failed = false,
                             hasOlder = cursor != null,
                             running = running,
@@ -339,6 +353,17 @@ class ChatStore(
                     markRead()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
+                    // The chat is gone from the server: its kept copy goes too, from the screen and the phone.
+                    if ((e as? ApiException)?.status == 404) {
+                        gone = true
+                        cache?.remove(sessionId)
+                        if (cachedIds != null) {
+                            cachedIds = null
+                            messages = emptyList()
+                            kept = messages
+                            publish { it.copy(loaded = false) }
+                        }
+                    }
                     publish { it.copy(failed = !it.loaded) }
                 }
             } while (refreshAgain)
@@ -760,7 +785,9 @@ class ChatStore(
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
         _state.update { change(it).copy(rows = rows, unread = unread, thread = threadView(rows)) }
-        if (cache != null && !blank && messages !== kept) {
+        // Only a shown chat is kept (never a live message alone over the kept copy), and never by a
+        // store that left the screen, whose late read would write over the one that replaced it.
+        if (cache != null && !blank && !stopped && _state.value.loaded && messages !== kept) {
             kept = messages
             cache.save(sessionId, messages)
         }

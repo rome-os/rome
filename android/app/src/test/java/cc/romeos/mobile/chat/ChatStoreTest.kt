@@ -126,6 +126,105 @@ class ChatStoreTest {
         store.stop()
     }
 
+    private fun insert(id: String) = socket!!.send(
+        """{"type":"event","topic":"chat.session:c1","event":"message_insert","data":{"id":"$id","sessionId":"c1","turnId":"t2","role":"assistant","content":"[{\"type\":\"text\",\"content\":\"$id\"}]","createdAt":"2026-12-17T10:01:00Z"}}""",
+    )
+
+    @Test fun aLiveReplyWhileTheFirstReadIsOutStaysWhenAnOlderPageLands() = runBlocking {
+        cache().apply { save("c1", kept("k1", "deleted")) }.close()
+        TranscriptCache.settle()
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        // The server read its page before the reply came.
+        answer("/api/chat/sessions/c1/messages", page("k1"))
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        insert("live")
+        waitFor { ids(store) == listOf("k1", "deleted", "live") }
+        pageHeld.countDown()
+        waitFor { ids(store) == listOf("k1", "live") }
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("k1", "live"), cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    @Test fun keptRowsShowTheChatButOnlyTheServersPageChecksTheUnsentDrafts() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer("/api/chat/sessions/c1/messages", page("k1"))
+        val store = store(cache = cache())
+        store.start()
+        waitFor { store.state.value.loaded }
+        assertFalse(store.state.value.readOnce)
+        pageHeld.countDown()
+        waitFor { store.state.value.readOnce }
+        store.stop()
+    }
+
+    @Test fun aLiveReplyBeforeTheKeptCopyJoinsIt() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        answer("/api/chat/sessions/c1/messages", *Array(5) { json("{}", 503) })
+        val disk = TranscriptCache.holdDisk()
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { subscribed.any { it.contains("chat.session:c1") } }
+        insert("live")
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/messages" } }
+        delay(200)
+        disk.countDown()
+        store.cachedShown()
+        assertEquals(listOf("k1", "live"), ids(store))
+        assertFalse(store.state.value.failed)
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("k1", "live"), cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    @Test fun aStoreThatLeftTheScreenKeepsNothingOverTheOneThatReplacedIt() = runBlocking {
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        // A held read takes its answer once let go: the second store's read takes the first one.
+        answer("/api/chat/sessions/c1/messages", page("new"), page("old"))
+        val cache = cache()
+        val first = store(cache = cache)
+        first.start()
+        waitFor { requests.count { it.url.encodedPath == "/api/chat/sessions/c1/messages" } == 1 }
+        first.stop()
+        holdPage = null
+        val second = store(cache = cache)
+        second.start()
+        // The second read answers first, then the first store's.
+        waitFor { requests.count { it.url.encodedPath == "/api/chat/sessions/c1/messages" } == 2 }
+        pageHeld.countDown()
+        waitFor { ids(second) == listOf("new") }
+        delay(300)
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("new"), cache().messages("c1")!!.map { it.id })
+        second.stop()
+    }
+
+    @Test fun aChatTheServerNoLongerHasLosesItsKeptCopy() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        answer("/api/chat/sessions/c1/messages", json("""{"error":"Session not found"}""", 404))
+        val store = store(cache = cache())
+        store.start()
+        waitFor { store.state.value.failed }
+        assertTrue(ids(store).isEmpty())
+        TranscriptCache.settle()
+        assertEquals(null, cache().messages("c1"))
+        store.stop()
+    }
+
     @Test fun aReadThatLandsBeforeTheKeptCopyWins() = runBlocking {
         cache().apply { save("c1", kept("old")) }.close()
         TranscriptCache.settle()

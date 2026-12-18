@@ -59,6 +59,14 @@ class TranscriptCache(
 
     // Writing
 
+    /** A chat deleted for good: its kept messages go, after the writes before. */
+    fun remove(chat: String) {
+        debounce.remove(chat)?.cancel()
+        pending.remove(chat)
+        val file = file(chat)
+        onDisk { file.delete() }
+    }
+
     /** Keeps the chat's newest [KEEP] messages, written a moment later. */
     fun save(chat: String, messages: List<ChatMessage>) {
         if (closed.get()) return

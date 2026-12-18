@@ -102,7 +102,7 @@ fun Composer(
     store: ChatStore,
     workspace: Workspace,
     running: Boolean,
-    /** The chat's messages are read: its unsent messages can come back. */
+    /** The server's page of the chat was read: its unsent messages can come back. */
     loaded: Boolean,
     replyTo: Quote?,
     /** A reply chain is in focus: a send with no reply picked goes to it. */
