@@ -14,8 +14,9 @@ final class DrawerOlderTests: XCTestCase {
         button.tap()
         XCTAssertTrue(header.waitForExistence(timeout: 10))
         waitOnScreen(app, header)
+        // Allow the same time as DrawerSwipeTests for a cold simulator to settle.
         expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: header)
-        waitForExpectations(timeout: 5)
+        waitForExpectations(timeout: 15)
     }
 
     /// The element is drawn inside the window, not slid away with the drawer.
