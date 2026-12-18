@@ -41,6 +41,7 @@ import { dirname, join } from "node:path";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { loadConfig } from "./config.js";
+import { RemoteMcp } from "./remote-mcp/index.js";
 import { createVoiceInputSource } from "./voice-input/index.js";
 import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
@@ -1743,6 +1744,15 @@ async function main() {
     channelSurface,
     connectionKindOfChannel,
   });
+  const remoteMcp = new RemoteMcp(
+    async () =>
+      (
+        await db
+          .select({ accountId: guardianAuth.accountId, email: guardianAuth.email })
+          .from(guardianAuth)
+          .limit(1)
+      )[0],
+  );
   const agentSessionManager = createSessions(
     {
       agentLoader,
@@ -3380,6 +3390,7 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
+      remoteMcp,
       agentNameEvents,
       personalData: personalDataRepo,
       deviceConnections: deviceConnectionsRepo,

@@ -7,6 +7,7 @@ import { COOKIE_NAME, verifySession } from "./auth.js";
 import { isLoopbackAddress } from "../lib/trusted-loopback.js";
 
 export interface GuardianSession {
+  cloudLogin?: true;
   userId: string;
   via: "cookie" | "loopback";
 }
@@ -38,7 +39,7 @@ export async function resolveGuardianSessionFromMaterial(
   db: DrizzleDb,
 ): Promise<GuardianSession | null> {
   const session = material.sessionToken ? verifySession(material.sessionToken) : null;
-  if (session) return { userId: session.userId, via: "cookie" };
+  if (session) return { ...session, via: "cookie" };
 
   // Same invariant as lib/trusted-loopback.ts: loopback peer + no XFF header
   // (every fronting proxy stamps XFF; a client can only add one, which demotes

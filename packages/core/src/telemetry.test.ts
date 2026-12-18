@@ -204,3 +204,10 @@ describe("withTracingSuppressed", () => {
     ).rejects.toThrow("refused");
   });
 });
+
+it("excludes both OAuth callback paths from incoming HTTP spans", async () => {
+  const { isMcpCallback } = await import("./telemetry.js");
+  expect(isMcpCallback("/api/remote-mcp/callback?code=secret")).toBe(true);
+  expect(isMcpCallback("/api/remote-mcp/callback/issuer?state=secret")).toBe(true);
+  expect(isMcpCallback("/api/remote-mcp/access")).toBe(false);
+});

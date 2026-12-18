@@ -216,7 +216,8 @@ export function oauthRoutes(deps: ApiDeps): Hono {
           ? "/"
           : "/onboard";
 
-      issueGuardianSession(c, guardian.userId);
+      // Linking a provider must preserve the existing Cloud subject and signed login claim.
+      if (!connecting || !existingSession) issueGuardianSession(c, guardian.userId);
       if (!connecting) deps.loginUsage.recordLogin("oauth");
 
       c.header("Cache-Control", "no-store");

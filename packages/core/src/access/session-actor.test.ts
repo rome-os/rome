@@ -67,10 +67,10 @@ describe("resolveSessionActorFromMaterial", () => {
     await seedSeat();
     // Cloud login mints the session with the Rome Cloud accountId as the subject.
     const actor = await resolveSessionActorFromMaterial(
-      material({ sessionToken: createSession(SEAT_ACCOUNT_ID) }),
+      material({ sessionToken: createSession(SEAT_ACCOUNT_ID, true) }),
       testDb.db,
     );
-    expect(actor).toMatchObject({ kind: "guardian", userId: SEAT_USER_ID });
+    expect(actor).toMatchObject({ kind: "guardian", userId: SEAT_USER_ID, cloudLogin: true });
   });
 
   it("falls back to the JWT subject when no seat row exists", async () => {

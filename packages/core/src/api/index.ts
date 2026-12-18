@@ -50,6 +50,7 @@ import { createWebchatRuntime, type WebchatRuntime } from "./routes/webchat.js";
 import { conciergeRoutes } from "./routes/concierge.js";
 import { chatTaskEvents, chatTaskListRoutes } from "./routes/task-list.js";
 import { settingsRoutes } from "./routes/settings.js";
+import { remoteMcpRoutes } from "./routes/remote-mcp.js";
 import { appKeysRoutes } from "./routes/app-keys.js";
 import { vaultRoutes } from "./routes/vault.js";
 import { uptimeRoutes } from "./routes/uptime.js";
@@ -210,6 +211,7 @@ export function buildApp(
   api.route("/", chatSettingsRoutes(deps));
   api.route("/", approvalsRoutes(deps));
   api.route("/", settingsRoutes(deps));
+  if (deps.remoteMcp) api.route("/remote-mcp", remoteMcpRoutes(deps.remoteMcp));
   api.route("/", voiceInputRoutes(deps));
   api.route("/", voiceConversationRoutes(deps));
   api.route("/", conciergeRoutes(deps));

@@ -1907,7 +1907,7 @@ describe("/api/auth/cloud/native/complete — guardian seat", () => {
 
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ cookie_name: COOKIE_NAME, role: "owner" });
-    expect(verifySession(body.session_token as string)).toEqual({ userId: "A" });
+    expect(verifySession(body.session_token as string)).toEqual({ userId: "A", cloudLogin: true });
   });
 
   it("lets in the new seat email and no longer the old one after a sign-in rebinds the seat", async () => {

@@ -55,8 +55,10 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-export function createSession(userId: string): string {
-  return jwt.sign({ userId }, loginSecret(), { expiresIn: SESSION_MAX_AGE_SECONDS });
+export function createSession(userId: string, cloudLogin = false): string {
+  return jwt.sign({ userId, cloudLogin: cloudLogin || undefined }, loginSecret(), {
+    expiresIn: SESSION_MAX_AGE_SECONDS,
+  });
 }
 
 export interface SessionEnvelope {
@@ -67,8 +69,8 @@ export interface SessionEnvelope {
 // Native callers need the same guardian session material that browser login
 // writes as a cookie. Decode the expiry from the signed token itself so the
 // JSON metadata and JWT can never drift.
-export function createGuardianSession(userId: string): SessionEnvelope {
-  return sessionEnvelope(createSession(userId));
+export function createGuardianSession(userId: string, cloudLogin = false): SessionEnvelope {
+  return sessionEnvelope(createSession(userId, cloudLogin));
 }
 
 function sessionEnvelope(token: string): SessionEnvelope {
@@ -123,8 +125,8 @@ export function createVisitorSessionEnvelope(
  * secure, sameSite, path, maxAge) stay identical across `/auth/login`,
  * `/oauth/redeem`, and `/onboard/create-account`.
  */
-export function issueGuardianSession(c: Context, userId: string): void {
-  const session = createGuardianSession(userId);
+export function issueGuardianSession(c: Context, userId: string, cloudLogin = false): void {
+  const session = createGuardianSession(userId, cloudLogin);
   setCookie(c, COOKIE_NAME, session.token, {
     httpOnly: true,
     secure: shouldSecureCookie(c.req.raw),
@@ -155,7 +157,7 @@ export function issueVisitorSession(
   );
 }
 
-export function verifySession(token: string): { userId: string } | null {
+export function verifySession(token: string): { userId: string; cloudLogin?: true } | null {
   try {
     const payload = jwt.verify(token, loginSecret()) as JwtPayload & {
       userId?: unknown;
@@ -163,7 +165,10 @@ export function verifySession(token: string): { userId: string } | null {
     };
     if (payload.kind !== undefined) return null;
     if (typeof payload.userId !== "string" || payload.userId === "") return null;
-    return { userId: payload.userId };
+    return {
+      userId: payload.userId,
+      ...(payload.cloudLogin === true ? { cloudLogin: true as const } : {}),
+    };
   } catch {
     return null;
   }

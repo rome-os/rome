@@ -443,7 +443,7 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
         await createGuardianSeat(identity);
       }
 
-      const session = createGuardianSession(identity.accountId);
+      const session = createGuardianSession(identity.accountId, true);
       deps.loginUsage.recordLogin("rome_cloud_native");
       return c.json({
         cookie_name: COOKIE_NAME,
@@ -1013,14 +1013,14 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     const guardian = await getGuardianAuthState(deps.db);
     if (!guardian.exists) {
       const conciergePath = await createGuardianSeat(identity);
-      issueGuardianSession(c, identity.accountId);
+      issueGuardianSession(c, identity.accountId, true);
       deps.loginUsage.recordLogin("rome_cloud");
       log.info("cloud login created the guardian seat and signed in", {
         accountId: identity.accountId,
       });
       return c.redirect(conciergePath ?? SUCCESS_PATH);
     }
-    issueGuardianSession(c, identity.accountId);
+    issueGuardianSession(c, identity.accountId, true);
     // A member who switches to the guardian's account leaves no member session behind.
     deleteCookie(c, VISITOR_COOKIE_NAME, {
       path: "/",

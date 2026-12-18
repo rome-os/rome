@@ -159,6 +159,9 @@ export function initTelemetry(processRole: TelemetryProcessRole = "main"): void 
     instrumentations: endpoint
       ? [
           getNodeAutoInstrumentations({
+            "@opentelemetry/instrumentation-http": {
+              ignoreIncomingRequestHook: (req) => isMcpCallback(req.url),
+            },
             // The runtime-node instrumentation is the sole source of the
             // `v8js.*` and `nodejs.eventloop.*` gauges. It samples on a fixed
             // timer regardless of activity, so it dominates metric ingestion
@@ -600,4 +603,15 @@ export function recordActionWorkerStartup(
     startTime: forkStartedAt,
   });
   span.end(nowMs);
+}
+
+// HTTP instrumentation records query strings before the route can redact them.
+export function isMcpCallback(url?: string) {
+  if (!url) return false;
+  try {
+    const path = new URL(url, "http://localhost").pathname;
+    return /^\/api\/remote-mcp\/callback(?:\/|$)/.test(path);
+  } catch {
+    return true;
+  }
 }
