@@ -55,6 +55,8 @@ export type RomeToolHandler = (
 
 /** A Rome tool with the handler that runs it. */
 export interface RomeTool extends RomeToolDefinition {
+  /** A resumed provider cannot discover this tool without a fresh thread. */
+  renewOnIntroduction?: boolean;
   handler: RomeToolHandler;
 }
 

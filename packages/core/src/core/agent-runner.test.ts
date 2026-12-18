@@ -3813,6 +3813,30 @@ describe("AgentRunner", () => {
         held.clear();
       });
 
+      it("renews once when a gated session tool becomes available on cold open", async () => {
+        const found = agentLoader.find("test-renewing")! as { definition: AgentDefinition };
+        const original = found.definition;
+        try {
+          found.definition = {
+            ...original,
+            policy: { ...original.policy, freshSessionOnSetupChange: false },
+          };
+          const runner = renewingRunner(new MockModelProvider(replies(3)));
+          const first = await turn(runner);
+          sessionTools.push({
+            ...tool("Discover tools"),
+            name: "discover",
+            renewOnIntroduction: true,
+          });
+          const enabled = await turn(runner);
+          expect(enabled).toBeTruthy();
+          expect(enabled).not.toBe(first);
+          expect(await turn(runner)).toBe(enabled);
+        } finally {
+          found.definition = original;
+        }
+      });
+
       it("keeps the session while the setup is unchanged", async () => {
         const runner = renewingRunner(new MockModelProvider(replies(2)));
         const first = await turn(runner);

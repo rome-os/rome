@@ -65,6 +65,8 @@ export interface TurnFacts {
   turnId(): string | undefined;
   /** False once interrupted or closing. Absent facts cannot grant a task handoff. */
   live?(): boolean;
+  /** Only the user input that owns this turn, never a session fallback. */
+  userThread?(): ThreadContext | undefined;
   /** Pins the live source before async task setup. Same-person supersession may
    * continue it. Stop, close, or a changed person or chat revokes it for good. */
   captureTaskInputLiveness?(): () => boolean;

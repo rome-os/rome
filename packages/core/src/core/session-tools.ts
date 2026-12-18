@@ -17,6 +17,7 @@ export interface SessionToolContext {
   getTurnId(): string | undefined;
   /** False as soon as the current turn stops, even during cleanup. */
   live?(): boolean;
+  getUserThread?(): ThreadContext | undefined;
   getTurnSharedContext?(): Record<string, unknown> | undefined;
   /** The running turn's thread, else the session's. */
   getThreadContext(): ThreadContext | undefined;

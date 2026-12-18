@@ -976,6 +976,7 @@ interface TurnExecRefs {
   sessionId: string;
   getRomeSessionId: () => string;
   getTurnId: () => string | undefined;
+  userThread?: () => ThreadContext | undefined;
   getThreadContext: () => ThreadContext | undefined;
   getSharedContext: () => Record<string, unknown> | undefined;
   /**
@@ -1224,7 +1225,7 @@ function sessionSetupOf(
     deferTool,
     romeTools,
     async fingerprint(key, opening) {
-      if (isSubagent || !policy.freshSessionOnSetupChange) return undefined;
+      if (isSubagent) return undefined;
       // Facts of no turn: the tools only list their names and schemas here.
       const turn: TurnFacts = {
         agentName: key.agentName,
@@ -1242,6 +1243,16 @@ function sessionSetupOf(
         reportedTask: () => undefined,
         inTurn: (fn) => fn(),
       };
+      const sessionTools = await sessionToolsOf(deps, policy)(turn, true);
+      if (!policy.freshSessionOnSetupChange) {
+        // Only renew when the provider needs newly available definitions.
+        // Losing access is enforced live and must not reset the conversation.
+        const required = sessionTools
+          .filter((tool) => tool.renewOnIntroduction)
+          .map((tool) => tool.name)
+          .sort();
+        return required.length ? JSON.stringify(required) : undefined;
+      }
       const tools = romeTools(
         turn,
         async () => {
@@ -1249,7 +1260,7 @@ function sessionSetupOf(
         },
         {
           hasSpeaker: true,
-          sessionTools: await sessionToolsOf(deps, policy)(turn, true),
+          sessionTools,
           defers: true,
         },
       );
@@ -1673,6 +1684,7 @@ async function openSession(
     sessionId,
     getRomeSessionId: () => impl.currentTurnRomeSessionIdRef,
     getTurnId: () => impl.currentTurnId,
+    userThread: () => impl.currentUserThread,
     // The session's tools are built while it first opens, before `impl`
     // exists, and read the place it opens in then.
     getThreadContext: () =>
@@ -1709,6 +1721,7 @@ async function openSession(
     ...(policy.appOnly ? { app: init.appId ?? null } : {}),
     widgets,
     turnId: refs.getTurnId,
+    userThread: refs.userThread,
     threadContext: refs.getThreadContext,
     sharedContext: refs.getSharedContext,
     pushLevel,
@@ -2696,6 +2709,12 @@ class AgentSessionImpl implements AgentSession {
 
   get providerId(): ProviderId {
     return this.modelSession.providerId;
+  }
+
+  get currentUserThread(): ThreadContext | undefined {
+    // A worker summon can resume the same runtime by ID. Its submission
+    // is a system turn, even on a warm session opened by a person.
+    return this.currentSink?.initiatedBy === "user" ? this.currentSink.threadContext : undefined;
   }
 
   get currentTurnThreadContextRef(): ThreadContext | undefined {

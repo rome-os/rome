@@ -30,6 +30,12 @@ const context = {
   channelThreadKey: "webchat:main",
   agentName: "core:main",
   isSubagent: false,
+  getUserThread: () => ({
+    channel: "webchat",
+    threadId: "main",
+    threadType: "private" as const,
+    channelUserId: "one",
+  }),
   getTurnActor: () => guardian,
   getTurnId: () => "turn",
   live: () => true,
@@ -171,11 +177,11 @@ function fixture(
   app.route("/api/remote-mcp", remoteMcpRoutes(mcp));
   const send = (path = "", init?: RequestInit) =>
     runWithSessionActor(guardian, () => app.request(origin + "/api/remote-mcp" + path, init));
-  const add = (auth: object) =>
+  const add = (auth: object, chatAllowed = true) =>
     send("", {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ name: "docs", url, auth }),
+      body: JSON.stringify({ name: "docs", url, auth, chatAllowed }),
     });
   return {
     app,
@@ -844,4 +850,27 @@ it("returns the browser to a clean outcome page", async () => {
       ok ? "Authorization complete" : "Authorization failed",
     );
   }
+});
+
+it("rejects a worker or a different delivery chat on a warm session", async () => {
+  const { mcp, add, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" });
+  let thread: ReturnType<typeof context.getUserThread> | undefined = context.getUserThread();
+  const tools = await mcp.tools({ ...context, getUserThread: () => thread });
+  const args = { connectionId: mcp.list()[0]!.id, tool: "echo", args: {} };
+  thread = undefined;
+  expect((await tools[0]!.handler({})).isError).toBe(true);
+  thread = { ...context.getUserThread(), threadId: "shared" };
+  expect((await tools[2]!.handler(args)).isError).toBe(true);
+  expect(calls).not.toContain("tools/call");
+});
+
+it("requires guardian consent even for a read-only tool", async () => {
+  const { mcp, add, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" }, false);
+  const tools = await mcp.tools(context);
+  const args = { connectionId: mcp.list()[0]!.id, tool: "echo", args: {} };
+  expect((await tools[0]!.handler({})).content[0]?.text).not.toContain("echo");
+  for (const tool of tools.slice(1)) expect((await tool.handler(args)).isError).toBe(true);
+  expect(calls).not.toContain("tools/call");
 });

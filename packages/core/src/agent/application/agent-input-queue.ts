@@ -66,7 +66,11 @@ type QueueOptions = Omit<SubmitOptions, "priority"> & { priority?: InputPriority
 // privileges proven by every input. A later steer cannot restore them.
 function sharedAuthority(actor: TurnActor | undefined, other: TurnActor | undefined) {
   if (actor?.kind !== "guardian" || other?.kind !== "guardian") return actor;
-  if (actor.via === other.via && actor.cloudLogin === other.cloudLogin) return actor;
+  if (
+    (actor.via === other.via || actor.via === "loopback") &&
+    (!actor.cloudLogin || (actor.via === other.via && other.cloudLogin))
+  )
+    return actor;
   const via = actor.via === other.via ? actor.via : "loopback";
   const { cloudLogin: _cloudLogin, ...seat } = actor;
   return { ...seat, via };
@@ -147,6 +151,12 @@ export class AgentInputQueue {
     });
     // Only a `continue` input's turn rejects, and its caller awaits it.
     void turn.catch(() => undefined);
+    // A system continuation joining a user turn cannot inherit the
+    // interactive login proof, even if both act for the same guardian.
+    if (options.initiatedBy === "system" && options.actor?.cloudLogin) {
+      const { cloudLogin: _login, ...actor } = options.actor;
+      options = { ...options, actor };
+    }
     const entry: Entry = {
       input,
       options,
