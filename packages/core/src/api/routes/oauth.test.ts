@@ -66,11 +66,11 @@ rs.mock("../../connections/oauth/oauth-providers.js", () => ({
 }));
 
 import { createTestDb } from "../../test/db.js";
+import { verifySession, issueGuardianSession } from "../../access/auth.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
 import type { ApiDeps } from "../deps.js";
-import { verifySession } from "../../access/auth.js";
 import { oauthRoutes } from "./oauth.js";
 
 // A fresh drizzle-backed connections repository per test;
@@ -116,6 +116,20 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
   });
   afterEach(() => {
     while (openDbs.length) openDbs.pop()?.();
+  });
+
+  it("preserves the signed Cloud cookie when connecting a provider", async () => {
+    rs.mocked(verifySession).mockReturnValueOnce({ userId: "cloud-id", cloudLogin: true });
+    redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
+      intent: "connect",
+      provider: "github",
+      profile: { login: "octocat" },
+      tokens: { accessToken: "gho_redeemed", scope: "repo" },
+      metadata: null,
+    });
+    const res = await postRedeem(makeDeps(makeRegistry()));
+    expect(res.status).toBe(200);
+    expect(issueGuardianSession).not.toHaveBeenCalled();
   });
 
   it("github: writes the ledger only; grant authorized with profile; custody materializes off the transition", async () => {

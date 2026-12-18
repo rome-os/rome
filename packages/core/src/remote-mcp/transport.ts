@@ -1,3 +1,4 @@
+import { withTracingSuppressed } from "../telemetry.js";
 import { lookup } from "node:dns";
 import { isIP } from "node:net";
 import { Agent } from "undici";
@@ -45,7 +46,8 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
       redirect: "error",
       signal: init?.signal ? AbortSignal.any([deadline.signal, init.signal]) : deadline.signal,
     };
-    const response = await fetch(input, options);
+    // Even the path can contain a signed credential. Suppress Undici URL attributes.
+    const response = await withTracingSuppressed(() => fetch(input, options));
     // Only the standalone notifications stream can outlive the request
     // deadline. Its lifetime is still bounded by disconnect.
     if (

@@ -31,9 +31,16 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
       return c.json({ error: "MCP connection failed" }, 422);
     }
   });
-  app.get("/callback", async (c) => {
+  app.get("/callback/:issuerPath?", async (c) => {
     c.header("Referrer-Policy", "no-referrer");
-    const ok = await mcp.finish(c.req.query("state") ?? "", c.req.query("code"));
+    if (["state", "code", "iss"].some((key) => (c.req.queries(key)?.length ?? 0) > 1))
+      return c.json({ ok: false }, 400);
+    const ok = await mcp.finish(
+      c.req.query("state") ?? "",
+      c.req.query("code"),
+      c.req.query("iss"),
+      c.req.param("issuerPath"),
+    );
     if (c.req.header("accept")?.includes("text/html")) return c.redirect("/settings/mcp", 303);
     return c.json({ ok }, ok ? 200 : 400);
   });
@@ -52,7 +59,12 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "Invalid arguments" }, 400);
     if (!mcp.has(c.req.param("id"))) return c.json({ error: "Connection expired" }, 409);
-    return c.json(await mcp.call(c.req.param("id"), body.data.tool, body.data.args));
+    return c.json(
+      await mcp.call(c.req.param("id"), body.data.tool, body.data.args, {
+        actor: enteredPerson(c),
+        live: () => !c.req.raw.signal.aborted,
+      }),
+    );
   });
   app.delete("/:id", async (c) => {
     if (!mcp.has(c.req.param("id"))) return c.json({ error: "Connection expired" }, 409);

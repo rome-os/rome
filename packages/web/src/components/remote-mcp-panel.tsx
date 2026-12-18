@@ -256,7 +256,7 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
           {t("mcp.error")}
         </p>
       )}
-      {s.status === "failed" && s.auth === "oauth" && (
+      {s.status === "failed" && (
         <div className="border-t border-border p-4">
           <Button disabled={pending} onClick={() => void updateConnection(true)}>
             {t("mcp.reconnect")}

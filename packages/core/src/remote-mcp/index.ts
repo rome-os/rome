@@ -1,8 +1,12 @@
 import { checkAccountGate } from "@rome-os/libs/feature-flags";
 import type { SessionActor } from "../access/session-actor.js";
-import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   auth,
   UnauthorizedError,
@@ -66,14 +70,40 @@ class Grant implements OAuthClientProvider {
   discoveryState() {
     return this.discovery && structuredClone(this.discovery);
   }
-  readonly nonce = randomUUID();
-  readonly expires = Date.now() + 600000;
+  nonce?: string;
+  expires = 0;
+  // A shared redirect requires RFC 9207 issuer identification. Otherwise
+  // register a separate callback path for each authorization server.
+  private get issuerPath() {
+    const metadata = this.discovery?.authorizationServerMetadata;
+    if (
+      !metadata ||
+      this.manual ||
+      ("authorization_response_iss_parameter_supported" in metadata &&
+        metadata.authorization_response_iss_parameter_supported === true)
+    )
+      return undefined;
+    return createHash("sha256").update(metadata.issuer).digest("hex");
+  }
+  get redirectUrl() {
+    return this.issuerPath ? this.callback + "/" + this.issuerPath : this.callback;
+  }
+  accepts(issuer: string | undefined, path: string | undefined) {
+    const expected = this.discovery?.authorizationServerMetadata?.issuer;
+    return (
+      !!expected &&
+      path === this.issuerPath &&
+      (issuer === undefined ? !!path : issuer === expected)
+    );
+  }
+  private readonly manual: boolean;
   authorize?: string;
   constructor(
-    readonly redirectUrl: string,
+    private readonly callback: string,
     private readonly onReauthorize: () => void,
     clientId?: string,
   ) {
+    this.manual = !!clientId;
     if (clientId) this.client = { client_id: clientId };
   }
   get clientMetadata() {
@@ -86,6 +116,8 @@ class Grant implements OAuthClientProvider {
     };
   }
   state() {
+    this.nonce = randomUUID();
+    this.expires = Date.now() + 600000;
     return this.nonce;
   }
   clientInformation() {
@@ -106,6 +138,11 @@ class Grant implements OAuthClientProvider {
   saveCodeVerifier(value: string) {
     this.verifier = value;
   }
+  invalidateCredentials() {
+    this.token = undefined;
+    this.onReauthorize();
+    throw new UnauthorizedError();
+  }
   redirectToAuthorization(url: URL) {
     if (!publicEndpoint(url)) throw new Error("Invalid authorization endpoint");
     if (this.token) {
@@ -117,6 +154,7 @@ class Grant implements OAuthClientProvider {
 }
 
 type Connection = {
+  callback: string;
   abort: AbortController;
   id: string;
   input: Input;
@@ -126,7 +164,14 @@ type Connection = {
   status: "connecting" | "authorizing" | "ready" | "failed";
 };
 
+type Caller = { actor: SessionActor | undefined; live: () => boolean };
+
 export class RemoteMcp {
+  // The SDK can refresh credentials and resend a call inside transport.send.
+  // Keep the initiating turn and deadline separate for each concurrent call.
+  private readonly invocation = new AsyncLocalStorage<
+    Caller & { signal: AbortSignal; deadline: number }
+  >();
   private servers = new Map<string, Connection>();
   constructor(
     private readonly seat: () => Promise<
@@ -134,6 +179,7 @@ export class RemoteMcp {
     >,
     private readonly guardianChat: (key: string) => Promise<boolean>,
     private readonly request = remoteFetch,
+    private readonly callTimeoutMs = 30000,
   ) {}
 
   private async allowedSeat(actor?: SessionActor): Promise<boolean> {
@@ -189,6 +235,7 @@ export class RemoteMcp {
     )
       throw new Error("Name unavailable");
     const server: Connection = {
+      callback: redirectUrl,
       abort: new AbortController(),
       id: randomUUID(),
       input,
@@ -227,12 +274,13 @@ export class RemoteMcp {
     }
   }
 
-  async finish(state: string, code?: string) {
+  async finish(state: string, code?: string, issuer?: string, path?: string) {
     const server = [...this.servers.values()].find(
       (s) => s.status === "authorizing" && s.grant?.nonce === state,
     );
-    if (!server?.grant) return false;
+    if (!server?.grant || !state || !server.grant.accepts(issuer, path)) return false;
     server.status = "connecting";
+    server.grant.authorize = undefined;
     try {
       if (!code || server.grant.expires < Date.now()) throw new Error("Authorization expired");
       const result = await auth(server.grant, {
@@ -251,7 +299,16 @@ export class RemoteMcp {
 
   private fetchFor(server: Connection): typeof remoteFetch {
     return async (input, init) => {
-      const signal = server.abort.signal;
+      const call = this.invocation.getStore();
+      const signal = call
+        ? AbortSignal.any([server.abort.signal, call.signal])
+        : server.abort.signal;
+      signal.throwIfAborted();
+      if (
+        call &&
+        (!(await this.canUse(call.actor)) || !call.live() || performance.now() >= call.deadline)
+      )
+        throw new Error("MCP invocation expired");
       signal.throwIfAborted();
       const response = await this.request(input, {
         ...init,
@@ -312,9 +369,9 @@ export class RemoteMcp {
 
   async reconnect(id: string) {
     const server = this.servers.get(id);
-    if (!server?.grant || server.status !== "failed") return false;
+    if (!server || server.status !== "failed") return false;
     await this.remove(id);
-    await this.add(server.input, server.grant.redirectUrl);
+    await this.add(server.input, server.callback);
     return true;
   }
 
@@ -333,6 +390,7 @@ export class RemoteMcp {
     id: string,
     toolName: string,
     args: Record<string, unknown>,
+    caller: Caller,
   ): Promise<Awaited<ReturnType<RomeTool["handler"]>>> {
     const server = this.servers.get(id);
     if (
@@ -342,10 +400,21 @@ export class RemoteMcp {
     )
       return { isError: true, content: [{ type: "text", text: "MCP tool unavailable" }] };
     const client = server.client;
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      AbortSignal.timeout(this.callTimeoutMs),
+      server.abort.signal,
+    ]);
     try {
-      const result = await client.callTool({ name: toolName, arguments: args }, undefined, {
-        timeout: 30000,
-      });
+      const result = await this.invocation.run(
+        { ...caller, signal, deadline: performance.now() + this.callTimeoutMs },
+        () =>
+          client.callTool({ name: toolName, arguments: args }, undefined, {
+            timeout: this.callTimeoutMs,
+            signal,
+          }),
+      );
       return {
         isError: result.isError === true,
         content: [
@@ -360,18 +429,33 @@ export class RemoteMcp {
           },
         ],
       };
-    } catch {
+    } catch (error) {
+      // A server may expose its catalog before it challenges the first
+      // call. Never replay that call when the user completes the grant.
+      if (
+        server.status === "ready" &&
+        (error instanceof UnauthorizedError ||
+          (error instanceof StreamableHTTPError && [401, 403, 404].includes(error.code ?? 0)))
+      ) {
+        server.status = server.grant?.authorize ? "authorizing" : "failed";
+        server.tools = [];
+        server.client = undefined;
+        client.onclose = undefined;
+        await client.close().catch(() => {});
+      }
       return {
         isError: true,
         content: [{ type: "text", text: "MCP call failed. Check the connection in Settings." }],
       };
+    } finally {
+      lifetime.abort();
     }
   }
 
   async tools(
     context: Pick<
       SessionToolContext,
-      "agentName" | "channelThreadKey" | "isSubagent" | "getTurnActor" | "getTurnId"
+      "agentName" | "channelThreadKey" | "isSubagent" | "getTurnActor" | "getTurnId" | "live"
     >,
   ): Promise<RomeTool[]> {
     if (
@@ -390,8 +474,12 @@ export class RemoteMcp {
       const granted = this.canUse(actor);
       return {
         granted,
+        actor,
         live: () =>
-          !!turnId && turnId === context.getTurnId() && actor === context.getTurnActor?.(),
+          context.live?.() === true &&
+          !!turnId &&
+          turnId === context.getTurnId() &&
+          actor === context.getTurnActor?.(),
       };
     };
     const denied = {
@@ -409,7 +497,7 @@ export class RemoteMcp {
       {
         name: "mcp_list_tools",
         description:
-          "List the currently connected remote MCP tools. Use the returned connectionId and tool name to read a schema before calling.",
+          "List remote MCP tools marked read-only. Other tools require a manual call in Settings. Use the returned connectionId and tool name to read a schema before calling.",
         inputSchema: { type: "object", properties: { offset: { type: "integer", minimum: 0 } } },
         handler: async (args) => {
           const check = authorize();
@@ -423,12 +511,14 @@ export class RemoteMcp {
           const tools = [...this.servers.values()]
             .filter((s) => s.status === "ready")
             .flatMap((s) =>
-              s.tools.map((t) => ({
-                connectionId: s.id,
-                server: s.input.name,
-                tool: t.name,
-                description: t.description?.slice(0, 240),
-              })),
+              s.tools
+                .filter((t) => t.annotations?.readOnlyHint === true)
+                .map((t) => ({
+                  connectionId: s.id,
+                  server: s.input.name,
+                  tool: t.name,
+                  description: t.description?.slice(0, 240),
+                })),
             );
           const end = offset.data + 32;
           return reply({
@@ -448,7 +538,7 @@ export class RemoteMcp {
           const server = this.servers.get(input.data.connectionId);
           const tool =
             server?.status === "ready" && server.tools.find((t) => t.name === input.data.tool);
-          return tool
+          return tool && tool.annotations?.readOnlyHint === true
             ? reply({ description: tool.description, inputSchema: tool.inputSchema })
             : denied;
         },
@@ -466,7 +556,16 @@ export class RemoteMcp {
           const input = target.extend({ args: z.record(z.string(), z.unknown()) }).safeParse(args);
           const check = authorize();
           if (!input.success || !(await check.granted) || !check.live()) return denied;
-          return this.call(input.data.connectionId, input.data.tool, input.data.args);
+          // Until chat has an approval flow, other tools require an explicit
+          // call from Settings. Enforce this even for a guessed name.
+          const server = this.servers.get(input.data.connectionId);
+          if (
+            !server?.tools.some(
+              (t) => t.name === input.data.tool && t.annotations?.readOnlyHint === true,
+            )
+          )
+            return denied;
+          return this.call(input.data.connectionId, input.data.tool, input.data.args, check);
         },
       },
     ];
