@@ -64,7 +64,8 @@ export const MAX_EVENT_AGE_MS = 24 * 60 * 60_000;
  * `event-bus` trigger fire. The bus event's `name` is the event's topic, the
  * same string `POST /feeds` returned to the feed creator.
  *
- * A failed publish backs off (publishRetryDelayMs) and ends the drain. After
+ * A refused event backs off without blocking the next row. A thrown call
+ * (for example, no worker capacity) also ends the drain. After
  * MAX_PUBLISH_ATTEMPTS failures, or past MAX_EVENT_AGE_MS, an event is
  * abandoned with an error log. Delivery is at-least-once: a process that dies
  * between publishing and recording it publishes the event again once its
@@ -87,9 +88,10 @@ export async function publishPendingEvents(
       log.error("gave up publishing event to bus", { ...fields, reason: "expired" });
       continue;
     }
+    let result: ActionResult | undefined;
     try {
       const payload = busPayload(event);
-      const result = await runAction(PUBLISH_EVENT_ACTION, {
+      result = await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
@@ -114,6 +116,7 @@ export async function publishPendingEvents(
           error,
         });
       }
+      if (result) continue;
       return;
     }
     await repo.markPublished(event.eventId, now());

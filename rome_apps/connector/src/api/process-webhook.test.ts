@@ -340,17 +340,21 @@ describe("publishPendingEvents", () => {
     ]);
   });
 
-  it("leaves a rejected id unpublished when the action returns a validation error", async () => {
+  it("keeps a rejected id unpublished and drains the next valid event", async () => {
     const eventId = "x".repeat(4097);
+    const publishedAt = new Date(Math.floor(at(2000).getTime() / 1000) * 1000);
     await store(eventId);
+    await store("valid", at(1000));
     const log = silentLog();
     await publishPendingEvents(
       harness.repo,
-      async () => ({ status: "error", error: "Invalid event id" }),
+      async (_, args) =>
+        args.id === eventId ? { status: "error", error: "Invalid event id" } : { status: "ok" },
       log,
-      () => receivedAt,
+      () => publishedAt,
     );
-    expect(await harness.repo.listEvents({ limit: 1 })).toMatchObject([
+    expect(await harness.repo.listEvents({ limit: 2 })).toMatchObject([
+      { eventId: "valid", publishedAt },
       { eventId, publishedAt: null, publishAttempts: 1 },
     ]);
     expect(log.warn).toHaveBeenCalledWith(
