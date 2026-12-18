@@ -779,6 +779,37 @@ describe("subscriptions", () => {
     expect(owed()).toEqual([]);
   });
 
+  it("warns once per overdue event when the handler detaches before a batch commits", async () => {
+    const sub = events.subscribe(topic, "sub");
+    publish("first");
+    publish("second");
+    rs.setSystemTime(Date.now() + 2 * day);
+    const warnings = rs.spyOn(console, "warn");
+    const received: string[] = [];
+    try {
+      const detach = sub.attach(({ id }) => {
+        if (id === "second") {
+          queueMicrotask(() => {
+            detach();
+            sub.attach((event) => {
+              received.push(event.id);
+              return "taken";
+            });
+          });
+        }
+        return "taken";
+      });
+      await settle();
+      expect(received).toEqual(["first", "second"]);
+      expect(owed()).toEqual([]);
+      expect(
+        warnings.mock.calls.filter(([line]) => String(line).includes("event owed for over a day")),
+      ).toHaveLength(2);
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
   it("rolls back the batch and retries writes separately without repeating handlers", async () => {
     const handle = rs.fn(() => "taken" as const);
     events.subscribe(topic, "sub").attach(handle);

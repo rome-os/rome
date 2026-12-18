@@ -121,6 +121,11 @@ export class Subscription {
     if (!this.stopped) this.later(30_000);
   }
 
+  private finish(seqs: number[]) {
+    this.repo.finish(this.name, seqs, this.stopDeadline);
+    for (const seq of seqs) this.warned.delete(seq);
+  }
+
   // Share a commit only among answers ready before the next microtask.
   // Each delivery keeps its slot until that commit succeeds.
   private finishTogether(token: Attachment, seq: number) {
@@ -128,7 +133,7 @@ export class Subscription {
       const seqs: number[] = [];
       const saved = Promise.resolve().then(() => {
         token.batch = undefined;
-        if (this.attached === token) this.repo.finish(this.name, seqs, this.stopDeadline);
+        if (this.attached === token) this.finish(seqs);
       });
       token.batch = { seqs, saved };
     }
@@ -181,10 +186,10 @@ export class Subscription {
         if (retryAt) {
           const at = generation === this.retries ? retryAt : new Date(this.now());
           this.repo.retry(this.name, seq, attempts + 1, at, error, this.stopDeadline);
+        } else if (batch) {
+          await this.finishTogether(token, seq);
         } else {
-          if (batch) await this.finishTogether(token, seq);
-          else this.repo.finish(this.name, [seq], this.stopDeadline);
-          this.warned.delete(seq);
+          this.finish([seq]);
         }
         return;
       } catch (cause) {
