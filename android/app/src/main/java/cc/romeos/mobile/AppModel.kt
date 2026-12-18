@@ -502,7 +502,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
-        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true)
+        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true, inFront = front.value)
     }
 
     /**

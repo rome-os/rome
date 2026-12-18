@@ -211,14 +211,18 @@ class ChatStore(
         markRead()
     }
 
-    /** `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read. */
-    fun start(empty: Boolean = false) {
+    /**
+     * `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read.
+     * `inFront`: false when the app is in the background, as for a chat made after it left: it opens
+     * when the app comes back ([reopen]), and until then marks nothing read and tries no read again.
+     */
+    fun start(empty: Boolean = false, inFront: Boolean = true) {
         if (blank || empty) publish { it.copy(loaded = true, readOnce = true) }
         if (blank) return
         showCached()
-        onScreen = true
+        onScreen = inFront
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
-        beginOpen()
+        if (inFront) beginOpen()
         refresh()
     }
 
@@ -342,12 +346,19 @@ class ChatStore(
             val cause = if (error !is ApiException && Connectivity.offline()) LoadError.Offline else LoadError.Failed
             publish { it.copy(loadError = cause) }
         }
-        if (lost || !onScreen || autoRetry != null) return
+        if (lost) {
+            // No retry mends it: one already waiting goes too.
+            autoRetry?.cancel()
+            autoRetry = null
+            return
+        }
+        if (!onScreen || autoRetry != null) return
         val wait = min(autoRetryFirst shl min(failedLoads - 1, 5), AUTO_RETRY_MOST)
         autoRetry = scope.launch {
             delay(wait)
             autoRetry = null
-            refresh()
+            // A read under way answers for this try: if it fails, it waits for the next one.
+            if (refreshing?.isActive != true) refresh()
         }
     }
 
@@ -826,7 +837,8 @@ class ChatStore(
         runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
 
     private fun markRead() {
-        if (readsHeld || blank) return
+        // Off screen, a read that lands late (an automatic try, a retry) marks nothing the guardian did not see.
+        if (readsHeld || blank || !onScreen) return
         // A Concierge chat is read only while it is open and its newest page came in: a page landing
         // after it closed, or a cover lifting before the page, marks nothing.
         if (concierge && (openRead == null || !openFetched)) return
@@ -838,6 +850,7 @@ class ChatStore(
                 // The chat closed, or opened again, while it waited: a read now would clear messages never seen.
                 if (openRead !== waiting) return@launch
             }
+            if (!onScreen) return@launch
             runCatching { api.markRead(sessionId) }
         }
     }

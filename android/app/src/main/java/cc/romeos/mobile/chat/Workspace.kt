@@ -40,6 +40,8 @@ class Workspace(
     val drafts: DraftStore? = null,
     /** The newest messages of the main Chat and each topic chat, kept on this phone. */
     private val transcripts: TranscriptCache? = null,
+    /** The app is in front as the workspace is made; one opened while it is in the background waits for [foreground]. */
+    inFront: Boolean = true,
 ) {
     val live = LiveEvents(api, scope)
 
@@ -314,7 +316,8 @@ class Workspace(
         closeAgentPage()
         _current.value?.stop()
         if (covered) store.holdReads()
-        _current.value = store.also { it.start(empty) }
+        // Made while the app is in the background (a first send's chat, landing late): it opens when the app comes back.
+        _current.value = store.also { it.start(empty, inFront = inFront) }
         // A blank page has no tasks yet.
         _tasks.value?.stop()
         _tasks.value = if (store.blank) null else TaskListStore(store.sessionId, api, live, scope).also { it.start() }
@@ -449,7 +452,7 @@ class Workspace(
         _task.value?.stop()
         _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also {
             if (covered) it.holdReads()
-            it.start()
+            it.start(inFront = inFront)
         }
     }
 
@@ -463,8 +466,8 @@ class Workspace(
         if (_task.value != null) closeTask() else closeAgentPage()
     }
 
-    /** The app is in front: the live socket runs. */
-    private var inFront = true
+    /** The app is in front: the live socket runs, and the chat on screen is open. */
+    private var inFront = inFront.also { if (!it) live.pause() }
 
     /**
      * The Rome restarted on a new release, after an upgrade from this phone: every store reads again

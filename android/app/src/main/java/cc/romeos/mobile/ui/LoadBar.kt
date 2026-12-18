@@ -13,13 +13,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -92,7 +93,7 @@ fun LoadBarView(bar: LoadBar?, retryFailures: Int, onRetry: () -> Unit, modifier
             ) {
                 Icon(RomeIcons.WifiOff, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.load_offline), style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.load_offline), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(10.dp))
             }
             is LoadBar.Failed -> BarSurface(
@@ -102,7 +103,8 @@ fun LoadBarView(bar: LoadBar?, retryFailures: Int, onRetry: () -> Unit, modifier
             ) {
                 Icon(RomeIcons.ErrorFilled, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.load_failed), style = MaterialTheme.typography.labelLarge)
+                // Large text or a narrow pane wraps the words, never squeezes out Retry.
+                Text(stringResource(R.string.load_failed), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(10.dp))
                 val loading = stringResource(R.string.loading)
                 Button(
@@ -139,9 +141,10 @@ fun LoadBarView(bar: LoadBar?, retryFailures: Int, onRetry: () -> Unit, modifier
 
 /** The bar's capsule: a soft tint over the page's surface, as iOS's over its material. */
 @Composable
-private fun BarSurface(tint: Color, content: Color, modifier: Modifier = Modifier, row: @Composable () -> Unit) {
+private fun BarSurface(tint: Color, content: Color, modifier: Modifier = Modifier, row: @Composable RowScope.() -> Unit) {
     Surface(
-        shape = CircleShape,
+        // A capsule at one line; two lines keep the same corners.
+        shape = RoundedCornerShape(20.dp),
         color = tint.compositeOver(MaterialTheme.colorScheme.surfaceContainerLowest),
         contentColor = content,
         shadowElevation = 2.dp,
@@ -149,7 +152,8 @@ private fun BarSurface(tint: Color, content: Color, modifier: Modifier = Modifie
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp),
-        ) { row() }
+            modifier = Modifier.heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            content = row,
+        )
     }
 }

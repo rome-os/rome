@@ -285,7 +285,8 @@ class ChatStoreTest {
     @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runBlocking {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
         val store = store()
-        store.autoRetryFirst = 200
+        // Wide enough that a busy machine still checks before the first try.
+        store.autoRetryFirst = 600
         store.start()
         waitFor { reads() == 1 }
         delay(100)
@@ -294,7 +295,7 @@ class ChatStoreTest {
         assertFalse(store.state.value.loaded)
         waitFor { store.state.value.loadError == LoadError.Failed }
         assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
-        // The next try, 400 ms later, works: the bar goes and the chat shows.
+        // The next try, 1.2 s later, works: the bar goes and the chat shows.
         waitFor { store.state.value.loaded }
         assertNull(store.state.value.loadError)
         assertEquals(3, reads())
@@ -327,14 +328,63 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aLostSessionDuringABackoffCancelsTheWaitingTry() = runBlocking {
+        answer(MESSAGES, json("{}", 503), *Array(5) { json("{}", 401) })
+        val store = store()
+        store.autoRetryFirst = 1_000
+        store.start()
+        waitFor { reads() == 1 }
+        // A read under way (a reconnect, Retry) meets the lost session before the timer fires.
+        store.refresh()
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        delay(1_500)
+        assertEquals(2, reads())
+        store.stop()
+    }
+
+    private val readPath = "/api/chat/sessions/c1/read"
+
+    @Test fun aRetryThatLandsAfterTheChatLeftMarksNothingRead() = runBlocking {
+        answer(MESSAGES, json("{}", 503))
+        val store = store()
+        store.autoRetryFirst = 600
+        store.start()
+        waitFor { reads() == 1 }
+        // The automatic try's answer waits until the chat has left the screen.
+        val held = CountDownLatch(1)
+        holdPage = held
+        waitFor { reads() == 2 }
+        store.endOpen()
+        held.countDown()
+        waitFor { store.state.value.loaded }
+        delay(300)
+        assertFalse(requests.any { it.url.encodedPath == readPath })
+        store.stop()
+    }
+
+    @Test fun aChatStartedInTheBackgroundTriesNothingAgainUntilTheAppIsBack() = runBlocking {
+        answer(MESSAGES, json("{}", 503), json("{}", 503))
+        val store = store()
+        store.autoRetryFirst = 50
+        store.start(inFront = false)
+        waitFor { reads() == 1 }
+        delay(400)
+        assertEquals(1, reads())
+        store.reopen()
+        // Back in front: it reads at once, tries again after the second failure, and marks the chat read.
+        waitFor { store.state.value.loaded }
+        waitFor { requests.any { it.url.encodedPath == readPath } }
+        store.stop()
+    }
+
     @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
         answer(MESSAGES, json("{}", 503), json("{}", 503))
         val store = store()
-        store.autoRetryFirst = 200
+        store.autoRetryFirst = 600
         store.start()
         waitFor { reads() == 1 }
         store.endOpen()
-        delay(500)
+        delay(800)
         assertEquals(1, reads())
         store.reopen()
         waitFor { reads() == 2 }
@@ -347,7 +397,7 @@ class ChatStoreTest {
     @Test fun retrySpinsAtLeastItsHoldAndAFailureShakesTheBar() = runBlocking {
         answer(MESSAGES, *Array(3) { json("{}", 503) })
         val store = store()
-        store.autoRetryFirst = 50
+        store.autoRetryFirst = 300
         store.retryHold = 300
         store.start()
         waitFor { store.state.value.loadError == LoadError.Failed }
