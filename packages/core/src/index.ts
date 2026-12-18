@@ -2622,6 +2622,7 @@ async function main() {
         () => githubSecret.read(),
         eventService,
         () => routineListenersReady,
+        githubAppWatches.admission,
       ),
     ],
     [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, { setups: slackSetupHolds })],

@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+import { githubAppReceiver } from "./receiver.js";
 import { createTestDb } from "../../test/db.js";
 import { GithubAppWatches } from "../../db/repositories/github-app-watches.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -53,7 +55,7 @@ function setup(
     return Response.json({ id, full_name: watches.get(String(id))?.repo });
   });
   const state = options.state === undefined ? "working" : options.state;
-  const { renew } = registerGithubAppActions(
+  const { renew, admission } = registerGithubAppActions(
     { register: (registered) => void (action = registered) },
     { find: (kind) => (kind === "github_app" ? [{ state: () => state }] : []) as never },
     {
@@ -83,6 +85,7 @@ function setup(
     release,
     claimMailbox,
     github,
+    admission,
     kept: () => watches.keys().map((repo) => watches.get(repo)!),
     name: action!.config.name,
   };
@@ -403,6 +406,77 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       await s.renew();
       expect(s.fetchImpl).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    false,
+    true,
+  ])("retains both IDs through chained renames, reversed=%s", async (reversed) => {
+    const s = setup();
+    for (const id of reversed ? [2, 1] : [1, 2]) {
+      const repo = id === 1 ? "org/a" : "org/b";
+      s.fetchImpl.mockResolvedValueOnce(Response.json({ repo, repositoryId: id }));
+      await s.run({ repo });
+    }
+    s.github.mockImplementation(async (url) => {
+      const id = Number(url.pathname.split("/").pop());
+      return Response.json({ id, full_name: id === 1 ? "org/b" : "org/c" });
+    });
+    s.fetchImpl.mockImplementation(async (_url, init) => {
+      const { repo } = JSON.parse(String(init?.body));
+      return Response.json({ repo, repositoryId: repo === "org/b" ? 1 : 2 });
+    });
+    await s.renew();
+    expect(
+      s
+        .kept()
+        .map((w) => w.repo)
+        .sort(),
+    ).toEqual(["org/b", "org/c"]);
+    await s.run({ repo: "org/b", stop: true });
+    await s.run({ repo: "org/b", stop: true });
+    expect(s.kept().map((w) => w.repo)).toEqual(["org/c"]);
+  });
+
+  it("defers an unknown signed repository during registration and rejects it after ID mismatch", async () => {
+    const s = setup();
+    await s.run({ repo: "acme/widgets" });
+    const publish = rs.fn();
+    const receiver = githubAppReceiver(
+      () => SECRET,
+      { publish },
+      () => true,
+      s.admission,
+    );
+    const receive = async (id: number) => {
+      const body = Buffer.from(JSON.stringify({ repository: { id } }));
+      return receiver.receive(
+        {
+          method: "POST",
+          path: [],
+          query: new URLSearchParams(),
+          body,
+          headers: {
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": "delivery",
+            "X-Hub-Signature-256":
+              "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex"),
+          },
+        },
+        new AbortController().signal,
+      );
+    };
+    let during;
+    s.fetchImpl.mockImplementationOnce(async () => {
+      during = await receive(2);
+      return Response.json({ repo: "acme/widgets", repositoryId: 2 });
+    });
+    await s.renew();
+    expect(during).toBe("not_yet");
+    expect(await receive(2)).toBe("rejected");
+    expect(publish).not.toHaveBeenCalled();
+    expect(await receive(1)).toBe("taken");
+    expect(publish).toHaveBeenCalledTimes(1);
   });
 
   it("looks up the saved ID before renewing after a name changes hands", async () => {

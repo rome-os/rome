@@ -8,6 +8,7 @@ export function githubAppReceiver(
   secret: () => string | undefined,
   events: Pick<EventService, "publish">,
   ready: () => boolean = () => true,
+  admission?: (id: number) => "accepted" | "not_yet" | "rejected",
 ) {
   return {
     async receive(
@@ -33,6 +34,15 @@ export function githubAppReceiver(
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "rejected";
       // Publishing snapshots listeners and deduplicates this ID even if none are ready.
       if (!ready() || signal.aborted) return "not_yet";
+      // The GitHub App signs all repositories with one instance key.
+      // Legacy repository hooks have their own key and no App registration.
+      if (admission) {
+        const repoId = (payload as { repository?: { id?: unknown } }).repository?.id;
+        if (typeof repoId !== "number" || !Number.isSafeInteger(repoId) || repoId <= 0)
+          return "rejected";
+        const result = admission(repoId);
+        if (result !== "accepted") return result;
+      }
       // Match the Connector outbox so retries across the cutover reach routines once.
       try {
         await events.publish({

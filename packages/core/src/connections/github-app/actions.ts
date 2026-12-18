@@ -130,7 +130,7 @@ export function registerGithubAppActions(
   actions: Pick<ActionRegistry, "register">,
   connections: Pick<ConnectionRegistry, "find">,
   options: GithubAppActionOptions,
-): { renew: () => Promise<void> } {
+): { renew: () => Promise<void>; admission: (id: number) => "accepted" | "not_yet" | "rejected" } {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const readToken = options.readToken ?? readGithubAccessTokenFile;
   const bearer = options.bearer ?? cloudBearer;
@@ -244,6 +244,17 @@ export function registerGithubAppActions(
     return { status: "ok", data: body ?? {} };
   }
 
+  // Only one registration runs at a time. A delivery may beat its response.
+  let registering = false;
+  async function register(repo: string, renewing?: string) {
+    registering = true;
+    try {
+      return await call({ kind: "watch", repo, renewing });
+    } finally {
+      registering = false;
+    }
+  }
+
   // Serialize gateway calls so a renewal cannot undo a concurrent stop.
   let queue: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
@@ -279,22 +290,22 @@ export function registerGithubAppActions(
         });
       }
       if (dryRun) return call({ kind: "check", repo });
-      return inTurn(() => call({ kind: "watch", repo }));
+      return inTurn(() => register(repo));
     },
   });
 
   return {
+    admission(id) {
+      if (options.watches.get(String(id))) return "accepted";
+      return registering ? "not_yet" : "rejected";
+    },
     async renew() {
       for (const repo of options.watches.keys()) {
         await inTurn(async () => {
           // Only while still kept: a stop may have ended it since the list was read.
           const watch = options.watches.get(repo);
           if (!watch) return;
-          const result = await call({
-            kind: "watch",
-            repo: watch.repo,
-            renewing: repo,
-          });
+          const result = await register(watch.repo, repo);
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
             log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
         });

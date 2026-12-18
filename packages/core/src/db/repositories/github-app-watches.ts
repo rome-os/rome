@@ -44,22 +44,34 @@ export class GithubAppWatches implements GithubAppWatchStore {
   put(watch: GithubAppWatch, key = keyOf(watch.repo), priorKey?: string): void {
     // Keep only one renewable row, including across a crash during a legacy upgrade.
     this.db.transaction((tx) => {
-      // A new ID can take over an existing name. Historical aliases on other
-      // repositories do not identify the current owner of that name.
-      tx.delete(watchState)
-        .where(
-          and(
-            github,
-            sql`lower(json_extract(${watchState.value}, '$.repo')) IN (${keyOf(watch.repo)}, ${priorKey ?? key}) AND ${watchState.key} <> ${key}`,
-          ),
-        )
-        .run();
+      // During a chain of renames another ID can still have its old name
+      // until its own lookup runs. Only an explicit follow replaces that ID.
+      const pinned = priorKey === key && /^\d+$/.test(key);
+      const others = tx
+        .select()
+        .from(watchState)
+        .where(github)
+        .all()
+        .filter((row) => row.key !== key);
+      if (pinned && watch.aliases) {
+        const current = new Set(others.map((row) => keyOf((row.value as GithubAppWatch).repo)));
+        const { aliases, ...rest } = watch;
+        const keep = aliases.filter((alias) => !current.has(alias));
+        watch = keep.length ? { ...rest, aliases: keep } : rest;
+      }
       // A repeated stop after name reuse must never fall back to the previous owner.
       // GitHub may redirect the requested name to another canonical name.
       const names = new Set([keyOf(watch.repo), ...(watch.aliases ?? [])]);
-      for (const row of tx.select().from(watchState).where(github).all()) {
-        if (row.key === key) continue;
+      for (const row of others) {
         const { aliases, ...other } = row.value as GithubAppWatch;
+        const canonical = keyOf(other.repo);
+        if (
+          (!pinned || row.key.includes("/")) &&
+          (canonical === keyOf(watch.repo) || canonical === priorKey)
+        ) {
+          tx.delete(watchState).where(byRepo(row.key)).run();
+          continue;
+        }
         const keep = aliases?.filter((alias) => !names.has(alias));
         if (keep?.length === aliases?.length) continue;
         tx.update(watchState)
