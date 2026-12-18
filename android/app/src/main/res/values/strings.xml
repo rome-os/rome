@@ -702,4 +702,15 @@
         <item quantity="one">%1$d task waiting</item>
         <item quantity="other">%1$d tasks waiting</item>
     </plurals>
+
+    <!-- Connect cards in chat (CHAT-GAPS #13) -->
+    <string name="card_connect_ai">Connect Claude or ChatGPT</string>
+    <string name="card_could_not_continue">Could not continue</string>
+    <string name="connect_connecting">Connecting…</string>
+    <string name="connect_check_failed">Could not check the connection</string>
+    <string name="connect_unavailable">Cannot be connected here</string>
+    <string name="connect_sign_in_cannot_start">This sign-in cannot start here</string>
+    <string name="connect_sign_in_did_not_start">Sign-in did not start</string>
+    <string name="connect_sign_in_failed">Sign-in failed</string>
+    <string name="connect_sign_in_timed_out">Sign-in timed out</string>
 </resources>
