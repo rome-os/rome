@@ -42,19 +42,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        gate: [ordinary, ruleset]
         pr: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests.*.number || fromJSON('[0]') }}
     # Only events that pass the job condition compete for a re-run. A late
     # CI completion on an old head must not displace a review of the new one.
     concurrency:
       group: >-
         merge-gate-recheck-${{ github.event.pull_request.number || matrix.pr }}-${{
-        github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+        github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}-${{ matrix.gate }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
+          GATE_KIND: ${{ matrix.gate }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           PR_NUMBER: ${{ github.event.pull_request.number || matrix.pr }}
@@ -69,17 +71,16 @@ jobs:
             exit 0
           fi
           # The filename endpoint omits runs that organization rules launch.
-          # Before rollout the ordinary gate is the only run. Once a ruleset
-          # run exists, waiting on the ordinary one would block future events.
+          # Separate concurrency groups keep a queued ordinary run from blocking the rule.
           ids=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
-            jq -sr --arg sha "$HEAD_SHA" --argjson number "$PR_NUMBER" '
+            jq -sr --arg kind "$GATE_KIND" --arg sha "$HEAD_SHA" --argjson number "$PR_NUMBER" '
               [.[].workflow_runs[] | select(
                 .event == "pull_request" and .head_sha == $sha and
                 .repository.id == 1343438200 and .head_repository.id == 1343438200 and
                 (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
                 .display_title == "Merge gate #\($number)" and
                 any(.pull_requests[]; .number == $number))]
-              | if any(.[]; .workflow_id != 457616143) then map(select(.workflow_id != 457616143)) else . end
+              | map(select((.workflow_id == 457616143) == ($kind == "ordinary")))
               | group_by(.workflow_id)[] | max_by(.run_number) | .id')
           rerun_gate() {
             local run_id="$1" status

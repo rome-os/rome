@@ -323,13 +323,21 @@ export function passedForHead(runs, pr) {
   const latest = runs
     .filter((run) => matchesHead(run, pr))
     .sort((a, b) => b.run_number - a.run_number)[0];
-  return latest?.status === "completed" && latest.conclusion === "success";
+  return (
+    latest?.pull_requests.length === 1 &&
+    latest.status === "completed" &&
+    latest.conclusion === "success"
+  );
+}
+
+function changesBase(event) {
+  return ["base_ref_changed", "automatic_base_change_succeeded"].includes(event.event);
 }
 
 export function pendingForHead(runs, pr, events = []) {
   // GitHub rewrites old run links to show the current base. Keep the names
   // of checks that ran, but accept only results newer than the retarget.
-  const change = events.findLast((event) => event.event === "base_ref_changed");
+  const change = events.findLast(changesBase);
   const recent = change
     ? runs.filter((run) => Date.parse(run.created_at) > Date.parse(change.created_at))
     : runs;
@@ -413,8 +421,7 @@ async function main() {
     return {
       reviews,
       events: events.filter(
-        (e) =>
-          e.event === "base_ref_changed" || e.label?.name === HELD || e.label?.name === RELEASED,
+        (e) => changesBase(e) || e.label?.name === HELD || e.label?.name === RELEASED,
       ),
     };
   };

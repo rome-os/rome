@@ -304,7 +304,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     id: 1,
   };
   const rule = { ...run, workflow_id: 999999999, id: 2 };
-  const invoke = (runs) =>
+  const invoke = (runs, kind = "ruleset", ordinary = "queued") =>
     execFileSync(
       "bash",
       [
@@ -334,7 +334,8 @@ test("the recheck finds ruleset runs through the repository run list", () => {
           GH_REPO: "rome-os/rome",
           PR_NUMBER: "8",
           HEAD_SHA: HEAD,
-          ORDINARY: runs?.length === 1 ? "completed" : "queued",
+          ORDINARY: ordinary,
+          GATE_KIND: kind,
           RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
         },
       },
@@ -354,7 +355,9 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   ];
   assert.equal(invoke(linked).trim(), "ruleset");
   assert.equal(invoke(linked).trim(), "ruleset");
-  assert.equal(invoke([run]).trim(), "ordinary");
+  assert.equal(invoke([run], "ordinary", "completed").trim(), "ordinary");
+  assert.equal(invoke(linked, "ordinary", "completed").trim(), "ordinary");
+  assert.match(recheck, /group: >-[^]*?matrix\.gate/);
   assert.throws(() => invoke(null));
   assert.match(recheck, /github\.event\.changes\.title/);
   assert.doesNotMatch(recheck, /workflow_run.name == 'PR title'/);
@@ -444,10 +447,28 @@ test("wait for path-filtered workflows only when they ran for this PR", () => {
   });
   const base = [run("ci.yml"), run("pr-title.yml")];
   assert.deepEqual(pendingForHead(base, pull), []);
+  const shared = {
+    ...run("host-helper.yml"),
+    run_number: 5,
+    pull_requests: [...base[0].pull_requests, { number: 9, base: { ref: "stack" } }],
+  };
+  const fail = { ...run("host-helper.yml"), conclusion: "failure" };
+  assert.deepEqual(pendingForHead([...base, fail, shared], pull), ["host-helper.yml"]);
+  assert.deepEqual(pendingForHead([...base, shared], pull), ["host-helper.yml"]);
+  assert.deepEqual(
+    pendingForHead([...base, shared, { ...run("host-helper.yml"), run_number: 6 }], pull),
+    [],
+  );
   const retargeted = [{ event: "base_ref_changed", created_at: "2026-12-18T09:36:02Z" }];
   const after = base.map((r) => ({ ...r, created_at: "2026-12-18T09:37:00Z" }));
   const old = { ...run("host-helper.yml"), created_at: "2026-12-18T08:08:26Z" };
   assert.deepEqual(pendingForHead([...after, old], pull, retargeted), ["host-helper.yml"]);
+  assert.deepEqual(
+    pendingForHead([...after, old], pull, [
+      { ...retargeted[0], event: "automatic_base_change_succeeded" },
+    ]),
+    ["host-helper.yml"],
+  );
   assert.deepEqual(
     pendingForHead(
       [...after, old, { ...old, run_number: 5, created_at: "2026-12-18T09:37:01Z" }],
