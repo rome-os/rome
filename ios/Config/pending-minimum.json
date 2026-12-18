@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "A connection's page shows what it lets the agent do from the about GET /api/connections gives each kind and account, which instances write only from #3617. Against an older instance the page shows no such section, as before",
+      "pr": 3617,
+      "server": "#3617"
+    }
+  ]
 }

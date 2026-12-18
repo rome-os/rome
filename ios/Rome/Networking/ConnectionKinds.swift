@@ -23,10 +23,14 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
     /// account next to Rome's GitHub App.
     let otherWays: [ConnectionKind]
     let accounts: [ConnectionAccount]
+    /// What a connection of the kind lets the agent do, in the language the
+    /// request named; nil from an instance that predates it, or for a kind
+    /// it says nothing of.
+    let about: ConnectionAbout?
 
     var id: String { kind }
 
-    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = []) {
+    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = [], about: ConnectionAbout? = nil) {
         self.kind = kind
         self.name = name
         self.iconURLs = iconURLs
@@ -35,6 +39,7 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         self.connect = connect
         self.otherWays = otherWays
         self.accounts = accounts
+        self.about = about
     }
 
     init?(json value: JSONValue) {
@@ -48,6 +53,28 @@ struct ConnectionKind: Identifiable, Equatable, Sendable {
         connect = value["connect"].flatMap(ConnectAction.init(json:))
         otherWays = (value["otherWays"]?.array ?? []).compactMap(ConnectionKind.init(json:))
         accounts = (value["accounts"]?.array ?? []).compactMap(ConnectionAccount.init(json:))
+        about = value["about"].flatMap(ConnectionAbout.init(json:))
+    }
+}
+
+/// What a kind lets the agent do, as the instance writes it in the app's
+/// language: a few lines, and a note on how the access is given and taken
+/// back where the kind has one.
+struct ConnectionAbout: Equatable, Sendable {
+    let lines: [String]
+    var note: String? = nil
+
+    /// Nil without a line.
+    init?(json value: JSONValue) {
+        let lines = (value["lines"]?.array ?? []).compactMap(\.string)
+        guard !lines.isEmpty else { return nil }
+        self.lines = lines
+        note = value["note"]?.string
+    }
+
+    init(lines: [String], note: String? = nil) {
+        self.lines = lines
+        self.note = note
     }
 }
 
@@ -63,14 +90,18 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     /// The instance is still asking the platform how the account stands, so
     /// its status may change within seconds.
     let checking: Bool
+    /// What the account lets the agent do, for a kind whose lines name the
+    /// account ("Reply when people message @rome_bot"); nil for every other.
+    let about: ConnectionAbout?
 
-    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false) {
+    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil) {
         self.id = id
         self.name = name
         self.handle = handle
         self.status = status
         self.reconnect = reconnect
         self.checking = checking
+        self.about = about
     }
 
     init?(json value: JSONValue) {
@@ -81,6 +112,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         self.status = status
         reconnect = value["reconnect"].flatMap(ConnectAction.init(json:))
         checking = value["checking"]?.bool ?? false
+        about = value["about"].flatMap(ConnectionAbout.init(json:))
     }
 
     /// How a person tells it apart: its handle, else its name.

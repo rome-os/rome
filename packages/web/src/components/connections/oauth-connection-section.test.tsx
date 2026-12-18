@@ -15,6 +15,7 @@ import {
   type GrantState,
 } from "@/lib/connections-api";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
+import { aboutOf } from "@/test/kinds";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -84,7 +85,7 @@ function githubCard(
     connect,
     setups: activeSetupCid ? { user: activeSetupCid } : {},
   };
-  return accountCard(connection, "github");
+  return accountCard(connection, "github", aboutOf("github"));
 }
 
 const GITHUB_APP_INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
@@ -117,7 +118,7 @@ function githubAppCard(
     setups: {},
     install: { url: GITHUB_APP_INSTALL_URL, installations, ...(accounts ? { accounts } : {}) },
   };
-  return accountCard(connection, "github_app");
+  return accountCard(connection, "github_app", aboutOf("github_app"));
 }
 
 const SHOPIFY_INSTALL_URL =
@@ -145,7 +146,7 @@ function shopifyCard(
     connect: { url: SHOPIFY_INSTALL_URL, available: true, unavailableReason: null },
     setups: {},
   };
-  return accountCard(connection, "shopify");
+  return accountCard(connection, "shopify", aboutOf("shopify"));
 }
 
 function sectionFor(

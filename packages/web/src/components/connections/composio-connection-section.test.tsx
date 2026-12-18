@@ -7,6 +7,7 @@ import i18n from "@/i18n";
 import { ComposioConnectionSection } from "@/components/connections/composio-connection-section";
 import { composioCard as buildComposioCard, type ConnectionCard } from "@/lib/connection-cards";
 import type { ComposioCliStatus } from "@/lib/provider-types";
+import { composioAbout } from "@rome/api-types/connection-about";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -33,7 +34,8 @@ function status(overrides: Partial<ComposioCliStatus> = {}): ComposioCliStatus {
 /** The Composio broker card is synthesized by the presentation adapter (it is
  *  not a registry connection), so build it the same way the list does. */
 function composioCard(cliStatus: ComposioCliStatus): ConnectionCard {
-  return buildComposioCard(cliStatus);
+  // With what core says the account does, as the status route answers it.
+  return buildComposioCard({ ...cliStatus, about: composioAbout("en") });
 }
 
 function renderSection(

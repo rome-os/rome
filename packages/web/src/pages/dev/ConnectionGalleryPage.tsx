@@ -43,6 +43,13 @@ import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-
 import { statusOfState } from "@/test/connection-state";
 import { KIND_LABELS } from "@/test/kind-labels";
 import type { ComposioCliStatus } from "@/lib/provider-types";
+import {
+  aboutLanguageOf,
+  accountAbout,
+  composioAbout,
+  kindAbout,
+} from "@rome/api-types/connection-about";
+import { getActiveLocale } from "@/i18n";
 
 const noop = () => {};
 
@@ -332,13 +339,28 @@ export default function ConnectionGalleryPrototypePage() {
   );
 }
 
+/** What a connection lets the agent do, as core writes it on the kinds it
+ *  lists; the gallery reads no kinds, so it writes the same words here. */
+function aboutOf(connection: ApiConnection) {
+  const language = aboutLanguageOf(getActiveLocale()) ?? "en";
+  const display = Object.values(connection.display).find((entry) => entry) ?? null;
+  const account = { name: display?.displayName ?? null, handle: display?.handle ?? null };
+  return (
+    (connection.id ? accountAbout(connection.connectionKind, account, language) : undefined) ??
+    kindAbout(connection.connectionKind, language)
+  );
+}
+
 function GallerySection({ scenario }: { scenario: GalleryScenario }) {
   // One dialog per connection, as an account's detail shows it.
+  const language = aboutLanguageOf(getActiveLocale()) ?? "en";
   const cards = [
     ...scenario.connections.map((connection) =>
-      accountCard(connection, connection.id ?? connection.connectionKind),
+      accountCard(connection, connection.id ?? connection.connectionKind, aboutOf(connection)),
     ),
-    ...(scenario.composio?.installed ? [composioCard(scenario.composio)] : []),
+    ...(scenario.composio?.installed
+      ? [composioCard({ ...scenario.composio, about: composioAbout(language) })]
+      : []),
   ].filter((card) => !scenario.only || scenario.only.includes(card.service));
 
   return (

@@ -8,8 +8,7 @@ struct ChatSettingsRequest: Identifiable, Equatable {
     var main = false
     /// An app's main chat, which keeps the app's name.
     var appMain = false
-    /// A chat on a connection, which keeps its platform's name, and whose
-    /// settings everyone in it shares.
+    /// A chat on a connection, which keeps its platform's name.
     var connection: ChatConnection? = nil
     var id: String { chatId }
 }
@@ -19,8 +18,10 @@ struct ChatSettingsRequest: Identifiable, Equatable {
 /// recorded (docs/domains/chats.md#chat-instructions). The main Chat keeps its
 /// name. Changes wait for Save, which sends only what changed; when the
 /// folders or the notes changed elsewhere meanwhile, they are read again and
-/// the guardian is told. Only the chat's own person changes its instructions:
-/// anyone else reads them. An instance from before working folders has no
+/// the guardian is told. One rule covers every setting
+/// (docs/domains/chats.md#chat-settings): the instance's `canEdit` says
+/// whether the caller edits them, and someone who may not reads them all,
+/// with no Save. Another owner's chat names its owner. An instance from before working folders has no
 /// settings to read: a topic chat's Settings then renames it only.
 struct ChatSettingsSheet: View {
     let workspace: Workspace
@@ -29,7 +30,7 @@ struct ChatSettingsSheet: View {
     /// An app's main chat: its name is the app's, shown, never changed here.
     var appMain = false
     /// A chat on a connection: its name is its platform's, shown, never
-    /// changed here, and its settings are everyone's in it.
+    /// changed here.
     var connection: ChatConnection? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: ChatSettings?
@@ -43,8 +44,10 @@ struct ChatSettingsSheet: View {
     @State private var notice: String?
     @State private var loadFailed = false
 
-    /// The caller changes the instructions: only the chat's own person does.
-    private var canChange: Bool { loaded?.canChangeInstructions != false }
+    /// The caller edits the settings; an older instance says so for the
+    /// instructions alone.
+    private var canEdit: Bool { loaded?.editsAll ?? true }
+    private var canChange: Bool { loaded?.editsInstructions ?? true }
 
     /// The chat keeps its name: the app's, or a chat on a connection's, as the
     /// instance says.
@@ -53,28 +56,25 @@ struct ChatSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if loaded != nil {
+                if let loaded {
+                    if loaded.owner != nil || !canEdit {
+                        ownerSection(loaded.owner)
+                    }
                     Section("Name") {
                         if main {
                             // The main Chat keeps its name: shown, never changed.
                             Text("Main chat").foregroundStyle(Palette.sub)
-                        } else if keepsName {
+                        } else if keepsName || !canEdit {
                             Text(verbatim: name).foregroundStyle(Palette.sub)
                         } else {
                             TextField("Name", text: $name)
                                 .submitLabel(.done)
                         }
                     }
-                    if let connection {
-                        Section {
-                            Text("Everyone in this \(connection.platformName.isEmpty ? String(localized: "chat") : connection.platformName) chat shares these settings.")
-                                .romeFont(13)
-                                .foregroundStyle(Palette.sub)
-                        }
-                    }
                     foldersSection
                     notesSection
-                    decisionsSection
+                    // Shown only while the chat keeps decisions: none, no section.
+                    if !shownDecisions.isEmpty { decisionsSection }
                     if let notice {
                         Section { Text(verbatim: notice).foregroundStyle(Palette.destructive) }
                     }
@@ -90,9 +90,11 @@ struct ChatSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .disabled(!canSave)
+                if canEdit {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") { save() }
+                            .disabled(!canSave)
+                    }
                 }
             }
             .sheet(isPresented: $picking) {
@@ -106,6 +108,24 @@ struct ChatSettingsSheet: View {
         // however it goes away.
         .onAppear { workspace.chatSettingsShown = true }
         .onDisappear { workspace.chatSettingsShown = false }
+    }
+
+    /// Whose chat it is, when it is not the caller's, and why someone who may
+    /// not edit it reads it only.
+    private func ownerSection(_ owner: String?) -> some View {
+        Section {
+            if let owner {
+                Label {
+                    Text("Owner: \(owner)").foregroundStyle(Palette.fg)
+                } icon: {
+                    Image(systemName: "person").foregroundStyle(Palette.sub)
+                }
+            }
+        } footer: {
+            if !canEdit {
+                Text("These settings can't be changed from here.")
+            }
+        }
     }
 
     private var foldersSection: some View {
@@ -122,19 +142,23 @@ struct ChatSettingsSheet: View {
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 0)
-                    Button {
-                        folders.removeAll { $0.same(folder) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(Palette.destructive)
+                    if canEdit {
+                        Button {
+                            folders.removeAll { $0.same(folder) }
+                        } label: {
+                            Image(systemName: "minus.circle.fill").foregroundStyle(Palette.destructive)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(WorkingFolderCopy.remove(folder))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(WorkingFolderCopy.remove(folder))
                 }
             }
-            Button {
-                picking = true
-            } label: {
-                Label(WorkingFolderCopy.add, systemImage: "plus")
+            if canEdit {
+                Button {
+                    picking = true
+                } label: {
+                    Label(WorkingFolderCopy.add, systemImage: "plus")
+                }
             }
         } header: {
             Text("Working folders")
@@ -162,9 +186,7 @@ struct ChatSettingsSheet: View {
                     .modifier(InstructionsPartHeader())
             }
         } footer: {
-            if !canChange {
-                Text("Only the chat's owner changes these.")
-            } else if length > ChatSettingsChanges.countFrom {
+            if length > ChatSettingsChanges.countFrom {
                 HStack(alignment: .top) {
                     if length > ChatSettingsChanges.notesMax {
                         Text("Keep it under 2,000 characters.").foregroundStyle(Palette.destructive)
@@ -208,11 +230,7 @@ struct ChatSettingsSheet: View {
             Text("Saved from this chat")
                 .modifier(InstructionsPartHeader())
         } footer: {
-            // With none, the section is only its header and this footer: no
-            // empty card that reads as a decision.
-            if shown.isEmpty {
-                Text("Decisions you hand over in this chat show up here.")
-            } else if shown.count >= ChatSettingsChanges.decisionsMax {
+            if shown.count >= ChatSettingsChanges.decisionsMax {
                 Text("This chat keeps 20. Remove one to make room.")
             }
         }
@@ -332,7 +350,7 @@ enum ChatSettingsChanges {
 
     /// Only the fields that changed: a topic chat's name, the folders with
     /// the list as read, the notes with the notes as read, and the decisions
-    /// taken out. Instructions go only for the chat's own person.
+    /// taken out. Instructions go only when the caller changes them.
     static func update(loaded: ChatSettings, main: Bool, name: String, folders: [WorkingFolder], notes: String, removed: [String]) -> ChatSettingsUpdate {
         var update = ChatSettingsUpdate()
         if !main, name != loaded.name { update.name = name }
@@ -340,7 +358,7 @@ enum ChatSettingsChanges {
             update.workingFolders = folders
             update.expectedWorkingFolders = loaded.workingFolders
         }
-        guard loaded.canChangeInstructions != false, let read = loaded.notes else { return update }
+        guard loaded.editsInstructions, let read = loaded.notes else { return update }
         let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed != read {
             update.notes = trimmed

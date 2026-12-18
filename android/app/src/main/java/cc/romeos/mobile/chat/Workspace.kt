@@ -40,6 +40,8 @@ class Workspace(
     covered: Boolean = false,
     /** Each chat's draft, kept on this phone. */
     val drafts: DraftStore? = null,
+    /** The newest messages of the main Chat and each topic chat, kept on this phone. */
+    private val transcripts: TranscriptCache? = null,
 ) {
     val live = LiveEvents(api, scope)
 
@@ -124,7 +126,10 @@ class Workspace(
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
         setChats(api.conciergeChats())
-        if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
+        _chats.value.firstOrNull { it.main }?.let { main ->
+            transcripts?.setMainChat(main.id)
+            if (_current.value == null) open(main.id)
+        }
         live.subscribe(LiveTopic.STATUS) { event ->
             when (event) {
                 // A chat started or stopped: a task card's state may have changed. A turn that ended
@@ -161,7 +166,7 @@ class Workspace(
             closeAgentPage()
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts))
+        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
     }
 
     /**
@@ -196,7 +201,7 @@ class Workspace(
         if (folders.isNotEmpty() && _newFolders.value == folders) pickNewFolders(emptyList())
         if (_newApp.value == app) _newApp.value = null
         setChats(TopicList.added(_chats.value, chat))
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts)
+        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
         if (_current.value === blank) show(store, empty = true)
         return store
     }
@@ -410,8 +415,9 @@ class Workspace(
         } else {
             live.pause()
             _current.value?.endOpen()
-            // Drafts are written before the app may be killed.
+            // Drafts and the chats' newest messages are written before the app may be killed.
             drafts?.writeNow()
+            transcripts?.flush()
         }
     }
 
@@ -465,6 +471,8 @@ class Workspace(
     suspend fun deleteTopic(chatId: String, stoppingWork: Boolean): Boolean {
         if (runCatching { api.deleteChat(chatId, stoppingWork) }.isFailure) return false
         dropTopic(chatId)
+        // Gone for good: its messages kept on the phone go too. An archived chat keeps them.
+        transcripts?.remove(chatId)
         _archived.value = _archived.value.filter { it.id != chatId }
         return true
     }
@@ -486,6 +494,7 @@ class Workspace(
         _outputs.value?.stop()
         live.close()
         drafts?.close()
+        transcripts?.close()
     }
 
     private fun readAgentName() {

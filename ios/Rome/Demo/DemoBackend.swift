@@ -386,7 +386,8 @@ final class DemoBackend: RomeBackend {
     func chatSettings(chatId: String) async throws -> ChatSettings {
         if let settings = demoChatSettings[chatId] { return settings }
         if chatId == Self.discordChatID {
-            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canChangeInstructions: true, fixedName: true)
+            // Kept by another member: Settings name her, and the team edits them.
+            return ChatSettings(name: "plans", workingFolders: [], notes: "Keep fares in USD.", decisions: [], canEdit: true, canChangeInstructions: true, owner: "Ana Silva", fixedName: true)
         }
         if chatId == conciergeChatID {
             return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
@@ -1329,6 +1330,14 @@ final class DemoBackend: RomeBackend {
         for handle in moreAccounts[entry.service] ?? [] where connected[entry.service] != nil {
             accounts.append(.object(["id": .string("t-\(handle)"), "name": .null, "handle": .string(handle), "status": .object(["state": .string("working")])]))
         }
+        // A bot's lines name its account, as an instance writes them.
+        if Self.namesAccount.contains(entry.service) {
+            accounts = accounts.map { account in
+                guard case .object(var fields) = account, let handle = fields["handle"]?.string else { return account }
+                fields["about"] = Self.about(entry.service, account: handle)
+                return .object(fields)
+            }
+        }
         if retired && accounts.isEmpty { return nil }
         let severalAccounts = entry.service == "telegram"
         let connect: JSONValue = if entry.kind == "unavailable" {
@@ -1348,7 +1357,44 @@ final class DemoBackend: RomeBackend {
             "status": worst,
             "connect": connect,
             "accounts": .array(accounts),
+            "about": composio ? .null : Self.about(entry.service),
         ])
+    }
+
+    /// Kinds whose lines name the account.
+    private static let namesAccount: Set<String> = ["telegram", "line"]
+
+    /// What a kind lets the agent do, in the app's language, as an instance
+    /// writes it on the kind, or on an account whose name its lines carry.
+    private static func about(_ service: String, account: String? = nil) -> JSONValue {
+        let who = account.map { demoText(" \($0) ", $0) } ?? demoText("这个账号", "this account")
+        let lines: [String]
+        var note: String?
+        switch service {
+        case "github":
+            lines = [
+                demoText("以你的身份处理你的仓库、issue、pull request 和项目看板", "Work with your repositories, issues, pull requests, and project boards as you"),
+                demoText("你的仓库里发生变化时作出响应", "React when something happens in your repositories"),
+            ]
+            note = demoText("你在 GitHub 上授权访问，随时可以在这里断开。", "You approve access on GitHub; you can disconnect here anytime.")
+        case "google":
+            lines = [
+                demoText("查找和阅读你的任何邮件，包括旧邮件和已发送的邮件，并保存附件", "Find and read any of your mail, older and sent mail included, and save attachments"),
+                demoText("发送新邮件和回复，可以带抄送、密送和附件；每封都要你批准原文后才发出", "Send new mail and replies, with Cc, Bcc and attachments, only after you approve each exact message"),
+                demoText("收件箱来了重要邮件马上告诉你；其他值得一看的邮件，在你开启简报后放进简报", "Tell you right away when important mail reaches your inbox, and put other worthwhile mail in your briefs when they are on"),
+            ]
+            note = demoText("你在 Google 上授权访问。Rome 不会修改、加标签或删除你的邮件，你随时可以在这里断开。", "You approve access on Google. Rome never changes, labels or deletes your mail, and you can disconnect here anytime.")
+        case "telegram", "line":
+            lines = [
+                demoText("有人给\(who)发消息时自动回复", "Reply when people message \(who)"),
+                demoText("收到新消息时启动任务", "Start a task when a new message arrives"),
+            ]
+        default:
+            return .null
+        }
+        var about: [String: JSONValue] = ["lines": .array(lines.map(JSONValue.string))]
+        if let note { about["note"] = .string(note) }
+        return .object(about)
     }
 
     private func rank(_ status: JSONValue) -> Int {

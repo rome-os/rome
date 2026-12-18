@@ -255,6 +255,31 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(ConnectionStatus(json: working)?.needsAttention == false)
     }
 
+    /// What a kind does comes from the instance, the account's own lines
+    /// where they name it; an older instance sends none.
+    @Test func readsWhatAKindDoes() {
+        let about: JSONValue = .object([
+            "lines": .array([.string("Reply when people message this account"), .string("Start a task")]),
+            "note": .string("Disconnect anytime."),
+        ])
+        let entry: JSONValue = .object([
+            "kind": .string("telegram"),
+            "name": .string("Telegram"),
+            "about": about,
+            "accounts": .array([.object([
+                "id": .string("c1"),
+                "handle": .string("@bot"),
+                "status": working,
+                "about": .object(["lines": .array([.string("Reply when people message @bot")])]),
+            ])]),
+        ])
+        let telegram = ConnectionKind(json: entry)
+        #expect(telegram?.about == ConnectionAbout(lines: ["Reply when people message this account", "Start a task"], note: "Disconnect anytime."))
+        #expect(telegram?.accounts.first?.about?.lines == ["Reply when people message @bot"])
+        #expect(ConnectionKind(json: kind("github", "GitHub"))?.about == nil)
+        #expect(ConnectionAbout(json: .object(["lines": .array([])])) == nil)
+    }
+
     /// A sign-in opens in the sheet, the setup is read until done, and the
     /// list reloads with the new account.
     @Test func connectFollowsASignInUntilDone() async {

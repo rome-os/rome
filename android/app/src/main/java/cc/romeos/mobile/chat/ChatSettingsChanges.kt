@@ -29,8 +29,8 @@ object ChatSettingsChanges {
 
     /**
      * Only the fields that changed: a topic chat's name, the folders with the list as read,
-     * the notes with the notes as read, and the decisions taken out. Instructions go only for
-     * the chat's own person. [keepsName] is the main Chat's, which never changes its name.
+     * the notes with the notes as read, and the decisions taken out. Instructions go only when
+     * the instance lets the caller change them. [keepsName] is the main Chat's, which never changes its name.
      */
     fun update(
         loaded: ChatSettings,

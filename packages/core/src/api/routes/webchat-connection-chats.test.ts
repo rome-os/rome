@@ -13,7 +13,7 @@ describe("a chat on a connection on the chat routes", () => {
   let deps: TestDeps;
   let chatId: string;
   let threadId: string;
-  const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "account" };
+  const guardian: SessionActor = { kind: "guardian", userId: "seat-1", via: "cookie" };
   const ann: SessionActor = { kind: "visitor", accountId: "acct-ann", email: "ann@example.com" };
 
   beforeEach(async () => {
@@ -115,7 +115,32 @@ describe("a chat on a connection on the chat routes", () => {
     await expect(sent.json()).resolves.toMatchObject({ code: "on_connection" });
   });
 
-  it("lets only the owner who keeps it pin it or pick its model", async () => {
+  it("lets no loopback caller rename a topic chat or reset its model", async () => {
+    const topic = "topic-loopback";
+    await deps.webchatRepo.createSession(
+      topic,
+      "Trip",
+      undefined,
+      undefined,
+      null,
+      undefined,
+      "core:concierge",
+    );
+    const loopback: SessionActor = { kind: "guardian", userId: "seat-1", via: "loopback" };
+    const route = (path: string) => `/chat/sessions/${topic}${path}`;
+    expect((await request(loopback, route("/name"), json("PATCH", { name: "Mine" }))).status).toBe(
+      403,
+    );
+    expect(
+      (await request(loopback, route("/model/follow-default"), { method: "POST" })).status,
+    ).toBe(403);
+    expect((await deps.webchatRepo.getSession(topic))?.name).toBe("Trip");
+    expect((await request(guardian, route("/name"), json("PATCH", { name: "Mine" }))).status).toBe(
+      200,
+    );
+  });
+
+  it("lets only the owner who keeps it pin it, and the whole team pick its model", async () => {
     expect((await request(ann, at("/pin"), json("PATCH", { pinned: true }))).status).toBe(403);
     const pin = await request(guardian, at("/pin"), json("PATCH", { pinned: true }));
     expect(pin.status).toBe(200);
@@ -125,8 +150,15 @@ describe("a chat on a connection on the chat routes", () => {
       200,
     );
     expect((await deps.webchatRepo.getSession(chatId))?.pinnedAt ?? null).toBeNull();
+    // Its model is one of its Settings, which are the team's, and never
+    // Rome's loopback work's.
     expect(
       (await request(ann, at("/model"), json("PATCH", { largeModelSelection: "auto" }))).status,
+    ).toBe(200);
+    const loopback: SessionActor = { kind: "guardian", userId: "seat-1", via: "loopback" };
+    expect(
+      (await request(loopback, at("/model"), json("PATCH", { largeModelSelection: "auto" })))
+        .status,
     ).toBe(403);
     // A platform thread is no fork: its owner picks its model too.
     const thread = `/chat/sessions/${encodeURIComponent(threadId)}/model`;

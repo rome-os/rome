@@ -401,6 +401,32 @@ describe("GET /connections", () => {
     expect(connections[0].severalAccounts).toBe(false);
   });
 
+  it("says what each kind does in the language the request asks for", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    registry.register({ ...fixture.descriptor, connectionKind: "telegram" });
+    const tg = await registry.connect("telegram", "Telegram");
+    await registry.giveGrant("telegram", tg.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+    });
+    const guardianSays = (language: string | null) =>
+      makeApp(registry, { settingsRepo: { get: async () => language } } as never);
+    const telegramOf = async (app: Hono, headers: Record<string, string> = {}) => {
+      const { kinds } = await (await app.request("/connections", { headers })).json();
+      return kinds.find((k: KindEntry) => k.kind === "telegram") as KindEntry;
+    };
+
+    const zh = await telegramOf(guardianSays("en"), { "accept-language": "zh-CN,zh;q=0.9" });
+    expect(zh.about?.lines).toEqual(["有人给这个账号发消息时自动回复", "收到新消息时启动任务"]);
+    expect(zh.accounts[0]?.about?.lines[0]).toBe("有人给 Rome Bot 发消息时自动回复");
+
+    // No language the request names: the guardian's, then English.
+    const tw = await telegramOf(guardianSays("zh-TW"), { "accept-language": "fr" });
+    expect(tw.about?.lines[1]).toBe("收到新訊息時啟動任務");
+    const en = await telegramOf(guardianSays(null));
+    expect(en.about?.lines[0]).toBe("Reply when people message this account");
+  });
+
   it("lists no kind for an unlisted kind, connected or not, and keeps its connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalkWithProfile();

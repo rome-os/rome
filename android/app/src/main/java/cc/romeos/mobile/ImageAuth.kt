@@ -1,7 +1,12 @@
 package cc.romeos.mobile
 
+import android.content.Context
 import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceSession
+import coil3.ImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import java.io.File
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -27,6 +32,24 @@ object ImageAuth : Interceptor {
                 .build(),
         )
     }
+
+    /** The app's one picture loader: pictures in replies load with the open Rome's session. */
+    fun loader(context: Context): ImageLoader = ImageLoader.Builder(context)
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { Http.pictures })) }
+        .build()
+
+    /**
+     * Sign-out: the pictures the account saw and the files it opened leave the phone, as on iOS, so
+     * the next account never finds them. Runs on a background thread.
+     */
+    fun forget(context: Context, loader: ImageLoader) {
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+        for (folder in OPENED) File(context.cacheDir, folder).deleteRecursively()
+    }
+
+    /** Where the picture viewer and opened files and outputs are downloaded, under the app's cache. */
+    private val OPENED = listOf("pictures", "outputs")
 
     /** A Markdown text whose own-site links (`/api/...`) point at the open Rome. */
     fun absolute(markdown: String): String {

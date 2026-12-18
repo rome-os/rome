@@ -120,6 +120,10 @@ data class TraceSummary(
     val turnStatus: String? = null,
     val stoppedByUser: Boolean? = null,
     val terminalError: String? = null,
+    /** What a failed turn's error was, as an error part says it (`code`, `provider`, `reason`). */
+    val terminalErrorCode: String? = null,
+    val terminalErrorProvider: String? = null,
+    val terminalErrorReason: String? = null,
 )
 
 /** `GET /chat/sessions/:id/messages?limit=&before=`: oldest first. */
@@ -460,7 +464,10 @@ data class ChatSettings(
     val notes: String? = null,
     /** What the Concierge recorded in the chat, oldest first. */
     val decisions: List<ChatDecision>? = null,
-    /** The caller is the chat's own person, the only one who changes its instructions. */
+    /**
+     * The caller changes its instructions: always, except on an older instance, which lets
+     * only the chat's own person.
+     */
     val canChangeInstructions: Boolean? = null,
 )
 

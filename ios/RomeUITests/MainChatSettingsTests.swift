@@ -35,9 +35,8 @@ final class MainChatSettingsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Working folders")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Instructions")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Your instructions")).firstMatch.exists)
-        // No decisions yet: the section is its title and a footer, no card.
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Saved from this chat")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["Decisions you hand over in this chat show up here."].exists)
+        // No decisions yet: no section for them.
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Saved from this chat")).firstMatch.exists)
         keep("main-chat-settings")
     }
 

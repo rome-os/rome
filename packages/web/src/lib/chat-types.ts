@@ -69,8 +69,8 @@ export interface ChatSession {
    */
   connection?: ConciergeChatConnection;
   /**
-   * Present with `connection`: whether the caller keeps the chat's settings
-   * and its pin.
+   * Present with `connection`: whether the caller keeps the chat, its pin
+   * and its read mark. Its Settings are the team's (`canEdit`).
    */
   canChangeSettings?: boolean;
   /** ISO timestamp when the chat was archived (soft-hidden), or null. */
