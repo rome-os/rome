@@ -446,9 +446,9 @@ export interface Talker extends TalkFeatures {
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
   neededSettings?(): NeededSetting[];
-  /** True while the talker's first read of its settings on the platform has
-   *  not answered, so `neededSettings` may change within seconds and the
-   *  account is marked as being checked. Absent means never. */
+  /** True while a read of the talker's settings on the platform has not
+   *  answered, so `neededSettings` may change within seconds and the account
+   *  is marked as being checked. Absent means never. */
   checking?(): boolean;
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll

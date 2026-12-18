@@ -494,21 +494,25 @@ async function finishConnectionViews(
     talkerOf(id)?.withTalker((t) => t.neededSettings?.()) || [];
   const talkerChecking = (id: string | null): boolean =>
     talkerOf(id)?.withTalker((t) => t.checking?.()) === true;
-  return (await withGithubAppInstall(views, install)).map((view) => ({
-    ...view,
-    ...(view.state === "working" &&
-    (view.install?.installations === null || talkerChecking(view.id))
-      ? { checking: true as const }
-      : {}),
-    status: connectionStatus({
-      grant: view.state,
-      accountUnknown: view.accountUnknown === true,
-      settings: [
-        ...(view.install ? githubAppSettings(view.install) : []),
-        ...talkerSettings(view.id),
-      ],
-    }),
-  }));
+  return (await withGithubAppInstall(views, install)).map((view) => {
+    // Settings first: reading them may start the talker's check, which this
+    // same answer then reports.
+    const settings = [
+      ...(view.install ? githubAppSettings(view.install) : []),
+      ...talkerSettings(view.id),
+    ];
+    const checking =
+      view.state === "working" && (view.install?.installations === null || talkerChecking(view.id));
+    return {
+      ...view,
+      ...(checking ? { checking: true as const } : {}),
+      status: connectionStatus({
+        grant: view.state,
+        accountUnknown: view.accountUnknown === true,
+        settings,
+      }),
+    };
+  });
 }
 
 export function connectionsRoutes(deps: ApiDeps): Hono {

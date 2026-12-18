@@ -567,6 +567,14 @@ struct ServiceConnectionScreen: View {
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
 
+    /// Whether what this page shows is managed on the dashboard; nil once
+    /// the list no longer holds it: its kind, or on one account's page that
+    /// account.
+    private var shownManagedElsewhere: Bool? {
+        guard let kind = store.kind(kindId), !key.contains("#") || account(of: kind) != nil else { return nil }
+        return kind.managedElsewhere != nil
+    }
+
     /// The account this page shows: the one its key names, or a kind's only
     /// one. Nil on a kind's page with none or with several.
     private func account(of kind: ConnectionKind) -> ConnectionAccount? {
@@ -629,10 +637,12 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
-        // A kind that leaves the list once its last account goes, as one
-        // disconnected on the dashboard's page over this one: back to it.
-        .onChange(of: store.kind(kindId) == nil) { wasGone, isGone in
-            if !wasGone, isGone, store.kinds != nil, store.afterDisconnect[key] == nil { dismiss() }
+        // What this page shows went on the dashboard's page over it, as an
+        // account disconnected or reconnected to another there, or a kind
+        // whose last account went: back a page. A disconnect made here
+        // leaves the page by its own rule (`leavesPage`).
+        .onChange(of: shownManagedElsewhere) { was, now in
+            if was == true, now == nil, store.kinds != nil { dismiss() }
         }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
