@@ -4,6 +4,7 @@
 // Every rule resolves doubt toward holding the PR. A PR held by mistake costs
 // its owner one review; a PR merged by mistake costs a revert.
 
+import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -275,11 +276,20 @@ export function standingRelease(events) {
 }
 
 /**
- * Whether a PR still has the head commit and base branch a judgement started
+ * Whether a PR still has the head commit, title and base branch a judgement started
  * from. A judgement of anything else belongs to no commit GitHub would merge.
  */
 export function sameRevision(before, after) {
-  return before.head.sha === after.head.sha && before.base.ref === after.base.ref;
+  return (
+    before.head.sha === after.head.sha &&
+    before.base.ref === after.base.ref &&
+    before.title === after.title
+  );
+}
+
+export function validTitle(title) {
+  const validator = fileURLToPath(new URL("./check-pr-title.sh", import.meta.url));
+  return spawnSync("bash", [validator, title], { stdio: "ignore" }).status === 0;
 }
 
 // Older workflow runs also load this script from main when they run again.
@@ -350,8 +360,15 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  if (verdict === "merge" && !validTitle(pr.title)) {
+    console.log("The current title did not pass the title check from main.");
+    process.exitCode = 1;
+    return;
+  }
   if (pending.length) {
-    console.log(`Waiting for successful runs of ${pending.join(", ")} on this PR and head.`);
+    console.log(
+      `Waiting for successful runs of ${pending.join(", ")} on this PR and head. If retargeting to main left CI missing, push a commit or close and reopen the PR.`,
+    );
     process.exitCode = 1;
     return;
   }

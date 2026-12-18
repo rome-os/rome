@@ -45,6 +45,18 @@ if ! jq -e '
   exit 0
 fi
 
+# A PR can change a workflow while keeping its name and ID. Only an active
+# workflow rule pinned to the trusted branch selects the file outside the PR.
+rules=$(gh api repos/rome-os/rome/rules/branches/main)
+if ! jq -e '
+  any(.[] | select(.type == "workflows") | .parameters.workflows[];
+    .repository_id == 1343438200 and .path == ".github/workflows/merge-gate.yml" and
+    .ref == "refs/heads/main" and .sha == null)
+' <<<"$rules" >/dev/null; then
+  echo "No request. The active rules must require merge-gate.yml from rome-os/rome main."
+  exit 0
+fi
+
 # gh pr merge --auto can merge immediately if no rule blocks the PR.
 gh api graphql -f id="$(jq -er '.data.repository.pullRequest.id' <<<"$result")" \
   -f sha="$(jq -er '.data.repository.pullRequest.headRefOid' <<<"$result")" -f query='

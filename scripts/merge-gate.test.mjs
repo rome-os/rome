@@ -9,6 +9,7 @@ import {
   MAX_ADDED_LINES,
   riskyPathReasons,
   sameRevision,
+  validTitle,
   standingRelease,
   writersAmong,
 } from "./merge-gate.mjs";
@@ -303,6 +304,13 @@ test("CI and title results belong to the latest run for this PR and head", () =>
   }
 });
 
+test("an edited title invalidates the result even on the same commit", () => {
+  const before = { head: { sha: HEAD }, base: { ref: "main" }, title: "fix: one" };
+  assert.equal(sameRevision(before, { ...before, title: "fix: two" }), false);
+  assert.equal(validTitle(before.title), true);
+  assert.equal(validTitle("not conventional"), false);
+});
+
 test("a judgement that spans a push or a new base is of no revision", () => {
   const at = (sha, ref) => ({ head: { sha }, base: { ref } });
   assert.equal(sameRevision(at("a", "main"), at("a", "main")), true);
@@ -353,6 +361,12 @@ test("only request native squash auto-merge for the owner's required gate", () =
     commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts } } }] },
   };
   const repository = { autoMergeAllowed: true, squashMergeAllowed: true, pullRequest };
+  const workflow = {
+    repository_id: 1343438200,
+    path: ".github/workflows/merge-gate.yml",
+    ref: "refs/heads/main",
+  };
+  const rule = { type: "workflows", parameters: { workflows: [workflow] } };
   const data = { viewer: { login: "zhangfand" }, repository };
   const run = () =>
     execFileSync(
@@ -361,7 +375,11 @@ test("only request native squash auto-merge for the owner's required gate", () =
         "-c",
         `
     gh() {
-      if [[ "$*" == *mutation* ]]; then printf '%s' "$*"; else printf '%s' "$RESPONSE"; fi
+      case "$*" in
+        *rules/branches/main*) printf '%s' "$RULES" ;;
+        *mutation*) printf '%s' "$*" ;;
+        *) printf '%s' "$RESPONSE" ;;
+      esac
     }
     source scripts/merge-gate-request.sh 1
   `,
@@ -369,7 +387,11 @@ test("only request native squash auto-merge for the owner's required gate", () =
       {
         cwd: new URL("../", import.meta.url),
         encoding: "utf8",
-        env: { PATH: process.env.PATH, RESPONSE: JSON.stringify({ data }) },
+        env: {
+          PATH: process.env.PATH,
+          RULES: JSON.stringify([rule]),
+          RESPONSE: JSON.stringify({ data }),
+        },
       },
     );
   const request = run();
@@ -378,6 +400,11 @@ test("only request native squash auto-merge for the owner's required gate", () =
   assert.match(request, /id=PR_1 .*sha=abc123/);
   assert.match(request, /expectedHeadOid:\$sha/);
   for (const [object, field, value] of [
+    [rule, "type", "required_status_checks"],
+    [workflow, "repository_id", 42],
+    [workflow, "ref", "refs/heads/feature"],
+    [workflow, "path", ".github/workflows/other.yml"],
+    [workflow, "sha", "unexpected"],
     [data.viewer, "login", "other"],
     [pullRequest.author, "login", "other"],
     [pullRequest, "baseRefName", "stack"],
