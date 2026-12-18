@@ -65,7 +65,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A rejected event is logged and owed no more.
    - By default a subscription runs up to ten calls at once. A handler attached with `{ serial: true }` runs one call at a time. Either way, Events reads only as many due rows as it can start.
    - A second handler while one is attached is refused.
-   - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked: no test covers either log.
+   - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked. No test covers the 15-minute warning.
    - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept. The event id names the happening, not the publish: a handler that has done the work for an id may skip it again, even when the id comes back after eight days as a new event.
    - Requires: the handler is safe to run twice for one event, since Rome may stop after the handler finished and before its answer was kept.
 
