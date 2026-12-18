@@ -44,10 +44,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -76,9 +78,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -107,12 +111,13 @@ import java.util.Date
 import java.util.Locale
 import kotlin.reflect.KProperty
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Up to this many photos go with one message. */
-private const val PHOTO_LIMIT = 4
+private const val PHOTO_LIMIT = DraftStore.PHOTO_LIMIT
 /** A photo larger than this does not go. */
 private const val IMAGE_BYTES = 20 * 1024 * 1024
 /** A file larger than this does not go: the instance takes about 90 MB in one message. */
@@ -152,7 +157,8 @@ fun Composer(
     // takes the cursor to its end.
     val field = remember(store.sessionId) { TextFieldState() }
     var text by FieldText(field)
-    var picked by remember(store.sessionId) { mutableStateOf<List<PickedFile>>(emptyList()) }
+    val files = remember(store.sessionId) { ComposerFiles(PHOTO_LIMIT) }
+    var picked by files::picked
     val restore: (Draft) -> Unit = { draft ->
         text = draft.text
         picked = draft.files
@@ -183,23 +189,25 @@ fun Composer(
         }
     }
 
-    val photoRoom = PHOTO_LIMIT - picked.count { it.file.mimeType.startsWith("image/") }
-    // Adds files, as many photos as fit. `keep`: their address does not last (a paste, the
-    // camera's shot), so a picture is drawn from a copy where the drafts keep theirs.
-    suspend fun take(uris: List<Uri>, photos: Boolean, keep: Boolean = false) {
-        val room = if (photos) photoRoom else Int.MAX_VALUE
-        val files = withContext(Dispatchers.IO) {
-            uris.take(room.coerceAtLeast(0)).map { uri ->
-                val got = read(context, uri, photos)
-                val file = (got as? Picked.Ok)?.file
-                val copy = file?.takeIf { keep }?.let { workspace.drafts?.keepShown(it.id, it.file.bytes) }
-                if (file != null && copy != null) Picked.Ok(PickedFile(file.file, copy, file.id)) else got
-            }
-        }
-        files.firstNotNullOfOrNull { (it as? Picked.Refused)?.why }?.let { notice = it }
-        picked = picked + files.mapNotNull { (it as? Picked.Ok)?.file }
+    val notices = LocalNotices.current
+    val resources = LocalResources.current
+    val tell: (Int) -> Unit = { text -> scope.launch { notices.showSnackbar(resources.getString(text)) } }
+    // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
+    val added: (ComposerFiles.Outcome) -> Unit = { outcome ->
+        outcome.refused?.let { notice = it }
+        if (outcome.dropped > 0) tell(R.string.photo_limit)
     }
-    val add: (List<Uri>, Boolean) -> Unit = { uris, photos -> scope.launch { take(uris, photos) } }
+    // One file's bytes. `keep`: its address does not last (a paste, the camera's shot), so a
+    // picture is drawn from a copy where the drafts keep theirs.
+    suspend fun load(uri: Uri, photo: Boolean, keep: Boolean): Picked {
+        val got = withContext(Dispatchers.IO) { read(context, uri, photo) }
+        val file = (got as? Picked.Ok)?.file ?: return got
+        val copy = if (keep) workspace.drafts?.keepShown(file.id, file.file.bytes) else null
+        return if (copy != null) Picked.Ok(PickedFile(file.file, copy, file.id)) else got
+    }
+    val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
+        files.add(scope, uris, photos, read = { load(it, photos, keep = false) }, onDone = added)
+    }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, false) }
     // Take photo: the system camera writes one photo to a file of the app's (FileProvider
@@ -209,19 +217,42 @@ fun Composer(
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         val file = shot?.let(::File) ?: return@rememberLauncherForActivityResult
         shot = null
-        scope.launch {
-            if (taken) take(listOf(cameraUri(context, file)), photos = true, keep = true)
-            withContext(Dispatchers.IO) { file.delete() }
+        val reading = if (!taken) {
+            null
+        } else {
+            files.add(
+                scope,
+                listOf(cameraUri(context, file)),
+                photos = true,
+                read = { uri ->
+                    // The original, GPS and all, goes however the read ends.
+                    try {
+                        load(uri, photo = true, keep = true)
+                    } finally {
+                        withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+                    }
+                },
+                onDone = added,
+            )
         }
+        if (reading == null) file.delete()
     }
     val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     // Pictures pasted into the field, or put in by the keyboard (a GIF, a sticker), join the
-    // photos, as on iOS; text that comes with them is pasted as usual.
+    // photos, as on iOS; text that comes with them is pasted as usual, the text of a picture's
+    // own clip item too.
     val receiver = ReceiveContentListener { content ->
         if (!content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
         val uris = mutableListOf<Uri>()
-        val rest = content.consume { item -> item.uri?.also { uris += it } != null }
-        if (uris.isNotEmpty()) scope.launch { take(uris, photos = true, keep = true) }
+        val texts = mutableListOf<CharSequence>()
+        val rest = content.consume { item ->
+            val uri = item.uri ?: return@consume false
+            uris += uri
+            item.text?.takeIf { it.isNotEmpty() }?.let { texts += it }
+            true
+        }
+        if (texts.isNotEmpty()) field.edit { pasteAtSelection(texts.joinToString("\n")) }
+        files.add(scope, uris, photos = true, read = { load(it, photo = true, keep = true) }, onDone = added)
         rest
     }
 
@@ -259,7 +290,7 @@ fun Composer(
         } catch (_: ActivityNotFoundException) {
             shot = null
             file.delete()
-            notice = R.string.camera_unavailable
+            tell(R.string.camera_unavailable)
         }
     }
 
@@ -279,7 +310,8 @@ fun Composer(
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
     val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
-    val hasDraft = text.isNotBlank() || picked.isNotEmpty()
+    // A picture still being read counts: Send shows, and waits for it.
+    val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
     val listening = dictation != null
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
@@ -309,8 +341,9 @@ fun Composer(
     val showsExpansion = (overflows || expanded) && !listening
     // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
-    val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || dictation != null
-    val send = {
+    val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
+    val send = send@{
+        if (files.preparing) return@send
         dictation?.cancel()
         store.send(text, picked, replyTo)
         sentAt = SystemClock.uptimeMillis()
@@ -331,7 +364,9 @@ fun Composer(
                 notice?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
                 }
-                if (picked.isNotEmpty()) Thumbnails(picked) { file -> picked = picked - file }
+                if (picked.isNotEmpty() || files.preparing) {
+                    Thumbnails(picked, loading = files.preparingPhotos + files.preparingFiles) { file -> picked = picked - file }
+                }
                 // One field and one set of controls in every shape, so the field keeps its focus.
                 Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
                     val trailing by animateDpAsState(if (rows) 18.dp else compactTrailing, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "trailing")
@@ -375,8 +410,8 @@ fun Composer(
                             expanded = menu,
                             onDismiss = { menu = false },
                             actions = listOf(
-                                MenuAction(stringResource(R.string.take_photo), RomeIcons.Camera, enabled = hasCamera && photoRoom > 0, onClick = takePhoto),
-                                MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo, enabled = photoRoom > 0) {
+                                MenuAction(stringResource(R.string.take_photo), RomeIcons.Camera, enabled = hasCamera && files.photoRoom > 0, onClick = takePhoto),
+                                MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo, enabled = files.photoRoom > 0) {
                                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
@@ -450,7 +485,8 @@ fun Composer(
                                         onClick = { tapPlace(SendPlace.Control.Send, send) },
                                         label = stringResource(R.string.send),
                                         fill = MaterialTheme.colorScheme.primary,
-                                        enabled = hasDraft,
+                                        enabled = hasDraft && !files.preparing,
+                                        modifier = Modifier.alpha(if (files.preparing) 0.5f else 1f),
                                     ) {
                                         Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                                     }
@@ -567,9 +603,12 @@ private fun QuoteBar(quote: Quote, onCancel: () -> Unit) {
     }
 }
 
-/** The picked files at the top of the field: a 64 dp tile each, with an × in its corner. */
+/**
+ * The picked files at the top of the field: a 64 dp tile each, with an × in its corner, then a
+ * tile with a spinner for each file still being read.
+ */
 @Composable
-private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) {
+private fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedFile) -> Unit) {
     val remove = stringResource(R.string.remove)
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp),
@@ -604,6 +643,14 @@ private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) 
                         Icon(RomeIcons.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
                     }
                 }
+            }
+        }
+        repeat(loading) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }
         }
     }
@@ -649,12 +696,6 @@ private fun ComposerDraft(
     }
     // Leaving the chat writes its draft at once.
     DisposableEffect(chat) { onDispose { drafts.writeNow() } }
-}
-
-/** A picked file, or why it cannot go. */
-private sealed interface Picked {
-    class Ok(val file: PickedFile) : Picked
-    class Refused(val why: Int) : Picked
 }
 
 /**
@@ -708,6 +749,13 @@ private fun newCameraFile(context: Context): File {
 
 /** The camera's file as the app shares it: the camera app writes it, the composer reads it with its name and type. */
 private fun cameraUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+
+/** Puts [text] in place of the selection, the cursor after it, as a paste does. */
+private fun TextFieldBuffer.pasteAtSelection(text: String) {
+    val start = selection.min
+    replace(start, selection.max, text)
+    selection = TextRange(start + text.length)
+}
 
 /** The field's text as a plain string. Setting it from outside puts the cursor at its end. */
 private class FieldText(private val state: TextFieldState) {

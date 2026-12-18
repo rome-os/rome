@@ -135,6 +135,7 @@
 
     <string name="attachment">附件</string>
     <string name="take_photo">拍照</string>
+    <string name="photo_limit">一条消息最多带 4 张照片</string>
     <string name="camera_unavailable">无法打开相机</string>
     <string name="expand_input">展开输入框</string>
     <string name="collapse_input">收起输入框</string>
