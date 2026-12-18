@@ -11,6 +11,7 @@ import { settings } from "../db/schema.js";
 // repo/org hook, and the `/webhook` handler's GitHub branch verifies inbound
 // `X-Hub-Signature-256` against it. One secret per instance, shared by every
 // GitHub hook Rome registers.
+// Core also reads connector__settings.githubWebhookSecret for legacy deposits until it owns hook registration.
 //
 // `composioProject` is where this app kept the Composio project pin before it
 // moved to Rome's settings (`romePinStore` in `composio-project.ts`); it is
