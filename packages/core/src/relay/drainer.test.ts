@@ -362,6 +362,19 @@ describe("RelayDrainer", () => {
     expect(attempts).toBe(2);
   });
 
+  it("keeps intake closed across a pending reload and late mailbox provisioning", async () => {
+    relay = await startFakeRelay([]);
+    drainer = new RelayDrainer([relay.drain()], async () => ({ status: 200 }));
+    drainer.start();
+    await waitFor(() => drainer!.getStatus()[0]?.connected === true);
+
+    const pending = drainer.reload([relay.drain()]);
+    await Promise.all([pending, drainer.stop()]);
+    expect(drainer.getStatus()).toEqual([]);
+    await drainer.reload([relay.drain()]);
+    expect(drainer.getStatus()).toEqual([]);
+  });
+
   it("reports connected status once the socket opens and clears it after stop", async () => {
     relay = await startFakeRelay([]);
     drainer = new RelayDrainer([relay.drain()], async () => ({ status: 200 }));
