@@ -1,5 +1,6 @@
 package cc.romeos.mobile.net
 
+import java.io.IOException
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -40,11 +41,12 @@ internal sealed interface VaultFailure {
     data object NotSet : VaultFailure
     data object Stale : VaultFailure
     data object Forbidden : VaultFailure
+    data object Unconfirmed : VaultFailure
     data object Unavailable : VaultFailure
 
     companion object {
         fun from(error: Exception): VaultFailure {
-            if (error !is ApiException) return Unavailable
+            if (error !is ApiException) return if (error is IOException) Unconfirmed else Unavailable
             val body = runCatching { RomeJson.decodeFromString<JsonObject>(error.body) }.getOrNull()
             fun field(key: String) = body?.get(key) as? JsonPrimitive
             return when ((field("code") ?: field("error"))?.content) {
@@ -53,6 +55,7 @@ internal sealed interface VaultFailure {
                 "pin_not_set" -> NotSet
                 "stale_request" -> Stale
                 else -> when (error.status) {
+                    408, 502, 504 -> Unconfirmed
                     409 -> Stale
                     403 -> Forbidden
                     else -> Unavailable

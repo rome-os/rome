@@ -101,6 +101,16 @@
         }
       }
     },
+    "Could not confirm vault access. Check the approval before entering your PIN again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法确认授权结果。请先查看审批状态，再决定是否重新输入 PIN 码。"
+          }
+        }
+      }
+    },
     "Couldn't grant access. Check your connection and try again." : {
       "localizations" : {
         "zh-Hans" : {

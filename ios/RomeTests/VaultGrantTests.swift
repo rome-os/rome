@@ -97,6 +97,32 @@ import Testing
         #expect(failure(503, "private details") == .unavailable)
     }
 
+    @Test func aLostReplyReadsTheCommittedGrantWithoutSendingAnotherPIN() async throws {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
+        let grant = try #require(VaultGrant(id: "ap", preview: preview))
+        backend.beforeGrantReply = { [weak backend] in
+            backend?.approvalAnswers["ap"] = ApprovalRecord(id: "ap", status: "approved")
+            throw APIError.network
+        }
+        try await store.grantVault(grant, pin: "012345")
+        #expect(backend.approvalReads == ["ap"])
+        #expect(store.approvals["ap"]?.status == "approved")
+        #expect(backend.grants == [grant])
+        #expect(backend.resolved.isEmpty)
+    }
+
+    @Test func aLostReplyWithoutAReadRemainsUnconfirmed() async throws {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
+        let grant = try #require(VaultGrant(id: "ap", preview: preview))
+        backend.beforeGrantReply = { throw APIError.offline }
+        await #expect(throws: VaultFailure.unconfirmed) { try await store.grantVault(grant, pin: "012345") }
+        #expect(backend.approvalReads == ["ap"])
+        #expect(store.approvals["ap"] == nil)
+        #expect(backend.grants == [grant])
+    }
+
     @Test func retryDoesNotSendAnOrdinaryDecisionOrReopenTheGrant() async throws {
         let backend = FakeBackend()
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)

@@ -35,6 +35,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 
 /** The instance answered with a status the call does not take. */
 class ApiException(val status: Int, val body: String) : IOException("HTTP $status: ${body.take(200)}")
@@ -294,12 +295,19 @@ class InstanceApi(
 
     suspend fun grantVault(request: VaultGrant, pin: String) {
         require(VaultGrant.accepts(pin))
-        call(VAULT_GRANTS, "POST", JsonObject(mapOf(
+        val body = JsonObject(mapOf(
             "approvalId" to JsonPrimitive(request.approvalId),
             "names" to JsonArray(request.names.map { JsonPrimitive(it) }),
             "ttlMinutes" to JsonPrimitive(request.ttlMinutes),
             "pin" to JsonPrimitive(pin),
-        )))
+        )).toString().toRequestBody(JSON)
+        // A lost response can still cost a PIN attempt. Only an explicit 401 permits resubmission.
+        call(VAULT_GRANTS, "POST", object : RequestBody() {
+            override fun isOneShot() = true
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        })
     }
 
     suspend fun resolveApproval(id: String, approve: Boolean) {

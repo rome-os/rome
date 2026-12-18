@@ -81,6 +81,22 @@ class VaultGrantTest {
         assertEquals(ApprovalView(ApprovalStatus.Rejected), approval.view.value)
     }
 
+    @Test fun aLostGrantReplyReadsTheCommittedApprovalWithoutSendingAnotherPin() = runTest {
+        var status = "pending"
+        var refreshed = 0
+        var grants = 0
+        val approval = Approval(this, MutableStateFlow(0), { ApprovalRecord("ap", status) }, { error("unexpected decision") }) { refreshed++ }
+        approval.grant {
+            grants++
+            status = "approved"
+            throw IOException("response lost")
+        }
+        runCurrent()
+        assertEquals(1, refreshed)
+        assertEquals(1, grants)
+        assertEquals(ApprovalView(ApprovalStatus.Running), approval.view.value)
+    }
+
     @Test fun staleRefreshesButMissingPinDoesNotResolve() = runTest {
         var refreshed = 0
         val approval = Approval(this, MutableStateFlow(0), { ApprovalRecord("ap", "rejected") }, {}) { refreshed++ }
@@ -99,6 +115,8 @@ class VaultGrantTest {
         assertEquals(VaultFailure.Locked(Instant.parse(date)),
             VaultFailure.from(ApiException(423, """{"error":"locked","lockedUntil":"$date"}""")))
         assertEquals(VaultFailure.Forbidden, VaultFailure.from(ApiException(403, "")))
-        assertEquals(VaultFailure.Unavailable, VaultFailure.from(IOException("private details")))
+        assertEquals(VaultFailure.Unconfirmed, VaultFailure.from(IOException("private details")))
+        assertEquals(VaultFailure.Unconfirmed, VaultFailure.from(ApiException(408, "")))
+        assertEquals(VaultFailure.Unavailable, VaultFailure.from(ApiException(503, "")))
     }
 }

@@ -121,6 +121,7 @@
     <string name="vault_locked_until">保险库已锁定，请在 %1$s 后重试。</string>
     <string name="vault_not_set">请先在网页版的设置中设定保险库 PIN。</string>
     <string name="vault_stale">请求已变更或已处理。</string>
+    <string name="vault_unconfirmed">暂时无法确认授权结果。请先查看审批状态，再决定是否重新输入 PIN 码。</string>
     <string name="vault_unavailable">授权失败，请检查网络连接后重试。</string>
     <string name="approval_open_web">在网页上批准</string>
     <string name="approval_failed">未能提交审批结果，请重试。</string>

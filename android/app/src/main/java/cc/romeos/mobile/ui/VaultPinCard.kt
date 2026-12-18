@@ -162,5 +162,6 @@ private fun VaultFailure.message(): String = when (this) {
     VaultFailure.NotSet -> stringResource(R.string.vault_not_set)
     VaultFailure.Stale -> stringResource(R.string.vault_stale)
     VaultFailure.Forbidden -> stringResource(R.string.approval_forbidden)
+    VaultFailure.Unconfirmed -> stringResource(R.string.vault_unconfirmed)
     VaultFailure.Unavailable -> stringResource(R.string.vault_unavailable)
 }

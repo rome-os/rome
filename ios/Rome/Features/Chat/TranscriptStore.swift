@@ -1589,6 +1589,14 @@ final class TranscriptStore {
         defer { resolvingApproval[id] = nil }
         do {
             try await backend.grantVault(request, pin: pin)
+        } catch APIError.network, APIError.offline, VaultFailure.unconfirmed {
+            // A lost reply can still mean the signer issued the grant.
+            refresh(readsTurns: false, readsChat: false)
+            if watch {
+                await readApproval(id)
+                if approvals[id]?.status == "approved" { return }
+            }
+            throw VaultFailure.unconfirmed
         } catch VaultFailure.stale {
             refresh(readsTurns: false, readsChat: false)
             if watch { Task { await readApproval(id) } }

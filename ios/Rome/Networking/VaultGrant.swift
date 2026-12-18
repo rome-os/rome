@@ -39,7 +39,7 @@ struct VaultGrant: Hashable, Sendable {
 
 /// Only the signer's known error codes reach the view. Its raw reply never enters chat state.
 enum VaultFailure: Error, Equatable {
-    case wrong(Int?), locked(Date?), notSet, invalid, stale, forbidden, unavailable
+    case wrong(Int?), locked(Date?), notSet, invalid, stale, forbidden, unconfirmed, unavailable
 
     init(status: Int, data: Data) {
         let body = try? JSONDecoder().decode(JSONValue.self, from: data)
@@ -49,7 +49,13 @@ enum VaultFailure: Error, Equatable {
         case "pin_not_set": self = .notSet
         case "invalid_pin": self = .invalid
         case "stale_request": self = .stale
-        default: self = status == 409 ? .stale : status == 403 ? .forbidden : .unavailable
+        default:
+            switch status {
+            case 408, 502, 504: self = .unconfirmed
+            case 409: self = .stale
+            case 403: self = .forbidden
+            default: self = .unavailable
+            }
         }
     }
 }

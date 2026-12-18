@@ -177,12 +177,35 @@ private func message(_ id: String, _ content: String, at seconds: TimeInterval) 
         #expect(value.outcome == .approved)
     }
 
+    private func vault(outcome: String = "null") -> String {
+        #"{"kind":"approval","id":"ap","title":"Use key","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","name":"KEY","ttlMinutes":15},"outcome":\#(outcome)}"#
+    }
+
+    @Test func aLostGrantReplyReloadsTheForwardedCard() async throws {
+        let backend = FakeBackend()
+        let grant = try #require(card(vault())?.approvalPart?.vault)
+        backend.stored = [message("a", content(show: "ask", card: vault()), at: 0)]
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        await store.reload()
+        let committed = vault(outcome: #"{"kind":"approved","execution":{"state":"succeeded"}}"#)
+        backend.beforeGrantReply = { [weak backend] in
+            backend?.stored = [message("a", content(show: "ask", card: committed), at: 0)]
+            throw APIError.network
+        }
+        await #expect(throws: VaultFailure.unconfirmed) {
+            try await store.grantVault(grant, pin: "012345", watch: false)
+        }
+        for _ in 0..<50 where store.messages.first?.content != backend.stored.first?.content {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.messages.first?.content == backend.stored.first?.content)
+        #expect(backend.grants == [grant])
+        #expect(backend.approvalReads.isEmpty)
+    }
+
     @Test(arguments: [true, false])
     func aForwardedGrantKeepsTheExecutionResult(eventFirst: Bool) async throws {
         let backend = FakeBackend()
-        func vault(outcome: String = "null") -> String {
-            #"{"kind":"approval","id":"ap","title":"Use key","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","name":"KEY","ttlMinutes":15},"outcome":\#(outcome)}"#
-        }
         let pending = vault()
         let grant = try #require(card(pending)?.approvalPart?.vault)
         backend.stored = [message("a", content(show: "ask", card: pending), at: 0)]

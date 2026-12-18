@@ -72,7 +72,7 @@ struct VaultPINCard: View {
             if hidden { clearEntry() }
         }
         .onChange(of: failure) { _, error in
-            if let error { focused = !offScreen && !error.blocksEntry }
+            if let error { focused = !offScreen && error != .unconfirmed && !error.blocksEntry }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             clearEntry()
@@ -161,6 +161,7 @@ private extension VaultFailure {
         case .notSet: return String(localized: "Set a vault PIN in Settings on the web first.")
         case .stale: return String(localized: "This request changed or was already answered.")
         case .forbidden: return String(localized: "Only the owner of this Rome can approve this")
+        case .unconfirmed: return String(localized: "Could not confirm vault access. Check the approval before entering your PIN again.")
         case .unavailable: return String(localized: "Couldn't grant access. Check your connection and try again.")
         }
     }

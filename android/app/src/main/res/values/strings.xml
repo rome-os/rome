@@ -123,6 +123,7 @@
     <string name="vault_locked_until">Vault locked. Try again at %1$s.</string>
     <string name="vault_not_set">Set a vault PIN in Settings on the web first.</string>
     <string name="vault_stale">This request changed or was already answered.</string>
+    <string name="vault_unconfirmed">Could not confirm vault access. Check the approval before entering your PIN again.</string>
     <string name="vault_unavailable">Couldn\'t grant access. Check your connection and try again.</string>
     <string name="approval_open_web">Approve on the web</string>
     <string name="approval_failed">Couldn\'t send your decision. Try again.</string>

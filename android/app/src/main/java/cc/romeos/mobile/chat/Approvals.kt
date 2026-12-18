@@ -134,7 +134,7 @@ internal class Approval(
                 if (vault) {
                     val problem = VaultFailure.from(e)
                     current.value = ApprovalView(before.status, vaultFailure = problem)
-                    if (problem == VaultFailure.Stale) {
+                    if (problem == VaultFailure.Stale || problem == VaultFailure.Unconfirmed) {
                         refresh()
                         readOnce()
                     }

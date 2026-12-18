@@ -42,6 +42,17 @@ class InstanceApiTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun aTimeoutDoesNotReplayThePin() = runTest {
+        val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(
+            """{"kind":"secret_access","name":"KEY","ttlMinutes":15}""",
+        )))
+        server.enqueue(MockResponse.Builder().code(408).build())
+        server.enqueue(ok())
+        val error = runCatching { api().grantVault(grant, "012345") }.exceptionOrNull()
+        assertEquals(1, server.requestCount)
+        assertEquals(408, (error as? ApiException)?.status)
+    }
+
     @Test fun vaultGrantsNeverFollowRedirectsEvenAfterSessionRenewal() = runTest {
         val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(
             """{"kind":"secret_access","name":"KEY","ttlMinutes":15}""",
