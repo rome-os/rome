@@ -57,7 +57,7 @@ final class ThreadFocus {
         // Live edits made after this read began win over its older snapshot.
         for (message, rewritten) in updates {
             if let at = merged.firstIndex(where: { $0.id == message.id }) {
-                merged[at] = rewritten ? message.keepingMarks(from: merged[at]) : message
+                merged[at] = rewritten ? message.keepingMetadata(from: merged[at]) : message
             } else if !rewritten, !page.hasNewer {
                 merged.append(message)
             }
@@ -82,7 +82,7 @@ final class ThreadFocus {
     func retry() {
         initial = .loading
         let shown = Set(transcript.messages.map(\.id))
-        updates.removeAll { shown.contains($0.message.id) }
+        updates.removeAll { $0.rewritten || shown.contains($0.message.id) }
     }
 
     var reply: ChatMessage? {
@@ -131,16 +131,21 @@ final class ThreadFocus {
         var held = transcript.messages
         let traceOfChain = message.isTrace && message.turnId.map { turn in held.contains { $0.turnId == turn } } == true
         let index = held.firstIndex { $0.id == message.id }
+        // Rewrites carry no chain ID. The first page tells us which ones belong here.
+        if rewritten, index == nil {
+            if initial != nil { remember(message, rewritten: true) }
+            return
+        }
         guard index != nil || message.chatThreadId == root || traceOfChain else { return }
         var message = message
         if rewritten, let index {
-            message = message.keepingMarks(from: held[index])
+            message = message.keepingMetadata(from: held[index])
         }
         if initial != nil { remember(message, rewritten: rewritten) }
         if let index {
             held[index] = message
         } else {
-            guard !rewritten, initial == nil, !hasNewer else { return }
+            guard initial == nil, !hasNewer else { return }
             held.append(message)
         }
         transcript.holdThreadMessages(held)
@@ -149,8 +154,8 @@ final class ThreadFocus {
     private func remember(_ message: ChatMessage, rewritten: Bool = false) {
         // A new arrival edited before the page comes back still belongs at the end.
         if let at = updates.firstIndex(where: { $0.message.id == message.id }) {
-            updates[at].message = message
-        } else {
+            updates[at].message = rewritten ? message.keepingMetadata(from: updates[at].message) : message
+        } else if !rewritten || initial == .loading {
             updates.append((message, rewritten))
         }
     }

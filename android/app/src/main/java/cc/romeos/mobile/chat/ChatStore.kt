@@ -51,6 +51,8 @@ data class ChatState(
     val retryFailures: Int = 0,
     val hasOlder: Boolean = false,
     val loadingOlder: Boolean = false,
+    /** A discarded page frees the list to check again whether it is still near the top. */
+    val olderPageResets: Int = 0,
     /** A turn runs: the composer offers Stop. */
     val running: Boolean = false,
     /** The running turn is writing its reply. */
@@ -506,17 +508,26 @@ class ChatStore(
     }
 
     private suspend fun loadOlderNow(before: String) {
+        var applied = false
         try {
             val page = api.messages(sessionId, before = before)
             // A refresh or a jump to a quote may have moved the start of the history.
             if (cursor != before) return
             messages = Transcript.prepend(messages, page.messages)
             cursor = page.nextCursor
+            applied = true
             summarizeUnread()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
-            publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
+            val stale = !applied && cursor != before
+            publish {
+                it.copy(
+                    loadingOlder = false,
+                    hasOlder = cursor != null,
+                    olderPageResets = if (stale) it.olderPageResets + 1 else it.olderPageResets,
+                )
+            }
         }
     }
 
@@ -1000,7 +1011,7 @@ class ChatStore(
         when (event) {
             is LiveEvent.MessageInsert -> if (event.message.sessionId == sessionId) {
                 val held = messages.firstOrNull { it.id == event.message.id }
-                val message = if (held == null) event.message else event.message.keepingMarks(held)
+                val message = if (held == null) event.message else event.message.keepingMetadata(held)
                 // The reply chain may hold a message outside the chat's loaded pages.
                 val threadChanged = thread?.receive(message, rewritten = event.rewritten) == true
                 if (event.rewritten && held == null) {

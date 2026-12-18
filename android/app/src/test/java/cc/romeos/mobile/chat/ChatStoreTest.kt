@@ -18,6 +18,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
@@ -183,6 +185,24 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
+        answer(MESSAGES, json("""{"messages":[
+            {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}
+        ]}"""))
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        insert("reply", "updated", rewritten = true)
+        waitFor { store.state.value.rows.any { it is Row.AgentText && it.text == "updated" } }
+        cache.flush()
+        TranscriptCache.settle()
+        val reply = cache().messages("c1")!!.single()
+        assertTrue(reply.content.contains("updated"))
+        assertEquals("root", reply.chatThreadId)
+        store.stop()
+    }
+
     @Test fun aRewriteCanReachOnlyTheReplyChain() = runBlocking {
         answer(MESSAGES, page("anchor"))
         answer("$MESSAGES/anchor/thread", json("""{"messages":[
@@ -203,6 +223,18 @@ class ChatStoreTest {
 
     @Test fun jumpingToAQuoteInvalidatesAnOlderPage() = stalePage(jump = true)
 
+    @Test fun aNetworkErrorDoesNotRestartPaging() = runBlocking {
+        answer(MESSAGES, page("a"), json("{}", 503))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.hasOlder }
+        store.loadOlder()
+        waitFor { !store.state.value.loadingOlder }
+        assertTrue(store.state.value.hasOlder)
+        assertEquals(0, store.state.value.olderPageResets)
+        store.stop()
+    }
+
     private fun stalePage(jump: Boolean) = runBlocking {
         val release = CountDownLatch(1)
         holdOlder = release
@@ -216,14 +248,19 @@ class ChatStoreTest {
             assertTrue(olderStarted.await(5, TimeUnit.SECONDS))
             if (jump) assertTrue(store.reveal("b")) else store.refresh()
             waitFor { ids(store) == latest }
+            // The user reaches the top of the new history before the old page returns.
+            store.loadOlder()
+            assertTrue(store.state.value.loadingOlder)
+            scope.launch {
+                store.state.first { it.olderPageResets > 0 && it.hasOlder }
+                store.loadOlder()
+            }
         } finally {
             release.countDown()
         }
-        waitFor { !store.state.value.loadingOlder }
-        assertEquals(latest, ids(store))
-        store.loadOlder()
-        waitFor { !store.state.value.loadingOlder }
-        assertEquals("fresh", requests.last { it.url.encodedPath == MESSAGES }.url.queryParameter("before"))
+        waitFor { !store.state.value.hasOlder }
+        assertEquals(1, store.state.value.olderPageResets)
+        assertEquals(listOf("older", "fresh"), requests.filter { it.url.encodedPath == MESSAGES }.mapNotNull { it.url.queryParameter("before") })
         assertEquals(listOf("earlier") + latest, ids(store))
         assertFalse(store.state.value.hasOlder)
         store.stop()

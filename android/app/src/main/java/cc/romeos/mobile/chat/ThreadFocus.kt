@@ -70,7 +70,7 @@ class ThreadFocus(
         for ((message, rewritten) in updates) {
             val at = merged.indexOfFirst { it.id == message.id }
             if (at >= 0) {
-                merged[at] = if (rewritten) message.keepingMarks(merged[at]) else message
+                merged[at] = if (rewritten) message.keepingMetadata(merged[at]) else message
             } else if (!rewritten && !page.hasNewer) {
                 merged += message
             }
@@ -92,7 +92,7 @@ class ThreadFocus(
     fun retry() {
         read = ThreadRead.Loading
         val shown = messages.map { it.id }.toSet()
-        updates.removeAll { it.message.id in shown }
+        updates.removeAll { it.rewritten || it.message.id in shown }
     }
 
     /** What a send in the chain answers when no reply is picked: its last message with words in it. */
@@ -127,15 +127,20 @@ class ThreadFocus(
     fun receive(message: ChatMessage, rewritten: Boolean = false): Boolean {
         val traceOfChain = message.isTrace && message.turnId != null && messages.any { it.turnId == message.turnId }
         val index = messages.indexOfFirst { it.id == message.id }
+        // Rewrites carry no chain ID. The first page tells us which ones belong here.
+        if (rewritten && index < 0) {
+            if (read != null) remember(message, rewritten = true)
+            return false
+        }
         if (index < 0 && message.chatThreadId != root && !traceOfChain) return false
-        val next = if (rewritten && index >= 0) message.keepingMarks(messages[index]) else message
+        val next = if (rewritten) message.keepingMetadata(messages[index]) else message
         if (read != null) remember(next, rewritten)
         if (index >= 0) {
             if (messages[index] == next) return false
             messages = messages.toMutableList().also { it[index] = next }
             return true
         }
-        if (rewritten || read != null || hasNewer) return false
+        if (read != null || hasNewer) return false
         messages = messages + message
         return true
     }
@@ -143,8 +148,12 @@ class ThreadFocus(
     private fun remember(message: ChatMessage, rewritten: Boolean) {
         // A new arrival edited before the page comes back still belongs at the end.
         val at = updates.indexOfFirst { it.message.id == message.id }
-        if (at >= 0) updates[at] = updates[at].copy(message = message)
-        else updates += LiveEvent.MessageInsert(message, rewritten)
+        if (at >= 0) {
+            val prior = updates[at]
+            updates[at] = prior.copy(message = if (rewritten) message.keepingMetadata(prior.message) else message)
+        } else if (!rewritten || read == ThreadRead.Loading) {
+            updates += LiveEvent.MessageInsert(message, rewritten)
+        }
     }
 
     /**

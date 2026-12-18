@@ -39,18 +39,32 @@ class ThreadFocusTest {
         val anchor = msg("anchor", "a")
         val older = msg("older", "a").copy(reaction = "👍", status = "working")
         val focus = ThreadFocus("anchor", "a", "a", "anchor:0", listOf(anchor))
-        focus.receive(msg("absent", "a"), rewritten = true)
-        val revision = msg("older", "a", text = "edited")
+        focus.receive(msg("absent"), rewritten = true)
+        val revision = msg("older", text = "edited")
         focus.receive(revision, rewritten = true)
         focus.receive(msg("new", "a"))
-        val edited = msg("new", "a", text = "updated")
+        val edited = msg("new", text = "updated")
         focus.receive(edited, rewritten = true)
         focus.hydrate(ThreadPage(listOf(older, anchor), hasOlder = false, hasNewer = false))
-        assertEquals(listOf(older.copy(content = revision.content), anchor, edited), focus.messages)
-        assertFalse(focus.receive(msg("missing", "a"), rewritten = true))
-        assertTrue(focus.receive(msg("older", "a", text = "again"), rewritten = true))
+        assertEquals(listOf(older.copy(content = revision.content), anchor, edited.copy(chatThreadId = "a")), focus.messages)
+        assertFalse(focus.receive(msg("missing"), rewritten = true))
+        assertTrue(focus.receive(msg("older", text = "again"), rewritten = true))
+        assertEquals("a", focus.messages.first().chatThreadId)
         assertEquals("working", focus.messages.first().status)
         assertEquals(listOf("older", "anchor", "new"), ids(focus))
+    }
+
+    @Test fun retryKeepsQueuedRepliesButReadsOldEditsAfresh() {
+        val anchor = msg("anchor", "a")
+        val focus = ThreadFocus("anchor", "a", "a", "anchor:0", listOf(anchor))
+        focus.receive(msg("older", text = "stale"), rewritten = true)
+        focus.receive(msg("new", "a"))
+        focus.failed()
+        focus.receive(msg("new", text = "updated"), rewritten = true)
+        focus.retry()
+        val latest = msg("older", "a", text = "latest")
+        focus.hydrate(ThreadPage(listOf(latest, anchor), hasOlder = false, hasNewer = false))
+        assertEquals(listOf(latest, anchor, msg("new", "a", text = "updated")), focus.messages)
     }
 
     @Test fun aLiveMessageJoinsOnlyWhileTheWindowHoldsTheEnd() {

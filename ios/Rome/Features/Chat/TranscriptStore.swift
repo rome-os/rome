@@ -3,9 +3,10 @@ import Foundation
 import Observation
 
 extension ChatMessage {
-    /// Live messages can omit the reaction and status already shown on the phone.
-    func keepingMarks(from held: ChatMessage) -> ChatMessage {
+    /// A live update can omit the reply chain, reaction or status already known to the chat.
+    func keepingMetadata(from held: ChatMessage) -> ChatMessage {
         var next = self
+        next.chatThreadId = chatThreadId ?? held.chatThreadId
         next.reaction = reaction ?? held.reaction
         next.status = status ?? held.status
         return next
@@ -698,7 +699,7 @@ final class TranscriptStore {
         case .messageInsert(var message, let rewritten) where message.sessionId == sessionId:
             let index = messages.firstIndex { $0.id == message.id }
             if let index {
-                message = message.keepingMarks(from: messages[index])
+                message = message.keepingMetadata(from: messages[index])
             }
             // The reply chain may hold a message outside the chat's loaded pages.
             threadFocus?.receive(message, rewritten: rewritten)

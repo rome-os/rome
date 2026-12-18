@@ -1014,6 +1014,24 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.messages.map(\.id) == ["z-recap", "a-card"])
     }
 
+    @Test func demoSettlesProviderFailureAsARewrite() async throws {
+        let backend = DemoBackend()
+        let session = "topic-provider"
+        let page = try await backend.messages(sessionId: session, before: nil, limit: 50)
+        let card = try #require(page.messages.first { $0.content.contains("provider_failure") })
+        var rewrite: Bool?
+        let token = backend.events.subscribe(LiveTopic.chat(session)) { event in
+            if case .messageInsert(let message, let rewritten) = event, message.id == card.id {
+                #expect(message.content.contains("resolved"))
+                rewrite = rewritten
+            }
+        }
+        defer { backend.events.unsubscribe(token) }
+        try await backend.continueProviderFailure(messageId: card.id)
+        for _ in 0..<100 where rewrite == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(rewrite == true)
+    }
+
     @Test func sharedLiveMessages() async throws {
         struct Fixture: Decodable {
             struct Step: Decodable {
