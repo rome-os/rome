@@ -1757,11 +1757,6 @@ describe("follows in several Concierge chats", () => {
       ["GitHub", "acme/widgets", "active"],
       ["GitHub", "acme/gadgets", "off"],
     ]);
-    // The daily brief's row shows when it comes; a follow row names no digest time.
-    expect(rows.map((r) => [r.digestTimes, r.nextAt])).toEqual([
-      [[], null],
-      [[], null],
-    ]);
     s.stop();
   });
 
@@ -2636,6 +2631,44 @@ it("explicitly revokes a retired backlog permission without touching another own
       (f) => f.owner,
     ),
   ).toEqual(["visitor:ann"]);
+  s.stop();
+});
+
+it("names on a follow row only the digest times that still run", async () => {
+  const s = setup();
+  s.calling.chat = "calendar";
+  await s.following().follow({ source: "gmail" });
+  s.calling.chat = null;
+  const old = [...s.routines.values()].filter((row) => row.key?.startsWith("concierge-digest:"));
+  const timing = async () =>
+    (await s.following().followsIn!("calendar", GUARDIAN_OWNER)).map((r) => [
+      r.digestTimes,
+      r.nextAt,
+    ]);
+  // An owner who kept an older schedule: their digest routines still run.
+  const next = Date.now() + 3_600_000;
+  old.find((row) => row.key === "concierge-digest:18:00")!.nextRunAt = new Date(next);
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: {
+      guardian: {
+        phase: "legacy",
+        plan: { status: "keep_legacy" },
+        old: old.map((row) => ({ id: row.id, key: row.key, enabled: true, trigger: row.trigger })),
+      },
+    },
+  });
+  expect(await timing()).toEqual([[["09:00", "18:00"], next]]);
+  // The daily brief replaced the digest: its routines are gone, though the rules keep their times.
+  for (const row of old) s.routines.delete(row.id);
+  s.settings.set("conciergeBriefs", {
+    version: 1,
+    cutoff: Date.now(),
+    owners: { guardian: { phase: "active", plan: { status: "ready" }, old: [] } },
+  });
+  expect((await s.following().list()).rules.digestTimes).toEqual(["09:00", "18:00"]);
+  expect(await timing()).toEqual([[[], null]]);
   s.stop();
 });
 
