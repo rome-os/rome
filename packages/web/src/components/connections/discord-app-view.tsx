@@ -140,6 +140,7 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
         method: "DELETE",
       });
       if (!response.ok) throw new Error();
+      setRemoveFailed(false);
       await load();
     } catch {
       setActionError(t("channels.discordApp.removeFailed", { name: server.serverName }));

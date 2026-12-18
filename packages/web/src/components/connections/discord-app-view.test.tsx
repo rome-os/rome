@@ -196,6 +196,39 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
   });
 
+  it("hides Disconnect Discord again once a Remove that failed goes through", async () => {
+    let refuse = true;
+    const servers = () =>
+      Response.json({
+        servers: [
+          ...LISTED.servers,
+          { serverId: "6", serverName: "Weekend Hikes", serverIcon: null, createdAt: 3 },
+        ].filter((server) => refuse || server.serverId !== "5"),
+        users: [],
+      });
+    answering({
+      "GET /api/connections/discord-app/servers": servers,
+      "DELETE /api/connections/discord-app/servers/5": () =>
+        refuse ? new Response(null, { status: 502 }) : Response.json({ removed: true, left: true }),
+    });
+    section();
+    const removeRaysLab = async () => {
+      fireEvent.click(
+        within(await cardOf("Ray's Lab")).getByRole("button", { name: "Remove Ray's Lab" }),
+      );
+      fireEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }),
+      );
+    };
+    await removeRaysLab();
+    expect(await screen.findByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
+    refuse = false;
+    await removeRaysLab();
+    await waitFor(() => expect(screen.queryByText("Ray's Lab")).toBeNull());
+    expect(screen.getByText("Weekend Hikes")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Disconnect Discord" })).toBeNull();
+  });
+
   it("opens Discord's page for Add to server in a new tab", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json({ servers: [], users: [] }),
