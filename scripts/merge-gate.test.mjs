@@ -250,7 +250,10 @@ test("the gate and recheck follow the PR author throughout the trial", () => {
 
   for (const name of ["merge-gate.yml", "merge-gate-recheck.yml"]) {
     const workflow = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
-    assert.match(workflow, /if:\s*(?:>-\s*)?github\.event\.pull_request\.user\.login == 'zhangfand'/);
+    assert.match(
+      workflow,
+      /if:\s*(?:>-\s*)?github\.event\.pull_request\.user\.login == 'zhangfand'/,
+    );
   }
 });
 
