@@ -162,6 +162,30 @@ describe("readGithubTarget", () => {
     ]);
   });
 
+  it.each([
+    ["a 429", 429, {}],
+    ["a used-up limit", 403, { "x-ratelimit-remaining": "0" }],
+    ["a secondary limit", 403, { "retry-after": "120" }],
+  ])("stops a pull link's read at %s, without asking the issue endpoint", async (_, status, headers) => {
+    const asked: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      asked.push(String(input));
+      return Response.json({}, { status, headers });
+    }) as typeof fetch;
+    expect(await readGithubTarget(pullLink, "t", fetchImpl)).toEqual({ result: "failed", status });
+    expect(asked).toEqual(["https://api.github.com/repos/rome-os/rome/pulls/7"]);
+  });
+
+  it("stops a pull link's read when GitHub does not answer", async () => {
+    let asked = 0;
+    const offline = (async () => {
+      asked++;
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    expect(await readGithubTarget(pullLink, "t", offline)).toEqual({ result: "failed" });
+    expect(asked).toBe(1);
+  });
+
   it("keeps a pull request's card without line counts its own endpoint did not give", async () => {
     for (const pull of [
       () => Response.json({}, { status: 403 }),

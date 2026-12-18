@@ -70,7 +70,7 @@ export function targetKey(target: GithubTarget): string {
 export type GithubRead =
   | { result: "found"; preview: LinkPreview }
   | { result: "gone" }
-  | { result: "failed"; status?: number };
+  | { result: "failed"; status?: number; limited?: boolean };
 
 export async function readGithubTarget(
   target: GithubTarget,
@@ -88,7 +88,8 @@ export async function readGithubTarget(
 type Get = (path: string) => Promise<GithubAnswer>;
 
 function found(answer: GithubAnswer, preview: (body: unknown) => LinkPreview | null): GithubRead {
-  if (answer.result !== "body") return answer.result === "gone" ? { result: "gone" } : answer;
+  if (answer.result === "gone") return { result: "gone" };
+  if (answer.result === "failed") return { result: "failed", status: answer.status };
   const read = preview(answer.body);
   return read ? { result: "found", preview: read } : { result: "gone" };
 }
@@ -97,7 +98,8 @@ function found(answer: GithubAnswer, preview: (body: unknown) => LinkPreview | n
  * An issue or a pull request. GitHub's issue endpoint answers for both but has
  * no line counts, so a link that says `pull` reads the pull request's own
  * endpoint, which has everything, and only falls back to the issue endpoint
- * when that gives no card, as for an issue's number. A pull request found
+ * when that gives no card, as for an issue's number or a token that may read
+ * issues but not pull requests. A pull request found
  * through the issue endpoint reads its counts after, and goes without them
  * when that read fails.
  */
@@ -108,7 +110,13 @@ async function readItem(
   get: Get,
 ): Promise<GithubRead> {
   if (pull) {
-    const read = found(await get(`/pulls/${number}`), (body) => pullPreview(body, repo));
+    const answer = await get(`/pulls/${number}`);
+    // A rate limit or no answer at all is the read's answer: asking the issue
+    // endpoint at once would not wait as GitHub asks.
+    if (answer.result === "failed" && (answer.limited || answer.status === undefined)) {
+      return { result: "failed", status: answer.status };
+    }
+    const read = found(answer, (body) => pullPreview(body, repo));
     if (read.result === "found") return read;
   }
   const read = found(await get(`/issues/${number}`), (body) => issuePreview(body, repo));
@@ -166,7 +174,17 @@ async function getJson(
   if (res.status === 404 || res.status === 410 || res.status === 422) {
     return { result: "gone", status: res.status };
   }
-  if (!res.ok) return { result: "failed", status: res.status };
+  if (!res.ok) {
+    // GitHub's rate limit: a 429, or a 403 that says the limit is used up or
+    // when to try again. Any other 403 is about permissions.
+    const limited =
+      res.status === 429 ||
+      (res.status === 403 &&
+        (res.headers.get("x-ratelimit-remaining") === "0" || res.headers.has("retry-after")));
+    return limited
+      ? { result: "failed", status: res.status, limited }
+      : { result: "failed", status: res.status };
+  }
   try {
     return { result: "body", body: await res.json() };
   } catch {
