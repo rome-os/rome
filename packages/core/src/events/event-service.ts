@@ -46,11 +46,13 @@ export class EventService implements EventPublisher, EventCatalogReader {
     source: string;
     payload?: Record<string, unknown>;
     id?: string;
+    orderingKey?: string;
   }): Promise<{ accepted: true }> {
     const payload = event.payload ?? {};
     const publish = (): "kept" | "repeat" => {
       const result = this.events.publish(event.name, {
         ...(event.id !== undefined ? { id: event.id } : {}),
+        ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
         publisher: event.source,
         data: payload,
       });
