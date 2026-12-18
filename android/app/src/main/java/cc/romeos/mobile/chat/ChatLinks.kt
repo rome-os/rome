@@ -123,7 +123,9 @@ object ChatLinks {
      * on the instance's disk, absolute or `file://`, is the project or memory file it names, else
      * a file the phone cannot open.
      */
-    fun classify(link: String, origin: String?): ChatLink {
+    fun classify(destination: String, origin: String?): ChatLink {
+        // The Markdown renderer keeps the angle brackets in [name](<path>).
+        val link = destination.removeSurrounding("<", ">")
         // The Concierge's link to a task chat is no page: the task chat opens.
         TaskLinks.chatId(link)?.let { return ChatLink.Task(it) }
         val home = origin?.toHttpUrlOrNull()

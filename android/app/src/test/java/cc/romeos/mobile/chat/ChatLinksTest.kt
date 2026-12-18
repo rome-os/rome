@@ -30,6 +30,16 @@ class ChatLinksTest {
         assertEquals(file("/api/projects/asset?path=projects/a/b.csv", "b.csv", "projects/a/b.csv"), link("/projects/a/b.csv", origin = null))
     }
 
+    @Test fun markdownAngleBracketsWrapTheFileDestination() {
+        assertEquals(
+            file("/api/projects/asset?path=projects/default/squares.md", "squares.md", "projects/default/squares.md"),
+            link("</projects/default/squares.md>"),
+        )
+        assertEquals(link("/memory/my%20notes.md"), link("<$origin/memory/my notes.md>"))
+        assertEquals(ChatLink.Other, link("<https://example.com/projects/default/squares.md>"))
+        assertEquals(ChatLink.Other, link("</projects/default/squares.md"))
+    }
+
     @Test fun aStoredAssetIsAFile() {
         val stored = "0123456789abcdef0123456789abcdef.png"
         assertEquals(file("/api/assets/$stored", stored), link("/api/assets/$stored"))
