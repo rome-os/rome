@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -7,7 +8,7 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import { buildTopic } from "./topic.js";
+import { buildTopic, GMAIL_NEW_MESSAGE_EVENT, OUTLOOK_NEW_MESSAGE_EVENT } from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -57,6 +58,20 @@ function busPayload(event: { provider: string; eventId: string; payloadJson: str
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
 }
 
+function mailIdentity(topic: string, deliveryId: string, payload: unknown) {
+  if (topic !== GMAIL_NEW_MESSAGE_EVENT && topic !== OUTLOOK_NEW_MESSAGE_EVENT) return {};
+  const fields = payload as { emailAddress?: unknown; messageId?: unknown } | null;
+  const mailbox = typeof fields?.emailAddress === "string" ? fields.emailAddress.toLowerCase() : "";
+  const message = fields?.messageId;
+  const id =
+    mailbox && typeof message === "string" && message
+      ? JSON.stringify([mailbox, message])
+      : deliveryId;
+  const bounded = (value: string) =>
+    value.length <= 200 ? value : createHash("sha256").update(value).digest("hex");
+  return { id: bounded(id), ...(mailbox ? { orderingKey: bounded(mailbox) } : {}) };
+}
+
 export type RunAction = (name: string, args: Record<string, unknown>) => Promise<unknown>;
 
 /** An owed event older than this is abandoned rather than published, since a
@@ -95,10 +110,12 @@ export async function publishPendingEvents(
       continue;
     }
     try {
+      const payload = busPayload(event);
       await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
-        payload: busPayload(event),
+        payload,
+        ...mailIdentity(event.topic, event.eventId, payload),
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;
