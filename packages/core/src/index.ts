@@ -308,11 +308,10 @@ import {
   startOutlookWatchRenewal,
 } from "./connections/outlook/watch.js";
 import {
-  GITHUB_APP_WATCHES_KEY,
-  type GithubAppWatch,
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
+import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
@@ -2176,10 +2175,7 @@ async function main() {
   });
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
-    watches: {
-      get: async () => (await settingsRepo.get<GithubAppWatch[]>(GITHUB_APP_WATCHES_KEY)) ?? [],
-      set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
-    },
+    watches: new GithubAppWatches(db),
   });
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.

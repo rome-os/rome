@@ -1,4 +1,6 @@
-import { describe, expect, it, rs } from "@rstest/core";
+import { createTestDb } from "../../test/db.js";
+import { GithubAppWatches } from "../../db/repositories/github-app-watches.js";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../../apps/actions/types.js";
 import type { ConnectionState } from "../types.js";
 import {
@@ -11,6 +13,19 @@ const GATEWAY = "https://github.gateway.test";
 const MAILBOX = "https://relay.test/h/mailbox.signature";
 const SECRET = "s".repeat(64);
 
+const close: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of close.splice(0)) dispose();
+});
+
+function store(initial: GithubAppWatch[]) {
+  const test = createTestDb();
+  close.push(test.close);
+  const watches = new GithubAppWatches(test.db);
+  for (const watch of initial) watches.put(watch);
+  return watches;
+}
+
 function setup(
   options: {
     state?: ConnectionState | null;
@@ -20,7 +35,7 @@ function setup(
   } = {},
 ) {
   let action: Action | undefined;
-  let kept: GithubAppWatch[] = options.kept ?? [];
+  const watches = store(options.kept ?? []);
   const fetchImpl = rs.fn(
     async (_url: URL, _init?: RequestInit) =>
       new Response(
@@ -39,12 +54,7 @@ function setup(
       fetchImpl: fetchImpl as unknown as typeof fetch,
       readToken: async () => (options.token === undefined ? "ghu_token" : options.token),
       bearer: async () => "instance-jwt",
-      watches: {
-        get: async () => kept,
-        set: async (watches) => {
-          kept = watches;
-        },
-      },
+      watches,
     },
   );
   const run = (args: Record<string, unknown>) =>
@@ -53,7 +63,13 @@ function setup(
       error?: string;
       data?: unknown;
     }>;
-  return { run, fetchImpl, renew, kept: () => kept, name: action!.config.name };
+  return {
+    run,
+    fetchImpl,
+    renew,
+    kept: () => watches.keys().map((repo) => watches.get(repo)!),
+    name: action!.config.name,
+  };
 }
 
 const sent = (fetchImpl: ReturnType<typeof setup>["fetchImpl"]) => {
@@ -191,8 +207,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
 
   it("keeps every watch when several start or stop at once", async () => {
     let action: Action | undefined;
-    let kept: GithubAppWatch[] = [{ repo: "acme/old", depositUrl: MAILBOX, depositSecret: SECRET }];
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+    const watches = store([{ repo: "acme/old", depositUrl: MAILBOX, depositSecret: SECRET }]);
     registerGithubAppActions(
       { register: (registered) => void (action = registered) },
       { find: () => [{ state: () => "working" }] as never },
@@ -203,17 +218,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
           new Response(JSON.stringify({ repo: JSON.parse(String(init?.body)).repo }))) as never,
         readToken: async () => "ghu_token",
         bearer: async () => "instance-jwt",
-        // A store whose reads and writes yield, as the database's do.
-        watches: {
-          get: async () => {
-            await tick();
-            return kept;
-          },
-          set: async (watches) => {
-            await tick();
-            kept = watches;
-          },
-        },
+        watches,
       },
     );
     const run = (args: Record<string, unknown>) => action!.execute(args, {} as never);
@@ -223,7 +228,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       ),
       run({ repo: "acme/old", stop: true }),
     ]);
-    expect(kept.map((w) => w.repo).sort()).toEqual(["acme/a", "acme/b", "acme/c"]);
+    expect(watches.keys().sort()).toEqual(["acme/a", "acme/b", "acme/c"]);
   });
 
   it("never sends a watch again that a stop ended during a renewal pass", async () => {

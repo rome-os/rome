@@ -477,6 +477,17 @@ export const approvals = sqliteTable(
   ],
 );
 
+// Private to Connections. Watch records can contain webhook signing secrets.
+export const watchState = sqliteTable(
+  "watch_state",
+  {
+    kind: text("kind").notNull(),
+    key: text("key").notNull(),
+    value: text("value", { mode: "json" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.key] })],
+);
+
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value", { mode: "json" }).notNull(),
