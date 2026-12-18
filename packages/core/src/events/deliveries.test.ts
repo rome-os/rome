@@ -310,6 +310,74 @@ describe("subscriptions", () => {
     expect(owed().map((row) => row.seq)).toEqual([1]);
   });
 
+  it("keeps scanning for another mailbox through continuous publishes", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const gate = deferred<DeliveryAnswer>();
+    const seen: string[] = [];
+    mail.register((event) => {
+      seen.push(event.id);
+      return gate.promise;
+    });
+    mail.start();
+    for (let i = 0; i < 129; i++) publish(String(i), "a");
+    publish("other", "b");
+    for (let i = 0; i < 24; i++) {
+      publish("new-" + i, "a");
+      await rs.advanceTimersByTimeAsync(1);
+    }
+    expect(seen).toEqual(["0", "other"]);
+    const done = events.stop();
+    gate.resolve("taken");
+    await done;
+  });
+
+  it("returns to a freed mailbox even when arrivals outpace the scan", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const seen: string[] = [];
+    mail.register((event) => {
+      seen.push(event.id);
+      return "taken";
+    });
+    mail.start();
+    for (let i = 0; i < 10; i++) {
+      for (let j = 0; j < 80; j++) publish(String(i * 80 + j), "a");
+      await rs.advanceTimersByTimeAsync(1);
+    }
+    expect(seen).toContain("1");
+  });
+
+  it("decodes each skipped message at most once before its read", async () => {
+    const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
+    try {
+      const mail = new MailSubscriptions(events, []);
+      mail.register(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return "taken" as const;
+      });
+      mail.start();
+      for (let i = 0; i < 70; i++) publish(String(i), "a");
+      publish("other", "b");
+      await rs.advanceTimersByTimeAsync(1000);
+      expect(owed()).toEqual([]);
+      expect(lookup.mock.calls.length).toBeLessThanOrEqual(142);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("rejects a publish during drain before recording its id", async () => {
+    const gate = deferred<DeliveryAnswer>();
+    events.subscribe(topic, "sub").attach(() => gate.promise);
+    publish("first");
+    await settle();
+    const done = events.stop();
+    expect(() => publish("late")).toThrow("Events stopped");
+    gate.resolve("taken");
+    await done;
+    events = new Events(test.db);
+    expect(publish("late")).toBe("kept");
+  });
+
   it("scans past a full batch for a different mailbox", async () => {
     const mail = new MailSubscriptions(events, []);
     const gate = deferred<DeliveryAnswer>();

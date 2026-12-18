@@ -78,7 +78,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A listener that fails is logged, and harms neither the publisher nor any other listener.
    - A listener may be called before any subscription has taken the event. Case: a routine on a received mail cannot count on the mail being stored yet.
 
-7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`.
+7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`. New publishes then throw before recording an event id, so producers can retry after restart.
 
 ## What it uses
 

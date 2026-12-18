@@ -127,6 +127,8 @@ export class Events {
    * commits. Throws an EventsError for a bad name, id, publisher or data.
    */
   publish(topic: string, event: NewEvent): "kept" | "repeat" {
+    // Once dispatch stops, leave the producer free to retry this id after restart.
+    if (this.stopped) throw new Error("Events stopped");
     checkName(topic, "topic");
     if (
       event.id !== undefined &&

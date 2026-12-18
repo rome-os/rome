@@ -1,4 +1,4 @@
-import { and, eq, gt, notExists, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, notExists, notInArray, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
 import { eventDeliveries as owed, events } from "../schema.js";
 
@@ -43,6 +43,13 @@ export class EventDeliveriesRepository {
       .orderBy(owed.nextAttemptAt, owed.seq)
       .limit(limit)
       .all();
+  }
+
+  latestSeq() {
+    return (
+      this.db.select({ seq: events.seq }).from(events).orderBy(desc(events.seq)).limit(1).get()
+        ?.seq ?? 0
+    );
   }
 
   event(seq: number) {

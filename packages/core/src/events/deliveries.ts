@@ -27,7 +27,10 @@ export function retryDelayMs(attempts: number, random = Math.random): number {
 export class Subscription {
   private attached?: { handle: Handler; group?: (event: Event) => string };
   private readonly active = new Set<string>();
-  private scan = 0;
+  private scanning = false;
+  private rescan = false;
+  // Membership is stable for one attachment. Never retain the skipped payloads.
+  private readonly skipped = new Map<number, string>();
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -50,6 +53,7 @@ export class Subscription {
   attach(handle: Handler, group?: (event: Event) => string) {
     if (this.attached || this.stopped) throw new Error(`Cannot attach to ${this.name}`);
     const token = { handle, group };
+    this.skipped.clear();
     this.attached = token;
     this.wake();
     return () => {
@@ -66,6 +70,10 @@ export class Subscription {
   /** Read committed rows on the next turn, outside the publisher's transaction. */
   wake() {
     if (!this.attached || this.stopped || this.queued) return;
+    if (this.scanning) {
+      this.rescan = true;
+      return;
+    }
     this.queued = true;
     this.outside(() =>
       setImmediate(() => {
@@ -77,12 +85,12 @@ export class Subscription {
 
   private later(ms: number) {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.pump(), Math.min(ms, HOUR));
+    this.timer = setTimeout(() => this.wake(), Math.min(ms, HOUR));
     this.timer.unref?.();
   }
 
-  private pump(after?: { at: Date; seq: number }) {
-    const scan = ++this.scan;
+  private pump(after?: { at: Date; seq: number }, through?: number) {
+    this.scanning = false;
     clearTimeout(this.timer);
     const token = this.attached;
     if (!token || this.stopped || this.running.size >= MAX_RUNNING) return;
@@ -92,8 +100,15 @@ export class Subscription {
       const pending = this.repo.pending(this.name, [...this.running.keys()], limit, after);
       for (const { seq, at, attempts } of pending) {
         if (this.attached !== token || this.stopped) return;
+        // A stream faster than the scanner must still let a freed group run again.
+        if (through !== undefined && seq > through) {
+          this.rescan = true;
+          return;
+        }
         const wait = at.getTime() - this.now();
         if (wait > 0) return this.later(wait);
+        const known = this.skipped.get(seq);
+        if (known !== undefined && this.active.has(known)) continue;
         const row = this.repo.event(seq);
         if (!row) throw new Error(`Missing event ${seq}`);
         const event: Event = {
@@ -105,7 +120,11 @@ export class Subscription {
         };
         const group = token.group?.(event);
         if (group !== undefined) {
-          if (this.active.has(group)) continue;
+          if (this.active.has(group)) {
+            this.skipped.set(seq, group);
+            continue;
+          }
+          this.skipped.delete(seq);
           this.active.add(group);
         }
         const work = Promise.resolve()
@@ -130,12 +149,17 @@ export class Subscription {
       }
       if (token.group && pending.length === limit) {
         const last = pending[pending.length - 1];
-        setImmediate(() => {
-          if (this.scan === scan) this.pump(last);
-        });
+        const end = through ?? this.repo.latestSeq();
+        this.scanning = true;
+        setImmediate(() => this.pump(last, end));
       }
     } catch (error) {
       this.failed(error);
+    } finally {
+      if (!this.scanning && this.rescan) {
+        this.rescan = false;
+        this.wake();
+      }
     }
   }
 
