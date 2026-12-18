@@ -78,11 +78,11 @@ export async function publishPendingEvents(
   runAction: RunAction,
   log: Logger,
   now: () => Date = () => new Date(),
-  through?: Date,
+  startup?: { through: number; signal?: AbortSignal },
 ): Promise<void> {
-  for (;;) {
+  while (!startup?.signal?.aborted) {
     const claimedAt = now();
-    const event = await repo.claimNextUnpublished(claimedAt, through);
+    const event = await repo.claimNextUnpublished(claimedAt, startup?.through);
     if (!event) return;
     const fields = { eventId: event.eventId, topic: event.topic, provider: event.provider };
     if (claimedAt.getTime() - event.receivedAt.getTime() > MAX_EVENT_AGE_MS) {
@@ -236,17 +236,20 @@ export async function drainAtStartup(
   repo: EventsRepo,
   run: RunAction,
   log: Logger,
+  signal?: AbortSignal,
   now = () => new Date(),
   wait: (ms: number) => Promise<void> = (ms) => sleep(ms, undefined, { ref: false }),
 ) {
-  const through = now();
-  const deadline = through.getTime() + MAX_EVENT_AGE_MS;
+  const through = await repo.lastRowId();
+  const deadline = now().getTime() + MAX_EVENT_AGE_MS;
   do {
-    await publishPendingEvents(repo, run, log, now, through);
+    await publishPendingEvents(repo, run, log, now, { through, signal });
+    if (signal?.aborted) return;
     const next = await repo.nextPending(through);
     if (next === undefined) return;
     const time = now().getTime();
     // A busy worker can leave other rows immediately due. Avoid a hot loop.
-    await wait(Math.max(1000, (next?.getTime() ?? time) - time));
-  } while (now().getTime() <= deadline);
+    // A live publisher can replace its 15-minute lease with a one-minute retry.
+    await wait(Math.min(60000, Math.max(1000, (next?.getTime() ?? time) - time)));
+  } while (!signal?.aborted && now().getTime() <= deadline);
 }

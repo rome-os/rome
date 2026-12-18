@@ -262,22 +262,66 @@ describe("publishPendingEvents", () => {
     );
   }
 
-  it("leaves later arrivals to the live drain and never wakes for them", async () => {
+  it("leaves a webhook inserted during the same second to live delivery", async () => {
     await store("old");
-    await store("later", at(2000));
     const { run, calls } = recordingRunAction();
     await drainAtStartup(
       harness.repo,
-      run,
+      async (name, args) => {
+        await store("later", receivedAt);
+        return run(name, args);
+      },
       silentLog(),
+      undefined,
       () => receivedAt,
       async () => {
         throw new Error("unexpected wake");
       },
     );
     expect(calls.map((c) => c.args.id)).toEqual(["old"]);
-    await publishPendingEvents(harness.repo, run, silentLog(), () => at(3000));
+    await publishPendingEvents(harness.repo, run, silentLog(), undefined, () => at(3000));
     expect(calls.map((c) => c.args.id)).toEqual(["old", "later"]);
+  });
+
+  it("stops while leased and resumes only with a fresh activation", async () => {
+    const stop = new AbortController();
+    await store("held");
+    await harness.repo.claimNextUnpublished(receivedAt);
+    const { run, calls } = recordingRunAction();
+    let clock = receivedAt;
+    await drainAtStartup(
+      harness.repo,
+      run,
+      silentLog(),
+      stop.signal,
+      () => clock,
+      async () => {
+        clock = at(PUBLISH_CLAIM_LEASE_MS);
+        stop.abort();
+      },
+    );
+    expect(calls).toHaveLength(0);
+    await drainAtStartup(harness.repo, run, silentLog(), undefined, () => clock);
+    expect(calls.map((c) => c.args.id)).toEqual(["held"]);
+  });
+
+  it("notices a live publisher replacing a lease with a shorter retry", async () => {
+    let clock = receivedAt;
+    await store("leased", at(-MAX_EVENT_AGE_MS + 10 * 60000));
+    await harness.repo.claimNextUnpublished(clock);
+    const { run, calls } = recordingRunAction();
+    await drainAtStartup(
+      harness.repo,
+      run,
+      silentLog(),
+      undefined,
+      () => clock,
+      async (ms) => {
+        await harness.repo.recordFailedPublish("leased", 1, at(60000));
+        clock = new Date(clock.getTime() + ms);
+      },
+    );
+    expect(calls.map((c) => c.args.id)).toEqual(["leased"]);
   });
 
   it("recovers a leased GitHub delivery and a failed retry with no new webhook", async () => {
@@ -295,7 +339,7 @@ describe("publishPendingEvents", () => {
     const sleeps: number[] = [];
     const wait = async (ms: number) => {
       sleeps.push(ms);
-      if (sleeps.length > 2) throw new Error("unexpected wake");
+      if (sleeps.length > 16) throw new Error("unexpected wake");
       clock = new Date(clock.getTime() + ms);
     };
     await drainAtStartup(
@@ -306,12 +350,15 @@ describe("publishPendingEvents", () => {
         return { status: "ok" };
       },
       silentLog(),
+      undefined,
       () => clock,
       wait,
     );
-    expect(sleeps).toEqual([PUBLISH_CLAIM_LEASE_MS, publishRetryDelayMs(1)]);
+    expect(sleeps.reduce((total, ms) => total + ms, 0)).toBe(
+      PUBLISH_CLAIM_LEASE_MS + publishRetryDelayMs(1),
+    );
     expect(calls.map((c) => c.args.id)).toEqual(["delivery-1", "delivery-1"]);
-    await drainAtStartup(harness.repo, run, silentLog(), () => clock, wait);
+    await drainAtStartup(harness.repo, run, silentLog(), undefined, () => clock, wait);
     expect(calls).toHaveLength(2);
   });
 
