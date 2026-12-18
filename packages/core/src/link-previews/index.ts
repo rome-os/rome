@@ -9,7 +9,7 @@ import { githubTargetOf, readGithubTarget, targetKey, type GithubRead } from "./
 const log = createLogger("link-previews");
 
 /** How long an answer is kept: what can still change briefly, what cannot
- *  change for long, and a card missing its line counts briefly. A refusal, such as a rate limit or a token GitHub no
+ *  change for long, and a pull request missing its line counts briefly. A refusal, such as a rate limit or a token GitHub no
  *  longer takes, is kept briefly too; a read with no answer is not kept. */
 const KEEP_OPEN_MS = 60_000;
 const KEEP_SETTLED_MS = 10 * 60_000;
@@ -34,10 +34,9 @@ function keepFor(read: GithubRead): number {
   if (read.result === "gone") return KEEP_GONE_MS;
   if (read.result === "failed") return read.status ? KEEP_OPEN_MS : 0;
   const { preview } = read;
-  // A pull request or a commit read without its line counts is read again soon.
-  if (preview.kind !== "github_repo" && preview.kind !== "github_issue" && !preview.changes) {
-    return KEEP_OPEN_MS;
-  }
+  // A pull request read without its line counts is read again soon. A commit
+  // without them is one too large for GitHub to count, which stays so.
+  if (preview.kind === "github_pull" && !preview.changes) return KEEP_OPEN_MS;
   if (preview.kind === "github_commit") return KEEP_COMMIT_MS;
   if (preview.kind === "github_repo") return KEEP_SETTLED_MS;
   return preview.status === "open" || preview.status === "draft" ? KEEP_OPEN_MS : KEEP_SETTLED_MS;

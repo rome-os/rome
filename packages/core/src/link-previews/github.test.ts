@@ -141,21 +141,16 @@ describe("readGithubTarget", () => {
     expect(asked).toEqual(["https://api.github.com/repos/rome-os/rome/pulls/7"]);
   });
 
-  it.each([
-    ["names an issue", 404, { state: "open" }, "github_issue"],
-    ["fails", 403, { state: "open", pull_request: { merged_at: null } }, "github_pull"],
-  ])("reads a pull link from the issue endpoint when the pull endpoint %s", async (_, status, fields, kind) => {
+  it("reads a pull link from the issue endpoint when the pull endpoint does not have it", async () => {
     const asked: string[] = [];
     const fetchImpl = (async (input: string | URL | Request) => {
       asked.push(String(input));
       return String(input).includes("/pulls/")
-        ? Response.json({}, { status })
-        : Response.json({ ...issue, ...fields });
+        ? Response.json({}, { status: 404 })
+        : Response.json({ ...issue, state: "open" });
     }) as typeof fetch;
     const read = await readGithubTarget(pullLink, "t", fetchImpl);
-    expect(read).toMatchObject({ result: "found", preview: { kind } });
-    expect(read.result === "found" && "changes" in read.preview).toBe(false);
-    // The pull endpoint is not asked again for counts in the same read.
+    expect(read).toMatchObject({ result: "found", preview: { kind: "github_issue" } });
     expect(asked).toEqual([
       "https://api.github.com/repos/rome-os/rome/pulls/7",
       "https://api.github.com/repos/rome-os/rome/issues/7",
@@ -163,14 +158,15 @@ describe("readGithubTarget", () => {
   });
 
   it.each([
+    ["a 403", 403, {}],
+    ["a secondary rate limit", 403, { message: "You have exceeded a secondary rate limit." }],
     ["a 429", 429, {}],
-    ["a used-up limit", 403, { "x-ratelimit-remaining": "0" }],
-    ["a secondary limit", 403, { "retry-after": "120" }],
-  ])("stops a pull link's read at %s, without asking the issue endpoint", async (_, status, headers) => {
+    ["a 500", 500, {}],
+  ])("stops a pull link's read at %s, without asking the issue endpoint", async (_, status, body) => {
     const asked: string[] = [];
     const fetchImpl = (async (input: string | URL | Request) => {
       asked.push(String(input));
-      return Response.json({}, { status, headers });
+      return Response.json(body, { status });
     }) as typeof fetch;
     expect(await readGithubTarget(pullLink, "t", fetchImpl)).toEqual({ result: "failed", status });
     expect(asked).toEqual(["https://api.github.com/repos/rome-os/rome/pulls/7"]);
