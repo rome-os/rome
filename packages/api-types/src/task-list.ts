@@ -65,9 +65,13 @@ export interface TaskListFollowItem {
    * shows it as given.
    */
   state: ConciergeFollowDto["state"];
-  /** When its owner's digest comes each day, `HH:mm` in their zone, sorted. */
+  /**
+   * When its owner's digest comes each day, `HH:mm` in their zone, sorted.
+   * Empty once the daily brief replaced the digest, whose own row shows its
+   * times. Only an owner who kept an older digest schedule still has times.
+   */
   digestTimes: string[];
-  /** When its owner's next digest comes, epoch milliseconds. Absent from servers before it. */
+  /** When its owner's next digest comes, epoch milliseconds; null when none comes. Absent from servers before it. */
   nextAt?: number | null;
   /** When it was followed, epoch milliseconds. Absent on follows made before it was kept. */
   createdAt?: number;
