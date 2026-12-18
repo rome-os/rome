@@ -1,6 +1,11 @@
 // What a link to github.com names, and the card GitHub's REST API gives for it.
 
-import type { GithubItemStatus, GithubPerson, LinkPreview } from "@rome/api-types/link-preview";
+import type {
+  GithubChanges,
+  GithubItemStatus,
+  GithubPerson,
+  LinkPreview,
+} from "@rome/api-types/link-preview";
 
 const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -72,14 +77,42 @@ export async function readGithubTarget(
   fetchImpl: typeof fetch,
 ): Promise<GithubRead> {
   const repoPath = `/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
-  // A commit is read from the list that starts at it, which leaves out the
-  // changed files that `/commits/{sha}` returns, sometimes megabytes of them.
+  // A commit is read with one changed file a page, since `/commits/{sha}`
+  // otherwise lists up to 300 of them, sometimes megabytes. Its `stats` still
+  // count every file.
   const path =
     target.kind === "item"
       ? `${repoPath}/issues/${target.number}`
       : target.kind === "commit"
-        ? `${repoPath}/commits?sha=${target.sha}&per_page=1`
+        ? `${repoPath}/commits/${target.sha}?per_page=1`
         : repoPath;
+  const answer = await getJson(path, token, fetchImpl);
+  if (answer.result !== "body") return answer;
+  const repo = `${target.owner}/${target.repo}`;
+  const preview =
+    target.kind === "item"
+      ? issuePreview(answer.body, repo)
+      : target.kind === "commit"
+        ? commitPreview(answer.body, repo, target.sha)
+        : repoPreview(answer.body);
+  if (!preview) return { result: "gone" };
+  // GitHub's issue endpoint has no line counts: a pull request's come from
+  // its own endpoint, and the card goes without them when that one fails.
+  if (preview.kind === "github_pull") {
+    const pull = await getJson(`${repoPath}/pulls/${preview.number}`, token, fetchImpl);
+    const changes = pull.result === "body" ? changesOf(pull.body) : null;
+    if (changes) preview.changes = changes;
+  }
+  return { result: "found", preview };
+}
+
+type GithubAnswer = { result: "body"; body: unknown } | Exclude<GithubRead, { result: "found" }>;
+
+async function getJson(
+  path: string,
+  token: string,
+  fetchImpl: typeof fetch,
+): Promise<GithubAnswer> {
   let res: Response;
   try {
     res = await fetchImpl(`${GITHUB_API}${path}`, {
@@ -95,23 +128,14 @@ export async function readGithubTarget(
   }
   // 404 is GitHub's answer both for a private repository the token cannot
   // read and for one that does not exist; 410 is a deleted issue; 422 is a
-  // commit list for a hash the repository does not have.
+  // hash the repository does not have.
   if (res.status === 404 || res.status === 410 || res.status === 422) return { result: "gone" };
   if (!res.ok) return { result: "failed", status: res.status };
-  let body: unknown;
   try {
-    body = await res.json();
+    return { result: "body", body: await res.json() };
   } catch {
     return { result: "failed", status: res.status };
   }
-  const repo = `${target.owner}/${target.repo}`;
-  const preview =
-    target.kind === "item"
-      ? issuePreview(body, repo)
-      : target.kind === "commit"
-        ? commitPreview(body, repo, target.sha)
-        : repoPreview(body);
-  return preview ? { result: "found", preview } : { result: "gone" };
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -128,6 +152,18 @@ function person(user: unknown): GithubPerson | null {
   const fields = record(user);
   const name = text(fields?.login);
   return name ? { name, avatarUrl: text(fields?.avatar_url) } : null;
+}
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** The `additions` and `deletions` of a pull request or of a commit's `stats`. */
+function changesOf(fields: unknown): GithubChanges | null {
+  const counts = record(fields);
+  const additions = count(counts?.additions);
+  const deletions = count(counts?.deletions);
+  return additions === null || deletions === null ? null : { additions, deletions };
 }
 
 /** An issue or a pull request: GitHub's issue endpoint answers for both. */
@@ -168,24 +204,27 @@ function issuePreview(body: unknown, repo: string): LinkPreview | null {
 }
 
 function commitPreview(body: unknown, repo: string, sha: string): LinkPreview | null {
-  const first = Array.isArray(body) ? record(body[0]) : null;
-  const fullSha = text(first?.sha);
-  // The list starts at whatever `sha` resolves to, which for a short hash that
-  // is also a branch name is the branch: keep only the commit the link names.
-  if (!first || !fullSha?.startsWith(sha)) return null;
-  const commit = record(first.commit);
+  const found = record(body);
+  const fullSha = text(found?.sha);
+  // `/commits/{ref}` answers for whatever `ref` resolves to, which for a short
+  // hash that is also a branch name is the branch: keep only the commit the
+  // link names.
+  if (!found || !fullSha?.startsWith(sha)) return null;
+  const commit = record(found.commit);
   const written = record(commit?.author);
   const message = text(commit?.message);
   const committedAt = text(written?.date);
   if (!message || !committedAt) return null;
   const writtenBy = text(written?.name);
+  const changes = changesOf(found.stats);
   return {
     kind: "github_commit",
     repo,
     sha: fullSha,
     title: message.split("\n", 1)[0].trim(),
-    author: person(first.author) ?? (writtenBy ? { name: writtenBy, avatarUrl: null } : null),
+    author: person(found.author) ?? (writtenBy ? { name: writtenBy, avatarUrl: null } : null),
     committedAt,
+    ...(changes ? { changes } : {}),
   };
 }
 

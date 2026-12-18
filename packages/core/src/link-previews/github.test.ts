@@ -92,31 +92,65 @@ describe("readGithubTarget", () => {
     });
   });
 
-  it("reads a commit from the list that starts at it, and its first line only", async () => {
+  it("reads a pull request's line counts from its own endpoint", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      asked.push(String(input));
+      return String(input).includes("/pulls/")
+        ? Response.json({ number: 7, additions: 2525, deletions: 425, changed_files: 64 })
+        : Response.json({ ...issue, state: "open", pull_request: { merged_at: null } });
+    }) as typeof fetch;
+    const read = await readGithubTarget(item, "t", fetchImpl);
+    expect(asked).toEqual([
+      "https://api.github.com/repos/rome-os/rome/issues/7",
+      "https://api.github.com/repos/rome-os/rome/pulls/7",
+    ]);
+    expect(read).toMatchObject({
+      result: "found",
+      preview: { kind: "github_pull", changes: { additions: 2525, deletions: 425 } },
+    });
+  });
+
+  it("keeps a pull request's card without line counts its own endpoint did not give", async () => {
+    for (const pull of [
+      () => Response.json({}, { status: 403 }),
+      () => Response.json({ additions: "many" }),
+    ]) {
+      const fetchImpl = (async (input: string | URL | Request) =>
+        String(input).includes("/pulls/")
+          ? pull()
+          : Response.json({
+              ...issue,
+              state: "closed",
+              pull_request: { merged_at: "2026-12-02T00:00:00Z" },
+            })) as typeof fetch;
+      const read = await readGithubTarget(item, "t", fetchImpl);
+      expect(read).toMatchObject({ result: "found", preview: { status: "merged" } });
+      expect(read.result === "found" && "changes" in read.preview).toBe(false);
+    }
+  });
+
+  it("reads a commit with one changed file a page, its first line and its line counts", async () => {
     let asked = "";
     const fetchImpl = (async (input: string | URL | Request) => {
       asked = String(input);
-      return new Response(
-        JSON.stringify([
-          {
-            sha: "dc92bc1a55af",
-            commit: {
-              message: "feat: join\n\nbody",
-              author: { name: "Yun", date: "2026-12-16T02:45:03Z" },
-            },
-            author: null,
-          },
-        ]),
-      );
+      return Response.json({
+        sha: "dc92bc1a55af",
+        commit: {
+          message: "feat: join\n\nbody",
+          author: { name: "Yun", date: "2026-12-16T02:45:03Z" },
+        },
+        author: null,
+        stats: { additions: 12, deletions: 3, total: 15 },
+        files: [{ filename: "a.ts" }],
+      });
     }) as typeof fetch;
     const read = await readGithubTarget(
       { kind: "commit", owner: "rome-os", repo: "rome", sha: "dc92bc1a5" },
       "t",
       fetchImpl,
     );
-    expect(asked).toBe(
-      "https://api.github.com/repos/rome-os/rome/commits?sha=dc92bc1a5&per_page=1",
-    );
+    expect(asked).toBe("https://api.github.com/repos/rome-os/rome/commits/dc92bc1a5?per_page=1");
     expect(read).toEqual({
       result: "found",
       preview: {
@@ -126,14 +160,16 @@ describe("readGithubTarget", () => {
         title: "feat: join",
         author: { name: "Yun", avatarUrl: null },
         committedAt: "2026-12-16T02:45:03Z",
+        changes: { additions: 12, deletions: 3 },
       },
     });
   });
 
   it("has nothing for a short hash that GitHub read as a branch", async () => {
-    const body = [
-      { sha: "ffff", commit: { message: "x", author: { date: "2026-12-16T00:00:00Z" } } },
-    ];
+    const body = {
+      sha: "ffff",
+      commit: { message: "x", author: { date: "2026-12-16T00:00:00Z" } },
+    };
     const target = { kind: "commit", owner: "o", repo: "r", sha: "abcdef1" } as const;
     expect(await readGithubTarget(target, "t", answer(200, body))).toEqual({ result: "gone" });
   });

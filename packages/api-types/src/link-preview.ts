@@ -24,6 +24,12 @@ export interface GithubPerson {
   avatarUrl: string | null;
 }
 
+/** The lines a pull request or a commit changes, as GitHub counts them. */
+export interface GithubChanges {
+  additions: number;
+  deletions: number;
+}
+
 export interface GithubIssuePreview {
   kind: "github_issue" | "github_pull";
   /** `owner/repo`. */
@@ -34,6 +40,9 @@ export interface GithubIssuePreview {
   author: GithubPerson | null;
   /** When it was opened, ISO 8601. */
   createdAt: string;
+  /** For a pull request, the lines it adds and removes. Absent for an issue,
+   *  and when GitHub did not say. */
+  changes?: GithubChanges;
 }
 
 export interface GithubCommitPreview {
@@ -46,6 +55,8 @@ export interface GithubCommitPreview {
   author: GithubPerson | null;
   /** When it was authored, ISO 8601. */
   committedAt: string;
+  /** The lines it adds and removes. Absent when GitHub did not say. */
+  changes?: GithubChanges;
 }
 
 export interface GithubRepoPreview {

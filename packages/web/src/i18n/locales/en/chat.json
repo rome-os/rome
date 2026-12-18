@@ -978,6 +978,7 @@
     "backTo": "Back to {{name}}"
   },
   "linkPreview": {
+    "changes": "{{additions}} lines added, {{deletions}} removed",
     "status": {
       "open": "Open",
       "draft": "Draft",

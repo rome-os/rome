@@ -70,6 +70,32 @@ describe("createLinkPreviews", () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("keeps a merged pull request without its line counts for a minute only", async () => {
+    let at = 0;
+    let counts: Response | null = null;
+    const merged = {
+      ...issue("closed"),
+      pull_request: { merged_at: "2026-12-02T00:00:00Z" },
+    };
+    const { asked, fetchImpl } = github(() => Response.json(merged));
+    const previews = createLinkPreviews({
+      readGithubToken: async () => "t",
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) =>
+        String(input).includes("/pulls/") && counts
+          ? counts
+          : fetchImpl(input, init)) as typeof fetch,
+      now: () => at,
+    });
+    expect(await previews.read(ISSUE)).toMatchObject({ kind: "github_pull", status: "merged" });
+    at = 61_000;
+    counts = Response.json({ additions: 4, deletions: 1 });
+    expect(await previews.read(ISSUE)).toMatchObject({ changes: { additions: 4, deletions: 1 } });
+    const read = asked.length;
+    at = 61_000 + 9 * 60_000;
+    await previews.read(ISSUE);
+    expect(asked).toHaveLength(read);
+  });
+
   it("asks GitHub once for many reads at the same time", async () => {
     const { asked, fetchImpl } = github(() => Response.json(issue("open")));
     const previews = createLinkPreviews({ readGithubToken: async () => "t", fetchImpl });

@@ -978,6 +978,7 @@
     "backTo": "返回{{name}}"
   },
   "linkPreview": {
+    "changes": "新增 {{additions}} 行，删除 {{deletions}} 行",
     "status": {
       "open": "开放中",
       "draft": "草稿",

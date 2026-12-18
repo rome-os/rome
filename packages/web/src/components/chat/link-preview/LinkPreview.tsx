@@ -19,6 +19,7 @@ import {
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
+  GithubChanges,
   GithubItemStatus,
   GithubPerson,
   LinkPreview,
@@ -116,8 +117,9 @@ export function LinkPreviewCard({ preview }: { preview: LinkPreview }) {
             {preview.repo} #{preview.number}
           </Aux>
           <Byline person={preview.author} at={preview.createdAt} />
-          <div>
+          <div className="flex items-center gap-2">
             <StatusBadge status={preview.status} pull={preview.kind === "github_pull"} />
+            {preview.changes && <Changes changes={preview.changes} />}
           </div>
         </>
       );
@@ -132,6 +134,7 @@ export function LinkPreviewCard({ preview }: { preview: LinkPreview }) {
             </span>
           </Aux>
           <Byline person={preview.author} at={preview.committedAt} />
+          {preview.changes && <Changes changes={preview.changes} />}
         </>
       );
     case "github_repo":
@@ -203,6 +206,25 @@ function Byline({ person, at }: { person: GithubPerson | null; at: string }) {
       )}
       <Timestamp value={at} format="relative" className="shrink-0" />
     </Aux>
+  );
+}
+
+/** The lines added and removed, as GitHub shows them: +12 in green, −3 in red. */
+function Changes({ changes }: { changes: GithubChanges }) {
+  const { t, i18n } = useTranslation("chat");
+  const number = new Intl.NumberFormat(i18n.language);
+  const additions = number.format(changes.additions);
+  const deletions = number.format(changes.deletions);
+  return (
+    <span data-changes className="flex shrink-0 items-center gap-2 text-aux tabular-nums">
+      <span className="sr-only">{t("linkPreview.changes", { additions, deletions })}</span>
+      <span aria-hidden className="text-success-fg">
+        +{additions}
+      </span>
+      <span aria-hidden className="text-destructive-fg">
+        −{deletions}
+      </span>
+    </span>
   );
 }
 
