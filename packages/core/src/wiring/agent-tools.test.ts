@@ -4,6 +4,8 @@ import { type AgentToolDeps, agentToolNames, registerAgentTools } from "./agent-
 
 // Agents, agent prompts and saved routines call these names.
 const NAMES = [
+  "system:read_mcp_tools",
+  "system:run_mcp_tool",
   "system:read_connections",
   "system:disconnect_service",
   "system:read_routines",

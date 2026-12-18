@@ -1,3 +1,4 @@
+import { mcpTools } from "../connections/remote-mcp/agent-tools.js";
 // Every agent tool core offers, by the dashboard page it stands for. Each page
 // declares its tools in one file of its context (connections/agent-tools.ts,
 // routines/agent-tools.ts); the wiring hands each page its deps once and
@@ -12,6 +13,7 @@ import { deviceTools } from "../connections/device/agent-tools.js";
 import { telemetryTools } from "../local-telemetry/agent-tools.js";
 
 const PAGES = {
+  mcp: mcpTools,
   connections: connectionTools,
   routines: routineTools,
   devices: deviceTools,

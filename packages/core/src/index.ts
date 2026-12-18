@@ -493,7 +493,12 @@ import {
   isCoreMainAgentId,
   parseLegacyArtifactBindings,
 } from "./apps/artifact-id.js";
-import { ConnectionRegistry, DrizzleConnectionsRepository } from "./connections/index.js";
+import {
+  ConnectionRegistry,
+  DrizzleConnectionsRepository,
+  loadRemoteMcpEndpoints,
+  RemoteMcpTools,
+} from "./connections/index.js";
 import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
 import { SetupManager } from "./connections/setup/manager.js";
 import { AGENTS_KIND, ownAccountAgentOf } from "./connections/kinds/agents/descriptor.js";
@@ -579,6 +584,7 @@ import type { MessagePageCursor } from "./webchat/repository.js";
 
 async function main() {
   const config = loadConfig();
+  const remoteMcp = new RemoteMcpTools(await loadRemoteMcpEndpoints(config.remoteMcpFile));
 
   if (config.database.type === "sqlite") {
     const dbPath = config.database.sqlitePath;
@@ -2198,6 +2204,7 @@ async function main() {
   });
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
+    mcp: remoteMcp,
     // The Routines page's records, and the rules a changed routine meets as a new one does.
     routines: {
       routines: routinesRepo,

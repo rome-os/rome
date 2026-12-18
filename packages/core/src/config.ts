@@ -19,6 +19,7 @@ function isWssDrainUrl(value: string): boolean {
 }
 
 const configSchema = z.object({
+  remoteMcpFile: z.string().min(1).optional(),
   // Signs guardian and visitor sessions. Provisioning sets it before Rome
   // starts (docs/architecture/process.md), so Rome holds no default.
   jwtSecret: z
@@ -209,6 +210,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   }
 
   // Scalars
+  if (env.ROME_REMOTE_MCP_FILE !== undefined) raw.remoteMcpFile = env.ROME_REMOTE_MCP_FILE;
   if (env.SYSTEM_UPGRADE_COUNTDOWN_MINUTES) {
     raw.systemUpgradeCountdownMinutes = env.SYSTEM_UPGRADE_COUNTDOWN_MINUTES;
   }
