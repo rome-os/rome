@@ -180,14 +180,8 @@ export class Events {
         .limit(1)
         .get();
       if (first) return "repeat" as const;
-      if (subscribers.length && Buffer.byteLength(JSON.stringify(data)) > 256 * 1024) {
-        log.warn("event too large for subscriptions", {
-          topic,
-          id,
-          subscriptions: subscribers.map((s) => s.name),
-        });
-        subscribers.length = 0;
-      }
+      const oversized =
+        subscribers.length > 0 && Buffer.byteLength(JSON.stringify(data)) > 256 * 1024;
       const seq = tx
         .insert(eventsTable)
         .values({
@@ -195,11 +189,19 @@ export class Events {
           eventId: id,
           publisher,
           orderingKey: orderingKey ?? null,
-          data: subscribers.length ? data : {},
+          data: subscribers.length && !oversized ? data : {},
           publishedAt: at,
         })
         .returning({ seq: eventsTable.seq })
         .get().seq;
+      if (oversized) {
+        log.warn("event too large for subscriptions", {
+          topic,
+          seq,
+          subscriptions: subscribers.map((s) => s.name),
+        });
+        subscribers.length = 0;
+      }
       for (const sub of subscribers) {
         tx.insert(eventDeliveries)
           .values({
