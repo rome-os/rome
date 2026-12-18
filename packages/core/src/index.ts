@@ -3807,6 +3807,17 @@ async function main() {
     stopGithubAppWatchRenewal();
     stopGmailWatchRenewal();
     stopOutlookWatchRenewal();
+
+    // Mail handlers still need the connection registry and action workers.
+    // Stop inbound chats before closing the model providers they can call.
+    await eventsStopped;
+    try {
+      await connectionRegistry.stopAll();
+      shutdownLog.info("connection registry stopped");
+    } catch (err) {
+      shutdownLog.error("error stopping connection registry", { error: err });
+    }
+
     try {
       await relayDrainer.stop();
       shutdownLog.info("relay drainer stopped");
@@ -3853,15 +3864,6 @@ async function main() {
 
     favorDispatchRunner.stop();
     shutdownLog.info("favor dispatch runner stopped");
-
-    // Mail handlers still need the connection registry and action workers.
-    await eventsStopped;
-    try {
-      await connectionRegistry.stopAll();
-      shutdownLog.info("connection registry stopped");
-    } catch (err) {
-      shutdownLog.error("error stopping connection registry", { error: err });
-    }
 
     const delegatedCancelled = actionWorkerCoordinator.cancelAll();
     shutdownLog.info("delegated action workers cancellation requested", {

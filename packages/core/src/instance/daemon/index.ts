@@ -310,6 +310,8 @@ class ManagedServiceRunner {
 
     // Rome lets in-flight event handlers finish for 30 seconds. Leave the
     // existing ten seconds for the other services and telemetry to stop.
+    // Even a failed health probe can leave a responsive handler draining.
+    // Give it the same grace, at the cost of slower recovery from a true hang.
     const exited = await this.waitForExit(40_000);
     if (!exited && this.child) {
       log.warn("service did not exit cleanly, sending SIGKILL", { service: this.name });
