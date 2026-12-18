@@ -4,33 +4,35 @@ status: draft
 
 # Between concepts
 
-## P1. Only the enabled guardian can use a server
+Each requirement describes what holds at all times, what must never happen or what follows an action.
 
-Mei signs in to Rome Cloud on a shared computer. Tao later signs in with another account.
+## P1. Always share a connected server with everyone using this Rome's agent
 
-- **Never** let Tao list, manage or use Mei's servers.
-- **Never** show a late result after Mei disconnects or loses access. This takes priority over P3.
+Mei connects her notes server with OAuth. Lin asks the agent to find a note in their shared chat.
 
-## P2. Connecting a server gives private chat immediate access to tools it marks read-only
+- **Always** use the access granted to this Rome, whether Mei or Lin asks. Lin needs no separate sign-in or invitation to the server.
+- **Always** explain before connecting that others can use the connection and send inputs to the server.
+- **Never** show a late result after disconnect. This requirement takes priority over P3.
+
+## P2. Whenever a server connects, make its tools marked read-only available to the agent
 
 Mei connects a server that marks search as read-only and leaves create unmarked.
 
-- **Always** tell Mei before she connects that the server decides which tools it marks read-only. A server can label a tool incorrectly.
-- **Whenever** the connection is ready, Mei can ask her private chat to search without a second approval.
-- **Never** let a shared chat or background task borrow that access.
-- **Always** require a manual action in Settings to run create or any other tool without a current read-only declaration.
+- **Always** explain that the server supplies the read-only label and can get it wrong.
+- **Whenever** the connection is ready, anyone using the agent can ask it to search without another approval.
+- **Always** require a manual action in Settings for tools without a current read-only declaration.
 
-## P3. A manual call keeps the inputs and outcome of that submission
+## P3. Always keep a manual call's inputs and outcome together
 
-Mei runs a tool and switches settings tabs while its list of available tools changes.
+Mei submits a form and switches settings tabs while the server updates its tools.
 
-- **Never** send an old form against a changed tool.
-- **Always** keep the pending call or its result visible when Mei returns during the same session, subject to P1.
+- **Never** submit an old form against a changed tool.
+- **Always** show the original inputs and the pending call or its result when Mei returns during the same session, subject to P1.
 - **Never** automatically repeat a call whose outcome is unknown.
 
-## P4. Restarting Rome preserves connected servers
+## P4. Always preserve connected servers across restart
 
 Mei restarts Rome with one server connected and another disconnected.
 
-- **Always** restore the connected server with its valid authorization. If renewal fails, keep its settings and offer sign-in.
+- **Always** restore the connected server with its valid authorization. If renewal fails, keep the settings and offer sign-in.
 - **Never** restore a disconnected server or replay a call interrupted by restart.

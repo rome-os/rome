@@ -6,11 +6,11 @@ status: draft
 
 ## Purpose
 
-Let a guardian configure a trusted server and follow the outcome of a manual request.
+Let anyone who can use Settings configure a trusted server and follow the outcome of a manual request.
 
 ## Concepts
 
-**What did the guardian run?** A **form** describes the tool as selected. A **submission** records the inputs at the moment the guardian ran it.
+**What did the person run?** A **form** describes the tool as selected. A **submission** records the inputs at the moment the person ran it.
 
 | Word | What it is |
 | --- | --- |
@@ -20,16 +20,16 @@ Let a guardian configure a trusted server and follow the outcome of a manual req
 ## Constraints
 
 - **A change to the form cannot change a submission.**
-- **A different account cannot see an earlier submission.**
+- **A result belongs to the original submission even in a shared connection.**
 
 ## Behavior at the edges
 
 1. **Show the server address, authentication options and effect of connecting before submission.** Explain that the server supplies the read-only label. Show whether to authorize, reconnect or disconnect. Not yet true.
-2. **Keep a pending submission and its outcome across settings tabs.** A catalog update cannot enable duplicate submission. If the outcome is unknown, say that the operation may have happened. Suppress late results after disconnect or lost access. Not yet true.
+2. **Keep a pending submission and its outcome across settings tabs.** A catalog update cannot enable duplicate submission. If the outcome is unknown, ask the person to check the service before trying again. Suppress late results after disconnect or loss of the connection. Not yet true.
 
 ## What it uses
 
-- **A current access decision determines visibility.**
+- **The dashboard supplies the current settings session.**
 - **A server list supplies status and tool schemas.** A submission returns an outcome for the original inputs.
 
 ## Design decisions

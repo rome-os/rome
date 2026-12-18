@@ -75,21 +75,20 @@ True only of the whole:
 
 | ID | Owner | Decision |
 | --- | --- | --- |
-| A1 | [Access, item 13](access.md#behavior-at-the-edges) | Which signed-in guardian may use the trial? |
 | C1 | [Connections, item 11](connections.md#behavior-at-the-edges) | Which endpoint and tool revision are safe to address? |
 | C2 | [Connections, item 12](connections.md#behavior-at-the-edges) | Which grant may authorize a request? |
 | C3 | [Connections, item 13](connections.md#behavior-at-the-edges) | Which connection survives a restart or a late credential update? |
 | C4 | [Connections, item 14](connections.md#behavior-at-the-edges) | May this call run, and is its outcome known? |
-| T1 | [Agent turns](agent-mcp.md#behavior-at-the-edges) | Who initiated this turn and where will the answer go? |
-| S1 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which server is the guardian connecting? |
+| T1 | [Agent turns](agent-mcp.md#behavior-at-the-edges) | How does the model discover tools and invoke one? |
+| S1 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which server is being connected? |
 | S2 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which submission does a pending call or result describe? |
 
-### From a private message to a result
+### From a message to a result
 
-1. **Settings submits the server for the current guardian.** Access checks A1. Connections establishes C1–C3. A successful connection makes eligible tools available immediately. Not yet true.
-2. **The agent harness offers three stable session tools.** The model lists eligible tools, reads one input schema and requests a call. T1 supplies live facts for each operation. Not yet true.
-3. **Connections checks C4 before sending.** It requires A1, the original private destination and the current read-only declaration for chat. A manual request instead needs an explicit Settings submission bound to the same owner and selected tool revision. Not yet true.
-4. **Delivery requires continuing access.** Check A1 again and, for chat, T1. A catalog update invalidates an old form but does not erase an already completed result. Disconnect or loss of access wins over delivery. Not yet true.
+1. **Settings explains that the connection is shared.** Connections establishes C1–C3. A successful connection makes eligible tools available immediately. Not yet true.
+2. **The agent harness offers three stable session tools.** The model lists eligible tools, reads one input schema and requests a call. T1 exposes these operations to every user of the agent. Not yet true.
+3. **Connections checks C4 before sending.** Chat requires the current read-only declaration. A manual request instead needs an explicit Settings submission bound to the original arguments and selected tool revision. Not yet true.
+4. **Delivery requires a live connection.** A catalog update invalidates an old form but does not erase an already completed result. Disconnect wins over delivery. Not yet true.
 
 ### Failure during a call
 

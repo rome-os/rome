@@ -6,16 +6,21 @@ status: draft
 
 ## Purpose
 
-A person connects a trusted remote Model Context Protocol (MCP) server in Rome Settings and uses its tools in a private chat.
+People using the same Rome can ask its agent to use tools from a connected remote Model Context Protocol (MCP) server.
 
 ## Story
 
-Mei connects her notes server and signs in. She asks Rome to find a note in her private chat. After Rome restarts, she can ask again without setting up the server a second time.
+Mei connects a trusted notes server and signs in. Lin asks the agent in their shared chat to find the week's meeting notes. The agent searches with the access Mei gave this Rome. After a restart they can search again.
 
 ## Core
 
-A [remote server](remote-server.md) makes tools available. A [tool call](tool-call.md) lets a person use one and see the outcome.
+A [connection](../connections/connection.md) gives Rome access to the service. A [tool call](tool-call.md) lets someone use one of its tools and see the outcome.
 
 ## Between concepts
 
-[Between concepts](between-concepts.md) defines who can use a server, which tools a chat can call and what survives a restart.
+[Between concepts](between-concepts.md) covers four requirements.
+
+- Everyone using the agent shares the connection.
+- Connecting makes tools marked read-only available immediately.
+- A manual call keeps its submitted inputs and outcome together.
+- A restart preserves connections and never repeats a call.

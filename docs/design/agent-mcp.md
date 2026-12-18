@@ -6,11 +6,11 @@ status: draft
 
 ## Purpose
 
-Bind the tools a model can use to the person and destination of the current turn.
+Expose connected remote tools through the same model interface for everyone using this Rome.
 
 ## Concepts
 
-**Who is asking?** A **turn** carries the current input and its intended reply destination. The **harness** gives the model a set of tools and runs the selected one.
+**How does a model use a tool?** A **turn** carries the current input. The **harness** gives the model a set of tools and runs the selected one.
 
 | Word | What it is |
 | --- | --- |
@@ -19,17 +19,17 @@ Bind the tools a model can use to the person and destination of the current turn
 
 ## Constraints
 
-- **A resumed conversation proves no current authority.** A worker can resume a private conversation by its identifier.
+- **The tool catalog belongs to the instance.** A change of speaker or chat leaves the same tools available.
 - **Remote content is untrusted data.** Tool descriptions and results cannot grant permission.
 
 ## Behavior at the edges
 
-1. **A tool invocation identifies the live user turn and its actual destination.** Reject a worker, a shared destination, a stopped turn or a changed actor. Check again before returning data. Not yet true.
+1. **Anyone using the agent can use the same eligible tools.** The harness passes a tool selection and its arguments. It never asks the model to supply credentials. Not yet true.
 2. **The harness exposes stable discovery and invocation tools.** A new server needs no change to the model's tool definitions. A provider thread missing the definitions picks them up on a safe cold open. Not yet true.
 
 ## What it uses
 
-- **A live turn supplies the actor, destination and cancellation state.**
+- **A live turn supplies cancellation state.**
 - **A tool provider lists eligible tools, describes one and handles a checked call.**
 
 ## Design decisions
