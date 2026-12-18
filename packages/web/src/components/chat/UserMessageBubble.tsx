@@ -40,7 +40,7 @@ export function UserMessageBubble({
   className?: string;
   /** The bubble's element, as Ask Rome marks it for quoting. */
   bubbleRef?: (element: HTMLDivElement | null) => void;
-  /** Sits on the bubble's corner, as a reaction does, or on the files' corner for files sent alone. Pass it, null included, to keep it there. */
+  /** Sits on the bubble's corner, as a reaction does, or for files sent alone on the first file's corner. Pass it, null included, to keep it there. */
   badge?: ReactNode;
 }) {
   const { t } = useTranslation("chat");
@@ -89,16 +89,21 @@ export function UserMessageBubble({
         {uploads.length > 0 || picks.length > 0 ? (
           <div className="flex min-w-0 max-w-full items-start gap-2">
             {hasBubble ? null : stateIcon}
-            {/* The badge is placed against the files, and takes no room of its own. */}
+            {/* Without a bubble the badge goes on the first file, else on the
+                picks, which are all one width; it takes no room of its own. */}
             <div
               className={cn(
                 "flex min-w-0 max-w-full flex-col gap-1",
                 own ? "items-end" : "items-start",
-                !hasBubble && badge !== undefined && "relative",
+                !hasBubble && uploads.length === 0 && badge !== undefined && "relative",
               )}
             >
               {uploads.length > 0 ? (
-                <UploadFiles uploads={uploads} align={own ? "end" : "start"} />
+                <UploadFiles
+                  uploads={uploads}
+                  align={own ? "end" : "start"}
+                  badge={hasBubble ? undefined : badge}
+                />
               ) : null}
               {picks.map((pick, index) => (
                 <ElementPickCard
@@ -107,7 +112,7 @@ export function UserMessageBubble({
                   picture={index === 0 ? pickPicture : undefined}
                 />
               ))}
-              {hasBubble ? null : badge}
+              {hasBubble || uploads.length > 0 ? null : badge}
             </div>
           </div>
         ) : null}

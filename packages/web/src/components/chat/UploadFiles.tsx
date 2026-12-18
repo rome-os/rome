@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ChatImage } from "@/components/chat/ChatImage";
 import { FileChip } from "@/components/chat/FileChip";
 import type { UploadLink } from "@/lib/asset-links";
@@ -17,14 +18,19 @@ const PICTURE_TILE = "size-33 max-h-none max-w-none rounded-12 object-cover ring
  * pictures as zoomable thumbnails, then a row of chips for every other file.
  * They line up on the message's side, `end` for the guardian's own. The
  * pictures page together in the viewer, apart from any picture in the
- * message's text.
+ * message's text. `badge` sits on the corner of the first of them, the first
+ * picture or else the first chip, as it sits on a text bubble's: the box
+ * around them can be wider than what it draws, as for a picture that shrinks
+ * to fit or a row of tiles that wraps.
  */
 export function UploadFiles({
   uploads,
   align = "end",
+  badge,
 }: {
   uploads: UploadLink[];
   align?: "start" | "end";
+  badge?: ReactNode;
 }) {
   const pictures = uploads.filter((upload) => upload.kind === "image");
   const files = uploads.filter((upload) => upload.kind !== "image");
@@ -42,7 +48,7 @@ export function UploadFiles({
     >
       {pictures.length > 0 ? (
         <div className={row}>
-          {pictures.map((upload) => (
+          {pictures.map((upload, index) => (
             <ChatImage
               key={upload.url}
               src={upload.url}
@@ -50,15 +56,24 @@ export function UploadFiles({
               wrapperClassName={pictures.length === 1 ? SINGLE_WRAPPER : "my-0"}
               className={pictures.length === 1 ? SINGLE_PICTURE : PICTURE_TILE}
               thumbnailWidth={pictures.length === 1 ? 900 : 320}
+              badge={index === 0 ? badge : undefined}
             />
           ))}
         </div>
       ) : null}
       {files.length > 0 ? (
         <div className={row}>
-          {files.map((upload) => (
-            <FileChip key={upload.url} href={upload.url} label={upload.label} />
-          ))}
+          {files.map((upload, index) =>
+            index === 0 && pictures.length === 0 && badge !== undefined ? (
+              // Beside the link, not in it, so the link's name stays the file's.
+              <span key={upload.url} className="relative inline-flex min-w-0 max-w-full">
+                <FileChip href={upload.url} label={upload.label} />
+                {badge}
+              </span>
+            ) : (
+              <FileChip key={upload.url} href={upload.url} label={upload.label} />
+            ),
+          )}
         </div>
       ) : null}
     </div>

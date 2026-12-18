@@ -141,6 +141,8 @@ type ChatImageProps = ComponentPropsWithoutRef<"img"> & {
   wrapperClassName?: string;
   /** The thumbnail width to ask the server for: one of `IMAGE_THUMBNAIL_WIDTHS`. */
   thumbnailWidth?: number;
+  /** Sits on the picture's corner, as a reaction does, and takes no room. */
+  badge?: ReactNode;
 };
 
 /**
@@ -205,6 +207,7 @@ export function ChatImage({
   className,
   wrapperClassName,
   thumbnailWidth = THUMBNAIL_WIDTH,
+  badge,
   onError,
   ...props
 }: ChatImageProps) {
@@ -235,7 +238,11 @@ export function ChatImage({
   return (
     <div
       data-streamdown="image-wrapper"
-      className={cn("my-4 block w-fit max-w-full", wrapperClassName)}
+      className={cn(
+        "my-4 block w-fit max-w-full",
+        badge !== undefined && "relative",
+        wrapperClassName,
+      )}
     >
       {failedSrc === src &&
       thumbnail !== src &&
@@ -261,6 +268,7 @@ export function ChatImage({
           {image}
         </ZoomableImage>
       )}
+      {badge}
     </div>
   );
 }

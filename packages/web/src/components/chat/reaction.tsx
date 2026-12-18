@@ -70,7 +70,8 @@ const MARK_FADE_MS = 150;
  * in a round badge centered on the bubble's top-left corner, so half of it
  * hangs outside the bubble, clear of its text, with one small dot trailing off
  * it like a thought. It is a child of the bubble, so it stays on the bubble
- * whatever the row around it holds. It takes no room: every guardian bubble
+ * whatever the row around it holds. A message of files alone has no bubble:
+ * the badge goes on its first picture, or else its first file (UploadFiles). It takes no room: every guardian bubble
  * in a Concierge chat keeps a fixed gap above it for the badge
  * (GUARDIAN_BUBBLE_GAP in ConciergeGroup.tsx), mark or not, so the timeline
  * never moves when it comes or goes. It grows in and fades out, and only
