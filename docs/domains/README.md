@@ -68,7 +68,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - The guardian and every dashboard admin each have their own Concierge, with their own follows, tasks, brief schedules, quiet hours and time zone. Memory is shared.
 - Each Concierge chat's task list, labelled Tasks, lists its tasks, checks, follows and the routines that send into it, for every member. The owner's main chat also lists their daily briefs, for the owner alone. The dashboard has no checks strip.
 - Rome's own routines, which watch a follow's events or run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only and leaves a follow's routines out. A follow and the daily briefs show in Tasks. Mail is collected by core, not by a routine, for as long as its connection lasts.
-- The grant names the account it reaches, by platform and the platform's own id.
+- For account connections the grant names the account by platform and platform id. Anonymous MCP servers use a saved connection id without an account or grant.
 - At most one connection reaches an account across every kind of connection on its platform.
 - A fix that reaches another account ends the connection and starts a new one to that account, in one step, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The dashboard says so when the setup finishes.
 - Connecting through a setup flow is one step: the connection exists only once setup succeeds.

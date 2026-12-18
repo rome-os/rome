@@ -34,5 +34,5 @@ Mei submits a form and switches settings tabs while the server updates its tools
 
 Mei restarts Rome with one server connected and another disconnected.
 
-- **Always** restore the connected server with its valid authorization. If renewal fails, keep the settings and offer sign-in.
+- **Always** restore the connected server with its valid authorization. Keep the settings during a temporary outage and retry renewal. Offer sign-in only when authorization can no longer be renewed.
 - **Never** restore a disconnected server or replay a call interrupted by restart.

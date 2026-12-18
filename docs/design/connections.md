@@ -2,11 +2,11 @@
 
 ## Purpose
 
-Connections holds the access that the guardian gave Rome to external accounts and to their own devices, and it translates between each platform and Rome.
+Connections holds the access that the guardian gave Rome to external accounts and to their own devices. It also manages remote MCP servers added in Settings and translates between each platform and Rome.
 
 ## Concepts
 
-The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account, and it ends when the guardian **disconnects**.
+For an account connection, the guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account, and it ends when the guardian **disconnects**.
 
 **Can Rome use the connection, and if not, what does the guardian do?** A connection is in one **state**, and each state names the one step that fixes it. It is **working** when Rome can do everything its kind offers. It **needs setup** when the platform accepts the access but a **setting** on the platform stops some or all of what the connection does, as when LINE's Use webhook is off: the guardian changes the setting there, and the connection is working again with no reconnect. It is **broken** when only **reconnecting** fixes it, as when the platform stops accepting the access, or Rome cannot tell which account the access reaches. An error that passes by itself is not a state: Rome tries again and the connection stays working.
 
@@ -20,7 +20,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 | Word | What it is |
 | --- | --- |
-| Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
+| Connection | Rome's access to an account, device capability or remote MCP server. An anonymous server needs no account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
 | Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
 | Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
@@ -75,8 +75,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 10. **Of Rome's parts, only it holds a connection's credential, signing secret, read position and call rules, for Talk, Act and Watch alike.** No app holds any of them, and a follower asks Connections what can be watched. For a service through Composio, Composio keeps the access, and Connections holds the rest. Not yet true: Act for GitHub, Slack, Gmail, Outlook, Notion, Shopify and the services through Composio, and Watch for GitHub, Gmail, Outlook and Composio's triggers, still live in the Connector app (rome-os/rome#3552).
 11. **A remote MCP connection offers a bounded catalog from a public HTTPS server.** Check the destination at socket creation. Bound response size, stream lifetime and discovery. Reject ambiguous tool names and stale selections. Not yet true.
 12. **A remote server receives only its own authorization.** Support anonymous access, a bearer token or issuer-bound OAuth. Bind a callback to one pending authorization and exclude credentials, callback queries and signed URLs from telemetry. Not yet true.
-13. **A saved server belongs to one Rome across restarts.** Keep the configuration and usable grant together. Restore only the current grant for this Rome. If renewal fails, keep the configuration and require sign-in. Disconnect removes both and invalidates outstanding writes, even if the same address is added again. Not yet true.
-14. **Every remote call uses the current tool definition.** Bind each selection to the connection, grant, tool name and catalog revision. If any changes, refuse before dispatch and request fresh discovery. Replacing a grant invalidates selections. Renewing the same grant preserves them. Chat can run every listed tool, including writes. A manual submission binds one tool to the supplied arguments. If a reply is lost after dispatch, report an unknown outcome and never replay the call. Not yet true.
+13. **A saved server belongs to one Rome across restarts.** Keep the configuration and usable grant together. Restore only the current grant for this Rome. Anonymous access restores the connection id without a grant. Retry renewal after a temporary outage. Keep the configuration and require sign-in only if the grant is permanently rejected or cannot be renewed. Disconnect removes both and invalidates outstanding writes, even if the same address is added again. Not yet true.
+14. **Every remote call uses the current tool definition.** Bind each selection to the connection id, authentication mode, grant if present, tool name and catalog revision. If any changes, refuse before dispatch and request fresh discovery. Replacing a grant invalidates selections. Renewing the same grant preserves them. Chat can run every listed tool, including writes. A manual submission binds one tool to the supplied arguments. If a reply is lost after dispatch, report an unknown outcome and never replay the call. Not yet true.
 
 ## What it uses
 
