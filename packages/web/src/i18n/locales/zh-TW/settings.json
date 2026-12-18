@@ -679,6 +679,13 @@
       "botTokenLabel": "機器人 Token",
       "botTokenPlaceholder": "來自 @BotFather 的機器人 Token"
     },
+    "slackApp": {
+      "remove": "移除",
+      "removing": "正在移除…",
+      "removeNamed": "移除 {{name}}",
+      "removeConfirmTitle": "要把 Rome 從 {{name}} 移除嗎？",
+      "removeConfirmBody": "這會中斷 Slack 連線。Rome 不再在這個工作區裡回覆，私訊也一樣。再次新增 Rome 時，它會從零開始，不帶之前的聊天。"
+    },
     "discordApp": {
       "link": "連結 Discord",
       "blurb": "在 Discord 裡找 Rome",

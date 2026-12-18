@@ -60,6 +60,7 @@ const section = (onDisconnect = () => {}) =>
       }}
       intro={<p>What it lets the agent do</p>}
       onDisconnect={onDisconnect}
+      disconnect={() => {}}
       disconnecting={false}
     />,
   );

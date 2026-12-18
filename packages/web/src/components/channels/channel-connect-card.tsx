@@ -70,6 +70,8 @@ export interface ConnectedViewProps {
   intro: ReactNode;
   /** Disconnects the whole connection, asking first where the card asks. */
   onDisconnect: () => void;
+  /** Disconnects at once, for a view that asks first in its own words. */
+  disconnect: () => void;
   disconnecting: boolean;
 }
 
@@ -362,6 +364,7 @@ export function ChannelConnectCard({
             />
           }
           onDisconnect={requestDisconnect}
+          disconnect={() => void handleDisconnect()}
           disconnecting={disconnecting}
         />
       </div>

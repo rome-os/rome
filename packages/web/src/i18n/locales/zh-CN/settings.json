@@ -679,6 +679,13 @@
       "botTokenLabel": "机器人 Token",
       "botTokenPlaceholder": "来自 @BotFather 的机器人 Token"
     },
+    "slackApp": {
+      "remove": "移除",
+      "removing": "正在移除…",
+      "removeNamed": "移除 {{name}}",
+      "removeConfirmTitle": "要把 Rome 从 {{name}} 移除吗？",
+      "removeConfirmBody": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。再次添加 Rome 时，它会从零开始，不带之前的聊天。"
+    },
     "discordApp": {
       "link": "链接 Discord",
       "blurb": "在 Discord 里找 Rome",

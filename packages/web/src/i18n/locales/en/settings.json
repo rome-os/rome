@@ -679,6 +679,13 @@
       "botTokenLabel": "Bot token",
       "botTokenPlaceholder": "Bot token from @BotFather"
     },
+    "slackApp": {
+      "remove": "Remove",
+      "removing": "Removing…",
+      "removeNamed": "Remove {{name}}",
+      "removeConfirmTitle": "Remove Rome from {{name}}?",
+      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome again, it starts with no chats."
+    },
     "discordApp": {
       "link": "Link Discord",
       "blurb": "Talk to Rome on Discord",
