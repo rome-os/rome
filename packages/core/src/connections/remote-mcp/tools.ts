@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { remoteClient, remoteTransport } from "../../remote-mcp/guard.js";
 import {
   ToolListChangedNotificationSchema,
+  CallToolResultSchema,
   ErrorCode,
   McpError,
   type Tool,
@@ -65,6 +66,11 @@ function revisions(name: string, connection: McpEndpoint, tools: Tool[]) {
     createHash("sha256").update(digest).update(JSON.stringify(tool.name)).digest("hex");
 }
 
+const explicitContent = CallToolResultSchema.extend({
+  content: CallToolResultSchema.shape.content.removeDefault().default(() => {
+    throw new Error("Missing tool content");
+  }),
+});
 const stale = {
   error: "Tool unavailable or changed. Read the MCP tools again before deciding what to do.",
 } as const;
@@ -84,24 +90,19 @@ export class RemoteMcpTools {
   private async withCatalog<T>(
     server: McpEndpoint,
     use: (tools: Tool[], client: Client, signal: AbortSignal) => Promise<T>,
-    selected?: string,
+    call?: { selection: Selection; sent: boolean },
   ) {
     const lifetime = new AbortController();
     let signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(45000)]);
     const url = server.url;
-    const client = new Client({ name: "Rome", version: "1.0" });
-    let discovering = true;
+    const client = remoteClient();
+    let invoking = false;
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-      if (discovering) lifetime.abort();
+      if (!call?.sent) lifetime.abort();
     });
-    const transport = new StreamableHTTPClientTransport(new URL(url), {
-      reconnectionOptions: {
-        maxRetries: 0,
-        initialReconnectionDelay: 1000,
-        maxReconnectionDelay: 1000,
-        reconnectionDelayGrowFactor: 1,
-      },
+    const transport = remoteTransport(new URL(url), {
       fetch: async (input, init) => {
+        const sending = invoking && init?.method === "POST";
         const deadline =
           init?.method === "DELETE"
             ? AbortSignal.timeout(2000)
@@ -116,21 +117,26 @@ export class RemoteMcpTools {
           headers.set("Authorization", "Bearer " + token);
         }
         deadline.throwIfAborted();
-        if (server.url !== url) throw new Error("MCP endpoint changed");
+        if (
+          server.url !== url ||
+          (call && sending && this.servers.get(call.selection.server) !== server)
+        )
+          throw new Error("MCP endpoint changed");
+        if (call && sending) call.sent = true;
         return this.request(input, { ...init, headers, signal: deadline });
       },
     });
     try {
       await client.connect(transport, { timeout: 10000 });
-      const tools = await readCatalog(client, signal, selected);
+      const tools = await readCatalog(client, signal, call?.selection.tool);
       signal.throwIfAborted();
-      discovering = false;
+      invoking = true;
       if (server.url !== url) throw new Error("MCP endpoint changed");
-      signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(32000)]);
+      signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(30000)]);
       return await use(tools, client, signal);
     } finally {
-      await transport.terminateSession().catch(() => {});
       lifetime.abort();
+      await transport.terminateSession().catch(() => {});
       await client.close().catch(() => {});
     }
   }
@@ -178,10 +184,11 @@ export class RemoteMcpTools {
       selection,
       async (tool, client, signal) => {
         try {
-          const result = await client.callTool({ name: tool.name, arguments: args }, undefined, {
-            signal,
-            timeout: 30000,
-          });
+          const result = await client.callTool(
+            { name: tool.name, arguments: args },
+            tool.outputSchema ? undefined : explicitContent,
+            { signal },
+          );
           signal.throwIfAborted();
           return {
             isError: result.isError === true,
@@ -200,7 +207,7 @@ export class RemoteMcpTools {
             return {
               error: "The server rejected the request. Check the tool name and arguments.",
             } as const;
-          return unknown;
+          throw error;
         }
       },
       true,
@@ -214,7 +221,7 @@ export class RemoteMcpTools {
   ) {
     const server = this.servers.get(selection.server);
     if (!server) return stale;
-    let dispatched = false;
+    const call = invoke ? { selection, sent: false } : undefined;
     try {
       const result = await this.withCatalog(
         server,
@@ -228,15 +235,14 @@ export class RemoteMcpTools {
             return stale;
           if (invoke && tool.execution?.taskSupport === "required")
             return { error: "This tool requires MCP tasks, which Rome does not support." } as const;
-          dispatched = invoke;
           return use(tool, client, signal);
         },
-        invoke ? selection.tool : undefined,
+        call,
       );
       if (this.servers.get(selection.server) === server && !server.signal.aborted) return result;
     } catch {
-      // Only a call already handed to the SDK can have changed remote data.
+      // Local authorization failures leave the request unsent.
     }
-    return dispatched ? unknown : stale;
+    return call?.sent ? unknown : stale;
   }
 }

@@ -4,6 +4,7 @@ import { type McpEndpoint, RemoteMcpTools } from "./tools.js";
 function fixture() {
   const writes: string[] = [];
   const closed: string[] = [];
+  const inputSchema = { type: "object", properties: { text: { type: "string" } } };
   const remote = {
     fields: {} as object,
     extra: [] as object[],
@@ -13,19 +14,23 @@ function fixture() {
     interrupt: false,
     loseReply: false,
     renew: false,
+    replace: false,
   };
   let token = "secret";
   const servers = new Map<string, McpEndpoint>();
   let lifetime = new AbortController();
   let epoch = 0;
-  const connect = (endpoint: { name: string; url: string; bearer: string }) => {
+  const connect = (endpoint: { name: string; url: string }) => {
     lifetime = new AbortController();
     servers.set(endpoint.name, {
       auth: "bearer",
       url: endpoint.url,
       signal: lifetime.signal,
       grantEpoch: String(++epoch),
-      authorize: async () => token,
+      authorize: async () => {
+        if (token === "removed") servers.delete(endpoint.name);
+        return token;
+      },
     });
   };
   const disconnect = (name: string) => {
@@ -50,20 +55,13 @@ function fixture() {
         capabilities: { tools: {} },
         serverInfo: { name: "notes", version: "1" },
       });
+    if (method === "tools/list" && remote.replace) token = "removed";
     if (method === "tools/list" && remote.renew) token = "refreshed";
     if (method === "tools/list" && params?.cursor === "next") return reply({ tools: [] });
     if (method === "tools/list")
       return reply({
         nextCursor: remote.paged ? "next" : undefined,
-        tools: [
-          {
-            name: "create",
-            description: "Create a note",
-            inputSchema: { type: "object", properties: { text: { type: "string" } } },
-            ...remote.fields,
-          },
-          ...remote.extra,
-        ],
+        tools: [{ name: "create", inputSchema, ...remote.fields }, ...remote.extra],
       });
     if (method === "tools/call") {
       if (remote.reject)
@@ -75,7 +73,7 @@ function fixture() {
     }
     throw new Error("unexpected method");
   });
-  const server = { name: "notes", url: "https://notes.example/mcp?key=private", bearer: "secret" };
+  const server = { name: "notes", url: "https://notes.example/mcp?key=private" };
   connect(server);
   return { tools, remote, connect, disconnect, closed, server, servers, writes };
 }
@@ -146,6 +144,7 @@ it("ignores object order but expires selections when another tool appears", asyn
 it("distinguishes unsupported tasks, incomplete results and rejected calls", async () => {
   const { tools, remote, writes } = fixture();
   const run = async () => tools.run((await tools.list()).tools[0]!, {});
+  remote.paged = true;
   remote.fields = { execution: { taskSupport: "required" } };
   expect(await run()).toMatchObject({ error: expect.stringContaining("requires MCP tasks") });
   expect(writes).toHaveLength(0);
@@ -180,6 +179,10 @@ it("checks schema changes before sending", async () => {
 it("uses SDK validation for malformed content and structured receipts on an earlier page", async () => {
   const { tools, remote } = fixture();
   const run = async () => tools.run((await tools.list()).tools[0]!, {});
+  remote.output = {};
+  expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
+  remote.output = { content: [] };
+  expect(await run()).toMatchObject({ isError: false });
   remote.output = { content: "invalid" };
   expect(await run()).toHaveProperty("error");
   remote.paged = true;
@@ -218,4 +221,14 @@ it("uses the credential renewed during discovery for dispatch", async () => {
   remote.renew = true;
   expect(await tools.run(first, { text: "one" })).toMatchObject({ isError: false });
   expect(writes).toEqual(["notes.example one"]);
+});
+
+it("refuses a write when the alias disappears during authorization", async () => {
+  const { tools, remote, writes } = fixture();
+  const selection = (await tools.list()).tools[0]!;
+  remote.replace = true;
+  expect(await tools.run(selection, {})).toMatchObject({
+    error: expect.stringContaining("unavailable"),
+  });
+  expect(writes).toHaveLength(0);
 });
