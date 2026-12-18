@@ -41,8 +41,10 @@ class ScreenTest {
         )
     }
 
-    @Test fun settingsShowBeforeAChatOpens() {
-        assertEquals(listOf<Screen>(Screen.Settings(SettingsPage.Main)), Screen.stack(null, agentPage = false, task = null, settings = listOf(SettingsPage.Main)))
+    @Test fun settingsBeforeAChatOpensGoOverABlankPage() {
+        val session = ChatSettingsSession(ChatSettingsRequest("c1"), api, scope) {}
+        assertEquals(listOf(Screen.Empty, Screen.Settings(SettingsPage.Main)), Screen.stack(null, agentPage = false, task = null, settings = listOf(SettingsPage.Main)))
+        assertEquals(listOf(Screen.Empty, Screen.ChatSettings(session)), Screen.stack(null, agentPage = false, task = null, chatSettings = session))
     }
 
     @Test fun backLeavesTheScreenOnTop() {
