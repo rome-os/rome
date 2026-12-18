@@ -90,7 +90,8 @@ export function buildPromptPrefix(
   // behavior; instructions in the agent's own block carry more weight.
   const ownBlock: string[] = [];
   if (agent.systemPromptPrefix) ownBlock.push(agent.systemPromptPrefix.trim());
-  if ((agent.actions ?? []).includes("*")) ownBlock.push(ASKING_SECTION);
+  if ((agent.actions ?? []).includes("*") && !resolveAgentPolicy(agent).delegatesWork)
+    ownBlock.push(ASKING_SECTION);
   if (ownBlock.length > 0) sections.push(ownBlock.join("\n\n"));
 
   if (material.charter) sections.push(`# Charter\n\n${material.charter}`);
