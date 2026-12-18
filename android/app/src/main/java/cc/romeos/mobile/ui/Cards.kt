@@ -109,7 +109,7 @@ fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStor
 fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onOpen: () -> Unit) {
     val card = row.card
     if (card == null || AskMode.of(card, row.latest) == AskMode.Unavailable) {
-        Line(stringResource(R.string.ask_unavailable), warning = false)
+        Line(stringResource(R.string.ask_unavailable))
         return
     }
     val end = AskEnd.of(card, row.latest)
@@ -145,7 +145,7 @@ private fun TaskAsk(card: JsonObject, store: ChatStore, onOpen: () -> Unit) {
             val messageId = card.s("messageId")
             if (ui == null || messageId == null || render.s("componentId") != "question-card") {
                 // An app's own card, such as a sign-in, is answered in its task chat.
-                Box(Modifier.clickable(onClick = onOpen)) { Line(stringResource(R.string.open_task_to_answer), warning = false) }
+                Box(Modifier.clickable(onClick = onOpen)) { Line(stringResource(R.string.open_task_to_answer)) }
                 return
             }
             CardFrame { WidgetCard(ui, emptyMap(), waits = true, onEvent = { n, c -> store.cardEvent(messageId, n, c) }, read = { null }) }

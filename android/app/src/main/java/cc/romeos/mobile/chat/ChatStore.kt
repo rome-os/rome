@@ -43,6 +43,10 @@ data class ChatState(
     val running: Boolean = false,
     /** The running turn is writing its reply. */
     val writing: Boolean = false,
+    /** Stop was pressed and the turn has not ended yet: Stop waits. */
+    val stopping: Boolean = false,
+    /** A short notice over the chat for a few seconds, about an action that failed. */
+    val notice: ChatNotice? = null,
     /** Goes up when a reply or card arrives, live or by a read, so the list can count what came below. */
     val arrivals: Int = 0,
     /** What was unread when the chat opened; the rows put "New messages" above its first. Null when nothing was. */
@@ -54,6 +58,9 @@ data class ChatState(
     /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
     val takenBack: Draft? = null,
 )
+
+/** What the notice over a chat says. */
+enum class ChatNotice { StopFailed }
 
 /**
  * A file picked for the next message, with its local address for the bubble while it uploads.
@@ -656,12 +663,47 @@ class ChatStore(
         publish { it.copy(takenBack = null) }
     }
 
-    /** Stops every running turn of the chat. */
+    /**
+     * Stops every running turn of the chat (iOS `stopTurn`). The socket usually says the turn
+     * ended; when it does not, the active turns are read again a few times, so Stop never
+     * leaves the chat looking busy. A failed stop says so and lets the guardian try again.
+     */
     fun stopTurn() {
-        if (blank) return
+        if (blank || _state.value.stopping) return
+        publish { it.copy(stopping = true) }
         scope.launch {
-            runCatching { api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) } }
-            refresh()
+            try {
+                api.activeTurns(sessionId).forEach { api.interrupt(it.turnId) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                publish { it.copy(stopping = false) }
+                say(ChatNotice.StopFailed)
+                return@launch
+            }
+            for (wait in STOP_CHECKS) {
+                delay(wait)
+                if (!_state.value.stopping) return@launch
+                val running = runCatching { api.activeTurns(sessionId).any { it.quiet != true } }.getOrNull() ?: continue
+                if (!running) {
+                    publish { it.copy(running = false, writing = false, stopping = false) }
+                    refresh()
+                    return@launch
+                }
+            }
+            // Still running: let the guardian try again.
+            publish { it.copy(stopping = false) }
+        }
+    }
+
+    private var noticeJob: Job? = null
+
+    /** Shows `notice` over the chat for a few seconds. */
+    private fun say(notice: ChatNotice) {
+        publish { it.copy(notice = notice) }
+        noticeJob?.cancel()
+        noticeJob = scope.launch {
+            delay(NOTICE_MILLIS)
+            publish { it.copy(notice = null) }
         }
     }
 
@@ -732,7 +774,7 @@ class ChatStore(
             }
             is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
             is LiveEvent.Running -> if (event.sessionId == sessionId) {
-                publish { it.copy(running = event.running, writing = event.running && it.writing) }
+                publish { it.copy(running = event.running, writing = event.running && it.writing, stopping = event.running && it.stopping) }
                 // A turn started: its message may come from another device, which the server
                 // never announces. A turn ended: its reply and trace are final now.
                 refresh()
@@ -814,3 +856,9 @@ class ChatStore(
         )
     }
 }
+
+/** After a stop, the waits before each read of whether the turn still runs (iOS: 0.5, 1, 2, 4 s). */
+private val STOP_CHECKS = listOf(500L, 1_000L, 2_000L, 4_000L)
+
+/** How long a notice stays over the chat. */
+private const val NOTICE_MILLIS = 4_000L

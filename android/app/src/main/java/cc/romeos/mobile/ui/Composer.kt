@@ -102,6 +102,8 @@ fun Composer(
     store: ChatStore,
     workspace: Workspace,
     running: Boolean,
+    /** Stop was pressed and the turn has not ended yet: Stop is faded and off. */
+    stopping: Boolean = false,
     /** The server's page of the chat was read: its unsent messages can come back. */
     loaded: Boolean,
     replyTo: Quote?,
@@ -298,7 +300,13 @@ fun Composer(
                         // conversation there while the field is empty; Android has none, and an
                         // empty place read as a missing Send.
                         if (running && !hasDraft) {
-                            ComposerButton(onClick = store::stopTurn, label = stringResource(R.string.stop), fill = MaterialTheme.colorScheme.onSurface) {
+                            ComposerButton(
+                                onClick = store::stopTurn,
+                                label = stringResource(R.string.stop),
+                                fill = MaterialTheme.colorScheme.onSurface,
+                                enabled = !stopping,
+                                modifier = Modifier.alpha(if (stopping) 0.5f else 1f),
+                            ) {
                                 Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
                             }
                         } else {

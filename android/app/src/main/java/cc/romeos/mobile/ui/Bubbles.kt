@@ -360,12 +360,12 @@ private fun FileChip(name: String, onPrimary: Boolean) {
     }
 }
 
-/** A quiet line: what only the web shows, or a turn that did not finish. */
+/** A quiet line: what only the web shows, or a card this app cannot answer. */
 @Composable
-fun Line(text: String, warning: Boolean) {
-    val color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+fun Line(text: String) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (warning) RomeIcons.Warning else RomeIcons.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        Icon(RomeIcons.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.size(8.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
     }
