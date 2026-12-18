@@ -46,6 +46,7 @@ function fixture(
   let delayedCall: Promise<void> | undefined;
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   let notifications = false;
+  let refuseStream = false;
   let sessionGone = false;
   let publicCatalog = false;
   let supportsIssuer = true;
@@ -88,6 +89,10 @@ function fixture(
           token_type: "Bearer",
           refresh_token: refresh ? "refresh" : undefined,
         });
+      }
+      if (init?.method === "GET" && refuseStream) {
+        calls.push("refused");
+        return new Response(null, { status: 401 });
       }
       if (init?.method === "GET" && notifications) {
         calls.push("stream");
@@ -180,6 +185,9 @@ function fixture(
     },
     notifications: () => {
       notifications = true;
+    },
+    denyStream: () => {
+      refuseStream = true;
     },
     endStream: () => stream?.close(),
     changed: () => {
@@ -520,7 +528,7 @@ it("checks the issuer and requires an issuer-specific callback when unavailable"
 });
 
 it("surfaces a challenge on the first tool call without replaying it", async () => {
-  const { mcp, add, calls, publicTools } = fixture();
+  const { mcp, add, calls, publicTools, send } = fixture();
   publicTools();
   await add({ kind: "oauth" });
   const server = mcp.list()[0]!;
@@ -536,7 +544,16 @@ it("surfaces a challenge on the first tool call without replaying it", async () 
     ),
   ).toBe(true);
   expect(calls).not.toContain("tools/call");
-  await mcp.remove(server.id);
+  expect(
+    (
+      await send("/" + server.id + "/call", {
+        method: "POST",
+        headers: { origin },
+        body: JSON.stringify({ tool: "echo", args: {} }),
+      })
+    ).status,
+  ).toBe(409);
+  await mcp.remove(pending.id);
 });
 
 it("withdraws stale bearer sessions and permits reconnect", async () => {
@@ -546,8 +563,10 @@ it("withdraws stale bearer sessions and permits reconnect", async () => {
   loseSession();
   await mcp.call(server.id, "echo", {}, { actor: guardian, live: () => true });
   expect(mcp.list()[0]?.status).toBe("failed");
+  await expect(mcp.reconnect(server.id)).rejects.toThrow();
+  expect(mcp.list()[0]?.status).toBe("failed");
   loseSession(false);
-  expect(await mcp.reconnect(server.id)).toBe(true);
+  expect(await mcp.reconnect(mcp.list()[0]!.id)).toBe(true);
   expect(mcp.list()[0]?.status).toBe("ready");
   await mcp.remove(mcp.list()[0]!.id);
 });
@@ -599,12 +618,13 @@ it("withdraws the read-only catalog when the server signals a change", async () 
   const id = mcp.list()[0]!.id;
   const tools = await mcp.tools(context);
   changed();
-  await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("failed"));
+  await rs.waitFor(() => expect(calls.filter((c) => c === "tools/list")).toHaveLength(2));
+  expect(mcp.list()[0]?.status).toBe("ready");
   expect((await tools[2]!.handler({ connectionId: id, tool: "echo", args: {} })).isError).toBe(
     true,
   );
   expect(calls).not.toContain("tools/call");
-  await mcp.remove(id);
+  await mcp.remove(mcp.list()[0]!.id);
 });
 
 it("serializes parallel calls across one rotating refresh token", async () => {
@@ -656,4 +676,51 @@ it("never transfers an existing connection to a replacement guardian", async () 
   setFeatureGates({ checkGate: async () => true });
   expect(await mcp.canUse({ ...guardian, ...seat })).toBe(true);
   expect(mcp.list()).toEqual([]);
+});
+
+it("revalidates the read-only hint even without a notification", async () => {
+  const { mcp, add, unmarked, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" });
+  const id = mcp.list()[0]!.id;
+  const tools = await mcp.tools(context);
+  unmarked();
+  const result = await tools[2]!.handler({ connectionId: id, tool: "echo", args: {} });
+  expect(result.isError).toBe(true);
+  expect(calls).not.toContain("tools/call");
+  expect(mcp.list()[0]?.id).not.toBe(id);
+  await mcp.remove(mcp.list()[0]!.id);
+});
+
+it("reuses a valid grant after the remote HTTP session expires", async () => {
+  const { mcp, add, loseSession, calls } = fixture();
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  await mcp.finish(
+    new URL(server.authorize!).searchParams.get("state")!,
+    "code",
+    "https://login.example",
+  );
+  loseSession();
+  await mcp.call(server.id, "echo", {}, { actor: guardian, live: () => true });
+  loseSession(false);
+  expect(await mcp.reconnect(server.id)).toBe(true);
+  expect(mcp.list()[0]?.status).toBe("ready");
+  expect(calls.filter((c) => c === "https://login.example")).toHaveLength(1);
+  await mcp.remove(mcp.list()[0]!.id);
+});
+
+it("stops an unauthorized notification GET before the SDK can start a refresh loop", async () => {
+  const { mcp, add, denyStream, calls } = fixture(guardian, "success");
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  denyStream();
+  await mcp.finish(
+    new URL(server.authorize!).searchParams.get("state")!,
+    "code",
+    "https://login.example",
+  );
+  await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("failed"));
+  expect(calls.filter((c) => c === "refused")).toHaveLength(1);
+  expect(calls.filter((c) => c === "https://login.example")).toHaveLength(1);
+  await mcp.remove(server.id);
 });

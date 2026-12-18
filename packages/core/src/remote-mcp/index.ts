@@ -109,6 +109,12 @@ class Grant implements OAuthClientProvider {
     this.manual = !!clientId;
     if (clientId) this.client = { client_id: clientId };
   }
+  restore(previous: Grant) {
+    if (!previous.token) return;
+    this.client = previous.client;
+    this.discovery = previous.discovery;
+    this.token = previous.token;
+  }
   get clientMetadata() {
     return {
       client_name: "Rome",
@@ -149,6 +155,7 @@ class Grant implements OAuthClientProvider {
   redirectToAuthorization(url: URL) {
     if (!publicEndpoint(url)) throw new Error("Invalid authorization endpoint");
     if (this.token) {
+      this.token = undefined;
       this.onReauthorize();
       throw new UnauthorizedError();
     }
@@ -163,6 +170,7 @@ class InvocationExpired extends OAuthError {}
 type Connection = {
   owner: Extract<SessionActor, { kind: "guardian" }>;
   calls: Mutex;
+  revision: number;
   callback: string;
   abort: AbortController;
   id: string;
@@ -173,13 +181,13 @@ type Connection = {
   status: "connecting" | "authorizing" | "ready" | "failed";
 };
 
-type Caller = { actor: SessionActor | undefined; live: () => boolean };
+type Caller = { chat?: boolean; actor: SessionActor | undefined; live: () => boolean };
 
 export class RemoteMcp {
   // The SDK can refresh credentials and resend a call inside transport.send.
   // Keep the initiating turn and deadline separate for each concurrent call.
   private readonly invocation = new AsyncLocalStorage<
-    Caller & { signal: AbortSignal; deadline: number }
+    Caller & { id: string; signal: AbortSignal; deadline: number; attempts: number }
   >();
   private servers = new Map<string, Connection>();
   constructor(
@@ -261,6 +269,7 @@ export class RemoteMcp {
       callback: redirectUrl,
       owner: { ...owner },
       calls: new Mutex(),
+      revision: 0,
       abort: new AbortController(),
       id: randomUUID(),
       input,
@@ -268,11 +277,18 @@ export class RemoteMcp {
       status: "connecting",
     };
     this.servers.set(server.id, server);
+    await this.start(server);
+    return {};
+  }
+
+  private async start(server: Connection, previous?: Grant, retry = false) {
+    const { input, callback: redirectUrl } = server;
     try {
       if (input.auth.kind === "oauth") {
         // Let the SDK initialize first so it can honor resource_metadata
         // and scope from the server's WWW-Authenticate challenge.
         server.grant = new Grant(redirectUrl, () => this.withdraw(server), input.auth.clientId);
+        if (previous) server.grant.restore(previous);
       }
       await this.connect(server);
       return {};
@@ -286,7 +302,8 @@ export class RemoteMcp {
         return {};
       }
       server.abort.abort();
-      this.servers.delete(server.id);
+      if (retry) server.status = "failed";
+      else this.servers.delete(server.id);
       throw error;
     }
   }
@@ -314,6 +331,13 @@ export class RemoteMcp {
     }
   }
 
+  private rotate(server: Connection) {
+    if (this.servers.get(server.id) !== server) throw new InvocationExpired("Disconnected");
+    this.servers.delete(server.id);
+    server.id = randomUUID();
+    this.servers.set(server.id, server);
+  }
+
   private withdraw(server: Connection) {
     server.status = "failed";
     server.tools = [];
@@ -332,8 +356,26 @@ export class RemoteMcp {
       try {
         signal.throwIfAborted();
         if (call) {
+          // The notification stream is optional and can have gaps. Validate
+          // the catalog even for a resend after the SDK refreshes a token.
+          const dispatch =
+            init?.method === "POST" &&
+            typeof init.body === "string" &&
+            new Headers(init.headers).get("content-type")?.includes("application/json") &&
+            JSON.parse(init.body).method === "tools/call";
+          // A successful list request resets the SDK's own 401 retry guard.
+          if (dispatch && ++call.attempts > 2) throw new UnauthorizedError();
+          if (dispatch && call.chat && server.client) {
+            const fresh = await this.readCatalog(server, server.client);
+            if (server.id === call.id && JSON.stringify(fresh) !== JSON.stringify(server.tools)) {
+              this.rotate(server);
+              server.tools = fresh;
+            }
+          }
           if (
             !(await this.canUse(call.actor)) ||
+            server.id !== call.id ||
+            server.status !== "ready" ||
             !call.live() ||
             performance.now() >= call.deadline
           )
@@ -346,6 +388,13 @@ export class RemoteMcp {
         signal.throwIfAborted();
         const response = await this.request(input, { ...init, signal });
         signal.throwIfAborted();
+        // The SDK recursively refreshes on GET 401 without a retry limit.
+        // Stop the optional stream here. Only serialized calls refresh OAuth.
+        if (init?.method === "GET" && response.status === 401) {
+          void response.body?.cancel().catch(() => {});
+          this.withdraw(server);
+          throw new InvocationExpired("Notification stream unauthorized");
+        }
         return response;
       } catch (error) {
         if (signal.aborted) throw new InvocationExpired("MCP request cancelled");
@@ -354,14 +403,66 @@ export class RemoteMcp {
     };
   }
 
+  private async readCatalog(server: Connection, client: Client) {
+    const tools: Tool[] = [];
+    let cursor: string | undefined;
+    let remaining = 1024 * 1024;
+    const names = new Set<string>();
+    for (let page = 0; page < 10; page++) {
+      server.abort.signal.throwIfAborted();
+      const result = await client.listTools({ cursor }, { timeout: 15000 });
+      remaining -= Buffer.byteLength(JSON.stringify(result.tools));
+      if (remaining < 0 || tools.length + result.tools.length > 128)
+        throw new Error("MCP catalog too large");
+      for (const tool of result.tools) {
+        const name = tool.name;
+        if (names.has(name)) throw new Error("Duplicate MCP tool");
+        names.add(name);
+      }
+      tools.push(...result.tools);
+      cursor = result.nextCursor;
+      if (!cursor) break;
+    }
+    server.abort.signal.throwIfAborted();
+    if (cursor || tools.length > 128 || this.servers.get(server.id) !== server)
+      throw new Error("Cannot attach tools");
+    return tools;
+  }
+
+  private async loadCatalog(server: Connection, client: Client) {
+    // Coalesce changes during initialization and cap repeats for noisy peers.
+    for (let i = 0; i < 3; i++) {
+      const revision = server.revision;
+      const tools = await this.readCatalog(server, client);
+      if (revision === server.revision) {
+        server.tools = tools;
+        return;
+      }
+    }
+    throw new Error("Unstable MCP catalog");
+  }
+
   private async connect(server: Connection) {
     server.abort.signal.throwIfAborted();
     const { input, grant } = server;
     const client = new Client({ name: "Rome", version: "1.0" });
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-      // A stale readOnlyHint must never authorize another action. Reconnect
-      // explicitly to inspect the new catalog under a new connection ID.
-      this.withdraw(server);
+      if (server.abort.signal.aborted) return;
+      server.revision++;
+      if (server.status !== "ready" || server.client !== client) return;
+      // Invalidate forms and queued calls before starting any async work.
+      this.rotate(server);
+      server.tools = [];
+      server.status = "connecting";
+      this.invocation.exit(() => {
+        void server.calls
+          .runExclusive(async () => {
+            if (server.abort.signal.aborted) return;
+            await this.loadCatalog(server, client);
+            server.status = "ready";
+          })
+          .catch(() => this.withdraw(server));
+      });
     });
     const transport = new StreamableHTTPClientTransport(new URL(input.url), {
       fetch: this.fetchFor(server),
@@ -373,29 +474,7 @@ export class RemoteMcp {
     });
     try {
       await client.connect(transport, { timeout: 15000 });
-      const tools: Tool[] = [];
-      let cursor: string | undefined;
-      let remaining = 1024 * 1024;
-      const names = new Set<string>();
-      for (let page = 0; page < 10; page++) {
-        server.abort.signal.throwIfAborted();
-        const result = await client.listTools({ cursor }, { timeout: 15000 });
-        remaining -= Buffer.byteLength(JSON.stringify(result.tools));
-        if (remaining < 0 || tools.length + result.tools.length > 128)
-          throw new Error("MCP catalog too large");
-        for (const tool of result.tools) {
-          const name = tool.name;
-          if (names.has(name)) throw new Error("Duplicate MCP tool");
-          names.add(name);
-        }
-        tools.push(...result.tools);
-        cursor = result.nextCursor;
-        if (!cursor) break;
-      }
-      server.abort.signal.throwIfAborted();
-      if (cursor || tools.length > 128 || this.servers.get(server.id) !== server)
-        throw new Error("Cannot attach tools");
-      server.tools = tools;
+      await this.loadCatalog(server, client);
       server.client = client;
       server.status = "ready";
       client.onclose = () => {
@@ -410,8 +489,26 @@ export class RemoteMcp {
   async reconnect(id: string) {
     const server = this.servers.get(id);
     if (!server || server.status !== "failed") return false;
-    await this.remove(id);
-    await this.add(server.input, server.callback, server.owner);
+    if (
+      !(await this.canUse(server.owner)) ||
+      this.servers.get(id) !== server ||
+      server.status !== "failed"
+    )
+      return false;
+    const next: Connection = {
+      ...server,
+      id: randomUUID(),
+      abort: new AbortController(),
+      calls: new Mutex(),
+      tools: [],
+      grant: undefined,
+      client: undefined,
+      status: "connecting",
+    };
+    this.servers.delete(id);
+    this.servers.set(next.id, next);
+    this.withdraw(server);
+    await this.start(next, server.grant, true);
     return true;
   }
 
@@ -455,18 +552,21 @@ export class RemoteMcp {
       const remaining = Math.floor(deadline - performance.now());
       if (remaining <= 0 || signal.aborted || server.client !== client || !caller.live())
         throw new InvocationExpired("MCP invocation expired");
-      const result = await this.invocation.run({ ...caller, signal, deadline }, () =>
-        client.callTool({ name: toolName, arguments: args }, undefined, {
-          // The SDK retains listeners even after success. Only cancel our
-          // transport fetches in finally and let the SDK own its timeout.
-          timeout: remaining,
-        }),
+      const result = await this.invocation.run(
+        { ...caller, id, signal, deadline, attempts: 0 },
+        () =>
+          client.callTool({ name: toolName, arguments: args }, undefined, {
+            // The SDK retains listeners even after success. Only cancel our
+            // transport fetches in finally and let the SDK own its timeout.
+            timeout: remaining,
+          }),
       );
       if (
         !(await this.canUse(caller.actor)) ||
         !caller.live() ||
         signal.aborted ||
         performance.now() >= deadline ||
+        server.id !== id ||
         server.client !== client ||
         server.status !== "ready"
       )
@@ -489,10 +589,12 @@ export class RemoteMcp {
       // A server may expose its catalog before it challenges the first
       // call. Never replay that call when the user completes the grant.
       if (
+        server.id === id &&
         server.status === "ready" &&
         (error instanceof UnauthorizedError ||
           (error instanceof StreamableHTTPError && [401, 403, 404].includes(error.code ?? 0)))
       ) {
+        if (server.grant?.authorize) this.rotate(server);
         server.status = server.grant?.authorize ? "authorizing" : "failed";
         server.tools = [];
         server.client = undefined;
@@ -622,7 +724,10 @@ export class RemoteMcp {
             )
           )
             return denied;
-          return this.call(input.data.connectionId, input.data.tool, input.data.args, check);
+          return this.call(input.data.connectionId, input.data.tool, input.data.args, {
+            ...check,
+            chat: true,
+          });
         },
       },
     ];
