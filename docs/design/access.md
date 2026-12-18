@@ -58,6 +58,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 10. **Signing in to the dashboard with the invited email or using the link makes the person a member and ends the invite.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 11. **It records that an installation is trusted, and ends that, for whoever has a role or counts with one.** It knows an installation by its id only, and it lists the trusted ones. Stopping counts from the next request.
 12. **The work of a community account is never the guardian's own.** It reaches what a member may reach and nothing more. Case: Tao asks Rome in the trusted server for the guardian's health data, and the work that follows cannot read it.
+13. **Only the targeted Cloud guardian can use remote MCP.** A signed Cloud login must match the current guardian account and the account gate must allow it. Local login, loopback, an unverified email or an unavailable gate gives no access. Not yet true.
 
 ## What it uses
 

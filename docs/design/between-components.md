@@ -4,7 +4,7 @@ status: draft
 
 # Between components
 
-What only several components together can do. An item written as `<component>.<item>` is the contract item of that name in that component's doc. This file holds what involves the [mailbox](mailbox.md), and how an account that belongs to nobody comes to count with a role.
+What only several components together can do. An item written as `<component>.<item>` is the contract item of that name in that component's doc. The sections below cover shared rules for deliveries, access and remote tools.
 
 ## 1. Whenever: an outside service posts for one part of Rome
 
@@ -68,3 +68,29 @@ True only of the whole:
 - An account stops counting with a role from the next message after someone stops trusting its community.
 - A community that Rome left is not trusted when Rome comes back: the place is bound again as another installation, and nobody trusted that one.
 - A guest and an account of another workspace on Slack, a direct message on Discord, and a bot never count with a role this way.
+
+## 5. Remote MCP
+
+[Product requirements P1–P4](../product/remote-mcp/between-concepts.md) govern the following handoffs. Each identifier names the decision its owner makes.
+
+| ID | Owner | Decision |
+| --- | --- | --- |
+| A1 | [Access, item 13](access.md#behavior-at-the-edges) | Which signed-in guardian may use the trial? |
+| C1 | [Connections, item 11](connections.md#behavior-at-the-edges) | Which endpoint and tool revision are safe to address? |
+| C2 | [Connections, item 12](connections.md#behavior-at-the-edges) | Which grant may authorize a request? |
+| C3 | [Connections, item 13](connections.md#behavior-at-the-edges) | Which connection survives a restart or a late credential update? |
+| C4 | [Connections, item 14](connections.md#behavior-at-the-edges) | May this call run, and is its outcome known? |
+| T1 | [Agent turns](agent-mcp.md#behavior-at-the-edges) | Who initiated this turn and where will the answer go? |
+| S1 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which server is the guardian connecting? |
+| S2 | [Settings](settings-mcp.md#behavior-at-the-edges) | Which submission does a pending call or result describe? |
+
+### From a private message to a result
+
+1. **Settings submits the server for the current guardian.** Access checks A1. Connections establishes C1–C3. A successful connection makes eligible tools available immediately. Not yet true.
+2. **The agent harness offers three stable session tools.** The model lists eligible tools, reads one input schema and requests a call. T1 supplies live facts for each operation. Not yet true.
+3. **Connections checks C4 before sending.** It requires A1, the original private destination and the current read-only declaration for chat. A manual request instead needs an explicit Settings submission bound to the same owner and selected tool revision. Not yet true.
+4. **Delivery requires continuing access.** Check A1 again and, for chat, T1. A catalog update invalidates an old form but does not erase an already completed result. Disconnect or loss of access wins over delivery. Not yet true.
+
+### Failure during a call
+
+**An interrupted call is never a request to repeat it.** If the remote service may already have acted, C4 reports an unknown outcome. S2 shows that uncertainty. After restart, C3 restores eligible connections without dispatching interrupted calls. Not yet true.
