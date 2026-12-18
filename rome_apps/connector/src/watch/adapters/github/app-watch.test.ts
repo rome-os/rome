@@ -1,31 +1,16 @@
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 
-rs.mock("../../../actions/connector-github-subscribe/index.js", () => ({
-  ensureGithubWebhookSecret: async () => "s".repeat(64),
-  MISSING_RELAY_ERROR: "no relay mailbox",
-}));
+import { ensureGithubAppWatch, GITHUB_APP_WATCH_ACTION } from "./app-watch.js";
 
-const { ensureGithubAppWatch, GITHUB_APP_WATCH_ACTION } = await import("./app-watch.js");
-
-const MAILBOX = "https://relay.test/h/mailbox.signature";
 const runAction = rs.fn();
-let relay: { depositUrl?: string } | null = { depositUrl: MAILBOX };
-const deps = {
-  appContext: {
-    db: {},
-    runAction,
-    repositories: { settings: { get: async () => relay } },
-  },
-} as unknown as AppActionRuntimeDeps;
-
+const deps = { appContext: { runAction } } as unknown as AppActionRuntimeDeps;
 beforeEach(() => {
   runAction.mockReset();
-  relay = { depositUrl: MAILBOX };
 });
 
 describe("ensureGithubAppWatch", () => {
-  it("follows through the GitHub App with the relay mailbox and the webhook secret", async () => {
+  it("follows through the GitHub App without supplying a mailbox or secret", async () => {
     runAction.mockResolvedValue({ status: "ok", data: { repo: "acme/widgets" } });
     expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toEqual({
       ok: true,
@@ -33,8 +18,6 @@ describe("ensureGithubAppWatch", () => {
     });
     expect(runAction).toHaveBeenCalledWith(GITHUB_APP_WATCH_ACTION, {
       repo: "acme/widgets",
-      depositUrl: MAILBOX,
-      depositSecret: "s".repeat(64),
     });
   });
 
@@ -55,8 +38,6 @@ describe("ensureGithubAppWatch", () => {
       status: "error",
       error: "github_app_not_connected: GitHub is not connected by repository.",
     });
-    expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toBeNull();
-    relay = null;
     expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toBeNull();
   });
 
@@ -84,15 +65,6 @@ describe("ensureGithubAppWatch", () => {
     expect(await ensureGithubAppWatch(deps, "acme/widgets", false, false)).toEqual({
       ok: true,
       subscription: "created",
-    });
-  });
-
-  it("says the mailbox is missing when the app path applies but there is none", async () => {
-    relay = null;
-    runAction.mockResolvedValue({ status: "ok", data: { repo: "acme/widgets" } });
-    expect(await ensureGithubAppWatch(deps, "acme/widgets", false)).toEqual({
-      ok: false,
-      error: "no relay mailbox",
     });
   });
 });

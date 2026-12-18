@@ -2,15 +2,9 @@
 // webhook. When the guardian connected GitHub by repository, the app's events
 // reach Rome through Rome Cloud's GitHub gateway, so a follow needs no admin
 // access, only the app installed on the repository. Core holds the connection
-// and calls the gateway (`core:github_app_watch`); this app hands it the relay
-// mailbox and the webhook secret its `/webhook` handler already checks.
+// and calls the gateway with its own mailbox and signing secret.
 
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
-import {
-  ensureGithubWebhookSecret,
-  MISSING_RELAY_ERROR,
-} from "../../../actions/connector-github-subscribe/index.js";
-import { resolveRelayDepositUrl } from "../../../api/relay-webhook.js";
 import type { EnsureOutcome } from "../../types.js";
 
 export const GITHUB_APP_WATCH_ACTION = "core:github_app_watch";
@@ -29,22 +23,10 @@ export async function ensureGithubAppWatch(
    *  `repository.full_name`, which compares exactly; a subscription has no filter. */
   checkSpelling = true,
 ): Promise<EnsureOutcome | null> {
-  const run = (args: Record<string, unknown>) =>
-    app.appContext.runAction(GITHUB_APP_WATCH_ACTION, { repo, ...args });
-  let result;
-  if (dryRun) {
-    result = await run({ dryRun: true });
-  } else {
-    const depositUrl = await resolveRelayDepositUrl(app.appContext.repositories.settings);
-    if (!depositUrl) {
-      // Without a mailbox nothing can arrive either way; say so only when this
-      // path is the one that applies.
-      const check = await run({ dryRun: true });
-      if (check.status === "error" && check.error.startsWith(NOT_CONNECTED)) return null;
-      return { ok: false, error: MISSING_RELAY_ERROR };
-    }
-    result = await run({ depositUrl, depositSecret: await ensureGithubWebhookSecret(app) });
-  }
+  const result = await app.appContext.runAction(
+    GITHUB_APP_WATCH_ACTION,
+    dryRun ? { repo, dryRun: true } : { repo },
+  );
   if (result.status === "error") {
     return result.error.startsWith(NOT_CONNECTED) ? null : { ok: false, error: result.error };
   }

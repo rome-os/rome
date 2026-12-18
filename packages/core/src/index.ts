@@ -311,7 +311,8 @@ import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
-import { GithubAppWatches } from "./db/repositories/github-app-watches.js";
+import { githubAppReceiver } from "./connections/github-app/receiver.js";
+import { GithubAppSecret, GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
@@ -2173,9 +2174,25 @@ async function main() {
       set: (watches) => settingsRepo.set(OUTLOOK_WATCHES_KEY, watches),
     },
   });
+  /** The URL outside services post to this instance's relay mailbox. */
+  const relayDepositUrl = async (): Promise<string | null> => {
+    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+  };
+  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
+  const endpointUrl = (owner: string) => async () => {
+    const depositUrl = await relayDepositUrl();
+    return depositUrl ? endpointOf(depositUrl, owner) : null;
+  };
+  let refreshRelayDrains: () => void = () => {};
+  const mailboxClaims = new MailboxClaims(() => refreshRelayDrains());
+  const githubSecret = new GithubAppSecret(db);
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: new GithubAppWatches(db),
+    endpoint: endpointUrl("github_app"),
+    secret: () => githubSecret.ensure(),
+    claimMailbox: () => mailboxClaims.claim(),
   });
   // Where Rome's GitHub App is installed and what it waits on, read by the
   // Connections page and by agents alike.
@@ -2580,10 +2597,8 @@ async function main() {
   // Rome's Slack app deposits into this mailbox too, so while it runs the
   // mailbox is drained even when no installed app takes its webhooks; a
   // webhook drained with no app to take it is then dropped
-  // (relay/mailbox-claims.ts). Claims come once talkers start, which is after
-  // the drainer exists, so the reload is bound below.
-  let refreshRelayDrains: () => void = () => {};
-  const mailboxClaims = new MailboxClaims(() => refreshRelayDrains());
+  // (relay/mailbox-claims.ts). Saved GitHub watches claim the mailbox at boot.
+  // Talkers can add claims later, so the reload is bound below.
   const resolveDrains = (): Promise<RelayDrain[]> =>
     resolveRelayDrains(settingsRepo, appCatalog, mailboxClaims);
   const relayDrains = await resolveDrains();
@@ -2600,6 +2615,7 @@ async function main() {
   // a request's headers say which kind it is for.
   const slackSetupHolds = new SetupHolds();
   const mailboxReceivers = new Map<string, Receiver>([
+    ["github_app", githubAppReceiver(() => githubSecret.read(), eventService)],
     [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, { setups: slackSetupHolds })],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
     [
@@ -2749,16 +2765,6 @@ async function main() {
   // The Slack accounts people connect in Settings → Team.
   const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
   const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
-  /** The URL outside services post to this instance's relay mailbox. */
-  const relayDepositUrl = async (): Promise<string | null> => {
-    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-  };
-  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
-  const endpointUrl = (owner: string) => async () => {
-    const depositUrl = await relayDepositUrl();
-    return depositUrl ? endpointOf(depositUrl, owner) : null;
-  };
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive

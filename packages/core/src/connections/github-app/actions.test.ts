@@ -32,10 +32,13 @@ function setup(
     token?: string | null;
     answer?: { status: number; body: unknown };
     kept?: GithubAppWatch[];
+    missingMailbox?: boolean;
   } = {},
 ) {
   let action: Action | undefined;
   const watches = store(options.kept ?? []);
+  const release = rs.fn();
+  const claimMailbox = rs.fn(() => release);
   const fetchImpl = rs.fn(
     async (_url: URL, _init?: RequestInit) =>
       new Response(
@@ -51,6 +54,9 @@ function setup(
     { find: (kind) => (kind === "github_app" ? [{ state: () => state }] : []) as never },
     {
       gatewayUrl: GATEWAY,
+      endpoint: async () => (options.missingMailbox ? null : MAILBOX),
+      secret: () => SECRET,
+      claimMailbox,
       fetchImpl: fetchImpl as unknown as typeof fetch,
       readToken: async () => (options.token === undefined ? "ghu_token" : options.token),
       bearer: async () => "instance-jwt",
@@ -67,6 +73,8 @@ function setup(
     run,
     fetchImpl,
     renew,
+    release,
+    claimMailbox,
     kept: () => watches.keys().map((repo) => watches.get(repo)!),
     name: action!.config.name,
   };
@@ -88,8 +96,8 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(name).toBe("core:github_app_watch");
     const result = await run({
       repo: "acme/widgets",
-      depositUrl: MAILBOX,
-      depositSecret: SECRET,
+      depositUrl: "https://other.test/h/another",
+      depositSecret: "x".repeat(64),
     });
     expect(result).toEqual({
       status: "ok",
@@ -169,11 +177,29 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(result.error).toMatch(/^github_app_connection_broken:/);
   });
 
-  it("needs the mailbox and secret to follow", async () => {
-    const { run, fetchImpl } = setup();
+  it("needs the instance mailbox to follow", async () => {
+    const { run, fetchImpl } = setup({ missingMailbox: true });
     const result = await run({ repo: "acme/widgets" });
     expect(result.status).toBe("error");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("moves a legacy watch to the current endpoint on renewal and releases the last claim on stop", async () => {
+    const s = setup({
+      kept: [
+        {
+          repo: "acme/widgets",
+          depositUrl: "https://old.test/h/box",
+          depositSecret: "x".repeat(64),
+        },
+      ],
+    });
+    expect(s.claimMailbox).toHaveBeenCalledOnce();
+    await s.renew();
+    expect(sent(s.fetchImpl).body).toMatchObject({ depositUrl: MAILBOX, depositSecret: SECRET });
+    expect(s.kept()).toEqual([{ repo: "acme/widgets" }]);
+    await s.run({ repo: "acme/widgets", stop: true });
+    expect(s.release).toHaveBeenCalledOnce();
   });
 
   it("keeps each watch it starts, in GitHub's spelling, and renews them until stopped", async () => {
@@ -182,9 +208,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     });
     await s.run({ repo: "acme/widgets", depositUrl: MAILBOX, depositSecret: SECRET });
     await s.run({ repo: "Acme/Widgets", depositUrl: MAILBOX, depositSecret: SECRET });
-    expect(s.kept()).toEqual([
-      { repo: "Acme/Widgets", depositUrl: MAILBOX, depositSecret: SECRET },
-    ]);
+    expect(s.kept()).toEqual([{ repo: "Acme/Widgets" }]);
     // A check records nothing.
     await s.run({ repo: "acme/other", dryRun: true });
     expect(s.kept()).toHaveLength(1);
@@ -213,6 +237,9 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       { find: () => [{ state: () => "working" }] as never },
       {
         gatewayUrl: GATEWAY,
+        endpoint: async () => MAILBOX,
+        secret: () => SECRET,
+        claimMailbox: () => () => {},
         // The gateway answers with the repository it was asked for.
         fetchImpl: (async (_url: URL, init?: RequestInit) =>
           new Response(JSON.stringify({ repo: JSON.parse(String(init?.body)).repo }))) as never,

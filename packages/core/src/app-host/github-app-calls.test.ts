@@ -65,6 +65,9 @@ it("runs core:github_app_watch from a worker in main, where the GitHub connectio
     { find: () => [] },
     {
       gatewayUrl: "https://github.gateway.test",
+      endpoint: async () => null,
+      secret: () => "unused",
+      claimMailbox: () => () => {},
       watches: { keys: () => [], get: () => undefined, put: () => {}, remove: () => {} },
     },
   );

@@ -27,8 +27,7 @@ const watchSchema = z
       .string()
       .trim()
       .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "repo must be 'owner/name'"),
-    /** The relay mailbox address events go to, and the secret they are signed with,
-     *  as for a repository webhook. Not needed to check or to stop. */
+    // Older Connector versions send these. Only Core chooses the destination and key.
     depositUrl: z.string().url().optional(),
     depositSecret: z.string().min(32).optional(),
     /** Only check that the repository can be followed; record nothing. */
@@ -36,16 +35,14 @@ const watchSchema = z
     /** Stop receiving the repository's events. */
     stop: z.boolean().optional(),
   })
-  .strict()
-  .refine((value) => value.dryRun || value.stop || (value.depositUrl && value.depositSecret), {
-    message: "depositUrl and depositSecret are required to follow a repository.",
-  });
+  .strict();
 
 /** A repository this Rome receives through the app, as last sent to the gateway. */
 export interface GithubAppWatch {
   repo: string;
-  depositUrl: string;
-  depositSecret: string;
+  /** Legacy watches carried the mailbox and signing secret until their first renewal. */
+  depositUrl?: string;
+  depositSecret?: string;
 }
 
 /** Where the watches are kept, so they can be renewed: the gateway keeps one for a day. */
@@ -69,6 +66,9 @@ export interface GithubAppActionOptions {
   bearer?: () => Promise<string | null>;
   /** Keeps every watch the action starts, and drops it when it stops. */
   watches: GithubAppWatchStore;
+  endpoint: () => Promise<string | null>;
+  secret: () => string;
+  claimMailbox: () => () => void;
 }
 
 const NOT_CONNECTED: ActionResult = {
@@ -127,10 +127,8 @@ export function registerGithubAppActions(
   const readToken = options.readToken ?? readGithubAccessTokenFile;
   const bearer = options.bearer ?? cloudBearer;
 
-  type Call =
-    | { kind: "stop"; repo: string }
-    | { kind: "check"; repo: string }
-    | ({ kind: "watch" } & GithubAppWatch);
+  let release = options.watches.keys().length ? options.claimMailbox() : undefined;
+  type Call = { kind: "watch" | "check" | "stop"; repo: string };
 
   /** One call to the gateway, for the connected GitHub App grant. */
   async function call(input: Call): Promise<ActionResult> {
@@ -148,6 +146,15 @@ export function registerGithubAppActions(
         error: "github_app_unavailable: This Rome is not linked to Rome Cloud.",
       };
     const { repo } = input;
+    const depositUrl = input.kind === "watch" ? await options.endpoint() : null;
+    if (input.kind === "watch" && !depositUrl) {
+      return {
+        status: "error",
+        error:
+          "This instance has no relay mailbox configured. Connect the instance to Rome Cloud or fix Relay health in Settings before subscribing to GitHub events.",
+      };
+    }
+    const depositSecret = depositUrl ? options.secret() : undefined;
     let response: Response;
     try {
       response = await fetchImpl(new URL("/v1/watch", options.gatewayUrl), {
@@ -165,8 +172,8 @@ export function registerGithubAppActions(
               ? { repo, userToken, dryRun: true }
               : {
                   repo,
-                  depositUrl: input.depositUrl,
-                  depositSecret: input.depositSecret,
+                  depositUrl,
+                  depositSecret,
                   userToken,
                 },
         ),
@@ -177,6 +184,12 @@ export function registerGithubAppActions(
     }
     const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok) return { status: "error", error: refusal(repo, response.status, body) };
+    if (depositUrl && depositSecret) {
+      const canonical = typeof body?.repo === "string" ? body.repo : repo;
+      options.watches.put({ repo: canonical });
+      if (canonical.toLowerCase() !== repo.toLowerCase()) options.watches.remove(repo);
+      release ??= options.claimMailbox();
+    }
     return { status: "ok", data: body ?? {} };
   }
 
@@ -194,7 +207,7 @@ export function registerGithubAppActions(
     async execute(args) {
       const parsed = watchSchema.safeParse(args);
       if (!parsed.success) return { status: "error", error: parsed.error.issues[0].message };
-      const { repo, depositUrl, depositSecret, dryRun, stop } = parsed.data;
+      const { repo, dryRun, stop } = parsed.data;
       if (stop) {
         return inTurn(async () => {
           const result = await call({ kind: "stop", repo });
@@ -203,24 +216,18 @@ export function registerGithubAppActions(
           const gone =
             result.status === "ok" ||
             (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
-          if (gone) options.watches.remove(repo);
+          if (gone) {
+            options.watches.remove(repo);
+            if (!options.watches.keys().length) {
+              release?.();
+              release = undefined;
+            }
+          }
           return result;
         });
       }
-      if (dryRun || !depositUrl || !depositSecret) return call({ kind: "check", repo });
-      return inTurn(async () => {
-        const result = await call({ kind: "watch", repo, depositUrl, depositSecret });
-        if (result.status === "ok") {
-          const canonical = (result.data as { repo?: unknown } | undefined)?.repo;
-          const watch = {
-            repo: typeof canonical === "string" ? canonical : repo,
-            depositUrl,
-            depositSecret,
-          };
-          options.watches.put(watch);
-        }
-        return result;
-      });
+      if (dryRun) return call({ kind: "check", repo });
+      return inTurn(() => call({ kind: "watch", repo }));
     },
   });
 
@@ -231,7 +238,7 @@ export function registerGithubAppActions(
           // Only while still kept: a stop may have ended it since the list was read.
           const watch = options.watches.get(repo);
           if (!watch) return;
-          const result = await call({ kind: "watch", ...watch });
+          const result = await call({ kind: "watch", repo: watch.repo });
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
             log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
         });

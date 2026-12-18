@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { GithubAppWatch, GithubAppWatchStore } from "../../connections/github-app/actions.js";
 import type { DrizzleDb } from "../index.js";
@@ -35,5 +36,28 @@ export class GithubAppWatches implements GithubAppWatchStore {
 
   remove(repo: string): void {
     this.db.delete(watchState).where(byRepo(repo)).run();
+  }
+}
+
+const key = "github_app";
+const secrets = "webhook_secret";
+export class GithubAppSecret {
+  constructor(private readonly db: DrizzleDb) {}
+  read(): string | undefined {
+    return this.db
+      .select({ value: watchState.value })
+      .from(watchState)
+      .where(and(eq(watchState.kind, secrets), eq(watchState.key, key)))
+      .get()?.value as string | undefined;
+  }
+  ensure(): string {
+    const saved = this.read();
+    if (saved) return saved;
+    this.db
+      .insert(watchState)
+      .values({ kind: secrets, key, value: randomBytes(32).toString("hex") })
+      .onConflictDoNothing()
+      .run();
+    return this.read()!;
   }
 }
