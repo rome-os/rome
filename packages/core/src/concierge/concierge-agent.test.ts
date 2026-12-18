@@ -291,6 +291,9 @@ describe("the Concierge agent", () => {
       "When the turn holds several guardian messages, pass `answers` with the `message_id` you pass on.",
     ])
       expect(followUp).toContain(text);
+    expect(followUp).not.toContain("fails to pass on");
+    expect(prompt).toContain("Never replace a failed send with a new task");
+    expect(prompt).toContain("If delivery is uncertain, check `chat_list` and `chat_read` first");
     expect(prompt).not.toContain("When the guardian asks about details of a result");
     expect(prompt).not.toContain("A follow-up on an existing task chat");
     expect(prompt).not.toContain("Start a new task only for a different topic");
