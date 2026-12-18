@@ -363,12 +363,24 @@ export function pendingForHead(runs, pr, events = []) {
 
 export async function pendingChecks(pr, read = github, events = []) {
   const runs = [];
+  const ids = new Set();
+  let expected;
   // GitHub caps a filtered workflow search at 1,000 results.
   for (let page = 1; page <= 10; page++) {
     const { workflow_runs, total_count } = await read(
       `/actions/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100&page=${page}`,
     );
+    expected ??= total_count;
+    for (const run of workflow_runs) ids.add(run.id);
     runs.push(...workflow_runs);
+    if (
+      total_count !== expected ||
+      ids.size !== runs.length ||
+      ids.has(undefined) ||
+      ids.has(null)
+    ) {
+      return ["stable workflow history (rerun the gate)"];
+    }
     if (runs.length === total_count) return pendingForHead(runs, pr, events);
     if (workflow_runs.length < 100) break;
   }

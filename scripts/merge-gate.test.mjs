@@ -580,10 +580,24 @@ test("the matching title run can be on page two", async () => {
   const read = async (path) => ({
     total_count: 101,
     workflow_runs: path.endsWith("&page=1")
-      ? Array(100).fill({ ...green, path: ".github/workflows/ci.yml" })
-      : [{ ...green, path: ".github/workflows/pr-title.yml" }],
+      ? Array.from({ length: 100 }, (_, id) => ({ ...green, id, path: ".github/workflows/ci.yml" }))
+      : [{ ...green, id: 100, path: ".github/workflows/pr-title.yml" }],
   });
   assert.deepEqual(await pendingChecks(pr, read), []);
+  for (const overlap of [true, false]) {
+    const drift = async (path) => {
+      const page = await read(path);
+      if (path.endsWith("&page=2")) {
+        if (overlap) page.workflow_runs[0].id = 99;
+        else {
+          page.total_count++;
+          page.workflow_runs.push({ ...green, id: 101, path: ".github/workflows/ci.yml" });
+        }
+      }
+      return page;
+    };
+    assert.notDeepEqual(await pendingChecks(pr, drift), []);
+  }
 });
 
 test("an edited title invalidates the result even on the same commit", () => {
