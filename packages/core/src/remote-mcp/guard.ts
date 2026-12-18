@@ -18,6 +18,8 @@ export function remoteClient() {
       jsonSchemaValidator: {
         // Compile only the called tool's schema. Unrelated tools can reuse a schema id.
         getValidator<T>(schema: JsonSchemaType) {
+          if (Buffer.byteLength(JSON.stringify(schema)) > 32768)
+            throw new Error("MCP output schema too large");
           return (input: unknown) => new AjvJsonSchemaValidator().getValidator<T>(schema)(input);
         },
       },
@@ -26,7 +28,15 @@ export function remoteClient() {
 }
 
 export function remoteTransport(url: URL, options: StreamableHTTPClientTransportOptions) {
-  const transport = new StreamableHTTPClientTransport(url, options);
+  const transport = new StreamableHTTPClientTransport(url, {
+    ...options,
+    reconnectionOptions: {
+      maxRetries: 0,
+      initialReconnectionDelay: 1000,
+      maxReconnectionDelay: 1000,
+      reconnectionDelayGrowFactor: 1,
+    },
+  });
   let requests = 4;
   let entries = 32000;
   function bounded(value: unknown, depth = 0): boolean {
