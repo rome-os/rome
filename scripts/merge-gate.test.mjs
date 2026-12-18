@@ -767,12 +767,13 @@ test("only request native squash auto-merge for the owner's required gate", () =
   };
   const rule = { type: "workflows", parameters: { workflows: [workflow] } };
   const data = { viewer: { login: "zhangfand" }, repository };
-  const run = () =>
+  const run = (afterWait = { data }) =>
     execFileSync(
       "bash",
       [
         "-c",
         `
+    sleep() { [[ "$1" == 5 ]] || exit 2; RESPONSE="$AFTER_WAIT"; }
     gh() {
       case "$*" in
         *rules/branches/main*) printf '%s' "$RULES" ;;
@@ -792,9 +793,22 @@ test("only request native squash auto-merge for the owner's required gate", () =
           RULES: JSON.stringify([rule]),
           RUN: JSON.stringify(runData),
           RESPONSE: JSON.stringify({ data }),
+          AFTER_WAIT: JSON.stringify(afterWait),
         },
       },
     );
+  const ready = structuredClone({ data });
+  contexts.nodes = [ordinary];
+  assert.match(run(ready), /enablePullRequestAutoMerge/);
+  const changed = structuredClone(ready);
+  const next = changed.data.repository.pullRequest;
+  next.headRefOid = next.commits.nodes[0].commit.oid = "changed";
+  assert.match(run(changed), /No request. The PR changed/);
+  ready.data.repository.pullRequest.timelineItems.nodes.push({
+    __typename: "AutoMergeDisabledEvent",
+  });
+  assert.match(run(ready), /No request. The PR changed/);
+  contexts.nodes = [ordinary, gate];
   const request = run();
   assert.match(request, /enablePullRequestAutoMerge/);
   assert.match(request, /mergeMethod:SQUASH/);
