@@ -41,7 +41,7 @@ const watchSchema = z
 export interface GithubAppWatch {
   repo: string;
   /** A rename at GitHub must leave the original follow addressable for stop. */
-  gatewayRepo?: string;
+  aliases?: string[];
   /** Legacy watches carried the mailbox and signing secret until their first renewal. */
   depositUrl?: string;
   depositSecret?: string;
@@ -50,9 +50,9 @@ export interface GithubAppWatch {
 /** Where the watches are kept, so they can be renewed: the gateway keeps one for a day. */
 export interface GithubAppWatchStore {
   keys(): string[];
-  resolve(repo: string): GithubAppWatch | undefined;
+  resolve(repo: string): { key: string; repo: string } | undefined;
   get(repo: string): GithubAppWatch | undefined;
-  put(watch: GithubAppWatch): void;
+  put(watch: GithubAppWatch, key?: string, priorKey?: string): void;
   remove(repo: string): void;
 }
 
@@ -131,7 +131,7 @@ export function registerGithubAppActions(
   const bearer = options.bearer ?? cloudBearer;
 
   let release = options.watches.keys().length ? options.claimMailbox() : undefined;
-  type Call = { kind: "watch" | "check" | "stop"; repo: string; followedAs?: string };
+  type Call = { kind: "watch" | "check" | "stop"; repo: string; renewing?: string };
 
   /** One call to the gateway, for the connected GitHub App grant. */
   async function call(input: Call): Promise<ActionResult> {
@@ -189,16 +189,21 @@ export function registerGithubAppActions(
     if (!response.ok) return { status: "error", error: refusal(repo, response.status, body) };
     if (depositUrl && depositSecret) {
       const canonical = typeof body?.repo === "string" ? body.repo : repo;
-      const followedAs = input.followedAs ?? repo;
-      if (canonical.toLowerCase() === followedAs.toLowerCase()) {
-        options.watches.put({ repo: canonical });
-      } else {
-        options.watches.put({ repo: followedAs, gatewayRepo: canonical });
-        // A follow under the new name may have arrived before this renewal.
-        // An older follow with this key may now watch a different repository.
-        const other = options.watches.get(canonical);
-        if (other && !other.gatewayRepo) options.watches.remove(canonical);
-      }
+      // Gateway IDs survive renames. Names are only addresses for follow and stop.
+      const key =
+        typeof body?.repositoryId === "number"
+          ? String(body.repositoryId)
+          : canonical.toLowerCase();
+      const previous = options.watches.get(key);
+      const aliases = new Set(previous?.aliases);
+      aliases.add(repo.toLowerCase());
+      if (previous) aliases.add(previous.repo.toLowerCase());
+      aliases.delete(canonical.toLowerCase());
+      options.watches.put(
+        { repo: canonical, ...(aliases.size ? { aliases: [...aliases] } : {}) },
+        key,
+        input.renewing ?? repo.toLowerCase(),
+      );
       release ??= options.claimMailbox();
     }
     return { status: "ok", data: body ?? {} };
@@ -222,14 +227,14 @@ export function registerGithubAppActions(
       if (stop) {
         return inTurn(async () => {
           const watch = options.watches.resolve(repo);
-          const result = await call({ kind: "stop", repo: watch?.gatewayRepo ?? repo });
+          const result = await call({ kind: "stop", repo: watch?.repo ?? repo });
           // Not connected by repository, nothing at the gateway is left to stop,
           // and a later reconnect must not bring the repository back.
           const gone =
             result.status === "ok" ||
             (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
           if (gone) {
-            options.watches.remove(watch?.repo ?? repo);
+            options.watches.remove(watch?.key ?? repo);
             if (!options.watches.keys().length) {
               release?.();
               release = undefined;
@@ -239,14 +244,7 @@ export function registerGithubAppActions(
         });
       }
       if (dryRun) return call({ kind: "check", repo });
-      return inTurn(() => {
-        const watch = options.watches.resolve(repo);
-        return call({
-          kind: "watch",
-          repo: watch?.gatewayRepo ?? repo,
-          followedAs: watch?.repo ?? repo,
-        });
-      });
+      return inTurn(() => call({ kind: "watch", repo }));
     },
   });
 
@@ -259,8 +257,8 @@ export function registerGithubAppActions(
           if (!watch) return;
           const result = await call({
             kind: "watch",
-            repo: watch.gatewayRepo ?? watch.repo,
-            followedAs: watch.repo,
+            repo: watch.repo,
+            renewing: repo,
           });
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
             log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });

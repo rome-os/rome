@@ -26,29 +26,33 @@ export class GithubAppWatches implements GithubAppWatchStore {
       ?.value as GithubAppWatch | undefined;
   }
 
-  // Only explicit follow/stop requests need an alias lookup. Renewal uses the primary key.
-  resolve(repo: string): GithubAppWatch | undefined {
-    return (
-      // A current gateway name takes priority over a reused historical name.
-      (this.db
-        .select({ value: watchState.value })
-        .from(watchState)
-        .where(
-          and(
-            github,
-            sql`lower(json_extract(${watchState.value}, '$.gatewayRepo')) = ${keyOf(repo)}`,
-          ),
-        )
-        .get()?.value as GithubAppWatch | undefined) ?? this.get(repo)
-    );
+  // Stops accept both current names and aliases. A reused current name wins.
+  resolve(repo: string): { key: string; repo: string } | undefined {
+    const name = keyOf(repo);
+    const current = sql<string>`json_extract(${watchState.value}, '$.repo')`;
+    return this.db
+      .select({ key: watchState.key, repo: current })
+      .from(watchState)
+      .where(
+        and(
+          github,
+          sql`(lower(${current})=${name} OR EXISTS
+        (SELECT 1 FROM json_each(${watchState.value}, '$.aliases') WHERE value=${name}))`,
+        ),
+      )
+      .orderBy(sql`(lower(${current})=${name}) DESC`)
+      .get();
   }
 
-  put(watch: GithubAppWatch): void {
-    this.db
-      .insert(watchState)
-      .values({ kind, key: keyOf(watch.repo), value: watch })
-      .onConflictDoUpdate({ target: [watchState.kind, watchState.key], set: { value: watch } })
-      .run();
+  put(watch: GithubAppWatch, key = keyOf(watch.repo), priorKey?: string): void {
+    // Keep only one renewable row, including across a crash during a legacy upgrade.
+    this.db.transaction((tx) => {
+      tx.insert(watchState)
+        .values({ kind, key, value: watch })
+        .onConflictDoUpdate({ target: [watchState.kind, watchState.key], set: { value: watch } })
+        .run();
+      if (priorKey && priorKey !== key) tx.delete(watchState).where(byRepo(priorKey)).run();
+    });
   }
 
   remove(repo: string): void {

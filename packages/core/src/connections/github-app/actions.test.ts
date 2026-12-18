@@ -280,7 +280,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     });
     await s.renew();
     await s.run({ repo: "acme/new" });
-    expect(s.kept()).toEqual([{ repo: "acme/old", gatewayRepo: "Acme/New" }]);
+    expect(s.kept()).toEqual([{ repo: "Acme/New", aliases: ["acme/old"] }]);
     await s.run({ repo: "ACME/New", stop: true });
     expect(s.kept()).toEqual([]);
     expect(s.release).toHaveBeenCalledTimes(1);
@@ -302,7 +302,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
   });
 
   it("preserves a second repository when GitHub reuses its old name", async () => {
-    const s = setup({ kept: [{ repo: "acme/a", gatewayRepo: "acme/b" }, { repo: "acme/c" }] });
+    const s = setup({ kept: [{ repo: "acme/b", aliases: ["acme/a"] }, { repo: "acme/c" }] });
     s.fetchImpl.mockImplementation(async (_url, init) => {
       const { repo } = JSON.parse(String(init?.body));
       return Response.json({ repo: repo === "acme/c" ? "acme/a" : repo });
@@ -310,9 +310,43 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     await s.renew();
     expect(s.kept()).toHaveLength(2);
     await s.run({ repo: "acme/a", stop: true });
-    expect(s.kept()).toEqual([{ repo: "acme/a", gatewayRepo: "acme/b" }]);
+    expect(s.kept()).toEqual([{ repo: "acme/b", aliases: ["acme/a"] }]);
     await s.run({ repo: "acme/b", stop: true });
     expect(s.kept()).toEqual([]);
+  });
+
+  it("follows a reused name as requested instead of substituting a prior alias", async () => {
+    const s = setup();
+    s.fetchImpl.mockImplementationOnce(async () =>
+      Response.json({ repo: "org/b", repositoryId: 1 }),
+    );
+    await s.run({ repo: "org/a" });
+    s.fetchImpl.mockClear();
+    s.fetchImpl.mockImplementationOnce(async () =>
+      Response.json({ repo: "org/a", repositoryId: 2 }),
+    );
+    await s.run({ repo: "org/a" });
+    expect(sent(s.fetchImpl).body.repo).toBe("org/a");
+    expect(s.kept()).toHaveLength(2);
+    await s.run({ repo: "org/a", stop: true });
+    expect(s.kept().map((w) => w.repo)).toEqual(["org/b"]);
+  });
+
+  it("renews one GitHub ID once across multiple aliases and can stop through any name", async () => {
+    for (const name of ["org/a", "org/b", "org/c"]) {
+      const s = setup({ answer: { status: 200, body: { repo: "org/c", repositoryId: 42 } } });
+      await s.run({ repo: "org/a" });
+      await s.run({ repo: "org/b" });
+      expect(s.kept()).toHaveLength(1);
+      s.fetchImpl.mockClear();
+      await s.renew();
+      expect(s.fetchImpl).toHaveBeenCalledTimes(1);
+      await s.run({ repo: name, stop: true });
+      expect(s.kept()).toHaveLength(0);
+      s.fetchImpl.mockClear();
+      await s.renew();
+      expect(s.fetchImpl).not.toHaveBeenCalled();
+    }
   });
 
   it("never sends a watch again that a stop ended during a renewal pass", async () => {
