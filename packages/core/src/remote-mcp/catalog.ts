@@ -7,7 +7,7 @@ export async function readCatalog(client: Client, signal: AbortSignal, selected?
   const names = new Set<string>();
   let remaining = 1024 * 1024;
   let cursor: string | undefined;
-  let earlier: { cursor?: string; tool: Tool } | undefined;
+  let earlier: { cursor?: string; tools: Tool[] } | undefined;
   const list = (cursor?: string) => {
     signal.throwIfAborted();
     return client.listTools({ cursor }, { signal, timeout: 15000 });
@@ -21,17 +21,15 @@ export async function readCatalog(client: Client, signal: AbortSignal, selected?
       if (names.has(tool.name)) throw new Error("Duplicate MCP tool");
       names.add(tool.name);
       tools.push(tool);
-      if (tool.name === selected && tool.outputSchema && result.nextCursor !== undefined)
-        earlier = { cursor, tool };
+      if (tool.name === selected && result.nextCursor !== undefined)
+        earlier = { cursor, tools: result.tools };
     }
     cursor = result.nextCursor;
     if (cursor === undefined) {
-      // SDK 1.29 retains output validators only for the last page read.
+      // SDK 1.29 retains task metadata and output validators only for the last page read.
       if (earlier) {
         const page = await list(earlier.cursor);
-        const matches = page.tools.filter((t) => t.name === selected);
-        if (matches.length !== 1 || !isDeepStrictEqual(matches[0], earlier.tool))
-          throw new Error("MCP tool changed");
+        if (!isDeepStrictEqual(page.tools, earlier.tools)) throw new Error("MCP tool changed");
       }
       return tools;
     }
