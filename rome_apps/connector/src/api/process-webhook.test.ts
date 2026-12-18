@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -261,11 +262,13 @@ describe("publishPendingEvents", () => {
     );
   }
 
-  it("reuses the bounded mail id when a publish has to be retried", async () => {
+  it("reuses the outbox identity when a publish response is lost", async () => {
     const { calls, run } = recordingRunAction();
     for (const [provider, eventType] of [
       ["google", "gmail_new_message"],
       ["microsoft", "outlook_new_message"],
+      ["github", "issues"],
+      ["linear", "linear_issue_created"],
     ]) {
       const topic = `provider:event:${provider}.${eventType}`;
       const messageId = "x".repeat(260);
@@ -276,7 +279,7 @@ describe("publishPendingEvents", () => {
         eventType,
         topic,
         receivedAt,
-        payloadJson: JSON.stringify({ emailAddress: "box", mailboxId: "box", messageId }),
+        payloadJson: JSON.stringify({ number: 42 }),
       });
       await publishPendingEvents(
         harness.repo,
@@ -290,10 +293,10 @@ describe("publishPendingEvents", () => {
       await publishPendingEvents(harness.repo, run, silentLog(), () => at(600000));
       const ids = calls.filter((c) => c.args.name === topic).map((c) => c.args.id);
       expect(ids).toHaveLength(2);
-      expect(ids[0]).toMatch(/^[a-f0-9]{64}$/);
+      expect(ids[0]).toBe(createHash("sha256").update(eventId).digest("hex"));
       expect(ids[1]).toBe(ids[0]);
     }
-    expect(calls[0].args.id).not.toBe(calls[2].args.id);
+    expect(new Set(calls.map((call) => call.args.id)).size).toBe(4);
   });
 
   it("publishes a stored event under its topic once", async () => {
@@ -308,6 +311,7 @@ describe("publishPendingEvents", () => {
         name: "system:publish_event",
         args: {
           name: "provider:event:gmail.gmail_new_gmail_message",
+          id: createHash("sha256").update("evt-pub").digest("hex"),
           source: "connector",
           payload: { number: 42, _deliveryId: "evt-pub" },
         },
@@ -570,6 +574,7 @@ describe("processGithubWebhook", () => {
         name: "system:publish_event",
         args: {
           name: "provider:event:github.issues",
+          id: createHash("sha256").update("delivery-guid-2").digest("hex"),
           source: "connector",
           payload: { action: "labeled" },
         },

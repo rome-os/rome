@@ -8,13 +8,7 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import {
-  buildTopic,
-  GOOGLE_PROVIDER,
-  MICROSOFT_PROVIDER,
-  GMAIL_NEW_MESSAGE_EVENT,
-  OUTLOOK_NEW_MESSAGE_EVENT,
-} from "./topic.js";
+import { buildTopic, GOOGLE_PROVIDER, MICROSOFT_PROVIDER } from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -26,9 +20,7 @@ export type ProcessResult =
   | { kind: "emitted"; event: SubscriptionEvent; topic: string }
   | { kind: "deduped"; event: SubscriptionEvent; topic: string };
 
-/** The system `system:publish_event` action — the producer surface that drops an
- * event onto Rome's central in-memory bus. Routines with a matching
- * `event-bus` trigger fire from there. */
+/** Events remembers each (topic, id) for eight days, including across restarts. */
 const PUBLISH_EVENT_ACTION = "system:publish_event";
 
 /** Bus-event `source`, matched against a routine's optional `sourcePattern`. */
@@ -98,15 +90,13 @@ export async function publishPendingEvents(
     }
     try {
       const payload = busPayload(event);
-      // The adapters already key the outbox by mailbox and exact message id.
-      // Graph ids can exceed the event bus limit of 200 characters.
-      const mail =
-        event.topic === GMAIL_NEW_MESSAGE_EVENT || event.topic === OUTLOOK_NEW_MESSAGE_EVENT;
       await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
-        ...(mail ? { id: createHash("sha256").update(event.eventId).digest("hex") } : {}),
+        // A retry after a lost response must identify the same delivery.
+        // Hash the outbox key as for mail, since raw ids can exceed 200 characters.
+        id: createHash("sha256").update(event.eventId).digest("hex"),
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;
