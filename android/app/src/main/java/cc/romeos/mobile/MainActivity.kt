@@ -39,7 +39,8 @@ class MainActivity : ComponentActivity() {
         holdPortraitOnPhones()
         var opening = true
         launch.setKeepOnScreenCondition {
-            opening = opening && model.phase.value.let { it == Phase.Starting || it == Phase.Connecting }
+            // ...or until what the phone kept of that Rome shows, while it opens.
+            opening = opening && model.preview.value == null && model.phase.value.let { it == Phase.Starting || it == Phase.Connecting }
             opening
         }
         enableEdgeToEdge()

@@ -212,6 +212,7 @@ fun Composer(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
+    val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
     val hasDraft = text.isNotBlank() || picked.isNotEmpty()
     val listening = dictation != null
     val holds = SendPlace.holds(hasDraft, running, listening)
@@ -224,7 +225,7 @@ fun Composer(
     }
     // 44 dp for each control on the text's line: Send's place while it takes room, and voice
     // input. With neither, the text runs to the edge, as on the left.
-    val controls = (if (placeRoom) 1 else 0) + (if (workspace.voiceInput) 1 else 0)
+    val controls = (if (placeRoom) 1 else 0) + (if (voiceInput) 1 else 0)
     val compactTrailing = if (controls == 0) 18.dp else 7.dp + 44.dp * controls
     val compactInsets = 51.dp + compactTrailing
     val multiline = remember(text, fieldWidth, compactInsets, textStyle) {
@@ -310,7 +311,7 @@ fun Composer(
                         )
                     }
                     Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp)) {
-                        if (workspace.voiceInput) {
+                        if (voiceInput) {
                             val press = {
                                 val active = dictation
                                 if (active == null) roomAtListen = placeRoom
@@ -347,7 +348,7 @@ fun Composer(
                             enter = expandHorizontally(spatial, expandFrom = Alignment.Start) + scaleIn(scale, initialScale = 0.6f) + fadeIn(effects),
                             exit = shrinkHorizontally(spatial, shrinkTowards = Alignment.Start) + scaleOut(scale, targetScale = 0.6f) + fadeOut(effects),
                         ) {
-                            Box(Modifier.padding(start = if (workspace.voiceInput) 8.dp else 0.dp)) {
+                            Box(Modifier.padding(start = if (voiceInput) 8.dp else 0.dp)) {
                                 when (if (placeRoom) holds else leaving) {
                                     SendPlace.Control.Stop -> ComposerButton(
                                         onClick = { tapPlace(SendPlace.Control.Stop, store::stopTurn) },

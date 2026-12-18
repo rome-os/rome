@@ -20,7 +20,10 @@ import org.junit.Test
 internal suspend fun DraftStore.open(chat: String, sent: Set<String> = emptySet()): Draft? {
     val live = live(chat) ?: Draft("", emptyList())
     val unsent = unsent(chat, sent) ?: return live.takeIf { !it.isEmpty }
-    return adopt(chat, DraftStore.combined(listOf(live, unsent.draft)), unsent.slots).takeIf { !it.isEmpty }
+    val adopted = adopt(chat, DraftStore.combined(listOf(live, unsent.draft)), unsent.slots)
+    // The disk work it queued lands before the test reads on, or cleans its folder away under it.
+    flush()
+    return adopted.takeIf { !it.isEmpty }
 }
 
 class DraftStoreTest {
@@ -54,6 +57,20 @@ class DraftStoreTest {
         assertTrue(File(draft.files[0].localUri.removePrefix("file://")).exists())
         assertEquals("", draft.files[1].localUri)
         assertEquals(quote, draft.replyTo)
+    }
+
+    @Test fun aDraftTypedOfflineMovesWithItsRome() = runBlocking {
+        // Typed while the Rome could not be reached; Rome Cloud then says it moved.
+        val old = store("old.example.com")
+        old.save("chat-1", Draft("written offline", listOf(photo())))
+        old.close()
+        DraftStore.moveInstance(root, "old.example.com", "new.example.com")
+        // The old address is swept after the move, keeping the Romes Rome Cloud lists.
+        DraftStore.removeInstances(root, keeping = setOf("new.example.com"))
+        val draft = store("new.example.com").open("chat-1")!!
+        assertEquals("written offline", draft.text)
+        assertEquals(listOf("a.jpg"), draft.files.map { it.file.name })
+        assertNull(store("old.example.com").open("chat-1"))
     }
 
     @Test fun eachChatKeepsItsOwnDraft() = runBlocking {

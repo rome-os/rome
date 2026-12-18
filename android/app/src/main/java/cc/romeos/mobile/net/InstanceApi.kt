@@ -6,7 +6,9 @@ import cc.romeos.mobile.romeupdate.UpgradeStarted
 import cc.romeos.mobile.settings.LanguageSync
 import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -37,14 +40,50 @@ class ApiException(val status: Int, val body: String) : IOException("HTTP $statu
  * How the app reaches one instance: its origin, and the session cookie that
  * signs each request in. `renew` gets a fresh session after a 401 and says
  * whether it did; the request then runs once more.
+ *
+ * `held`: the launch shows what was kept of the Rome before its open has
+ * decided on it. Every request to the Rome (API, socket, pictures) waits at
+ * [gate] until [open] gives it the open's session, and fails if the Rome is
+ * not opened after all ([drop]). Nothing leaves the phone before.
  */
 class InstanceSession(
     val origin: String,
     @Volatile var token: String,
     val cookieName: String = GUARDIAN_COOKIE,
+    held: Boolean = false,
     val renew: suspend () -> String?,
 ) {
     private val renewing = Mutex()
+    private val opened = CompletableDeferred<Unit>().also { if (!held) it.complete(Unit) }
+    /** Requests pass [gate] untouched: the session was never held, or it opened. */
+    @Volatile private var free = !held
+
+    /** Returns once requests may go; throws when the Rome was not opened after all. */
+    suspend fun ready() = opened.await()
+
+    /** The open picked this Rome: what waits goes, signed with `token`. */
+    fun open(token: String) {
+        this.token = token
+        if (opened.complete(Unit)) free = true
+    }
+
+    /** The open picked something else: what waits fails, and nothing more goes. */
+    fun drop() {
+        opened.completeExceptionally(IOException("The Rome was not opened"))
+    }
+
+    /**
+     * Holds a request until [open], then signs it again with the session's token: for the callers
+     * that cannot suspend (the live socket, dictation, the terminal, pictures). The API's own calls
+     * wait in [ready] first, holding no thread, so they pass here at once.
+     */
+    val gate = Interceptor { chain ->
+        if (free) return@Interceptor chain.proceed(chain.request())
+        // Throws (an IOException, so the call fails as offline) once the session was dropped.
+        runBlocking { opened.await() }
+        val request = chain.request()
+        chain.proceed(if (request.header("Cookie") != null) request.newBuilder().header("Cookie", "$cookieName=$token").build() else request)
+    }
 
     /** A fresh token after `stale` was refused, shared by every request that saw the 401. */
     suspend fun renewed(stale: String): String? = renewing.withLock {
@@ -65,11 +104,14 @@ class InstanceSession(
  */
 class InstanceApi(
     val session: InstanceSession,
-    val http: OkHttpClient = Http.client,
+    client: OkHttpClient = Http.client,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
+
+    /** Every request to the Rome, the live socket's too, waits for a held session to open. */
+    val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
 
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
         builder
@@ -90,8 +132,10 @@ class InstanceApi(
         call(path, method, body?.toString()?.toRequestBody(JSON), query)
 
     /** Runs a request with any body, renewing the session once on a 401. Returns the body text. */
-    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String =
-        withContext(Dispatchers.IO) {
+    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String {
+        // A preview's session: the call waits here, holding no thread, and takes the open's token after.
+        session.ready()
+        return withContext(Dispatchers.IO) {
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
@@ -108,6 +152,7 @@ class InstanceApi(
             }
             throw ApiException(401, "session expired")
         }
+    }
 
     suspend fun conciergeChats(): List<ConciergeChat> =
         RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats")).chats
@@ -221,12 +266,15 @@ class InstanceApi(
         call("/apps/${seg(appId)}/$path", method, body)
 
     /** The bytes of a file the instance stores, by its `/api/...` link, to send it again. */
-    suspend fun download(link: String): ByteArray = withContext(Dispatchers.IO) {
-        require(link.startsWith("/api/")) { "not an instance file" }
-        val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
-        http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
-            if (!response.isSuccessful) throw ApiException(response.code, "")
-            response.body.bytes()
+    suspend fun download(link: String): ByteArray {
+        session.ready()
+        return withContext(Dispatchers.IO) {
+            require(link.startsWith("/api/")) { "not an instance file" }
+            val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
+            http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
+                if (!response.isSuccessful) throw ApiException(response.code, "")
+                response.body.bytes()
+            }
         }
     }
 
@@ -313,7 +361,12 @@ class InstanceApi(
     }
 
     /** A file of the instance, by its `/api/...` route, written to `file`; false when it is past `limit` bytes. */
-    suspend fun downloadTo(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+    suspend fun downloadTo(link: String, file: java.io.File, limit: Long): Boolean {
+        session.ready()
+        return downloadToNow(link, file, limit)
+    }
+
+    private suspend fun downloadToNow(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
         require(link.startsWith("/api/")) { "not an instance file" }
         val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
         http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->

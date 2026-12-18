@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.ConciergeChat
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -18,7 +19,8 @@ import kotlinx.serialization.json.Json
 /**
  * The newest messages of the main Chat and each topic chat, kept on this phone, per Rome, so a
  * chat shows its last page at once when it opens again, offline too (TranscriptCache on iOS).
- * Task chats are not kept.
+ * Task chats are not kept. Beside them, what the Rome's last open read ([Launch]): a cached
+ * launch shows it at once, and the reads after it replace it.
  *
  * One JSON file per chat beside the drafts, in a folder Android never backs up. A copy older
  * than [MAX_AGE_MS], in another format, or for another chat is thrown away when read. Writes
@@ -50,11 +52,11 @@ class TranscriptCache(
         return kept?.messages?.takeIf { it.isNotEmpty() }
     }
 
-    /** The id the main Chat had last time; null when none was kept. */
-    suspend fun mainChat(): String? {
+    /** What the Rome's last open read; null when nothing was kept. */
+    suspend fun launch(): Launch? {
         if (closed.get()) return null
-        val file = File(folder, MAIN)
-        return withContext(disk) { runCatching { json.decodeFromString(MainChat.serializer(), file.readText()).chatId }.getOrNull() }
+        val file = File(folder, LAUNCH)
+        return withContext(disk) { runCatching { json.decodeFromString(Launch.serializer(), file.readText()) }.getOrNull() }
     }
 
     // Writing
@@ -78,11 +80,10 @@ class TranscriptCache(
         }
     }
 
-    /** The main Chat's id, for the next launch to open it before the chats are read. */
-    fun setMainChat(chatId: String) {
-        if (chatId.isEmpty()) return
+    /** Keeps what the Rome's open read, for the next launch to show before it reads again. */
+    fun keepLaunch(launch: Launch) {
         val folder = folder
-        onDisk { atomically(File(folder.apply { mkdirs() }, MAIN)) { it.writeText(json.encodeToString(MainChat.serializer(), MainChat(chatId))) } }
+        onDisk { atomically(File(folder.apply { mkdirs() }, LAUNCH)) { it.writeText(json.encodeToString(Launch.serializer(), launch)) } }
     }
 
     /** Writes every waiting save now: the app goes to the background, or the Rome closes. */
@@ -123,8 +124,14 @@ class TranscriptCache(
     @Serializable
     internal class Snapshot(val format: Int, val savedAt: Long, val chatId: String, val messages: List<ChatMessage>)
 
+    /**
+     * What a Rome's last open read, for a cached launch: the chat list (its activity left out, which
+     * is only true now), whether the Rome takes dictation, and the agent's name.
+     */
     @Serializable
-    private class MainChat(val chatId: String)
+    data class Launch(val chats: List<ConciergeChat> = emptyList(), val voiceInput: Boolean = false, val agentName: String? = null) {
+        val mainChat: String? get() = chats.firstOrNull { it.main }?.id
+    }
 
     companion object {
         const val FORMAT = 1
@@ -133,7 +140,7 @@ class TranscriptCache(
         /** How long a kept copy is shown: three days. */
         const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
         const val SAVE_DELAY_MS = 800L
-        private const val MAIN = "main.json"
+        private const val LAUNCH = "launch.json"
 
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -144,6 +151,11 @@ class TranscriptCache(
         /** Sign-out: every Rome's chats, after any write already asked for. */
         fun removeAll(root: File) {
             diskScope.launch { root.deleteRecursively() }
+        }
+
+        /** A Rome moved to another address: its kept chats go with it, after the writes before. */
+        fun moveInstance(root: File, from: String, to: String) {
+            diskScope.launch { DraftStore.moveFolder(File(root, DraftStore.safe(from)), File(root, DraftStore.safe(to))) }
         }
 
         /** Chats of Romes the account no longer has. Local ones stay. */

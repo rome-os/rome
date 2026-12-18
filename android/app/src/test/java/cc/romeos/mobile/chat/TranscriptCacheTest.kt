@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.ConciergeChat
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -95,11 +96,11 @@ class TranscriptCacheTest {
         cache.close()
         cache.save("c1", listOf(msg("a"), msg("late")))
         cache.save("c2", listOf(msg("x", "c2")))
-        cache.setMainChat("main")
+        cache.keepLaunch(TranscriptCache.Launch(listOf(ConciergeChat("main", main = true))))
         TranscriptCache.settle()
         assertEquals(listOf("a"), cache().messages("c1")!!.map { it.id })
         assertNull(cache().messages("c2"))
-        assertNull(cache().mainChat())
+        assertNull(cache().launch())
     }
 
     @Test fun aChatDeletedForGoodLosesItsKeptMessagesAndItsWaitingSave() = runBlocking {
@@ -112,6 +113,15 @@ class TranscriptCacheTest {
         TranscriptCache.settle()
         assertNull(cache().messages("c1"))
         assertNull(cache.messages("c1"))
+    }
+
+    @Test fun aRomesKeptChatsMoveWithItToANewAddress() = runBlocking {
+        cache("old.example.com").apply { save("c1", listOf(msg("a"))) }.close()
+        TranscriptCache.moveInstance(root, "old.example.com", "new.example.com")
+        TranscriptCache.removeInstances(root, keeping = setOf("new.example.com"))
+        TranscriptCache.settle()
+        assertEquals(listOf("a"), cache("new.example.com").messages("c1")!!.map { it.id })
+        assertNull(cache("old.example.com").messages("c1"))
     }
 
     @Test fun signOutRemovesEveryRomesChatsAfterTheWritesBeforeIt() = runBlocking {
@@ -138,10 +148,15 @@ class TranscriptCacheTest {
         assertTrue(cache(DraftStore.localInstance("localhost")).messages("c1") != null)
     }
 
-    @Test fun theMainChatsIdIsKeptPerRome() = runBlocking {
-        cache().setMainChat("concierge")
+    @Test fun whatTheLastOpenReadIsKeptPerRome() = runBlocking {
+        val chats = listOf(ConciergeChat("concierge", main = true), ConciergeChat("t1", "Trip", unread = 2))
+        cache().keepLaunch(TranscriptCache.Launch(chats, voiceInput = true, agentName = "Hex"))
         TranscriptCache.settle()
-        assertEquals("concierge", cache().mainChat())
-        assertNull(cache("other.example.com").mainChat())
+        val kept = cache().launch()!!
+        assertEquals(chats, kept.chats)
+        assertEquals("concierge", kept.mainChat)
+        assertTrue(kept.voiceInput)
+        assertEquals("Hex", kept.agentName)
+        assertNull(cache("other.example.com").launch())
     }
 }

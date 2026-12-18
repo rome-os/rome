@@ -220,7 +220,7 @@ fun ChatDrawer(
                 val agentName by workspace.agentName.collectAsStateWithLifecycle()
                 updateRow?.let { DrawerUpdateRow(updater, it, agentName) }
             }
-            AccountRow(name = workspace.name, host = workspace.api.originUrl.host, onClick = onAppSettings)
+            AccountRow(name = workspace.name.collectAsStateWithLifecycle().value, host = workspace.api.originUrl.host, onClick = onAppSettings)
         }
     }
     RetireDialogs(retire, scope)

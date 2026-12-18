@@ -258,6 +258,8 @@ class CloudAuth(
             }
             403 -> throw AuthException(AuthError.AccessDenied)
             409 -> throw AuthException(AuthError.InstanceNotReady)
+            // Busy or briefly down (a deploy, an outage): as offline, tried again later.
+            429, in 500..599 -> throw AuthException(AuthError.Network)
             else -> throw AuthException(AuthError.SessionRejected)
         }
     }

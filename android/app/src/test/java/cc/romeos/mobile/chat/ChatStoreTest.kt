@@ -225,6 +225,25 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aCoverLiftedBeforeTheNewestPageMarksNothingReadUntilItComes() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        val store = store(cache = cache())
+        store.holdReads()
+        store.start()
+        waitFor { store.state.value.loaded }
+        // The read mark is known; the newest page is not: lifting the cover reads nothing yet.
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1" } }
+        store.releaseReads()
+        delay(300)
+        assertFalse(requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" })
+        pageHeld.countDown()
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" } }
+        store.stop()
+    }
+
     @Test fun aReadThatLandsBeforeTheKeptCopyWins() = runBlocking {
         cache().apply { save("c1", kept("old")) }.close()
         TranscriptCache.settle()

@@ -343,6 +343,28 @@ class DraftStore(
             }
         }
 
+        /**
+         * A Rome moved to another address: its drafts go with it, after the writes before (a draft
+         * typed while it could not be reached). What the new address already holds stays.
+         */
+        fun moveInstance(root: File, from: String, to: String) {
+            diskScope.launch { moveFolder(File(root, safe(from)), File(root, safe(to))) }
+        }
+
+        /** Moves `from` into `to`, file by file, keeping what `to` already holds. */
+        internal fun moveFolder(from: File, to: File) {
+            if (!from.isDirectory || from == to) return
+            if (!to.exists() && from.renameTo(to)) return
+            from.walkBottomUp().forEach { file ->
+                val target = File(to, file.relativeTo(from).path)
+                if (file.isFile && !target.exists()) {
+                    target.parentFile?.mkdirs()
+                    file.renameTo(target)
+                }
+            }
+            from.deleteRecursively()
+        }
+
         /** Drafts of Romes the account no longer has. Local ones stay. */
         fun removeInstances(root: File, keeping: Set<String>) {
             val kept = keeping.map(::safe).toSet()

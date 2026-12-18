@@ -1,5 +1,6 @@
 package cc.romeos.mobile.net
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -33,6 +34,24 @@ class InstanceApiTest {
         val body = request.body!!.utf8()
         assertTrue(body.contains("\"replyToMessageId\":\"m0\""))
         assertTrue(body.contains("\"priority\":\"now\""))
+    }
+
+    @Test fun aHeldCallTakesTheOpensTokenAndRenewsItWhenRefused() = kotlinx.coroutines.runBlocking {
+        // The open's token was revoked meanwhile: the held send gets a 401, renews, and goes.
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse =
+                if (request.headers["Cookie"] == "rome_session=new") ok("""{"turnId":"t"}""") else MockResponse.Builder().code(401).build()
+        }
+        val session = InstanceSession("http://127.0.0.1:${server.port}", "", held = true) { "new" }
+        val api = InstanceApi(session)
+        val send = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async { api.send("c1", "hi", "in-1") }
+        kotlinx.coroutines.delay(200)
+        assertEquals(0, server.requestCount)
+        session.open("revoked")
+        send.await()
+        assertEquals(2, server.requestCount)
+        assertEquals("rome_session=revoked", server.takeRequest().headers["Cookie"])
+        assertEquals("rome_session=new", server.takeRequest().headers["Cookie"])
     }
 
     @Test fun everyRequestNamesTheAppsLanguage() = runTest {

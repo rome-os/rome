@@ -25,6 +25,8 @@ object ImageAuth : Interceptor {
         if (request.url.host != origin.host || request.url.port != origin.port || request.url.scheme != origin.scheme) {
             return chain.proceed(request)
         }
+        // A preview's session: the picture waits for the Rome's open, as every request to it does.
+        kotlinx.coroutines.runBlocking { session.ready() }
         return chain.proceed(
             request.newBuilder()
                 .header("Cookie", "${session.cookieName}=${session.token}")

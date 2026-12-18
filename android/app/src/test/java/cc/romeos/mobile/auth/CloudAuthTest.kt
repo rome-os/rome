@@ -93,6 +93,21 @@ class CloudAuthTest {
         assertEquals("Bearer t", cloud.takeRequest().headers["Authorization"])
     }
 
+    @Test fun romeCloudBusyOrBrieflyDownIsAsOffline() = runTest {
+        signedIn()
+        for (code in listOf(429, 500, 502, 503)) {
+            cloud.enqueue(MockResponse.Builder().code(code).build())
+            try {
+                auth().listInstances()
+                fail("no error")
+            } catch (e: AuthException) {
+                assertEquals("$code", AuthError.Network, e.error)
+            }
+        }
+        // Not a sign-out: the credential stays.
+        assertTrue(auth().hasCredential)
+    }
+
     @Test fun aRefusedCredentialSignsOut() = runTest {
         signedIn()
         cloud.enqueue(MockResponse.Builder().code(401).build())
@@ -134,6 +149,7 @@ class CloudAuthTest {
         assertEquals("sess", auth().session(target).token)
         assertEquals(2, instance.requestCount)
     }
+
 
     @Test fun aStoppedInstanceIsNotReady() = runTest {
         signedIn()

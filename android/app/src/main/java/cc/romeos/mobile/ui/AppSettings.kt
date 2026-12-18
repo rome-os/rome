@@ -159,10 +159,11 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
     val context = LocalContext.current
     val account by workspace.account.collectAsStateWithLifecycle()
     val release by workspace.release.collectAsStateWithLifecycle()
+    val name by workspace.name.collectAsStateWithLifecycle()
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     SettingsPageScaffold(title = stringResource(R.string.settings), onClose = workspace::closeSettings) {
         AccountCard(
-            name = account?.name ?: workspace.name,
+            name = account?.name ?: name,
             line = listOfNotNull(release?.let { if (it.startsWith("v")) it else "v$it" }, workspace.api.originUrl.host).joinToString(" · "),
             onClick = { workspace.openSettingsPage(SettingsPage.Instances) },
         )
