@@ -340,6 +340,25 @@ describe("publishPendingEvents", () => {
     ]);
   });
 
+  it("leaves a rejected id unpublished when the action returns a validation error", async () => {
+    const eventId = "x".repeat(4097);
+    await store(eventId);
+    const log = silentLog();
+    await publishPendingEvents(
+      harness.repo,
+      async () => ({ status: "error", error: "Invalid event id" }),
+      log,
+      () => receivedAt,
+    );
+    expect(await harness.repo.listEvents({ limit: 1 })).toMatchObject([
+      { eventId, publishedAt: null, publishAttempts: 1 },
+    ]);
+    expect(log.warn).toHaveBeenCalledWith(
+      "event publish failed, will retry",
+      expect.objectContaining({ error: "Invalid event id" }),
+    );
+  });
+
   const capacityError = async () => {
     throw new Error("Action worker capacity reached (max 8 live workers)");
   };

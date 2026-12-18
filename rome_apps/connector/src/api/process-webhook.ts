@@ -1,4 +1,4 @@
-import type { Logger } from "@rome-os/app-runtime";
+import type { ActionResult, Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
 import {
@@ -50,7 +50,7 @@ function busPayload(event: { provider: string; eventId: string; payloadJson: str
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
 }
 
-export type RunAction = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+export type RunAction = (name: string, args: Record<string, unknown>) => Promise<ActionResult>;
 
 /** An owed event older than this is abandoned rather than published, since a
  * routine fired for a day-old webhook (a stale PR review) does more harm than
@@ -89,12 +89,15 @@ export async function publishPendingEvents(
     }
     try {
       const payload = busPayload(event);
-      await runAction(PUBLISH_EVENT_ACTION, {
+      const result = await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
         id: event.eventId,
       });
+      if (result.status !== "ok") {
+        throw new Error(result.status === "error" ? result.error : result.status);
+      }
     } catch (err) {
       const failures = event.publishAttempts + 1;
       const error = err instanceof Error ? err.message : String(err);

@@ -64,7 +64,7 @@ describe("inbound webhook credential failures", () => {
     };
     await new SettingsStore(db).set("webhookSecret", WEBHOOK_SECRET);
     events = new EventsRepo(db);
-    runAction = rs.fn().mockResolvedValue({});
+    runAction = rs.fn().mockResolvedValue({ status: "ok" });
     ctx = {
       db,
       runAction,
