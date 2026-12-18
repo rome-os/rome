@@ -1277,14 +1277,14 @@ function ModelSelectorAdvancedSection({
 function VoiceSection() {
   const { t } = useTranslation("settings");
   // Whether Rome Cloud can serve voice input changes, so ask again each time
-  // Settings opens. The rows inside reuse this answer.
+  // Settings opens. The microphone row shows this answer rather than asking again.
   const info = useVoiceInputInfo({ refetchOnMount: "always" });
   if (!info.isError && !info.data?.available) return null;
 
   return (
     <SettingsGroup title={t("voice.title")}>
       <FormRows>
-        <VoiceInputRow />
+        <VoiceInputRow info={info.data} failed={info.isError} />
         <VoiceConversationRows />
         <VoiceTermsRow />
       </FormRows>

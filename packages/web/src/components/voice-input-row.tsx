@@ -16,7 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useVoiceInputInfo } from "@/hooks/use-voice-input-info";
 import {
   chooseMicrophone,
   chosenMicrophone,
@@ -29,14 +28,13 @@ import {
 /**
  * Voice input's settings: which microphone it records from, and, while Rome
  * Cloud cannot serve it, why. Absent on an instance without voice input,
- * including an account Rome Cloud does not allow it for.
+ * including an account Rome Cloud does not allow it for. Shows the answer the
+ * Voice group read, so the row never asks again on its own: a second reader
+ * mounting under a failed read would retry it, hide itself, and loop.
  */
-export function VoiceInputRow() {
+export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed: boolean }) {
   const { t } = useTranslation("settings");
-  // The Voice group asks again each time Settings opens; this reuses its answer.
-  const query = useVoiceInputInfo();
-  const info = query.data;
-  if (query.isError) {
+  if (failed) {
     return (
       <FormRow>
         <FormRowHeading>

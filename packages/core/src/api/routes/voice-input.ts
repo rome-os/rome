@@ -30,7 +30,7 @@ export function voiceInputRoutes(
       return c.json(
         {
           error:
-            "Couldn't change voice-terms.md. Check its front matter in Memory, then try again.",
+            "Couldn't change voice-terms.md. It may have just changed, or its front matter needs a fix in Memory. Try again.",
         },
         409,
       );

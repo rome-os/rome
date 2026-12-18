@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isMap, isNode, isScalar, parseDocument } from "yaml";
 import { createLogger } from "../logger.js";
@@ -174,24 +174,38 @@ function queued<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Writes `text` beside `file`, then puts it in place whole, so a reader never
- * sees a half-written list. `link` puts it only where there is no file yet.
+ * Puts `text` in place of `file` whole, through a temporary file, so a reader
+ * never sees a half-written list. False, changing nothing, when the file no
+ * longer holds `expected`: Memory or Dream wrote it after it was read.
  */
-async function writeWhole(file: string, text: string, put: typeof rename | typeof link) {
+export async function replaceIfUnchanged(file: string, text: string, expected: string) {
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(temp, text);
-    await put(temp, file);
+    if ((await readIfPresent(file)) !== expected) return false;
+    await rename(temp, file);
+    return true;
   } finally {
     await rm(temp, { force: true });
+  }
+}
+
+/** Writes `text` only where there is no file yet. False when one exists. */
+async function createOnly(file: string, text: string) {
+  try {
+    await writeFile(file, text, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
   }
 }
 
 /**
  * Sets the `send` value, creating the file from the template when there is
  * none. False, leaving the file unchanged, when the front matter is invalid,
- * the file is empty (another writer may be partway through it), or the result
- * would not read back as `send`.
+ * the file is empty (another writer may be partway through it), the result
+ * would not read back as `send`, or another writer changed the file meanwhile.
  */
 export function saveVoiceTermsSend(send: boolean, file = voiceTermsFile()): Promise<boolean> {
   return queued(async () => {
@@ -201,18 +215,14 @@ export function saveVoiceTermsSend(send: boolean, file = voiceTermsFile()): Prom
     // Valid front matter that reads back as asked, or nothing is written.
     if (next === null || frontMatterSend(next.replace(/\r\n/g, "\n").split("\n")) !== send)
       return false;
-    if (next !== markdown) await writeWhole(file, next, rename);
-    return true;
+    if (next === markdown) return true;
+    return markdown === null ? createOnly(file, next) : replaceIfUnchanged(file, next, markdown);
   });
 }
 
 /** Creates the file from the template, with the list off, unless it exists. */
 export function createVoiceTermsFile(file = voiceTermsFile()): Promise<void> {
   return queued(async () => {
-    try {
-      await writeWhole(file, VOICE_TERMS_TEMPLATE, link);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
+    await createOnly(file, VOICE_TERMS_TEMPLATE);
   });
 }

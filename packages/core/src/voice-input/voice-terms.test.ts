@@ -12,6 +12,7 @@ import {
   parseVoiceTerms,
   readVoiceTerms,
   readVoiceTermsSend,
+  replaceIfUnchanged,
   saveVoiceTermsSend,
   VOICE_TERMS_TEMPLATE,
   withVoiceTermsSend,
@@ -290,6 +291,25 @@ describe("voice terms switch", () => {
       await rm(file, { recursive: true });
       expect(await saveVoiceTermsSend(true, file)).toBe(true);
       expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves an edit Memory or Dream made after the read in place", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    const read = "---\nsend: off\n---\n## Never\n";
+    const edited = "---\nsend: off\n---\n## Never\n- Secret\n";
+    try {
+      await writeFile(file, edited);
+      expect(await replaceIfUnchanged(file, "---\nsend: on\n---\n## Never\n", read)).toBe(false);
+      expect(await readFile(file, "utf8")).toBe(edited);
+      expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
+      expect(
+        await replaceIfUnchanged(file, "---\nsend: on\n---\n## Never\n- Secret\n", edited),
+      ).toBe(true);
+      expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: true });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
