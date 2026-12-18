@@ -409,8 +409,7 @@ export interface ConciergeFollowing {
     moveBack: boolean,
   ): Promise<number>;
   /**
-   * The owner's follows whose alerts go to Concierge chat `chatId`, with the
-   * owner's digest times. Each follow's label and state come from the sources
+   * The owner's follows whose alerts go to Concierge chat `chatId`. Each follow's label and state come from the sources
    * read last, without waiting for them; when that read is stale another
    * starts, and `onChange` tells when it changes a follow's label or state. A follow of a
    * chat that is archived or gone counts as its owner's main chat's.
@@ -2153,21 +2152,6 @@ export function startConciergeFollowing(
       // providers costs a round trip to each service. When that read is
       // stale it starts another, and tells the list if a follow shows otherwise.
       const stored = await readStored();
-      const { digestTimes } = rulesOf(stored, owner);
-      // When the owner's next digest comes: the soonest of their digest routines.
-      const digestKeys = new Set(
-        digestTimes.map((localTime) =>
-          owner === GUARDIAN_OWNER
-            ? `${DIGEST_KEY_PREFIX}${localTime}`
-            : `${DIGEST_KEY_PREFIX}${mainChatIdOf(owner)}:${localTime}`,
-        ),
-      );
-      let nextAt: number | null = null;
-      for (const routine of await deps.routines.listRoutines()) {
-        if (!routine.enabled || !routine.key || !digestKeys.has(routine.key)) continue;
-        const at = routine.nextRunAt?.getTime();
-        if (at !== undefined && (nextAt === null || at < nextAt)) nextAt = at;
-      }
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         if ((await chatRefOf(follow.chat, owner)).id !== chatId) continue;
@@ -2178,8 +2162,11 @@ export function startConciergeFollowing(
           label,
           target: follow.target,
           state,
-          digestTimes,
-          nextAt,
+          // The daily brief replaced the digest, and its row in the list shows
+          // when it comes. A follow row names no time, so apps that still show
+          // digest times show none.
+          digestTimes: [],
+          nextAt: null,
           ...(follow.createdAt !== undefined ? { createdAt: follow.createdAt } : {}),
         });
       }

@@ -1757,6 +1757,11 @@ describe("follows in several Concierge chats", () => {
       ["GitHub", "acme/widgets", "active"],
       ["GitHub", "acme/gadgets", "off"],
     ]);
+    // The daily brief's row shows when it comes; a follow row names no digest time.
+    expect(rows.map((r) => [r.digestTimes, r.nextAt])).toEqual([
+      [[], null],
+      [[], null],
+    ]);
     s.stop();
   });
 
