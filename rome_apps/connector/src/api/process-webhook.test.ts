@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -292,9 +291,7 @@ describe("publishPendingEvents", () => {
       );
       await publishPendingEvents(harness.repo, run, silentLog(), () => at(600000));
       const ids = calls.filter((c) => c.args.name === topic).map((c) => c.args.id);
-      expect(ids).toHaveLength(2);
-      expect(ids[0]).toBe(createHash("sha256").update(eventId).digest("hex"));
-      expect(ids[1]).toBe(ids[0]);
+      expect(ids).toEqual([eventId, eventId]);
     }
     expect(new Set(calls.map((call) => call.args.id)).size).toBe(4);
   });
@@ -311,7 +308,7 @@ describe("publishPendingEvents", () => {
         name: "system:publish_event",
         args: {
           name: "provider:event:gmail.gmail_new_gmail_message",
-          id: createHash("sha256").update("evt-pub").digest("hex"),
+          id: "evt-pub",
           source: "connector",
           payload: { number: 42, _deliveryId: "evt-pub" },
         },
@@ -341,6 +338,29 @@ describe("publishPendingEvents", () => {
       { order: 1, _deliveryId: "evt-early" },
       { order: 2, _deliveryId: "evt-late" },
     ]);
+  });
+
+  it("keeps a rejected id unpublished and drains the next valid event", async () => {
+    const eventId = "x".repeat(4097);
+    const publishedAt = new Date(Math.floor(at(2000).getTime() / 1000) * 1000);
+    await store(eventId);
+    await store("valid", at(1000));
+    const log = silentLog();
+    await publishPendingEvents(
+      harness.repo,
+      async (_, args) =>
+        args.id === eventId ? { status: "error", error: "Invalid event id" } : { status: "ok" },
+      log,
+      () => publishedAt,
+    );
+    expect(await harness.repo.listEvents({ limit: 2 })).toMatchObject([
+      { eventId: "valid", publishedAt },
+      { eventId, publishedAt: null, publishAttempts: 1 },
+    ]);
+    expect(log.warn).toHaveBeenCalledWith(
+      "event publish failed, will retry",
+      expect.objectContaining({ error: "Invalid event id" }),
+    );
   });
 
   const capacityError = async () => {
@@ -574,7 +594,7 @@ describe("processGithubWebhook", () => {
         name: "system:publish_event",
         args: {
           name: "provider:event:github.issues",
-          id: createHash("sha256").update("delivery-guid-2").digest("hex"),
+          id: "delivery-guid-2",
           source: "connector",
           payload: { action: "labeled" },
         },

@@ -839,14 +839,19 @@ describe("WorkerRpcServer events.publish", () => {
     const { server } = makeServer({ eventBus: bus });
     const fake = connect(server);
 
-    const event = { name: "order.created", source: "shop", payload: { orderId: 1 }, id: "o-1" };
+    const event = {
+      name: "order.created",
+      source: "shop",
+      payload: { orderId: 1 },
+      id: "x".repeat(4096),
+    };
     const first = await rpc(fake, "events.publish", event);
     const again = await rpc(fake, "events.publish", event);
     await eventsHandedOn();
 
     expect(first.result).toEqual({ accepted: true });
     expect(again.result).toEqual({ accepted: true });
-    expect(received.map((e) => e.id)).toEqual(["o-1"]);
+    expect(received.map((e) => e.id)).toEqual([event.id]);
   });
 
   it("rejects a publish missing name or source and emits nothing", async () => {

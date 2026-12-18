@@ -24,6 +24,14 @@ describe("publish_event", () => {
     expect(publish).toHaveBeenCalledExactlyOnceWith(legacy);
   });
 
+  it("forwards a long id unchanged and rejects one beyond the Events limit", async () => {
+    const { action, publish } = setup();
+    const id = "x".repeat(4096);
+    expect((await action.execute({ topic: legacy.name, id })).status).toBe("ok");
+    expect((await action.execute({ topic: legacy.name, id: id + "x" })).status).toBe("error");
+    expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }));
+  });
+
   it("defaults to the app id and empty data", async () => {
     const { action, publish } = setup();
     await action.execute({ topic: legacy.name });

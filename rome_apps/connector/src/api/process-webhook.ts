@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import type { Logger } from "@rome-os/app-runtime";
+import type { ActionResult, Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
 import {
@@ -51,7 +50,7 @@ function busPayload(event: { provider: string; eventId: string; payloadJson: str
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
 }
 
-export type RunAction = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+export type RunAction = (name: string, args: Record<string, unknown>) => Promise<ActionResult>;
 
 /** An owed event older than this is abandoned rather than published, since a
  * routine fired for a day-old webhook (a stale PR review) does more harm than
@@ -65,7 +64,8 @@ export const MAX_EVENT_AGE_MS = 24 * 60 * 60_000;
  * `event-bus` trigger fire. The bus event's `name` is the event's topic, the
  * same string `POST /feeds` returned to the feed creator.
  *
- * A failed publish backs off (publishRetryDelayMs) and ends the drain. After
+ * A refused event backs off without blocking the next row. A thrown call
+ * (for example, no worker capacity) also ends the drain. After
  * MAX_PUBLISH_ATTEMPTS failures, or past MAX_EVENT_AGE_MS, an event is
  * abandoned with an error log. Delivery is at-least-once: a process that dies
  * between publishing and recording it publishes the event again once its
@@ -88,16 +88,18 @@ export async function publishPendingEvents(
       log.error("gave up publishing event to bus", { ...fields, reason: "expired" });
       continue;
     }
+    let result: ActionResult | undefined;
     try {
       const payload = busPayload(event);
-      await runAction(PUBLISH_EVENT_ACTION, {
+      result = await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
-        // A retry after a lost response must identify the same delivery.
-        // Hash the outbox key as for mail, since raw ids can exceed 200 characters.
-        id: createHash("sha256").update(event.eventId).digest("hex"),
+        id: event.eventId,
       });
+      if (result.status !== "ok") {
+        throw new Error(result.status === "error" ? result.error : result.status);
+      }
     } catch (err) {
       const failures = event.publishAttempts + 1;
       const error = err instanceof Error ? err.message : String(err);
@@ -114,6 +116,7 @@ export async function publishPendingEvents(
           error,
         });
       }
+      if (result) continue;
       return;
     }
     await repo.markPublished(event.eventId, now());
