@@ -142,7 +142,10 @@ data class CreatedTurn(val turnId: String? = null, val inputId: String? = null, 
 @Serializable
 data class ActiveTurn(val turnId: String, val status: String? = null, val quiet: Boolean? = null)
 
-/** One row of `GET /chat/sessions`: what a task card reads of its task chat. */
+/**
+ * One row of `GET /chat/sessions`, or one chat (`GET /chat/sessions/:id`): what a task card reads
+ * of its task chat, and what a chat reads of itself.
+ */
 @Serializable
 data class ChatSession(
     val id: String,
@@ -150,7 +153,20 @@ data class ChatSession(
     val running: Boolean? = null,
     /** The chat waits on the guardian (a question or an approval) and no turn runs. */
     val awaitingGuardian: Boolean? = null,
-)
+    /** The chat's read mark: an ISO time, or null when it was never read. */
+    val lastSeenActivityAt: String? = null,
+    /** Whether it follows the default provider; absent from an older server. */
+    val followsDefault: Boolean? = null,
+    /** The model it is pinned to while it does not follow the default. */
+    val pinnedModel: PinnedModel? = null,
+) {
+    /**
+     * What a chat that does not follow the default is pinned to, and who pinned it
+     * (docs/domains/agents.md#pinned-chat): `owner` (a pick in the model menu) or `kept`.
+     */
+    @Serializable
+    data class PinnedModel(val by: String = "kept", val providerId: String = "unknown", val selection: String? = null, val model: String? = null)
+}
 
 /** One routine of `GET /routines`, with only what a routine card reads. A routine is on unless `enabled` is `false`. */
 @Serializable

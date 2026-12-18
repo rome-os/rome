@@ -73,6 +73,10 @@ sealed interface Part {
     /** The guardian's answer to a card; `messageId` is the message that holds the card. */
     data class Answer(val toolUseId: String, val messageId: String?, val output: JsonElement) : Part
     data class ReplyTo(val quote: Quote) : Part
+    /** The provider a turn needed could not run (`provider_failure`): a card with the ways forward. */
+    data class ProviderFailure(val part: ProviderFailurePart) : Part
+    /** Unattended chats one provider failure stopped (`provider_outage`), in the main Chat. */
+    data class ProviderOutage(val part: ProviderOutagePart) : Part
     /** A part only the web draws (a connect card, an app's own component). */
     data object WebOnly : Part
     /** A part that draws nothing in the transcript. */
@@ -99,6 +103,8 @@ sealed interface Part {
             "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly
             "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
             "reply_to" -> value.str("messageId")?.let { ReplyTo(Quote(it, value.str("author"), value.str("name"), value.str("text").orEmpty())) }
+            "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly
+            "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly
             "comment", "turn_recap" -> Hidden
             else -> WebOnly
         }

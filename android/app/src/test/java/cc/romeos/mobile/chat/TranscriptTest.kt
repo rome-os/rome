@@ -161,7 +161,7 @@ class TranscriptTest {
             ),
         )
         assertTrue(out.none { it is Row.Error })
-        assertEquals(Row.Notice("s1:0", ModelSwitch.QuotaRanOut("Claude", "Codex")), out.last())
+        assertEquals(Row.Notice("s1:0", ModelSwitch.QuotaRanOut("Claude", "Codex").words), out.last())
         // With no switch after it, the stored error stays.
         val alone = rows(listOf(msg("e1", "assistant", """[{"type":"error","error":"quota","provider":"anthropic","reason":"quota_exhausted"}]""")))
         assertEquals(TurnError.Kind.Limit, (alone.single() as Row.Error).error.kind)

@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.R
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -51,6 +52,17 @@ sealed interface ModelSwitch {
     data class Unavailable(val from: String, val to: String) : ModelSwitch
     data class QuotaRanOut(val from: String, val to: String) : ModelSwitch
     data class Switched(val model: String) : ModelSwitch
+
+    /** The notice line's words. */
+    val words: Words
+        get() = when (this) {
+            is OneTurn -> Words(R.string.switch_one_turn, Words.Arg.Text(model))
+            is ModelLimit -> Words(R.string.switch_model_limit, Words.Arg.Text(fromModel), Words.Arg.Text(model))
+            is SignInFailed -> Words(R.string.switch_sign_in_failed, Words.Arg.Text(from), Words.Arg.Text(to))
+            is Unavailable -> Words(R.string.switch_unavailable, Words.Arg.Text(from), Words.Arg.Text(to))
+            is QuotaRanOut -> Words(R.string.switch_quota, Words.Arg.Text(from), Words.Arg.Text(to))
+            is Switched -> Words(R.string.switch_to, Words.Arg.Text(model))
+        }
 
     companion object {
         /** Null for a part without a model, which the web alone draws. */
