@@ -1,6 +1,6 @@
 name: publish_event
 type: system
-description: Publish a domain event onto Rome's in-memory event bus. Any routine with a matching event-bus trigger (same eventName) fires with the supplied payload. Useful for testing event-bus routines and as a producer surface until app-native producers are wired.
+description: Publish an event on a topic. Matching routines receive its data. Use topic, publisher and data. The older name, source and payload fields still work. Supply each field only once.
 complexity: simple
 speed: fast
 reliability: high
