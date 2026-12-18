@@ -2649,7 +2649,10 @@ async function main() {
     const receiver = kind
       ? mailboxReceivers.get(kind)
       : drain.targetAppId === "connector" && isLegacyGithub(event.headers)
-        ? githubHooks
+        ? connectorMailbox(
+            githubHooks,
+            appMailboxReceiver(appCatalog, relayDispatcher, "connector"),
+          )
         : undefined;
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {

@@ -6,6 +6,18 @@ import { createTestDb } from "../../test/db.js";
 import { githubAppReceiver } from "../github-app/receiver.js";
 import { connectorMailbox, isLegacyGithub } from "./legacy-mailbox.js";
 
+it("does not use a stale bare Connector target after its relay registration disappears", async () => {
+  const receive = rs.fn(async () => "taken" as const);
+  const stale = connectorMailbox({ receive }, null);
+  const request = {
+    method: "POST",
+    headers: { "X-GitHub-Event": "issues" },
+    body: Buffer.from("{}"),
+  };
+  expect(await stale.receive(request, new AbortController().signal)).toBe("rejected");
+  expect(receive).not.toHaveBeenCalled();
+});
+
 it("keeps other named paths and mail with the Connector even with GitHub headers", async () => {
   const receive = rs.fn(async () => "taken" as const);
   const fallback = rs.fn(async () => "rejected" as const);

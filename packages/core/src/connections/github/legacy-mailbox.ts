@@ -14,10 +14,12 @@ export function isLegacyGithub(headers: Record<string, string>): boolean {
 
 export function connectorMailbox<T extends Request>(
   github: Ingress,
-  fallback: { receive(request: T, signal: AbortSignal): Promise<MailboxAnswer> },
+  fallback: { receive(request: T, signal: AbortSignal): Promise<MailboxAnswer> } | null,
 ) {
   return {
     async receive(request: T, signal: AbortSignal): Promise<MailboxAnswer> {
+      // The live app registration can disappear before the drain reloads.
+      if (!fallback) return "rejected";
       const path = request.path ?? [];
       if (
         (path.length === 1 && path[0] === "github") ||
