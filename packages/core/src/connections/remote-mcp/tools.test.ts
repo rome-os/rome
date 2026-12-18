@@ -202,7 +202,13 @@ it("checks raw results and the declared receipt type", async () => {
   const run = async () => tools.run((await tools.list()).tools[0]!, {});
   respond({});
   expect(await run()).toHaveProperty("error");
-  alter({ outputSchema: { type: "object", properties: { receipt: { type: "string" } } } });
+  alter({
+    outputSchema: {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: { receipt: { type: "string" } },
+    },
+  });
   respond({ content: [], structuredContent: { receipt: 1 } });
   expect(await run()).toHaveProperty("error");
   respond({ content: [], structuredContent: { receipt: "ok" } });

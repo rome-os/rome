@@ -8,6 +8,7 @@ import { CallToolResultSchema, McpError, type Tool } from "@modelcontextprotocol
 import { readCatalog } from "../../remote-mcp/catalog.js";
 import { remoteFetch } from "../../remote-mcp/transport.js";
 
+/** Keep this object across token renewals. Abort and replace it when the server or authorization changes. */
 export type McpEndpoint = Readonly<
   { url: string; signal: AbortSignal } & (
     | { auth: "anonymous" }
@@ -26,7 +27,9 @@ function generation(endpoint: McpEndpoint) {
 }
 
 async function validOutput(schema: object, output: object) {
-  const ajv = createRequire(import.meta.url).resolve("ajv/dist/2020.js");
+  const draft7 =
+    "$schema" in schema && schema.$schema === "http://json-schema.org/draft-07/schema#";
+  const ajv = createRequire(import.meta.url).resolve(draft7 ? "ajv" : "ajv/dist/2020.js");
   const worker = new Worker(
     `
  const {workerData:{ajv,schema,output},parentPort}=require("node:worker_threads");
