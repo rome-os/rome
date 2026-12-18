@@ -74,7 +74,7 @@ fun ElementPickCard(pick: ElementPick, picture: Upload? = null) {
             .width(CardWidth)
             .onGloballyPositioned { hold.placed(it.positionInRoot().y, list) }
             .clip(CardShape)
-            .background(colors.selected)
+            .background(surfaceColors().elevated)
             .border(0.5.dp, colors.hair, CardShape),
     ) {
         if (picture != null) {

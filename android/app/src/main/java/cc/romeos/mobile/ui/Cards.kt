@@ -300,7 +300,7 @@ fun SettledLine(title: String, outcome: Outcome) {
 internal fun CardFrame(content: @Composable () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = CardDefaults.outlinedCardColors(containerColor = surfaceColors().elevated),
     ) {
         Column(Modifier.padding(16.dp)) { content() }
     }

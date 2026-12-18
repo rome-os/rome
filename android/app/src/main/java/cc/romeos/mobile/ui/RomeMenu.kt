@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
@@ -68,7 +69,11 @@ fun RomeMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
         groups.forEachIndexed { index, group ->
             if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, groups.size)) {
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(index, groups.size),
+                containerColor = surfaceColors().menu,
+                border = BorderStroke(0.5.dp, surfaceColors().glassEdge),
+            ) {
                 val labelled = index == 0 && label != null
                 if (labelled) {
                     MenuDefaults.DropdownMenuGroupLabel {

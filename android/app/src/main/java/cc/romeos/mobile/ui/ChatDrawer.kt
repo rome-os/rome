@@ -135,7 +135,7 @@ fun ChatDrawer(
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
 
-    DrawerContainer(pinned, colors.board) {
+    DrawerContainer(pinned, colors.board, colors.hair) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
             DrawerItem(
                 title = stringResource(R.string.chat),
@@ -228,13 +228,17 @@ fun ChatDrawer(
 
 /** The drawer's sheet, or pinned beside the page the same board without the sheet's shape, inside the system bars. */
 @Composable
-private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable () -> Unit) {
+private fun DrawerContainer(pinned: Boolean, color: Color, edge: Color, content: @Composable () -> Unit) {
     if (pinned) {
         Surface(color = color, modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(DrawerDefaults.windowInsets)) { content() }
         }
     } else {
-        ModalDrawerSheet(drawerContainerColor = color) { content() }
+        // A hairline on the edge over the page: in the dark no shadow shows there.
+        ModalDrawerSheet(
+            drawerContainerColor = color,
+            modifier = Modifier.border(0.5.dp, edge, DrawerDefaults.shape),
+        ) { content() }
     }
 }
 

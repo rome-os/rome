@@ -162,7 +162,7 @@ private fun ProviderButton(@StringRes title: Int, @DrawableRes mark: Int, enable
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = surfaceColors().elevated),
     ) {
         Image(painterResource(mark), contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.size(12.dp))

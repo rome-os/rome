@@ -76,7 +76,7 @@ internal fun FormSection(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(LocalFormCard.current ?: MaterialTheme.colorScheme.surfaceContainerLowest),
+                .background(LocalFormCard.current ?: surfaceColors().elevated),
             content = content,
         )
     }

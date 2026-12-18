@@ -209,7 +209,7 @@ private fun ConnectorMark(workspace: Workspace, kind: ConnectionKind, size: Dp) 
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .background(surfaceColors().elevated)
                     .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f), shape),
             ) {
                 Text(kind.name.trim().take(1).uppercase(), fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -51,7 +51,8 @@ private val Dark = darkColorScheme(
     onSurface = Color(0xFFF4F3EF),
     surfaceVariant = Color(0xFF1C1916),
     onSurfaceVariant = Color(0xFFB0A294),
-    surfaceContainerLowest = Color(0xFF050404),
+    // The page, not below it: in the dark nothing Rome draws sits under the page (`SurfaceColors`).
+    surfaceContainerLowest = Color(0xFF0B0907),
     surfaceContainerLow = Color(0xFF120F0D),
     surfaceContainer = Color(0xFF191513),
     surfaceContainerHigh = Color(0xFF1C1916),
@@ -98,9 +99,45 @@ fun RomeTheme(content: @Composable () -> Unit) {
 }
 
 /**
+ * The surfaces Rome stacks over the page, which Material's roles do not hold in the same order
+ * in both themes (iOS `Palette.elevated`, `glass`). Each sits above the page in both themes; in
+ * the dark they climb the shared neutral ramp an even step apart: page (`neutral-950`), a raised
+ * layer (`neutral-900`), a glass control (`neutral-750` at 88%), a menu (`neutral-700`).
+ * Material's `surfaceContainerLowest` is white in light but the darkest role in the dark, so a
+ * raised surface reads [elevated], never that role.
+ *
+ * - [elevated]: a layer raised off the page, such as the header's avatar disc and name tag, or a
+ *   card in a chat.
+ * - [glass]: a control floating over the page (the header's buttons, the composer, the status
+ *   capsule), with [glassEdge] around it, since a shadow does not show on a dark page.
+ * - [menu]: a menu's groups.
+ */
+@Immutable
+class SurfaceColors(val elevated: Color, val glass: Color, val glassEdge: Color, val menu: Color)
+
+private val LightSurfaces = SurfaceColors(
+    elevated = Color(0xFFFFFFFF),
+    glass = Color(0xE0FFFFFF),
+    glassEdge = Color(0xFFE3DCD1),
+    menu = Color(0xFFF1ECE5),
+)
+
+private val DarkSurfaces = SurfaceColors(
+    elevated = Color(0xFF1A130F),
+    glass = Color(0xE02A2522),
+    glassEdge = Color(0x1AFFFFFF),
+    menu = Color(0xFF37322F),
+)
+
+@Composable
+fun surfaceColors(): SurfaceColors = if (isSystemInDarkTheme()) DarkSurfaces else LightSurfaces
+
+/**
  * The drawer's own colors, which no Material role holds, from the iOS `Palette`: its board
- * (`drawer`), the account row's gear disc (`drawerField`), a selected row's card
- * (`elevated`) with its hairline and soft shadow, and the unread count's red (`unread`).
+ * (`drawer`), the account row's gear disc (`drawerField`), a selected row's card with its
+ * hairline and soft shadow, and the unread count's red (`unread`). In the dark the board is a
+ * step above the page and the selected row a step above the board, so the open drawer and the
+ * page behind it stay apart.
  */
 class DrawerColors(
     val board: Color,
@@ -121,9 +158,9 @@ private val LightDrawer = DrawerColors(
 )
 
 private val DarkDrawer = DrawerColors(
-    board = Color(0xFF050404),
-    field = Color(0xFF1E1A17),
-    selected = Color(0xFF191513),
+    board = Color(0xFF1A130F),
+    field = Color(0xFF2A2522),
+    selected = Color(0xFF2A2522),
     hair = Color(0x14FFFFFF),
     shadow = Color(0x4D000000),
     unread = Color(0xFFE80010),

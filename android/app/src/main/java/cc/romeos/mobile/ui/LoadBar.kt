@@ -145,7 +145,7 @@ private fun BarSurface(tint: Color, content: Color, modifier: Modifier = Modifie
     Surface(
         // A capsule at one line; two lines keep the same corners.
         shape = RoundedCornerShape(20.dp),
-        color = tint.compositeOver(MaterialTheme.colorScheme.surfaceContainerLowest),
+        color = tint.compositeOver(surfaceColors().elevated),
         contentColor = content,
         shadowElevation = 2.dp,
         modifier = modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
