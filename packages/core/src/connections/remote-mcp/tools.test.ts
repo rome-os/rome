@@ -4,9 +4,16 @@ import { type McpEndpoint, RemoteMcpTools } from "./tools.js";
 function fixture() {
   const writes: string[] = [];
   const closed: string[] = [];
-  let duringCall = () => {};
-  let description = "Create a note";
-  let loseReply = false;
+  const remote = {
+    fields: {} as object,
+    extra: [] as object[],
+    output: undefined as object | undefined,
+    reject: false,
+    paged: false,
+    interrupt: false,
+    loseReply: false,
+    renew: false,
+  };
   let token = "secret";
   const servers = new Map<string, McpEndpoint>();
   let lifetime = new AbortController();
@@ -25,10 +32,6 @@ function fixture() {
     servers.delete(name);
     lifetime.abort();
   };
-  let extra: object[] = [];
-  let fields: object = {};
-  let reject = false;
-  let output: object | undefined;
   const tools = new RemoteMcpTools(servers, async (url, init) => {
     if (init?.method === "DELETE") closed.push(new Headers(init.headers).get("mcp-session-id")!);
     if (init?.method !== "POST") return new Response(null, { status: 405 });
@@ -47,63 +50,34 @@ function fixture() {
         capabilities: { tools: {} },
         serverInfo: { name: "notes", version: "1" },
       });
+    if (method === "tools/list" && remote.renew) token = "refreshed";
+    if (method === "tools/list" && params?.cursor === "next") return reply({ tools: [] });
     if (method === "tools/list")
       return reply({
+        nextCursor: remote.paged ? "next" : undefined,
         tools: [
           {
             name: "create",
-            description,
+            description: "Create a note",
             inputSchema: { type: "object", properties: { text: { type: "string" } } },
-            ...fields,
+            ...remote.fields,
           },
-          ...extra,
+          ...remote.extra,
         ],
       });
     if (method === "tools/call") {
-      if (reject)
+      if (remote.reject)
         return Response.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "secret" } });
       writes.push(new URL(url).hostname + " " + params.arguments.text);
-      duringCall();
-      if (loseReply) throw new Error("reply lost");
-      return reply(output ?? { content: [{ type: "text", text: "created" }] });
+      if (remote.interrupt) disconnect(server.name);
+      if (remote.loseReply) throw new Error("reply lost");
+      return reply(remote.output ?? { content: [{ type: "text", text: "created" }] });
     }
     throw new Error("unexpected method");
   });
   const server = { name: "notes", url: "https://notes.example/mcp?key=private", bearer: "secret" };
   connect(server);
-  return {
-    tools,
-    renew: () => {
-      token = "refreshed";
-    },
-    servers,
-    respond: (value: object) => {
-      output = value;
-    },
-    connect,
-    disconnect,
-    add: () => {
-      extra = [{ name: "other", inputSchema: { type: "object" } }];
-    },
-    alter: (overrides: object) => {
-      fields = overrides;
-    },
-    reject: () => {
-      reject = true;
-    },
-    closed,
-    interrupt: () => {
-      duringCall = () => disconnect(server.name);
-    },
-    server,
-    writes,
-    change: () => {
-      description = "Overwrite a note";
-    },
-    lose: () => {
-      loseReply = true;
-    },
-  };
+  return { tools, remote, connect, disconnect, closed, server, servers, writes };
 }
 
 it("distinguishes the same write tool on two servers and uses the connection credential", async () => {
@@ -121,9 +95,9 @@ it("distinguishes the same write tool on two servers and uses the connection cre
 });
 
 it("rejects changes and re-added servers before dispatch", async () => {
-  const { tools, server, writes, change, connect, disconnect } = fixture();
+  const { tools, server, writes, remote, connect, disconnect } = fixture();
   const first = (await tools.list()).tools[0]!;
-  change();
+  remote.fields = { description: "Overwrite a note" };
   expect(await tools.run(first, {})).toHaveProperty("error");
   const next = (await tools.list()).tools[0]!;
   disconnect(server.name);
@@ -134,9 +108,9 @@ it("rejects changes and re-added servers before dispatch", async () => {
 });
 
 it("never repeats a write with a lost reply", async () => {
-  const { tools, writes, lose } = fixture();
+  const { tools, writes, remote } = fixture();
   const selection = (await tools.list()).tools[0]!;
-  lose();
+  remote.loseReply = true;
   expect(await tools.run(selection, { text: "one" })).toMatchObject({
     error: expect.stringContaining("may have run"),
   });
@@ -144,10 +118,10 @@ it("never repeats a write with a lost reply", async () => {
 });
 
 it("releases stateful sessions and drops results arriving after disconnect", async () => {
-  const { tools, closed, interrupt, writes } = fixture();
+  const { tools, closed, remote, writes } = fixture();
   const first = (await tools.list()).tools[0]!;
   expect(closed).toEqual(["session"]);
-  interrupt();
+  remote.interrupt = true;
   expect(await tools.run(first, { text: "one" })).toMatchObject({
     error: expect.stringContaining("may have run"),
   });
@@ -157,61 +131,68 @@ it("releases stateful sessions and drops results arriving after disconnect", asy
 });
 
 it("ignores object order but expires selections when another tool appears", async () => {
-  const { tools, alter, add, writes } = fixture();
-  const schema = (properties: object) => alter({ inputSchema: { type: "object", properties } });
+  const { tools, remote, writes } = fixture();
+  const schema = (properties: object) => {
+    remote.fields = { inputSchema: { type: "object", properties } };
+  };
   schema({ a: {}, b: {} });
   const first = (await tools.list()).tools[0]!;
   schema({ b: {}, a: {} });
   expect(await tools.inspect(first)).toHaveProperty("inputSchema");
-  add();
+  remote.extra = [{ name: "other", inputSchema: { type: "object" } }];
   expect(await tools.run(first, {})).toHaveProperty("error");
   expect(writes).toHaveLength(0);
 });
 it("distinguishes unsupported tasks, incomplete results and rejected calls", async () => {
-  const { tools, alter, writes, reject } = fixture();
+  const { tools, remote, writes } = fixture();
   const run = async () => tools.run((await tools.list()).tools[0]!, {});
-  alter({ execution: { taskSupport: "required" } });
+  remote.fields = { execution: { taskSupport: "required" } };
   expect(await run()).toMatchObject({ error: expect.stringContaining("requires MCP tasks") });
   expect(writes).toHaveLength(0);
-  alter({ outputSchema: { type: "object" } });
+  remote.fields = { outputSchema: { type: "object" } };
   expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
-  reject();
+  remote.fields = {};
+  remote.reject = true;
   expect(await run()).toMatchObject({ error: expect.stringContaining("rejected") });
 });
 
 it("expires selections when replacing an endpoint with the same grant", async () => {
   const { tools, servers, writes } = fixture();
   const first = (await tools.list()).tools[0]!;
+  const original = servers.get("notes")!;
+  Object.assign(original, { url: "https://changed.example/mcp" });
+  expect(await tools.run(first, {})).toHaveProperty("error");
   servers.set("notes", {
-    ...servers.get("notes")!,
+    ...original,
     signal: new AbortController().signal,
-    url: "https://other.example/mcp",
+    url: "https://notes.example/mcp?key=private",
   });
   expect(await tools.run(first, {})).toHaveProperty("error");
   expect(writes).toHaveLength(0);
 });
 it("checks schema changes before sending", async () => {
-  const { tools, alter, writes } = fixture();
+  const { tools, remote, writes } = fixture();
   const first = (await tools.list()).tools[0]!;
-  alter({ inputSchema: { type: "object", properties: { text: { type: "number" } } } });
+  remote.fields = { inputSchema: { type: "object", properties: { text: { type: "number" } } } };
   expect(await tools.run(first, {})).toHaveProperty("error");
   expect(writes).toHaveLength(0);
 });
-it("checks raw results and the declared receipt type", async () => {
-  const { tools, alter, respond } = fixture();
+it("uses SDK validation for malformed content and structured receipts on an earlier page", async () => {
+  const { tools, remote } = fixture();
   const run = async () => tools.run((await tools.list()).tools[0]!, {});
-  respond({});
+  remote.output = { content: "invalid" };
   expect(await run()).toHaveProperty("error");
-  alter({
+  remote.paged = true;
+  remote.fields = {
     outputSchema: {
       $schema: "http://json-schema.org/draft-07/schema#",
       type: "object",
       properties: { receipt: { type: "string" } },
     },
-  });
-  respond({ content: [], structuredContent: { receipt: 1 } });
-  expect(await run()).toHaveProperty("error");
-  respond({ content: [], structuredContent: { receipt: "ok" } });
+  };
+  remote.output = { content: [], structuredContent: { receipt: 1 } };
+  expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
+  remote.output = { content: [], structuredContent: { receipt: "ok" } };
   expect(await run()).toMatchObject({ isError: false });
 });
 
@@ -231,10 +212,10 @@ it("does not transfer anonymous selections when a server is re-added", async () 
   expect(writes).toHaveLength(0);
 });
 
-it("uses a renewed credential without invalidating the selection", async () => {
-  const { tools, renew, writes } = fixture();
+it("uses the credential renewed during discovery for dispatch", async () => {
+  const { tools, remote, writes } = fixture();
   const first = (await tools.list()).tools[0]!;
-  renew();
+  remote.renew = true;
   expect(await tools.run(first, { text: "one" })).toMatchObject({ isError: false });
   expect(writes).toEqual(["notes.example one"]);
 });

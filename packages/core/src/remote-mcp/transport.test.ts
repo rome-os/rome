@@ -36,7 +36,7 @@ it("bounds cumulative bytes across separate events", async () => {
       c.close();
     },
   });
-  await expect(limitResponse(new Response(stream), 14, true).text()).rejects.toThrow("too large");
+  await expect(limitResponse(new Response(stream), 14).text()).rejects.toThrow("too large");
 });
 
 it("rejects non-public DNS answers including the full benchmark range", () => {
@@ -53,7 +53,7 @@ it("rejects non-public DNS answers including the full benchmark range", () => {
 });
 
 it("cancels a stalled streamed call", async () => {
-  const response = limitResponse(new Response(new ReadableStream()), 100, false, 10);
+  const response = limitResponse(new Response(new ReadableStream()), 100, AbortSignal.timeout(10));
   await expect(response.text()).rejects.toThrow();
 });
 
@@ -124,4 +124,11 @@ it("checks the actual DNS result at socket creation", async () => {
   } finally {
     lookup.mockRestore();
   }
+});
+
+it("normalizes JSON before the SDK selects its parser", () => {
+  const response = limitResponse(
+    new Response("{}", { headers: { "content-type": 'Application/JSON; x="text/event-stream"' } }),
+  );
+  expect(response.headers.get("content-type")).toBe("application/json");
 });
