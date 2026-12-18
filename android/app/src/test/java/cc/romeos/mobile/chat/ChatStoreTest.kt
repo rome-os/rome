@@ -6,6 +6,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.OutgoingFile
+import cc.romeos.mobile.net.RomeJson
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -19,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.Dispatcher
@@ -38,10 +40,13 @@ import org.junit.Test
 
 class ChatStoreTest {
     private val server = MockWebServer()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Deliver socket events in order, as the main dispatcher does on the phone.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     /** While set, a read of the newest page waits for it. */
     @Volatile private var holdPage: CountDownLatch? = null
+    private val olderStarted = CountDownLatch(1)
+    @Volatile private var holdOlder: CountDownLatch? = null
     /** What a POST to a path answers; GETs answer an empty page. */
     private val answers = mutableMapOf<String, ArrayDeque<MockResponse>>()
 
@@ -51,7 +56,13 @@ class ChatStoreTest {
                 requests += request
                 val path = request.url.encodedPath
                 if (path.endsWith("/messages")) holdPage?.await(10, TimeUnit.SECONDS)
-                answers[path]?.removeFirstOrNull()?.let { return it }
+                answers[path]?.removeFirstOrNull()?.let {
+                    if (request.url.queryParameter("before") != null) {
+                        olderStarted.countDown()
+                        holdOlder?.await(10, TimeUnit.SECONDS)
+                    }
+                    return it
+                }
                 if (path == "/ws/events") return MockResponse.Builder().webSocketUpgrade(socketListener).build()
                 return when {
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
@@ -103,9 +114,9 @@ class ChatStoreTest {
 
     private fun kept(vararg ids: String) = ids.map { ChatMessage(it, "c1", "t1", "assistant", "[{\"type\":\"text\",\"content\":\"$it\"}]", "2026-12-17T10:00:00Z") }
 
-    private fun page(vararg ids: String): MockResponse {
+    private fun page(vararg ids: String, cursor: String? = "older"): MockResponse {
         val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
-        return json("""{"messages":[${ids.joinToString(",") { """{"id":"$it","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-17T10:00:00Z"}""" }}],"nextCursor":"older"}""")
+        return json("""{"messages":[${ids.joinToString(",") { """{"id":"$it","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-17T10:00:00Z"}""" }}],"nextCursor":${JsonPrimitive(cursor)}}""")
     }
 
     private fun ids(store: ChatStore) = store.state.value.rows.filterIsInstance<Row.AgentText>().map { it.messageId }
@@ -133,9 +144,90 @@ class ChatStoreTest {
         store.stop()
     }
 
-    private fun insert(id: String) = socket!!.send(
-        """{"type":"event","topic":"chat.session:c1","event":"message_insert","data":{"id":"$id","sessionId":"c1","turnId":"t2","role":"assistant","content":"[{\"type\":\"text\",\"content\":\"$id\"}]","createdAt":"2026-12-17T10:01:00Z"}}""",
-    )
+    private fun insert(id: String, text: String = id, rewritten: Boolean? = null) {
+        val flag = rewritten?.let { ""","rewritten":$it""" }.orEmpty()
+        val data = """{"id":"$id","sessionId":"c1","turnId":"t2","role":"assistant","content":"[{\"type\":\"text\",\"content\":\"$text\"}]","createdAt":"2026-12-17T10:01:00Z"$flag}"""
+        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"message_insert","data":$data}""")
+    }
+
+    @Serializable
+    private data class Fixture(val initial: List<String>, val steps: List<Step>) {
+        @Serializable
+        data class Step(val id: String, val rewritten: Boolean? = null, val ids: List<String>, val arrivals: Int)
+    }
+
+    @Test fun sharedLiveMessages() = runBlocking {
+        val fixture = RomeJson.decodeFromString<Fixture>(File("../../tests/fixtures/chat-messages.json").readText())
+        answer(MESSAGES, page(*fixture.initial.toTypedArray()))
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } && requests.any { it.url.encodedPath == readPath } }
+        for ((i, step) in fixture.steps.withIndex()) {
+            insert(step.id, "edit $i", step.rewritten)
+            // A following event tells us the socket delivered even an ignored rewrite.
+            val writing = i % 2 == 0
+            socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"message_writing","data":{"sessionId":"c1","writing":$writing}}""")
+            waitFor { store.state.value.writing == writing }
+            assertEquals(step.ids, ids(store))
+            assertEquals(step.arrivals, store.state.value.arrivals)
+            if (step.id in step.ids) {
+                val row = store.state.value.rows.filterIsInstance<Row.AgentText>().single { it.messageId == step.id }
+                assertEquals("edit $i", row.text)
+            }
+            if (step.arrivals == 0) assertEquals(1, requests.count { it.url.encodedPath == readPath })
+        }
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(fixture.steps.last().ids, cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    @Test fun aRewriteCanReachOnlyTheReplyChain() = runBlocking {
+        answer(MESSAGES, page("anchor"))
+        answer("$MESSAGES/anchor/thread", json("""{"messages":[
+            {"id":"older","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"anchor"}
+        ],"hasOlder":false,"hasNewer":false}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        store.openThread("anchor", "anchor:0", "anchor")
+        insert("older", "edited", rewritten = true)
+        waitFor { store.state.value.thread?.rows?.any { it is Row.AgentText && it.text == "edited" } == true }
+        assertEquals(listOf("anchor"), ids(store))
+        assertEquals(0, store.state.value.arrivals)
+        store.stop()
+    }
+
+    @Test fun refreshInvalidatesAnOlderPage() = stalePage(jump = false)
+
+    @Test fun jumpingToAQuoteInvalidatesAnOlderPage() = stalePage(jump = true)
+
+    private fun stalePage(jump: Boolean) = runBlocking {
+        val release = CountDownLatch(1)
+        holdOlder = release
+        val latest = if (jump) listOf("b", "a") else listOf("b", "c")
+        answer(MESSAGES, page("a"), page("stale"), page(*latest.toTypedArray(), cursor = "fresh"), page("earlier", cursor = null))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.hasOlder }
+        store.loadOlder()
+        try {
+            assertTrue(olderStarted.await(5, TimeUnit.SECONDS))
+            if (jump) assertTrue(store.reveal("b")) else store.refresh()
+            waitFor { ids(store) == latest }
+        } finally {
+            release.countDown()
+        }
+        waitFor { !store.state.value.loadingOlder }
+        assertEquals(latest, ids(store))
+        store.loadOlder()
+        waitFor { !store.state.value.loadingOlder }
+        assertEquals("fresh", requests.last { it.url.encodedPath == MESSAGES }.url.queryParameter("before"))
+        assertEquals(listOf("earlier") + latest, ids(store))
+        assertFalse(store.state.value.hasOlder)
+        store.stop()
+    }
 
     @Test fun aLiveReplyWhileTheFirstReadIsOutStaysWhenAnOlderPageLands() = runBlocking {
         cache().apply { save("c1", kept("k1", "deleted")) }.close()

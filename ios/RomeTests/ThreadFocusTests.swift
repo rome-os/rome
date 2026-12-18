@@ -182,6 +182,38 @@ import Testing
         #expect(backend.threadReads.count == 2)
     }
 
+    @Test func rewritesStayInTheWindowThatHoldsTheMessage() async throws {
+        let backend = FakeBackend()
+        backend.stored = [message("anchor")]
+        var older = message("older")
+        older.reaction = "👍"
+        older.status = "working"
+        backend.threadPages["open"] = ThreadPage(messages: [older, message("anchor")], hasOlder: false, hasNewer: false)
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        defer { store.stop() }
+        for _ in 0..<100 where !store.loaded { try await Task.sleep(for: .milliseconds(10)) }
+        let topic = LiveTopic.chat("concierge")
+        backend.duringThreadFetch = {
+            backend.bus.emit(topic, .messageInsert(self.message("absent"), rewritten: true))
+            backend.bus.emit(topic, .messageInsert(self.message("older", text: "edited"), rewritten: true))
+            backend.bus.emit(topic, .messageInsert(self.message("new")))
+            backend.bus.emit(topic, .messageInsert(self.message("new", text: "updated"), rewritten: true))
+        }
+        await store.openThread(from: "anchor", row: "anchor:0", original: "root")
+        let thread = try #require(store.threadFocus?.transcript)
+        #expect(thread.message("older")?.content == "edited")
+        #expect(thread.message("older")?.reaction == "👍")
+        #expect(thread.message("new")?.content == "updated")
+        backend.bus.emit(topic, .messageInsert(message("older", text: "again"), rewritten: true))
+        backend.bus.emit(topic, .messageInsert(message("missing"), rewritten: true))
+        #expect(thread.message("older")?.content == "again")
+        #expect(thread.message("older")?.status == "working")
+        #expect(thread.messages.map(\.id) == ["older", "anchor", "new"])
+        #expect(store.messages.map(\.id) == ["anchor", "new"])
+        #expect(store.arrivals == 1)
+    }
+
     @Test func memoryIsVisibleBeforeReadAndHydrationKeepsLocalLiveRows() async {
         let backend = FakeBackend()
         let local = message("m", text: "cached")

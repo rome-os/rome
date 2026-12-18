@@ -35,6 +35,24 @@ class ThreadFocusTest {
         assertTrue(focus.hasNewer)
     }
 
+    @Test fun editsDuringTheFirstReadOnlyReplaceMessagesInTheWindow() {
+        val anchor = msg("anchor", "a")
+        val older = msg("older", "a").copy(reaction = "👍", status = "working")
+        val focus = ThreadFocus("anchor", "a", "a", "anchor:0", listOf(anchor))
+        focus.receive(msg("absent", "a"), rewritten = true)
+        val revision = msg("older", "a", text = "edited")
+        focus.receive(revision, rewritten = true)
+        focus.receive(msg("new", "a"))
+        val edited = msg("new", "a", text = "updated")
+        focus.receive(edited, rewritten = true)
+        focus.hydrate(ThreadPage(listOf(older, anchor), hasOlder = false, hasNewer = false))
+        assertEquals(listOf(older.copy(content = revision.content), anchor, edited), focus.messages)
+        assertFalse(focus.receive(msg("missing", "a"), rewritten = true))
+        assertTrue(focus.receive(msg("older", "a", text = "again"), rewritten = true))
+        assertEquals("working", focus.messages.first().status)
+        assertEquals(listOf("older", "anchor", "new"), ids(focus))
+    }
+
     @Test fun aLiveMessageJoinsOnlyWhileTheWindowHoldsTheEnd() {
         val focus = ThreadFocus("b", "a", "a", "b:0", listOf(msg("a", "a"), msg("b", "a")))
         focus.hydrate(ThreadPage(listOf(msg("a", "a"), msg("b", "a")), hasOlder = false, hasNewer = true))

@@ -409,7 +409,7 @@ class ChatStore(
         var stalled = 0
         while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
             val before = messages.size
-            loadOlderNow()
+            beginOlder()?.let { loadOlderNow(it) }
             if (messages.size == before) {
                 stalled += 1
                 delay(150)
@@ -494,26 +494,30 @@ class ChatStore(
     }
 
     fun loadOlder() {
-        if (cursor == null || _state.value.loadingOlder) return
-        _state.update { it.copy(loadingOlder = true) }
-        scope.launch { loadOlderNow(started = true) }
+        val before = beginOlder() ?: return
+        scope.launch { loadOlderNow(before) }
     }
 
-    private suspend fun loadOlderNow(started: Boolean = false) {
-        val before = cursor ?: return
-        if (!started) {
-            if (_state.value.loadingOlder) return
-            _state.update { it.copy(loadingOlder = true) }
-        }
+    private fun beginOlder(): String? {
+        val before = cursor ?: return null
+        if (_state.value.loadingOlder) return null
+        _state.update { it.copy(loadingOlder = true) }
+        return before
+    }
+
+    private suspend fun loadOlderNow(before: String) {
         try {
             val page = api.messages(sessionId, before = before)
+            // A refresh or a jump to a quote may have moved the start of the history.
+            if (cursor != before) return
             messages = Transcript.prepend(messages, page.messages)
             cursor = page.nextCursor
+            summarizeUnread()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+        } finally {
+            publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
         }
-        summarizeUnread()
-        publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
     }
 
     /**
@@ -996,16 +1000,17 @@ class ChatStore(
         when (event) {
             is LiveEvent.MessageInsert -> if (event.message.sessionId == sessionId) {
                 val held = messages.firstOrNull { it.id == event.message.id }
-                // A live insert leaves the marks out: keep the ones already known.
-                val message = event.message.copy(
-                    reaction = event.message.reaction ?: held?.reaction,
-                    status = event.message.status ?: held?.status,
-                )
+                val message = if (held == null) event.message else event.message.keepingMarks(held)
+                // The reply chain may hold a message outside the chat's loaded pages.
+                val threadChanged = thread?.receive(message, rewritten = event.rewritten) == true
+                if (event.rewritten && held == null) {
+                    if (threadChanged) publish { it }
+                    return
+                }
                 messages = Transcript.mergeLive(messages, message)
-                thread?.receive(message)
                 val arrived = held == null && !message.isUser && !message.isTrace
                 publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
-                if (!message.isUser) markRead()
+                if (!event.rewritten && !message.isUser) markRead()
             }
             is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
             is LiveEvent.Running -> if (event.sessionId == sessionId) {

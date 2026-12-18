@@ -6,6 +6,10 @@ import java.time.ZoneId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+/** Live messages can omit the reaction and status already shown on the phone. */
+internal fun ChatMessage.keepingMarks(held: ChatMessage): ChatMessage =
+    copy(reaction = reaction ?: held.reaction, status = status ?: held.status)
+
 /** A message the guardian sent that is not stored yet, or that failed to go out. */
 data class PendingSend(
     val id: String,

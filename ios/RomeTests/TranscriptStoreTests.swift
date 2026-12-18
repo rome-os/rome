@@ -1014,6 +1014,51 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.messages.map(\.id) == ["z-recap", "a-card"])
     }
 
+    @Test func sharedLiveMessages() async throws {
+        struct Fixture: Decodable {
+            struct Step: Decodable {
+                let id: String
+                let rewritten: Bool?
+                let ids: [String]
+                let arrivals: Int
+            }
+            let initial: [String]
+            let steps: [Step]
+        }
+        let file = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "tests/fixtures/chat-messages.json")
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+        let backend = FakeBackend()
+        backend.stored = fixture.initial.map {
+            ChatMessage(id: $0, sessionId: "task", role: "assistant", content: "[]", createdAt: "2026-12-17T10:00:00Z",
+                        reaction: "👍", status: "working")
+        }
+        let store = TranscriptStore(sessionId: "task", kind: .task, backend: backend)
+        store.start()
+        defer { store.stop() }
+        for _ in 0..<100 where !store.loaded { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(store.loaded)
+        for (i, step) in fixture.steps.enumerated() {
+            let flag = step.rewritten.map { ",\"rewritten\":\($0)" } ?? ""
+            let frame = """
+            {"type":"event","topic":"chat.session:task","event":"message_insert","data":{"id":"\(step.id)","sessionId":"task","role":"assistant","content":"edit \(i)","createdAt":"2026-12-17T10:00:00Z"\(flag)}}
+            """
+            guard case .event(let topic, let event)? = LiveEventsSocket.frame(frame) else {
+                Issue.record("Failed to decode step \(i)")
+                return
+            }
+            backend.bus.emit(topic, event)
+            #expect(store.messages.map(\.id) == step.ids)
+            #expect(store.arrivals == step.arrivals)
+            if step.ids.contains(step.id) {
+                #expect(store.messages.first { $0.id == step.id }?.content == "edit \(i)")
+            }
+        }
+        #expect(store.messages.first?.reaction == "👍")
+        #expect(store.messages.first?.status == "working")
+    }
+
     @Test func pagesMergeByPositionNotByTime() async {
         // Times that run against the server's order decide nothing.
         func row(_ id: String, second: Double, role: String = "assistant") -> ChatMessage {
@@ -1093,6 +1138,21 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
         #expect(store.messages.map(\.id) == ["owner-a", "owner-b", "answer-a", "trace-a", "answer-b"])
     }
 
+    @Test func jumpingToACardInvalidatesTheOlderPage() async {
+        let backend = backendWithLongChat()
+        let store = TranscriptStore(sessionId: "task", kind: .task, backend: backend)
+        await store.reload()
+        backend.duringOlderFetch = {
+            backend.servedPages[nil] = MessagePage(messages: Array(backend.stored.dropFirst(5)), nextCursor: "m5")
+            await store.revealCard("m5")
+            backend.servedPages.removeAll()
+        }
+        await store.loadOlder()
+        #expect(store.messages.first?.id == "m5")
+        await store.loadOlder()
+        #expect(store.messages == backend.stored)
+    }
+
     @Test func olderPageFromBeforeAGapIsDropped() async {
         let backend = backendWithLongChat()
         let store = TranscriptStore(sessionId: "task", kind: .task, backend: backend)
@@ -1108,6 +1168,9 @@ private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessag
 
         #expect(store.messages.allSatisfy { Int($0.id.dropFirst())! >= 100 })
         #expect(store.hasOlder)
+        await store.loadOlder()
+        #expect(store.messages.map(\.id) == backend.stored.map(\.id))
+        #expect(!store.hasOlder)
     }
 }
 
