@@ -336,7 +336,12 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
   });
 
   it("refuses an answer without both lists, so no status reads it as bound nowhere", async () => {
-    for (const body of [{}, { servers: [] }, null]) {
+    for (const body of [
+      {},
+      { servers: [] },
+      null,
+      { servers: [{ serverName: "Lab" }], users: [] },
+    ]) {
       const refused = await answering(200, body)
         .cloud.bindings()
         .catch((error: unknown) => error);

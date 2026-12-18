@@ -242,7 +242,7 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
         throw refuse("invalid_response", undefined, 200);
       }
       const { servers, users } = data;
-      return {
+      const bindings = {
         servers: servers.flatMap((row: Record<string, unknown>) =>
           isString(row?.serverId)
             ? [
@@ -261,6 +261,13 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
             : [],
         ),
       };
+      // Rows none of which can be read say nothing either: only lists that
+      // are empty mean bound nowhere.
+      const readNone = bindings.servers.length === 0 && bindings.users.length === 0;
+      if (readNone && servers.length + users.length > 0) {
+        throw refuse("invalid_response", undefined, 200);
+      }
+      return bindings;
     },
     async removeServer(serverId) {
       const data = (await worker(`/v1/bindings/${encodeURIComponent(serverId)}`, "DELETE")) as {
