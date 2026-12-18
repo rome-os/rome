@@ -334,6 +334,10 @@ function changesBase(event) {
   return ["base_ref_changed", "automatic_base_change_succeeded"].includes(event.event);
 }
 
+function workflowFile(run) {
+  return run.path.replace(/^\.github\/workflows\//, "").replace(/@(?:refs\/heads\/)?main$/, "");
+}
+
 export function pendingForHead(runs, pr, events = []) {
   // GitHub rewrites old run links to show the current base. Keep the names
   // of checks that ran, but accept only results newer than the retarget.
@@ -342,8 +346,7 @@ export function pendingForHead(runs, pr, events = []) {
   const workflows = new Map();
   for (const run of runs) {
     if (!matchesHead(run, pr)) continue;
-    const path = run.path.replace(/^\.github\/workflows\//, "");
-    const name = path.replace(/@(?:refs\/heads\/)?main$/, "");
+    const name = workflowFile(run);
     if (name === "merge-gate.yml" || name === "merge-gate-recheck.yml") continue;
     required.delete(name);
     // Run numbers are comparable only within one workflow.
@@ -371,7 +374,7 @@ export const recheckedWorkflows = [
   "Android CI",
   "iOS CI",
 ];
-export async function pendingChecks(pr, read = github, events = [], wait = null) {
+export async function pendingChecks(pr, read = github, events = []) {
   const runs = [];
   const ids = new Set();
   let expected;
@@ -393,22 +396,12 @@ export async function pendingChecks(pr, read = github, events = [], wait = null)
     }
     if (runs.length === total_count) {
       const pending = pendingForHead(runs, pr, events);
-      if (
-        wait &&
-        runs.some(
-          (run) =>
-            matchesHead(run, pr) &&
-            run.status !== "completed" &&
-            !recheckedWorkflows.includes(run.name) &&
-            pending.includes(
-              run.path
-                .replace(/^\.github\/workflows\//, "")
-                .replace(/@(?:refs\/heads\/)?main$/, ""),
-            ),
-        ) &&
-        (await wait())
-      ) {
-        return pendingChecks(pr, read, events, wait);
+      // A retry after a green result would otherwise be invisible to main.
+      for (const run of runs) {
+        if (!matchesHead(run, pr) || recheckedWorkflows.includes(run.name)) continue;
+        const path = workflowFile(run);
+        if (path === "merge-gate.yml" || path === "merge-gate-recheck.yml") continue;
+        pending.push(`register the workflow for ${path} in the recheck on main first`);
       }
       return pending;
     }
@@ -480,15 +473,9 @@ async function main() {
     );
     return { ...judge({ pr, files, reviews, writers, releasedBy }), reviews, events };
   };
-  const deadline = Date.now() + 30 * 60_000;
-  const waitForUnlisted = async () => {
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 30_000));
-    return true;
-  };
   const { verdict, hold, reasons, pending } = await judgeAfterChecks(
     readVerdict,
-    (events) => pendingChecks(pr, github, events, waitForUnlisted),
+    (events) => pendingChecks(pr, github, events),
     readSnapshot,
   );
   // The files and reviews were read after the PR. A push or a new base in

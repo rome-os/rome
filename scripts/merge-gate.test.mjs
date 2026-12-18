@@ -614,7 +614,7 @@ test("every PR workflow that the gate waits for can trigger a recheck", () => {
   }
 });
 
-test("a renamed workflow can finish without a listener on main", async () => {
+test("a renamed workflow stays blocked across retries until main can observe them", async () => {
   const pr = { number: 8, head: { sha: HEAD } };
   const run = {
     event: "pull_request",
@@ -624,7 +624,7 @@ test("a renamed workflow can finish without a listener on main", async () => {
     conclusion: "success",
     run_number: 1,
   };
-  let waits = 0;
+  let conclusion = "failure";
   const read = async () => ({
     total_count: 2,
     workflow_runs: [
@@ -634,20 +634,13 @@ test("a renamed workflow can finish without a listener on main", async () => {
         id: 2,
         name: "Next CI",
         path: ".github/workflows/ci.yml",
-        status: waits ? "completed" : "in_progress",
+        conclusion,
       },
     ],
   });
-  assert.deepEqual(
-    await pendingChecks(pr, read, [], async () => {
-      waits++;
-      return true;
-    }),
-    [],
-  );
-  assert.equal(waits, 1);
-  waits = 0;
-  assert.deepEqual(await pendingChecks(pr, read, [], async () => false), ["ci.yml"]);
+  for (conclusion of ["failure", "success", "failure"]) {
+    assert.match((await pendingChecks(pr, read)).join(" "), /register the workflow for ci.yml/);
+  }
 });
 
 test("the matching title run can be on page two", async () => {
@@ -663,8 +656,13 @@ test("the matching title run can be on page two", async () => {
   const read = async (path) => ({
     total_count: 101,
     workflow_runs: path.endsWith("&page=1")
-      ? Array.from({ length: 100 }, (_, id) => ({ ...green, id, path: ".github/workflows/ci.yml" }))
-      : [{ ...green, id: 100, path: ".github/workflows/pr-title.yml" }],
+      ? Array.from({ length: 100 }, (_, id) => ({
+          ...green,
+          id,
+          name: "CI",
+          path: ".github/workflows/ci.yml",
+        }))
+      : [{ ...green, id: 100, name: "PR title", path: ".github/workflows/pr-title.yml" }],
   });
   assert.deepEqual(await pendingChecks(pr, read), []);
   for (const overlap of [true, false]) {

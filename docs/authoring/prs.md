@@ -149,6 +149,8 @@ A released PR stays released when its agent pushes again: the owner approved a d
 
 **The gate is green when the owner's word is `ordinary` or `released`, and the head commit passed.** The latest CI and PR title runs for this PR and head against `main` must also succeed. The gate also waits for each path-specific PR workflow that ran for this head. Each start and completion triggers a recheck. If a stacked PR moves to `main` without a CI run, push a commit or close and reopen the PR to start CI. A release does not replace the review: the owner does not read the fixes that follow it, so the bot still approves the last commit.
 
+GitHub matches workflow names against the listener on `main`. Before you add or rename a PR workflow, land its new name in both the `workflows` list in `merge-gate-recheck.yml` and `recheckedWorkflows` in `scripts/merge-gate.mjs`. Keep the old name while open PRs use it. The trial gate blocks an unknown name even after a successful retry. Once the listener reaches `main`, rerun the gate.
+
 The gate judges again after every event that can change either state: a push, a review, either label, a new base, and a draft's state. A hold stops a PR that has not merged yet. GitHub merges a PR the moment its checks are green, so to stop one that is about to merge, turn its auto-merge off.
 
 An agent adds `human-approved` or removes `needs-human` only when its owner said to merge that PR. GitHub cannot tell an owner from their agent, since both use one account, so this rule holds only because agents keep it.
