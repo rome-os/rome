@@ -8,6 +8,7 @@ import {
   calendarAdapter,
 } from "../adapters/googlecalendar/index.js";
 import { LINEAR_COMMENT_CREATED } from "../adapters/linear/index.js";
+import { stripeAdapter } from "../adapters/stripe/index.js";
 import type { WatchEnv } from "../types.js";
 import { armsWatch } from "./composio.js";
 
@@ -79,7 +80,7 @@ describe("armsWatch for a workspace-wide trigger", () => {
   });
 });
 
-describe("unarmedKinds", () => {
+describe("Composio adapters", () => {
   const env = (active: () => Promise<ActiveTrigger[]>): WatchEnv => ({
     app: {} as AppActionRuntimeDeps,
     relayDepositUrl: async () => "https://relay.example/h/mbox",
@@ -93,6 +94,29 @@ describe("unarmedKinds", () => {
       webhookTarget: async () => "ours",
       ensureTriggers: async () => ({ ok: true, subscription: "active" }),
     },
+  });
+
+  it("arms only the requested Stripe trigger in preview and live modes", async () => {
+    const context = env(async () => []);
+    const calls: unknown[] = [];
+    context.composio.ensureTriggers = async (...args) => {
+      calls.push(args);
+      return { ok: true, subscription: "active" };
+    };
+    for (const dryRun of [true, false]) {
+      await stripeAdapter.ensureEvent(context, {
+        eventName: "provider:event:stripe.stripe_charge_failed",
+        filter: [],
+        dryRun,
+      });
+    }
+    expect(calls).toEqual(
+      [true, false].map((dryRun) => [
+        { toolkit: "stripe", label: "Stripe" },
+        [{ toolkit: "stripe", slug: "STRIPE_CHARGE_FAILED", config: {} }],
+        dryRun,
+      ]),
+    );
   });
 
   // Each Calendar trigger, armed for the connected account with this app's config.

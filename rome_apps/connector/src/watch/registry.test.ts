@@ -16,7 +16,7 @@ import { eventNameOf } from "./shared/event.js";
 
 const WATCHABLES = ADAPTERS.map((adapter) => adapter.catalog);
 /** Adapters whose events are each declared by exact name. */
-const exact = ADAPTERS.filter((a) => !a.events.some((pattern) => pattern.endsWith("*")));
+const exact = EVENT_ADAPTERS.filter((a) => !a.events.some((pattern) => pattern.endsWith("*")));
 
 interface EventSource {
   events: string;
@@ -76,11 +76,11 @@ describe("the watch catalog", () => {
     ]);
   });
 
-  it("declares exactly the Composio events each source's kinds listen on, each by name", async () => {
+  it("declares exactly the events each adapter can subscribe to by name", async () => {
     const sources = await declaredSources();
-    for (const { catalog: watchable } of exact) {
+    for (const watchable of exact) {
       const declared = sources.filter((s) => s.events.includes(`:${watchable.source}.`));
-      const listened = watchable.kinds.flatMap((kind) => kind.triggers).map(eventNameOf);
+      const listened = watchable.events;
       expect({ source: watchable.source, events: declared.map((s) => s.events).sort() }).toEqual({
         source: watchable.source,
         events: [...new Set(listened)].sort(),
@@ -132,6 +132,8 @@ describe("retired sources", () => {
     expect(followedAdapterOf("github")).toBeUndefined();
     expect(adapterOf("github")).not.toHaveProperty("normalize");
     expect(adapterOf("github")).not.toHaveProperty("ensure");
+    expect(adapterOf("stripe")).not.toHaveProperty("normalize");
+    expect(followedAdapterOf("stripe")).toBeUndefined();
     expect(followedAdapterOf("google")?.source).toBe("google");
     expect(isRetired("nowhere")).toBe(false);
   });
