@@ -217,7 +217,9 @@ function Changes({ changes }: { changes: GithubChanges }) {
   const deletions = number.format(changes.deletions);
   return (
     <span data-changes className="flex shrink-0 items-center gap-2 text-aux tabular-nums">
-      <span className="sr-only">{t("linkPreview.changes", { additions, deletions })}</span>
+      <span className="sr-only">
+        {t("linkPreview.changes", { count: changes.additions, additions, deletions })}
+      </span>
       <span aria-hidden className="text-success-fg">
         +{additions}
       </span>

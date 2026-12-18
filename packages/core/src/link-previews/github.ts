@@ -13,7 +13,8 @@ const REQUEST_TIMEOUT_MS = 5_000;
 /** The thing on GitHub a link names. */
 export type GithubTarget =
   | { kind: "repo"; owner: string; repo: string }
-  | { kind: "item"; owner: string; repo: string; number: number }
+  /** `pull`: the link said `pull`, so it most likely names a pull request. */
+  | { kind: "item"; owner: string; repo: string; number: number; pull: boolean }
   | { kind: "commit"; owner: string; repo: string; sha: string };
 
 // https://github.com/<owner> allows letters, digits and single hyphens.
@@ -47,7 +48,7 @@ export function githubTargetOf(href: string): GithubTarget | null {
     return SHA.test(subId) ? { kind: "commit", owner, repo, sha: subId.toLowerCase() } : null;
   }
   if ((section === "issues" || section === "pull") && id && NUMBER.test(id)) {
-    return { kind: "item", owner, repo, number: Number(id) };
+    return { kind: "item", owner, repo, number: Number(id), pull: section === "pull" };
   }
   if (section === "commit" && id && SHA.test(id)) {
     return { kind: "commit", owner, repo, sha: id.toLowerCase() };
@@ -77,36 +78,69 @@ export async function readGithubTarget(
   fetchImpl: typeof fetch,
 ): Promise<GithubRead> {
   const repoPath = `/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
-  // A commit is read with one changed file a page, since `/commits/{sha}`
-  // otherwise lists up to 300 of them, sometimes megabytes. Its `stats` still
-  // count every file.
-  const path =
-    target.kind === "item"
-      ? `${repoPath}/issues/${target.number}`
-      : target.kind === "commit"
-        ? `${repoPath}/commits/${target.sha}?per_page=1`
-        : repoPath;
-  const answer = await getJson(path, token, fetchImpl);
-  if (answer.result !== "body") return answer;
   const repo = `${target.owner}/${target.repo}`;
-  const preview =
-    target.kind === "item"
-      ? issuePreview(answer.body, repo)
-      : target.kind === "commit"
-        ? commitPreview(answer.body, repo, target.sha)
-        : repoPreview(answer.body);
-  if (!preview) return { result: "gone" };
-  // GitHub's issue endpoint has no line counts: a pull request's come from
-  // its own endpoint, and the card goes without them when that one fails.
-  if (preview.kind === "github_pull") {
-    const pull = await getJson(`${repoPath}/pulls/${preview.number}`, token, fetchImpl);
-    const changes = pull.result === "body" ? changesOf(pull.body) : null;
-    if (changes) preview.changes = changes;
-  }
-  return { result: "found", preview };
+  const get = (path: string) => getJson(`${repoPath}${path}`, token, fetchImpl);
+  if (target.kind === "item") return readItem(target.number, target.pull, repo, get);
+  if (target.kind === "commit") return readCommit(target.sha, repo, get);
+  return found(await get(""), repoPreview);
 }
 
-type GithubAnswer = { result: "body"; body: unknown } | Exclude<GithubRead, { result: "found" }>;
+type Get = (path: string) => Promise<GithubAnswer>;
+
+function found(answer: GithubAnswer, preview: (body: unknown) => LinkPreview | null): GithubRead {
+  if (answer.result !== "body") return answer.result === "gone" ? { result: "gone" } : answer;
+  const read = preview(answer.body);
+  return read ? { result: "found", preview: read } : { result: "gone" };
+}
+
+/**
+ * An issue or a pull request. GitHub's issue endpoint answers for both but has
+ * no line counts, so a link that says `pull` reads the pull request's own
+ * endpoint, which has everything, and only falls back to the issue endpoint
+ * when that gives no card, as for an issue's number. A pull request found
+ * through the issue endpoint reads its counts after, and goes without them
+ * when that read fails.
+ */
+async function readItem(
+  number: number,
+  pull: boolean,
+  repo: string,
+  get: Get,
+): Promise<GithubRead> {
+  if (pull) {
+    const read = found(await get(`/pulls/${number}`), (body) => pullPreview(body, repo));
+    if (read.result === "found") return read;
+  }
+  const read = found(await get(`/issues/${number}`), (body) => issuePreview(body, repo));
+  if (!pull && read.result === "found" && read.preview.kind === "github_pull") {
+    const answer = await get(`/pulls/${number}`);
+    const changes = answer.result === "body" ? changesOf(answer.body) : null;
+    if (changes) read.preview.changes = changes;
+  }
+  return read;
+}
+
+/**
+ * A commit, read with one changed file a page, since `/commits/{sha}`
+ * otherwise lists up to 300 of them, sometimes megabytes. Its `stats` still
+ * count every file. GitHub answers 422 for a diff too large to count in time
+ * as for a hash it does not have, so a 422 reads the list that starts at the
+ * commit, which counts nothing: the card then goes without line counts.
+ */
+async function readCommit(sha: string, repo: string, get: Get): Promise<GithubRead> {
+  const answer = await get(`/commits/${sha}?per_page=1`);
+  if (answer.result === "gone" && answer.status === 422) {
+    const list = await get(`/commits?sha=${sha}&per_page=1`);
+    return found(list, (body) => (Array.isArray(body) ? commitPreview(body[0], repo, sha) : null));
+  }
+  return found(answer, (body) => commitPreview(body, repo, sha));
+}
+
+/** One answer from GitHub: its body, or why it has none, with the status. */
+type GithubAnswer =
+  | { result: "body"; body: unknown }
+  | { result: "gone"; status: number }
+  | { result: "failed"; status?: number };
 
 async function getJson(
   path: string,
@@ -128,8 +162,10 @@ async function getJson(
   }
   // 404 is GitHub's answer both for a private repository the token cannot
   // read and for one that does not exist; 410 is a deleted issue; 422 is a
-  // hash the repository does not have.
-  if (res.status === 404 || res.status === 410 || res.status === 422) return { result: "gone" };
+  // hash the repository does not have, or a diff too large to count.
+  if (res.status === 404 || res.status === 410 || res.status === 422) {
+    return { result: "gone", status: res.status };
+  }
   if (!res.ok) return { result: "failed", status: res.status };
   try {
     return { result: "body", body: await res.json() };
@@ -201,6 +237,18 @@ function issuePreview(body: unknown, repo: string): LinkPreview | null {
     author: person(issue.user),
     createdAt,
   };
+}
+
+/** A pull request from its own endpoint, which has its line counts. */
+function pullPreview(body: unknown, repo: string): LinkPreview | null {
+  const pull = record(body);
+  if (!pull) return null;
+  // Read as the issue endpoint shows a pull request, with `merged_at` under
+  // `pull_request`.
+  const preview = issuePreview({ ...pull, pull_request: { merged_at: pull.merged_at } }, repo);
+  if (preview?.kind !== "github_pull") return null;
+  const changes = changesOf(pull);
+  return changes ? { ...preview, changes } : preview;
 }
 
 function commitPreview(body: unknown, repo: string, sha: string): LinkPreview | null {

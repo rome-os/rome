@@ -978,7 +978,8 @@
     "backTo": "Back to {{name}}"
   },
   "linkPreview": {
-    "changes": "{{additions}} lines added, {{deletions}} removed",
+    "changes_one": "{{additions}} line added, {{deletions}} removed",
+    "changes_other": "{{additions}} lines added, {{deletions}} removed",
     "status": {
       "open": "Open",
       "draft": "Draft",

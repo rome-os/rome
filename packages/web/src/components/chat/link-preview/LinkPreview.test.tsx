@@ -94,7 +94,7 @@ describe("LinkWithPreview", () => {
       title: "feat: join",
       author: null,
       committedAt: "2026-12-16T02:45:03Z",
-      changes: { additions: 0, deletions: 7 },
+      changes: { additions: 1, deletions: 7 },
     };
     fireEvent.focus(renderLink(PULL, "rome#3444"));
     const pull = await screen.findByText("2,525 lines added, 425 removed");
@@ -106,8 +106,8 @@ describe("LinkWithPreview", () => {
     cleanup();
 
     fireEvent.focus(renderLink(commit, "dc92bc1"));
-    expect(await screen.findByText("0 lines added, 7 removed")).toBeTruthy();
-    expect(screen.getByText("+0")).toBeTruthy();
+    expect(await screen.findByText("1 line added, 7 removed")).toBeTruthy();
+    expect(screen.getByText("+1")).toBeTruthy();
   });
 
   it("shows no line counts where core has none", async () => {
