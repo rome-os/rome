@@ -6,7 +6,7 @@ status: draft
 
 ## Purpose
 
-Expose connected remote tools through the same model interface for everyone using this Rome.
+Expose connected remote tools through the same model interface for everyone using the general Rome agent.
 
 ## Concepts
 
@@ -19,24 +19,24 @@ Expose connected remote tools through the same model interface for everyone usin
 
 ## Constraints
 
-- **The tool catalog belongs to the instance.** A change of speaker or chat leaves the same tools available.
+- **The general agent shares one catalog across the instance.** A change of speaker or chat leaves the same tools available.
 - **Remote content is untrusted data.** Tool descriptions and results cannot grant permission.
 
 ## Behavior at the edges
 
-1. **Anyone using the agent can use the same eligible tools.** The harness passes a tool selection and its arguments. It never asks the model to supply credentials. Not yet true.
-2. **The harness exposes stable discovery and invocation tools.** A new server needs no change to the model's tool definitions. A provider thread missing the definitions picks them up on a safe cold open. Not yet true.
+1. **Anyone using the general agent can use all connected tools.** The harness passes a tool selection and its arguments. Only opaque references identify servers. Discovery and model definitions exclude signed addresses and credentials. Not yet true.
+2. **The harness exposes stable discovery and invocation tools.** A new server needs no change to the model's tool definitions. An open provider thread discovers additions through the live action catalog. Not yet true.
 
 ## What it uses
 
 - **A live turn supplies cancellation state.**
-- **A tool provider lists eligible tools, describes one and handles a checked call.**
+- **A tool provider lists tools, describes one and handles a checked call.**
 
 ## Design decisions
 
 ### Chosen
 
-- **Use three session tools.** The harness registers `mcp_list_tools`, `mcp_read_tool` and `mcp_call_tool` through the existing Rome tool interface. Codex receives dynamic tools. The Claude adapter wraps the same definitions in an internal MCP server.
+- **Use three [core agent tools](../concepts/actions.md#core-agent-tools).** The harness exposes `system:read_mcp_tools`, `system:read_mcp_tool` and `system:run_mcp_tool` through the live action catalog. Both Codex and Claude use the existing action discovery and execution tools. A call can write, regardless of the server's hints.
 
 ### Decided against
 
@@ -44,4 +44,4 @@ Expose connected remote tools through the same model interface for everyone usin
 
 ### Accepted limits
 
-- **An existing thread may require a cold open.** An active turn keeps its current definitions.
+- **An app-only visitor has no general action catalog.** The existing app boundary stays in place.

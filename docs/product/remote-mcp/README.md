@@ -20,7 +20,7 @@ A [connection](../connections/connection.md) gives Rome access to the service. A
 
 [Between concepts](between-concepts.md) covers four requirements.
 
-- Everyone using the agent shares the connection.
-- Connecting makes tools marked read-only available immediately.
+- Everyone using the general Rome agent shares the connection.
+- Connecting makes all advertised tools available immediately, including writes.
 - A manual call keeps its submitted inputs and outcome together.
 - A restart preserves connections and never repeats a call.

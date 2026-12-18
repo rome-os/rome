@@ -85,9 +85,9 @@ True only of the whole:
 
 ### From a message to a result
 
-1. **Settings explains that the connection is shared.** Connections establishes C1–C3. A successful connection makes eligible tools available immediately. Not yet true.
-2. **The agent harness offers three stable session tools.** The model lists eligible tools, reads one input schema and requests a call. T1 exposes these operations to every user of the agent. Not yet true.
-3. **Connections checks C4 before sending.** Chat requires the current read-only declaration. A manual request instead needs an explicit Settings submission bound to the original arguments and selected tool revision. Not yet true.
+1. **Settings explains that the connection is shared.** Connections establishes C1–C3. A successful connection makes all advertised tools available immediately. Not yet true.
+2. **The agent harness uses three core actions.** The model lists tools, reads one input schema and requests a call. T1 exposes these operations to every user of the agent. Not yet true.
+3. **Connections checks C4 before sending.** The general agent can invoke any listed tool. A manual request needs an explicit Settings submission bound to the original arguments and selected tool revision. Not yet true.
 4. **Delivery requires a live connection.** A catalog update invalidates an old form but does not erase an already completed result. Disconnect wins over delivery. Not yet true.
 
 ### Failure during a call

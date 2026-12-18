@@ -15,7 +15,7 @@ A person lets Rome reach an outside service, and knows whether Rome can use it a
 - A connection is working, needs setup, or broken.
 - A connection that needs setup names each setting on the service that stops it, and where that setting is changed.
 - A broken connection says why it is broken.
-- A kind takes one account or several.
+- An account-backed kind takes one account or several. A remote server can work without an account.
 - A kind may be deprecated.
 - A connection of a deprecated kind keeps working until it is disconnected.
 

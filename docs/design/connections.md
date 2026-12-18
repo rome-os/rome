@@ -56,7 +56,8 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 ## Constraints
 
-- **One connection, one account.** A connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
+- **One account-backed connection reaches one account.** That connection never moves to another account, and an account never has two connections. Case: connecting a Telegram bot that Rome already reaches is refused.
+- **A remote server has a stable connection identifier even without an account.** The identifier survives restart. Removing and adding a server creates a new identifier. Not yet true.
 - **A connection does what was asked, or it refuses and says why.** It never does something else instead. Case: a private message that the platform cannot show to that one person is refused, and it is not posted where others can read it.
 - **An installation of a Rome official app answers one Rome, the one that a person who may connect it chose.** An installation is one install of an [official app](official-app-installations.md), such as Rome's Slack app, into one place on its platform, such as a Slack workspace, and Rome Cloud holds which Rome each installation answers. Case: connecting a Slack workspace that another Rome holds is refused, and that Rome keeps it until it disconnects.
 
@@ -75,7 +76,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 11. **A remote MCP connection offers a bounded catalog from a public HTTPS server.** Check the destination at socket creation. Bound response size, stream lifetime and discovery. Reject ambiguous tool names and stale selections. Not yet true.
 12. **A remote server receives only its own authorization.** Support anonymous access, a bearer token or issuer-bound OAuth. Bind a callback to one pending authorization and exclude credentials, callback queries and signed URLs from telemetry. Not yet true.
 13. **A saved server belongs to one Rome across restarts.** Keep the configuration and usable grant together. Restore only the current grant for this Rome. If renewal fails, keep the configuration and require sign-in. Disconnect removes both and invalidates outstanding writes, even if the same address is added again. Not yet true.
-14. **Every remote call uses the current tool definition.** Bind each selection to the server, tool name and catalog revision. Reject it after any of them changes. Trust the server’s current read-only declaration for chat. A manual submission binds one tool to the supplied arguments. If a reply is lost after dispatch, report an unknown outcome and never replay the call. Not yet true.
+14. **Every remote call uses the current tool definition.** Bind each selection to the connection, grant, tool name and catalog revision. If any changes, refuse before dispatch and request fresh discovery. Replacing a grant invalidates selections. Renewing the same grant preserves them. Chat can run every listed tool, including writes. A manual submission binds one tool to the supplied arguments. If a reply is lost after dispatch, report an unknown outcome and never replay the call. Not yet true.
 
 ## What it uses
 

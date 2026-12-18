@@ -24,8 +24,8 @@ Let anyone who can use Settings configure a trusted server and follow the outcom
 
 ## Behavior at the edges
 
-1. **Show the server address, authentication options and effect of connecting before submission.** Explain that the server supplies the read-only label. Show whether to authorize, reconnect or disconnect. Not yet true.
-2. **Keep a pending submission and its outcome across settings tabs.** A catalog update cannot enable duplicate submission. If the outcome is unknown, ask the person to check the service before trying again. Suppress late results after disconnect or loss of the connection. Not yet true.
+1. **Show the server address, authentication options and effect of connecting before submission.** Explain that every general agent user can read and write through this connection. Show whether to authorize, reconnect or disconnect. Not yet true.
+2. **Keep a pending submission and its outcome across settings tabs.** A catalog update cannot enable duplicate submission. If the outcome is unknown, ask the person to check the service before trying again. Suppress late results after disconnect or a change of dashboard account. Not yet true.
 
 ## What it uses
 
@@ -44,4 +44,4 @@ Let anyone who can use Settings configure a trusted server and follow the outcom
 
 ### Accepted limits
 
-- **Submission history ends with the browser session.** Reopening Rome does not repeat pending work.
+- **Submission history ends when the original dashboard sign-in ends or changes.** Reopening Rome does not repeat pending work.
