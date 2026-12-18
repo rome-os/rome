@@ -48,6 +48,10 @@ function setup(
         { status: options.answer?.status ?? 200 },
       ),
   );
+  const github = rs.fn(async (url: URL, _init?: RequestInit) => {
+    const id = Number(url.pathname.split("/").pop());
+    return Response.json({ id, full_name: watches.get(String(id))?.repo });
+  });
   const state = options.state === undefined ? "working" : options.state;
   const { renew } = registerGithubAppActions(
     { register: (registered) => void (action = registered) },
@@ -57,7 +61,10 @@ function setup(
       endpoint: async () => (options.missingMailbox ? null : MAILBOX),
       secret: () => SECRET,
       claimMailbox,
-      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fetchImpl: (url, init) => {
+        const target = new URL(String(url));
+        return target.origin === GATEWAY ? fetchImpl(target, init) : github(target, init);
+      },
       readToken: async () => (options.token === undefined ? "ghu_token" : options.token),
       bearer: async () => "instance-jwt",
       watches,
@@ -75,6 +82,7 @@ function setup(
     renew,
     release,
     claimMailbox,
+    github,
     kept: () => watches.keys().map((repo) => watches.get(repo)!),
     name: action!.config.name,
   };
@@ -395,6 +403,46 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       await s.renew();
       expect(s.fetchImpl).not.toHaveBeenCalled();
     }
+  });
+
+  it("looks up the saved ID before renewing after a name changes hands", async () => {
+    const s = setup({ answer: { status: 200, body: { repo: "org/old", repositoryId: 7 } } });
+    await s.run({ repo: "org/old" });
+    s.fetchImpl.mockClear();
+    s.github.mockResolvedValueOnce(Response.json({ id: 7, full_name: "org/new" }));
+    s.fetchImpl.mockResolvedValueOnce(Response.json({ repo: "org/new", repositoryId: 7 }));
+    await s.renew();
+    expect(String(s.github.mock.calls[0][0])).toEqual("https://api.github.com/repositories/7");
+    expect(sent(s.fetchImpl).body.repo).toEqual("org/new");
+    expect(s.kept()).toEqual([{ repo: "org/new", aliases: ["org/old"] }]);
+  });
+
+  it("never falls back to a name when the saved ID is unavailable", async () => {
+    const s = setup();
+    await s.run({ repo: "acme/widgets" });
+    s.fetchImpl.mockClear();
+    s.github.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await s.renew();
+    expect(s.fetchImpl).not.toHaveBeenCalled();
+    expect(s.kept()).toEqual([{ repo: "acme/widgets" }]);
+  });
+
+  it("refuses to replace the saved ID if the name changes during registration", async () => {
+    const s = setup();
+    await s.run({ repo: "org/old" });
+    const before = s.kept();
+    s.fetchImpl.mockResolvedValueOnce(Response.json({ repo: "org/new", repositoryId: 2 }));
+    await s.renew();
+    expect(s.kept()).toEqual(before);
+  });
+
+  it("retires the stale canonical name when a new follow redirects it to another ID", async () => {
+    const s = setup();
+    await s.run({ repo: "acme/widgets" });
+    s.fetchImpl.mockResolvedValueOnce(Response.json({ repo: "org/new", repositoryId: 2 }));
+    await s.run({ repo: "acme/widgets" });
+    await s.run({ repo: "acme/widgets", stop: true });
+    expect(s.kept()).toEqual([]);
   });
 
   it("keeps the repository ID and aliases after an incomplete gateway response", async () => {

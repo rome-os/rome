@@ -153,7 +153,26 @@ export function registerGithubAppActions(
         status: "error",
         error: "github_app_unavailable: This Rome is not linked to Rome Cloud.",
       };
-    const { repo } = input;
+    let { repo } = input;
+    // A name can be reassigned between renewals. Only legacy name-keyed
+    // watches and explicit follows may bind to a repository by name.
+    const pinned = input.renewing && /^\d+$/.test(input.renewing) ? input.renewing : undefined;
+    if (pinned) {
+      try {
+        const response = await fetchImpl(new URL(`https://api.github.com/repositories/${pinned}`), {
+          headers: { Authorization: `Bearer ${userToken}`, Accept: "application/vnd.github+json" },
+          redirect: "error",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!response.ok) return { status: "error", error: refusal(repo, response.status, null) };
+        const current = z
+          .object({ id: z.literal(Number(pinned)), full_name: watchSchema.shape.repo })
+          .parse(await response.json());
+        repo = current.full_name;
+      } catch {
+        return { status: "error", error: refusal(repo, 0, null) };
+      }
+    }
     const depositUrl = input.kind === "watch" ? await options.endpoint() : null;
     if (input.kind === "watch" && !depositUrl) {
       return {
@@ -201,6 +220,12 @@ export function registerGithubAppActions(
         };
       const { repo: canonical, repositoryId } = registration.data;
       const key = String(repositoryId);
+      if (pinned && pinned !== key) {
+        return {
+          status: "error",
+          error: "github_app_unavailable: repository changed during renewal",
+        };
+      }
       const previous = options.watches.get(key);
       // A normal renewal already has the right key, name and aliases.
       if (input.renewing === key && previous?.repo === canonical)

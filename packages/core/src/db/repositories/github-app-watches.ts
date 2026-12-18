@@ -50,7 +50,7 @@ export class GithubAppWatches implements GithubAppWatchStore {
         .where(
           and(
             github,
-            sql`lower(json_extract(${watchState.value}, '$.repo')) = ${keyOf(watch.repo)} AND ${watchState.key} <> ${key}`,
+            sql`lower(json_extract(${watchState.value}, '$.repo')) IN (${keyOf(watch.repo)}, ${priorKey ?? key}) AND ${watchState.key} <> ${key}`,
           ),
         )
         .run();
