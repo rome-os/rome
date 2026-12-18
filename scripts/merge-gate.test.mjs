@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
   inTrial,
@@ -8,6 +8,7 @@ import {
   judgeAfterChecks,
   passedForHead,
   pendingForHead,
+  pendingChecks,
   MAX_ADDED_LINES,
   riskyPathReasons,
   sameRevision,
@@ -375,16 +376,53 @@ test("a hold, a withdrawn release or a draft invalidates a pending result", () =
   assert.equal(sameRevision(before, withLabel("bug")), true);
 });
 
-test("a dismissal while CI is read prevents a green gate", async () => {
-  let reviews = APPROVED;
-  const result = await judgeAfterChecks(
-    async () => judged({ reviews }),
-    async () => {
-      reviews = [{ ...APPROVED[0], state: "DISMISSED" }];
-      return [];
-    },
-  );
-  assert.equal(result.verdict, "wait");
+test("a dismissal during either CI read prevents a green gate", async () => {
+  for (const dismissAt of [1, 2]) {
+    let reviews = APPROVED;
+    let reads = 0;
+    const result = await judgeAfterChecks(
+      async () => judged({ reviews }),
+      async () => {
+        if (++reads === dismissAt) reviews = [{ ...APPROVED[0], state: "DISMISSED" }];
+        return [];
+      },
+    );
+    assert.equal(result.verdict, "wait");
+  }
+});
+
+test("every PR workflow that the gate waits for can trigger a recheck", () => {
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const read = (name) => readFileSync(new URL(name, dir), "utf8");
+  const names = read("merge-gate-recheck.yml")
+    .match(/workflows: \[(.*)\]/)[1]
+    .split(", ");
+  for (const path of readdirSync(dir)) {
+    if (!/\.ya?ml$/.test(path) || ["merge-gate.yml", "merge-gate-recheck.yml"].includes(path))
+      continue;
+    const source = read(path);
+    if (!/^  pull_request:/m.test(source)) continue;
+    assert.ok(names.includes(source.match(/^name: (.+)$/m)[1]), path);
+  }
+});
+
+test("the matching title run can be on page two", async () => {
+  const pr = { number: 2, head: { sha: HEAD } };
+  const green = {
+    event: "pull_request",
+    head_sha: HEAD,
+    run_number: 4,
+    pull_requests: [{ number: 2, base: { ref: "main" } }],
+    status: "completed",
+    conclusion: "success",
+  };
+  const read = async (path) => ({
+    total_count: 101,
+    workflow_runs: path.endsWith("&page=1")
+      ? Array(100).fill({ ...green, path: ".github/workflows/ci.yml" })
+      : [{ ...green, path: ".github/workflows/pr-title.yml" }],
+  });
+  assert.deepEqual(await pendingChecks(pr, read), []);
 });
 
 test("an edited title invalidates the result even on the same commit", () => {

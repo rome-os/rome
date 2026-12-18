@@ -341,23 +341,31 @@ export function pendingForHead(runs, pr) {
   );
 }
 
-async function pendingChecks(pr) {
-  const { workflow_runs, total_count } = await github(
-    `/actions/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100`,
-  );
-  if (total_count > workflow_runs.length) return ["complete workflow history"];
-  return pendingForHead(workflow_runs, pr);
+export async function pendingChecks(pr, read = github) {
+  const runs = [];
+  // GitHub caps a filtered workflow search at 1,000 results.
+  for (let page = 1; page <= 10; page++) {
+    const { workflow_runs, total_count } = await read(
+      `/actions/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100&page=${page}`,
+    );
+    runs.push(...workflow_runs);
+    if (runs.length === total_count) return pendingForHead(runs, pr);
+    if (workflow_runs.length < 100) break;
+  }
+  return ["complete workflow history (push a new commit)"];
 }
 
-// CI requests can outlive an approval. Re-read the reviews, label history
-// and writer permissions before accepting a green result.
+// An approval can disappear during CI lookup and a run can restart during
+// review lookup. Check both again and finish with the owner's holds and
+// reviews. GitHub cannot read the two services in one transaction.
 export async function judgeAfterChecks(readVerdict, readPending) {
-  const first = await readVerdict();
-  if (first.verdict !== "merge") return { ...first, pending: [] };
-  const pending = await readPending();
-  if (pending.length) return { ...first, pending };
-  const refreshed = await readVerdict();
-  return { ...refreshed, pending: refreshed.verdict === "merge" ? await readPending() : [] };
+  let current = await readVerdict();
+  for (let round = 0; round < 2 && current.verdict === "merge"; round++) {
+    const pending = await readPending();
+    if (pending.length) return { ...current, pending };
+    current = await readVerdict();
+  }
+  return { ...current, pending: [] };
 }
 
 async function main() {
