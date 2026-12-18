@@ -17,16 +17,12 @@ afterEach(() => {
 });
 
 async function rowText(info: VoiceInputInfo): Promise<string> {
-  rs.spyOn(globalThis, "fetch").mockImplementation((async () =>
-    Response.json(info)) as typeof fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <VoiceInputRow />
+      <VoiceInputRow info={info} failed={false} />
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-  await waitFor(() => expect(client.getQueryState(["voice-input"])?.status).toBe("success"));
   return document.body.textContent ?? "";
 }
 

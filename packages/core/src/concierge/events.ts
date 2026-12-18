@@ -29,6 +29,7 @@ import { type DirtyTask, TaskEventCoalescer, type TaskEventDelivery } from "./ta
 import { ConciergeActivityTracker } from "./activity.js";
 import { stopHolds, type TaskStatusView } from "./tasks.js";
 import { WaitExpiry } from "./wait-expiry.js";
+import { HANDLED_NOTICE } from "./connection-status.js";
 import { isConciergeChat } from "../webchat/privacy.js";
 import { openQuestion } from "./transcript.js";
 import { answerBody, recurringOf } from "./conclusion.js";
@@ -36,6 +37,12 @@ import { answerBody, recurringOf } from "./conclusion.js";
 import { failoverReason } from "../agent/index.js";
 
 const log = createLogger("concierge-events");
+
+/** A chat on a connection, with the turn that answers there. */
+interface ConnectionTurn {
+  chat: { id: string; channel: string; threadId: string };
+  turnId: string;
+}
 
 const DETAIL_EXCERPT_CHARS = 300;
 /**
@@ -457,16 +464,38 @@ export function startConciergeEvents(
   const reactToSilent = async (
     chatId: string,
     keys: readonly string[],
-    onConnection?: { channel: string; threadId: string },
+    onConnection?: ConnectionTurn,
   ) => {
     for (const key of await tasks.repo.silentAmong(chatId, keys)) {
       const reacted = onConnection
-        ? await (service.deps.reactInChat?.(onConnection, key, "✅") ?? Promise.reject()).then(
-            () => true,
-          )
+        ? await answerOnConnection(onConnection, key)
         : await webchatRepo.setMessageReaction(chatId, key, "✅");
       if (reacted) await service.messageStatus.reactedTo(chatId, key);
     }
+  };
+
+  // Answers message `key` of a chat on a connection with ✅: as the account's
+  // reaction where it takes one, and else, or when the platform refuses it,
+  // as a short reply, so the message is never left without a sign.
+  const answerOnConnection = async ({ chat, turnId }: ConnectionTurn, key: string) => {
+    const { reactInChat, sayInChat, takesReaction } = service.deps;
+    if (reactInChat && (takesReaction?.(chat.channel) ?? true)) {
+      try {
+        await reactInChat(chat, key, "✅");
+        return true;
+      } catch (error) {
+        log.warn("✅ refused on its platform; saying it instead", {
+          chatId: chat.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (!sayInChat) return false;
+    // The message is named by the platform's id; a reply quotes it by its key.
+    const { replyKeyOf } = service.deps;
+    const replyTo = replyKeyOf ? (replyKeyOf(chat.id, key) ?? undefined) : key;
+    await sayInChat(chat, { text: HANDLED_NOTICE, ...(replyTo ? { replyTo } : {}), turnId });
+    return true;
   };
 
   // The owner's messages a Concierge turn took settle once the chat runs no
@@ -1045,11 +1074,12 @@ export function startConciergeEvents(
       if (running.finished && (await turnSaid(chatId, running.finished).catch(() => true))) return;
     }
     if (silent.length > 0) {
-      await reactToSilent(chatId, silent, chat).catch((error: unknown) =>
-        log.warn("failed to react to a message a turn left unanswered", {
-          chatId,
-          error: error instanceof Error ? error.message : String(error),
-        }),
+      await reactToSilent(chatId, silent, { chat, turnId: event.turn.turnId }).catch(
+        (error: unknown) =>
+          log.warn("failed to react to a message a turn left unanswered", {
+            chatId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
       );
     }
   };

@@ -1643,6 +1643,15 @@ async function main() {
       if (!added) throw new Error("This chat's account takes no reaction.");
       await added;
     },
+    // An account whose talker offers no reactions takes none. One whose
+    // connection is not running counts as taking one: the Concierge's tools
+    // are its session's setup, which an outage must not change.
+    takesReaction: (channel) =>
+      connectionOfChannel(channel)?.withTalker((talker) => talker.reactions !== undefined) ?? true,
+    // A status names a message by the platform's id; a reply quotes it by its
+    // key where the chat's speaker stands.
+    replyKeyOf: (chatId, platformMessageId) =>
+      chatsWired.speakerMessages.keyInSession(chatId, platformMessageId),
     sayInChat: (chat, message) => sayAsConcierge(chat, message),
     // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the

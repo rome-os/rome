@@ -90,7 +90,7 @@ send: off
 - term
 ```
 
-Only `send: on` (also `true` or `yes`, case-insensitive) enables sending terms to the transcription provider with each dictation. Missing, unreadable or malformed files send nothing. The provider bills context as input text tokens. Rome Cloud sees neither the terms nor the audio.
+Only `send: on` (also `true` or `yes`, case-insensitive) enables sending terms to the transcription provider with each dictation. The Voice terms switch in Settings → Advanced → Voice sets that line to `on` or `off`, and creates the file from Dream's template when it is missing. Its Edit button opens the file in Memory. Missing, unreadable or malformed files send nothing. The provider bills context as input text tokens. Rome Cloud sees neither the terms nor the audio.
 
 `Mine` holds guardian-written terms. `Learned` holds terms Dream maintains. Dream creates the file with a short note for the guardian under the title. `Never` excludes terms from both sections, case-insensitively. Use `- ` or `* ` bullets. Rome reads only the bullets under these three sections. Mine comes first, with duplicates removed. Do not put secrets or private information in the list.
 

@@ -694,7 +694,8 @@
       "link": "Link Discord",
       "blurb": "Talk to Rome on Discord",
       "blurbDetail": "Add it to a server, then @mention it.",
-      "add": "Add to server",
+      "add": "Add server",
+      "addAnother": "Add another server",
       "remove": "Remove",
       "removing": "Removing…",
       "retry": "Retry",
@@ -1273,6 +1274,18 @@
         "Daniel": "Male · low, steady British baritone",
         "Reid": "Male · low, unhurried American"
       }
+    }
+  },
+  "voice": {
+    "title": "Voice",
+    "terms": {
+      "title": "Voice terms",
+      "description": "When on, voice input and voice conversations send your terms list to the speech recognition service, so names and jargon are recognized more accurately.",
+      "toggleLabel": "Use voice terms",
+      "edit": "Edit",
+      "editLabel": "Edit voice terms",
+      "loadFailed": "Couldn't load the voice terms setting.",
+      "saveFailed": "Couldn't save the voice terms setting."
     }
   },
   "easterEgg": {
