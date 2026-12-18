@@ -58,10 +58,13 @@ jobs:
               .user.login == "zhangfand" and .state == "open" and
               .head.repo.full_name == "rome-os/rome" and .head.sha == $sha
             ' <<<"$pr" >/dev/null; then
-              selected+=("$number")
+              selected+=("$number:ordinary")
+              if [[ $(jq -r .base.ref <<<"$pr") == main ]]; then
+                selected+=("$number:ruleset")
+              fi
             fi
           done
-          echo "prs=$(jq -cn '$ARGS.positional' --args "${selected[@]}")" >> "$GITHUB_OUTPUT"
+          echo "prs=$(jq -cn '[$ARGS.positional[] | split(":") | {pr:.[0], gate:.[1]}]' --args "${selected[@]}")" >> "$GITHUB_OUTPUT"
 
   recheck:
     needs: eligible
@@ -72,8 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gate: [ordinary, ruleset]
-        pr: ${{ fromJSON(needs.eligible.outputs.prs) }}
+        include: ${{ fromJSON(needs.eligible.outputs.prs) }}
     # Only events that pass the job condition compete for a re-run. A late
     # CI completion on an old head must not displace a review of the new one.
     concurrency:
@@ -87,11 +89,20 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GATE_KIND: ${{ matrix.gate }}
+          INVALIDATE: ${{ github.event_name != 'workflow_run' || github.event.action == 'in_progress' || github.event.workflow_run.conclusion != 'success' }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           PR_NUMBER: ${{ matrix.pr }}
         run: |
           set -o pipefail
+          still_current() {
+            local pr
+            pr=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER") || return 2
+            jq -e --arg sha "$HEAD_SHA" --arg kind "$GATE_KIND" '
+              .user.login == "zhangfand" and .head.repo.full_name == "rome-os/rome" and
+              .state == "open" and .head.sha == $sha and ($kind == "ordinary" or .base.ref == "main")
+            ' <<<"$pr" >/dev/null
+          }
           # The filename endpoint omits runs that organization rules launch.
           # Separate concurrency groups keep a queued ordinary run from blocking the rule.
           for attempt in 1 2 3; do
@@ -111,6 +122,7 @@ jobs:
             if [[ "$attempt" != 3 ]]; then sleep 2; fi
           done
           if [[ -z "$ids" ]]; then
+            still_current || { [[ $? == 1 ]] && exit 0; exit 1; }
             message="No $GATE_KIND gate for PR #$PR_NUMBER at $HEAD_SHA"
             rules=$(gh api "repos/$GH_REPO/rules/branches/main")
             if [[ "$GATE_KIND" == ordinary ]] || jq -e '
@@ -124,22 +136,24 @@ jobs:
             exit 0
           fi
           rerun_gate() {
-            local run_id="$1" status
-            # A run already in flight may have missed this event.
+            local run_id="$1" status cancelled=false
             while true; do
               status=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .status) || return 1
               [[ "$status" == completed ]] && break
+              # A stale green result could let GitHub merge before the new run starts.
+              if [[ "$INVALIDATE" == true && "$cancelled" == false ]]; then
+                still_current || { [[ $? == 1 ]] && return 0; return 1; }
+                if ! gh api -X POST "repos/$GH_REPO/actions/runs/$run_id/cancel"; then
+                  # The run can finish between the status read and the cancel request.
+                  status=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .status) || return 1
+                  [[ "$status" == completed ]] && break
+                  return 1
+                fi
+                cancelled=true
+              fi
               sleep 5
             done
-            # A push or close may have landed while the original run finished.
-            local pr
-            pr=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER") || return 1
-            if ! jq -e --arg sha "$HEAD_SHA" '
-              .user.login == "zhangfand" and .head.repo.full_name == "rome-os/rome" and
-              .state == "open" and .head.sha == $sha
-            ' <<<"$pr" >/dev/null; then
-              return 0
-            fi
+            still_current || { [[ $? == 1 ]] && return 0; return 1; }
             if ! gh api -X POST "repos/$GH_REPO/actions/runs/$run_id/rerun"; then
               echo "::error::Could not re-run the gate. Push a commit or reopen the PR."
               return 1

@@ -9,6 +9,7 @@ import {
   passedForHead,
   pendingForHead,
   pendingChecks,
+  recheckedWorkflows,
   MAX_ADDED_LINES,
   riskyPathReasons,
   sameRevision,
@@ -290,7 +291,9 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   );
   assert.match(read("merge-gate.yml"), /group: .*github\.event\.pull_request\.head\.sha/);
   const recheck = read("merge-gate-recheck.yml");
-  assert.ok(recheck.indexOf("pulls/$PR_NUMBER") > recheck.indexOf("status=$(gh api"));
+  assert.match(recheck, /still_current\(\)[^]*?pulls\/\$PR_NUMBER/);
+  assert.ok(recheck.lastIndexOf("still_current ||") > recheck.lastIndexOf("status=$(gh api"));
+  assert.ok(recheck.lastIndexOf("still_current ||") < recheck.indexOf("runs/$run_id/rerun"));
   assert.match(recheck, /actions\/runs\?event=pull_request/);
   assert.match(recheck, /actions\/runs\/\$run_id\/rerun/);
   assert.doesNotMatch(recheck, /actions\/workflows\/merge-gate/);
@@ -308,26 +311,37 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     id: 1,
   };
   const rule = { ...run, workflow_id: 999999999, id: 2 };
-  const invoke = (runs, kind = "ruleset", ordinary = "queued", live = HEAD, active = false) =>
+  const invoke = (
+    runs,
+    kind = "ruleset",
+    ordinary = "queued",
+    live = HEAD,
+    active = false,
+    base = "main",
+  ) =>
     execFileSync(
       "bash",
       [
         "-e",
         "-c",
         `
+    temp=$(mktemp -d)
+    marker="$temp/status"
+    trap 'rm -f "$marker"; rmdir "$temp"' EXIT
     gh() {
       case "$*" in
-        *pulls/8) echo '{"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"'"$LIVE"'"},"state":"open"}' ;;
+        *pulls/8) echo '{"base":{"ref":"'"$BASE"'"},"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"'"$LIVE"'"},"state":"open"}' ;;
         *rules/branches/main*) echo "$RULES" ;;
         *--paginate*) [[ -n "$RUNS" ]] || return 1; echo "$RUNS" ;;
+        *runs/1/cancel) echo cancel; touch "$marker" ;;
         *runs/1/rerun) echo ordinary ;;
         *runs/3/rerun) echo ruleset ;;
-        *runs/1\\ --jq*) echo "$ORDINARY" ;;
+        *runs/1\\ --jq*) if [[ -f "$marker" ]]; then echo completed; else echo "$ORDINARY"; fi ;;
         *runs/3\\ --jq*) echo completed ;;
         *) exit 1 ;;
       esac
     }
-    sleep() { [[ "$1" == 2 ]] || exit 5; }
+    sleep() { [[ "$1" == 2 || -f "$marker" ]] || exit 5; }
     ${script}
     `,
       ],
@@ -340,6 +354,8 @@ test("the recheck finds ruleset runs through the repository run list", () => {
           PR_NUMBER: "8",
           HEAD_SHA: HEAD,
           LIVE: live,
+          BASE: base,
+          INVALIDATE: "true",
           ORDINARY: ordinary,
           GATE_KIND: kind,
           RULES: JSON.stringify(
@@ -391,6 +407,8 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   }
   assert.match(invoke([run]), /::warning::No ruleset gate for PR #8 at abc123/);
   assert.throws(() => invoke([run], "ruleset", "queued", HEAD, true));
+  assert.equal(invoke([run], "ordinary", "in_progress").trim(), "cancel\nordinary");
+  assert.equal(invoke([run], "ruleset", "queued", HEAD, true, "stack").trim(), "");
   assert.equal(invoke([run], "ordinary", "completed").trim(), "ordinary");
   assert.equal(invoke(linked, "ordinary", "completed").trim(), "ordinary");
   assert.match(recheck, /group: >-[^]*?matrix\.gate/);
@@ -586,6 +604,7 @@ test("every PR workflow that the gate waits for can trigger a recheck", () => {
   const names = read("merge-gate-recheck.yml")
     .match(/workflows: \[(.*)\]/)[1]
     .split(", ");
+  assert.deepEqual(names, recheckedWorkflows);
   for (const path of readdirSync(dir)) {
     if (!/\.ya?ml$/.test(path) || ["merge-gate.yml", "merge-gate-recheck.yml"].includes(path))
       continue;
@@ -593,6 +612,42 @@ test("every PR workflow that the gate waits for can trigger a recheck", () => {
     if (!/^  pull_request:/m.test(source)) continue;
     assert.ok(names.includes(source.match(/^name: (.+)$/m)[1]), path);
   }
+});
+
+test("a renamed workflow can finish without a listener on main", async () => {
+  const pr = { number: 8, head: { sha: HEAD } };
+  const run = {
+    event: "pull_request",
+    head_sha: HEAD,
+    pull_requests: [{ number: 8, base: { ref: "main" } }],
+    status: "completed",
+    conclusion: "success",
+    run_number: 1,
+  };
+  let waits = 0;
+  const read = async () => ({
+    total_count: 2,
+    workflow_runs: [
+      { ...run, id: 1, name: "PR title", path: ".github/workflows/pr-title.yml" },
+      {
+        ...run,
+        id: 2,
+        name: "Next CI",
+        path: ".github/workflows/ci.yml",
+        status: waits ? "completed" : "in_progress",
+      },
+    ],
+  });
+  assert.deepEqual(
+    await pendingChecks(pr, read, [], async () => {
+      waits++;
+      return true;
+    }),
+    [],
+  );
+  assert.equal(waits, 1);
+  waits = 0;
+  assert.deepEqual(await pendingChecks(pr, read, [], async () => false), ["ci.yml"]);
 });
 
 test("the matching title run can be on page two", async () => {

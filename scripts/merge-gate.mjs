@@ -361,7 +361,17 @@ export function pendingForHead(runs, pr, events = []) {
   return pending;
 }
 
-export async function pendingChecks(pr, read = github, events = []) {
+// workflow_run uses the names on main, even when a PR changes the listener.
+export const recheckedWorkflows = [
+  "CI",
+  "PR title",
+  "Rome Node package",
+  "Host helper",
+  "Desktop native helper",
+  "Android CI",
+  "iOS CI",
+];
+export async function pendingChecks(pr, read = github, events = [], wait = null) {
   const runs = [];
   const ids = new Set();
   let expected;
@@ -381,7 +391,27 @@ export async function pendingChecks(pr, read = github, events = []) {
     ) {
       return ["stable workflow history (rerun the gate)"];
     }
-    if (runs.length === total_count) return pendingForHead(runs, pr, events);
+    if (runs.length === total_count) {
+      const pending = pendingForHead(runs, pr, events);
+      if (
+        wait &&
+        runs.some(
+          (run) =>
+            matchesHead(run, pr) &&
+            run.status !== "completed" &&
+            !recheckedWorkflows.includes(run.name) &&
+            pending.includes(
+              run.path
+                .replace(/^\.github\/workflows\//, "")
+                .replace(/@(?:refs\/heads\/)?main$/, ""),
+            ),
+        ) &&
+        (await wait())
+      ) {
+        return pendingChecks(pr, read, events, wait);
+      }
+      return pending;
+    }
     if (workflow_runs.length < 100) break;
   }
   return ["complete workflow history (push a new commit)"];
@@ -450,9 +480,15 @@ async function main() {
     );
     return { ...judge({ pr, files, reviews, writers, releasedBy }), reviews, events };
   };
+  const deadline = Date.now() + 30 * 60_000;
+  const waitForUnlisted = async () => {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 30_000));
+    return true;
+  };
   const { verdict, hold, reasons, pending } = await judgeAfterChecks(
     readVerdict,
-    (events) => pendingChecks(pr, github, events),
+    (events) => pendingChecks(pr, github, events, waitForUnlisted),
     readSnapshot,
   );
   // The files and reviews were read after the PR. A push or a new base in
