@@ -94,24 +94,20 @@ test("a kit change runs the web shard and the token gates that walk the kit", ()
   });
 });
 
-test("an app change runs core, which collects app tests, and the gates that walk app bundles", () => {
-  assert.deepEqual(areasForFiles(["rome_apps/connector/src/actions/list/index.ts"]), {
-    core: true,
-    web: false,
-    rest: true,
-  });
+test("an app change runs core, which collects app tests, web, which reads every app, and the gates that walk app bundles", () => {
+  assert.deepEqual(areasForFiles(["rome_apps/connector/src/actions/list/index.ts"]), allAreas());
+});
+
+test("an app manifest change runs web, whose first-party fixtures check every app.yaml", () => {
+  assert.equal(areasForFiles(["rome_apps/dream/app.yaml"]).web, true);
 });
 
 test("a shared package fans out to every shard that depends on it", () => {
   assert.deepEqual(areasForFiles(["packages/api-types/src/index.ts"]), allAreas());
 });
 
-test("a bundled app template runs core, whose scaffold tests read the real template tree", () => {
-  assert.deepEqual(areasForFiles(["packages/app-template/template/README.md"]), {
-    core: true,
-    web: false,
-    rest: true,
-  });
+test("a bundled app template runs core, whose scaffold tests read the real template tree, and web, whose token contract walks it", () => {
+  assert.deepEqual(areasForFiles(["packages/app-template/template/README.md"]), allAreas());
 });
 
 test("markdown under a claimed tree runs that tree's shards", () => {
