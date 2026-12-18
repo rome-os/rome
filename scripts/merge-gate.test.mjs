@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   inTrial,
   judge,
+  passedForHead,
   MAX_ADDED_LINES,
   riskyPathReasons,
   sameRevision,
@@ -265,10 +267,40 @@ test("the recheck looks for the name the gate gives its run", () => {
     read("merge-gate.yml"),
     /^run-name: "Merge gate #\$\{\{ github\.event\.pull_request\.number \}\}"$/m,
   );
-  assert.match(
-    read("merge-gate-recheck.yml"),
-    /RUN_NAME: "Merge gate #\$\{\{ github\.event\.pull_request\.number \}\}"$/m,
-  );
+  assert.match(read("merge-gate-recheck.yml"), /RUN_NAME="Merge gate #\$PR_NUMBER"/);
+});
+
+test("CI and title results belong to the latest run for this PR and head", () => {
+  const pull = { number: 8, head: { sha: HEAD } };
+  const green = {
+    event: "pull_request",
+    head_sha: HEAD,
+    run_number: 4,
+    pull_requests: [{ number: 8, base: { ref: "main" } }],
+    status: "completed",
+    conclusion: "success",
+  };
+  assert.equal(passedForHead([green], pull), true);
+  assert.equal(passedForHead([], pull), false);
+  for (const change of [
+    { event: "push" },
+    { head_sha: "old" },
+    { pull_requests: [] },
+    { pull_requests: [{ number: 7, base: { ref: "main" } }] },
+    { pull_requests: [{ number: 8, base: { ref: "stack" } }] },
+  ])
+    assert.equal(passedForHead([{ ...green, ...change }], pull), false);
+  for (const change of [
+    { status: "queued" },
+    { status: "in_progress" },
+    { conclusion: "failure" },
+    { conclusion: "cancelled" },
+    { conclusion: "skipped" },
+  ]) {
+    const newer = { ...green, run_number: 5, ...change };
+    assert.equal(passedForHead([green, newer], pull), false);
+    assert.equal(passedForHead([newer, green], pull), false);
+  }
 });
 
 test("a judgement that spans a push or a new base is of no revision", () => {
@@ -298,4 +330,68 @@ test("only a verdict that opens the review counts", () => {
   assert.equal(verdictOf({ reviews: [verdict("reviewer", "Code Review: NOT APPROVE")] }), "wait");
   const quoted = review("reviewer", "Looks wrong.\n\n```\n## Code Review: ✅ APPROVE\n```");
   assert.equal(verdictOf({ reviews: [quoted] }), "wait");
+});
+
+test("only request native squash auto-merge for the owner's required gate", () => {
+  const gate = {
+    name: "merge-gate",
+    isRequired: true,
+    conclusion: null,
+    checkSuite: { workflowRun: { workflow: { databaseId: 457616143 } } },
+  };
+  const contexts = { pageInfo: { hasNextPage: false }, nodes: [gate] };
+  const pullRequest = {
+    id: "PR_1",
+    state: "OPEN",
+    isDraft: false,
+    author: { login: "zhangfand" },
+    headRepository: { nameWithOwner: "rome-os/rome" },
+    baseRefName: "main",
+    viewerCanEnableAutoMerge: true,
+    autoMergeRequest: null,
+    headRefOid: HEAD,
+    commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts } } }] },
+  };
+  const repository = { autoMergeAllowed: true, squashMergeAllowed: true, pullRequest };
+  const data = { viewer: { login: "zhangfand" }, repository };
+  const run = () =>
+    execFileSync(
+      "bash",
+      [
+        "-c",
+        `
+    gh() {
+      if [[ "$*" == *mutation* ]]; then printf '%s' "$*"; else printf '%s' "$RESPONSE"; fi
+    }
+    source scripts/merge-gate-request.sh 1
+  `,
+      ],
+      {
+        cwd: new URL("../", import.meta.url),
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, RESPONSE: JSON.stringify({ data }) },
+      },
+    );
+  const request = run();
+  assert.match(request, /enablePullRequestAutoMerge/);
+  assert.match(request, /mergeMethod:SQUASH/);
+  assert.match(request, /id=PR_1 .*sha=abc123/);
+  assert.match(request, /expectedHeadOid:\$sha/);
+  for (const [object, field, value] of [
+    [data.viewer, "login", "other"],
+    [pullRequest.author, "login", "other"],
+    [pullRequest, "baseRefName", "stack"],
+    [pullRequest, "isDraft", true],
+    [pullRequest, "headRefOid", "new"],
+    [repository, "autoMergeAllowed", false],
+    [gate, "isRequired", false],
+    [gate, "conclusion", "SKIPPED"],
+    [contexts, "nodes", [gate, gate]],
+    [contexts, "nodes", []],
+  ]) {
+    const original = object[field];
+    object[field] = value;
+    assert.match(run(), /^No request/);
+    object[field] = original;
+  }
 });

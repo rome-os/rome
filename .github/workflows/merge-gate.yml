@@ -18,6 +18,7 @@ on:
   pull_request:
 
 permissions:
+  actions: read
   contents: read
   # Labels live on the issue side of a pull request.
   issues: write

@@ -287,6 +287,33 @@ export function inTrial(pr) {
   return pr.user.login.toLowerCase() === "zhangfand";
 }
 
+// A head can belong to several PRs. Reopening a PR can also give the same
+// head another run. Only the latest run for this PR can satisfy the gate.
+export function passedForHead(runs, pr) {
+  const latest = runs
+    .filter(
+      (run) =>
+        run.event === "pull_request" &&
+        run.head_sha === pr.head.sha &&
+        run.pull_requests.some((link) => link.number === pr.number && link.base.ref === "main"),
+    )
+    .sort((a, b) => b.run_number - a.run_number)[0];
+  return latest?.status === "completed" && latest.conclusion === "success";
+}
+
+async function pendingChecks(pr) {
+  const checks = ["ci.yml", "pr-title.yml"];
+  const passed = await Promise.all(
+    checks.map(async (workflow) => {
+      const { workflow_runs } = await github(
+        `/actions/workflows/${workflow}/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100`,
+      );
+      return passedForHead(workflow_runs, pr);
+    }),
+  );
+  return checks.filter((_, index) => !passed[index]);
+}
+
 async function main() {
   const number = process.env.PR_NUMBER;
   // Every base is judged alike. Only `main` requires the check, and a PR
@@ -314,6 +341,8 @@ async function main() {
     [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
     (login) => github(`/collaborators/${login}/permission`),
   );
+  const { verdict, hold, reasons } = judge({ pr, files, reviews, writers, releasedBy });
+  const pending = verdict === "merge" ? await pendingChecks(pr) : [];
   // The files and reviews were read after the PR. A push or a new base in
   // between would mix two revisions into one judgement.
   if (!sameRevision(pr, await github(`/pulls/${number}`))) {
@@ -321,10 +350,14 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  const { verdict, hold, reasons } = judge({ pr, files, reviews, writers, releasedBy });
+  if (pending.length) {
+    console.log(`Waiting for successful runs of ${pending.join(", ")} on this PR and head.`);
+    process.exitCode = 1;
+    return;
+  }
 
   const headline = {
-    merge: "This pull request may merge once CI is green.",
+    merge: "The review and merge checks passed.",
     wait: "This pull request waits for the review of its head commit.",
     human: `This pull request waits for its owner. To release it, the owner adds \`${RELEASED}\` and removes \`${HELD}\`.`,
   }[verdict];

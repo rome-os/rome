@@ -11,6 +11,10 @@ name: Merge gate recheck
 # hand after releasing the pull request.
 
 on:
+  # The default branch handles these events without checking out PR code.
+  workflow_run:
+    workflows: [CI, PR title]
+    types: [completed]
   # An approval and a request for changes both arrive as reviews.
   pull_request_review:
     types: [submitted, edited, dismissed]
@@ -20,22 +24,7 @@ on:
 
 permissions:
   actions: write
-
-# Re-runs for one pull request go one after another. A waiting one gives way
-# to a newer one, which re-runs the same gate later. An event that does not
-# count (see the job's `if`) takes a group of its own, so it never displaces
-# one that does. Keep the two conditions the same.
-concurrency:
-  group: >-
-    merge-gate-recheck-${{ github.event.pull_request.number }}-${{
-    github.event.pull_request.user.login == 'zhangfand' &&
-    (github.event_name == 'pull_request_review'
-    || github.event.action == 'ready_for_review'
-    || github.event.action == 'converted_to_draft'
-    || (github.event.action == 'edited' && github.event.changes.base && true)
-    || github.event.label.name == 'needs-human'
-    || github.event.label.name == 'human-approved') && 'counts' || github.run_id }}
-  cancel-in-progress: false
+  pull-requests: read
 
 jobs:
   recheck:
@@ -50,15 +39,32 @@ jobs:
       || (github.event.action == 'edited' && github.event.changes.base && true)
       || github.event.label.name == 'needs-human'
       || github.event.label.name == 'human-approved')
+      || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number
+    # Only events that pass the job condition compete for a re-run. A late
+    # CI completion on an old head must not displace a review of the new one.
+    concurrency:
+      group: >-
+        merge-gate-recheck-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}-${{
+        github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RUN_NAME: "Merge gate #${{ github.event.pull_request.number }}"
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
         run: |
+          # A workflow run identifies its actor, who may be a reviewer or a pusher.
+          # Read the author from the PR before requesting a re-run.
+          pr="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
+          if ! echo "$pr" | jq -e --arg sha "$HEAD_SHA" '
+            .user.login == "zhangfand" and .state == "open" and .head.sha == $sha
+          ' >/dev/null; then
+            exit 0
+          fi
+          RUN_NAME="Merge gate #$PR_NUMBER"
           # Two pull requests can share a head commit, and a reopened one has
           # an older run for the same commit. The newest run with this pull
           # request's name is the one GitHub reads.
