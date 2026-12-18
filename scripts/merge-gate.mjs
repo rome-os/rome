@@ -5,7 +5,7 @@
 // its owner one review; a PR merged by mistake costs a revert.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** Most lines a PR may add and still merge without its owner. */
@@ -294,6 +294,9 @@ export function sameRevision(before, after) {
 
 export function validTitle(title) {
   const validator = fileURLToPath(new URL("./check-pr-title.sh", import.meta.url));
+  if (!existsSync(validator)) {
+    throw new Error("This run predates the title validator. Push a commit or reopen the PR.");
+  }
   return (
     spawnSync("bash", [validator, title], { stdio: "ignore", env: { PATH: process.env.PATH } })
       .status === 0
@@ -332,6 +335,15 @@ async function pendingChecks(pr) {
   return checks.filter((_, index) => !passed[index]);
 }
 
+// CI requests can outlive an approval. Re-read the reviews, label history
+// and writer permissions before accepting a green result.
+export async function judgeAfterChecks(readVerdict, readPending) {
+  const first = await readVerdict();
+  if (first.verdict !== "merge") return { ...first, pending: [] };
+  const pending = await readPending();
+  return { ...(pending.length ? first : await readVerdict()), pending };
+}
+
 async function main() {
   const number = process.env.PR_NUMBER;
   // Every base is judged alike. Only `main` requires the check, and a PR
@@ -349,18 +361,22 @@ async function main() {
     return;
   }
   const released = pr.labels.some((l) => l.name === RELEASED);
-  const [files, reviews, events] = await Promise.all([
-    everyPage(`/pulls/${number}/files`),
-    everyPage(`/pulls/${number}/reviews`),
-    released ? everyPage(`/issues/${number}/events`) : [],
-  ]);
-  const releasedBy = standingRelease(events);
-  const writers = await writersAmong(
-    [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
-    (login) => github(`/collaborators/${login}/permission`),
+  const files = await everyPage(`/pulls/${number}/files`);
+  const readVerdict = async () => {
+    const [reviews, events] = await Promise.all([
+      everyPage(`/pulls/${number}/reviews`),
+      released ? everyPage(`/issues/${number}/events`) : [],
+    ]);
+    const releasedBy = standingRelease(events);
+    const writers = await writersAmong(
+      [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
+      (login) => github(`/collaborators/${login}/permission`),
+    );
+    return judge({ pr, files, reviews, writers, releasedBy });
+  };
+  const { verdict, hold, reasons, pending } = await judgeAfterChecks(readVerdict, () =>
+    pendingChecks(pr),
   );
-  const { verdict, hold, reasons } = judge({ pr, files, reviews, writers, releasedBy });
-  const pending = verdict === "merge" ? await pendingChecks(pr) : [];
   // The files and reviews were read after the PR. A push or a new base in
   // between would mix two revisions into one judgement.
   if (!sameRevision(pr, await github(`/pulls/${number}`))) {

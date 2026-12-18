@@ -14,6 +14,7 @@ query($n:Int!) {
     pullRequest(number:$n) {
       id state author { login } headRepository { nameWithOwner } baseRefName
       isDraft headRefOid viewerCanEnableAutoMerge autoMergeRequest { enabledAt }
+      timelineItems(last:1,itemTypes:[AUTO_MERGE_DISABLED_EVENT]) { nodes { __typename } }
       commits(last:1) { nodes { commit { oid statusCheckRollup {
         contexts(first:100) { pageInfo { hasNextPage } nodes {
           ... on CheckRun {
@@ -35,6 +36,7 @@ if ! jq -e '
   $pr.headRepository.nameWithOwner == "rome-os/rome" and $pr.baseRefName == "main" and
   $repo.autoMergeAllowed and $repo.squashMergeAllowed and $pr.viewerCanEnableAutoMerge and
   $pr.state == "OPEN" and $pr.isDraft == false and $pr.autoMergeRequest == null and
+  $pr.timelineItems.nodes == [] and
   $pr.headRefOid == $commit.oid and $checks.pageInfo.hasNextPage == false and
   ([$checks.nodes[] | select(.name == "merge-gate")] |
     length == 1 and .[0].isRequired and

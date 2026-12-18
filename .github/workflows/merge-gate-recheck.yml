@@ -39,11 +39,15 @@ jobs:
       || github.event.label.name == 'needs-human'
       || github.event.label.name == 'human-approved')
       || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests.*.number || fromJSON('[0]') }}
     # Only events that pass the job condition compete for a re-run. A late
     # CI completion on an old head must not displace a review of the new one.
     concurrency:
       group: >-
-        merge-gate-recheck-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}-${{
+        merge-gate-recheck-${{ github.event.pull_request.number || matrix.pr }}-${{
         github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
@@ -53,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || matrix.pr }}
         run: |
           # A workflow run identifies its actor, who may be a reviewer or a pusher.
           # Read the author from the PR before requesting a re-run.

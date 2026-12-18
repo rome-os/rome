@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   inTrial,
   judge,
+  judgeAfterChecks,
   passedForHead,
   MAX_ADDED_LINES,
   riskyPathReasons,
@@ -261,6 +262,16 @@ test("the gate and recheck follow the PR author throughout the trial", () => {
   }
 });
 
+test("completion rechecks each linked PR with its own concurrency key", () => {
+  const workflow = readFileSync(
+    new URL("../.github/workflows/merge-gate-recheck.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /workflow_run\.pull_requests\.\*\.number/);
+  assert.match(workflow, /merge-gate-recheck-.*matrix\.pr/);
+  assert.match(workflow, /PR_NUMBER:.*matrix\.pr/);
+});
+
 test("the recheck looks for the name the gate gives its run", () => {
   const read = (name) =>
     readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
@@ -319,6 +330,18 @@ test("a hold, a withdrawn release or a draft invalidates a pending result", () =
   assert.equal(sameRevision(before, withLabel("bug")), true);
 });
 
+test("a dismissal while CI is read prevents a green gate", async () => {
+  let reviews = APPROVED;
+  const result = await judgeAfterChecks(
+    async () => judged({ reviews }),
+    async () => {
+      reviews = [{ ...APPROVED[0], state: "DISMISSED" }];
+      return [];
+    },
+  );
+  assert.equal(result.verdict, "wait");
+});
+
 test("an edited title invalidates the result even on the same commit", () => {
   const before = { head: { sha: HEAD }, base: { ref: "main" }, title: "fix: one", labels: [] };
   assert.equal(sameRevision(before, { ...before, title: "fix: two" }), false);
@@ -372,6 +395,7 @@ test("only request native squash auto-merge for the owner's required gate", () =
     baseRefName: "main",
     viewerCanEnableAutoMerge: true,
     autoMergeRequest: null,
+    timelineItems: { nodes: [] },
     headRefOid: HEAD,
     commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts } } }] },
   };
@@ -424,6 +448,7 @@ test("only request native squash auto-merge for the owner's required gate", () =
     [pullRequest.author, "login", "other"],
     [pullRequest, "baseRefName", "stack"],
     [pullRequest, "isDraft", true],
+    [pullRequest, "timelineItems", { nodes: [{ __typename: "AutoMergeDisabledEvent" }] }],
     [pullRequest, "headRefOid", "new"],
     [repository, "autoMergeAllowed", false],
     [gate, "isRequired", false],
