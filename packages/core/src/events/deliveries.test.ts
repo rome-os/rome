@@ -67,6 +67,24 @@ describe("subscriptions", () => {
     }
   });
 
+  it("queues a saved mail topic before startup and delivers it once handlers start", async () => {
+    const saved = "provider:event:custom.new_mail";
+    const mail = new MailSubscriptions(events, [saved]);
+    const seen: string[] = [];
+    mail.register((event) => {
+      seen.push(event.id);
+      return "taken";
+    });
+    events.publish(saved, { id: "early", publisher: "connector", data: {} });
+    await settle();
+    expect(seen).toEqual([]);
+    expect(owed().map((row) => row.subscription)).toEqual([`core:mail:${saved}`]);
+    mail.start();
+    await settle();
+    expect(seen).toEqual(["early"]);
+    expect(owed()).toEqual([]);
+  });
+
   it("discovers only outstanding mail topics, once per topic", () => {
     const repo = new EventDeliveriesRepository(test.db);
     events.subscribe(topic, "other");

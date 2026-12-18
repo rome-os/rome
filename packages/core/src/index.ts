@@ -3498,7 +3498,6 @@ async function main() {
   });
 
   await routineEngine.start();
-  mailSubscriptions.start();
 
   favorDispatchRunner.start();
 
@@ -3885,6 +3884,8 @@ async function main() {
 
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  // Draining must cover even the first handler for a saved backlog.
+  mailSubscriptions.start();
 }
 
 main().catch((err) => {

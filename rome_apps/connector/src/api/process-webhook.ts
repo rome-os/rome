@@ -8,7 +8,7 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import { buildTopic } from "./topic.js";
+import { buildTopic, GMAIL_NEW_MESSAGE_EVENT, OUTLOOK_NEW_MESSAGE_EVENT } from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -59,11 +59,7 @@ function busPayload(event: { provider: string; eventId: string; payloadJson: str
 }
 
 function mailIdentity(topic: string, deliveryId: string, payload: unknown) {
-  if (
-    topic !== "provider:event:google.gmail_new_message" &&
-    topic !== "provider:event:microsoft.outlook_new_message"
-  )
-    return {};
+  if (topic !== GMAIL_NEW_MESSAGE_EVENT && topic !== OUTLOOK_NEW_MESSAGE_EVENT) return {};
   const fields = payload as { emailAddress?: unknown; messageId?: unknown } | null;
   const mailbox = typeof fields?.emailAddress === "string" ? fields.emailAddress.toLowerCase() : "";
   const message = fields?.messageId;
