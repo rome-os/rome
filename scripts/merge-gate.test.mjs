@@ -288,7 +288,9 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     read("merge-gate.yml"),
     /^run-name: "Merge gate #\$\{\{ github\.event\.pull_request\.number \}\}"$/m,
   );
+  assert.match(read("merge-gate.yml"), /group: .*github\.event\.pull_request\.head\.sha/);
   const recheck = read("merge-gate-recheck.yml");
+  assert.ok(recheck.indexOf("pulls/$PR_NUMBER") > recheck.indexOf("status=$(gh api"));
   assert.match(recheck, /actions\/runs\?event=pull_request/);
   assert.match(recheck, /actions\/runs\/\$run_id\/rerun/);
   assert.doesNotMatch(recheck, /actions\/workflows\/merge-gate/);
@@ -306,7 +308,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     id: 1,
   };
   const rule = { ...run, workflow_id: 999999999, id: 2 };
-  const invoke = (runs, kind = "ruleset", ordinary = "queued") =>
+  const invoke = (runs, kind = "ruleset", ordinary = "queued", live = HEAD) =>
     execFileSync(
       "bash",
       [
@@ -315,7 +317,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
         `
     gh() {
       case "$*" in
-        *pulls/8) echo '{"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"abc123"},"state":"open"}' ;;
+        *pulls/8) echo '{"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"'"$LIVE"'"},"state":"open"}' ;;
         *--paginate*) [[ -n "$RUNS" ]] || return 1; echo "$RUNS" ;;
         *runs/1/rerun) echo ordinary ;;
         *runs/3/rerun) echo ruleset ;;
@@ -336,6 +338,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
           GH_REPO: "rome-os/rome",
           PR_NUMBER: "8",
           HEAD_SHA: HEAD,
+          LIVE: live,
           ORDINARY: ordinary,
           GATE_KIND: kind,
           RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
@@ -356,6 +359,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     },
   ];
   assert.equal(invoke(linked).trim(), "ruleset");
+  assert.equal(invoke(linked, "ruleset", "queued", "new").trim(), "");
   assert.equal(invoke(linked).trim(), "ruleset");
   for (const suffix of ["@experimental.yml", "@refs/heads/other", "@main.yml"]) {
     assert.equal(invoke([{ ...rule, id: 3, path: rule.path + suffix }]).trim(), "");

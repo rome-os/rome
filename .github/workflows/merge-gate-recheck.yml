@@ -7,8 +7,7 @@ name: Merge gate recheck
 # gate's run for the head commit. A branch that edits this file can lose the
 # re-run, never win a green gate.
 #
-# A fork's token cannot re-run a workflow. There a writer re-runs the gate by
-# hand after releasing the pull request.
+# Forks stay outside this trial.
 
 on:
   # The default branch handles these events without checking out PR code.
@@ -93,14 +92,6 @@ jobs:
           PR_NUMBER: ${{ matrix.pr }}
         run: |
           set -o pipefail
-          # A workflow run identifies its actor, who may be a reviewer or a pusher.
-          # Read the author from the PR before requesting a re-run.
-          pr="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
-          if ! echo "$pr" | jq -e --arg sha "$HEAD_SHA" '
-            .user.login == "zhangfand" and .head.repo.full_name == "rome-os/rome" and .state == "open" and .head.sha == $sha
-          ' >/dev/null; then
-            exit 0
-          fi
           # The filename endpoint omits runs that organization rules launch.
           # Separate concurrency groups keep a queued ordinary run from blocking the rule.
           ids=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
@@ -123,6 +114,15 @@ jobs:
               [[ "$status" == completed ]] && break
               sleep 5
             done
+            # A push or close may have landed while the original run finished.
+            local pr
+            pr=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER") || return 1
+            if ! jq -e --arg sha "$HEAD_SHA" '
+              .user.login == "zhangfand" and .head.repo.full_name == "rome-os/rome" and
+              .state == "open" and .head.sha == $sha
+            ' <<<"$pr" >/dev/null; then
+              return 0
+            fi
             if ! gh api -X POST "repos/$GH_REPO/actions/runs/$run_id/rerun"; then
               echo "::error::Could not re-run the gate. Push a commit or reopen the PR."
               return 1
