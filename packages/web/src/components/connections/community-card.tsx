@@ -2,15 +2,15 @@ import type { ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card } from "@/components/ui/card";
 
-/** The first letters of a name's first two words, as Discord and Slack mark
- *  a community that has no icon. */
+/** The first letter or digit of a name's first two words, as Discord and
+ *  Slack mark a community that has no icon: "Rome (Ray's Lab)" is "RR". */
 function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return words
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
-    .join("")
-    .toUpperCase();
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.match(/[\p{L}\p{N}]/u)?.[0] ?? "")
+    .filter(Boolean);
+  return words.slice(0, 2).join("").toUpperCase();
 }
 
 /** A community's mark: its icon, or its initials until one loads. */

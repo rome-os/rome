@@ -84,6 +84,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
     display: null,
     activeSetupCid: null,
     link: null,
+    about: { lines: ["Answer your @mentions in your servers"] },
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
