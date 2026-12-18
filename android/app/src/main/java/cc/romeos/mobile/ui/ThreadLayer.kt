@@ -141,11 +141,13 @@ class ThreadHandoff(val scope: SharedTransitionScope, private val main: LazyList
     }
 }
 
-/** Where an open reply chain stands: its list, and whether it has opened (its handoff ran). */
+/** Where an open reply chain stands: its list, whether it has opened (its handoff ran), and its last row. */
 @Stable
 class ChainPlace(val anchor: String) {
     val list = LazyListState()
     var opened = false
+    /** The chain's last row when it was last drawn: only a new one scrolls it to its end. */
+    var lastRow: String? = null
 }
 
 /** A row both lists may draw: one live copy shows at a time, and it glides between them while a handoff runs. */
@@ -284,8 +286,12 @@ fun ThreadLayer(
         // A message that joins the chain's end, such as the guardian's send and its answer,
         // comes into view above the composer.
         val margin = with(density) { (bottom + 12.dp).roundToPx() }
-        LaunchedEffect(view.rows.lastOrNull()?.key) {
-            if (!handoff.shown) return@LaunchedEffect
+        val lastRow = view.rows.lastOrNull()?.key
+        LaunchedEffect(lastRow) {
+            // Only a row that came in moves it: back from under a screen over the chat, the chain stays where it was read.
+            val seen = place.lastRow
+            place.lastRow = lastRow
+            if (!handoff.shown || seen == lastRow) return@LaunchedEffect
             repeat(3) {
                 withFrameNanos {}
                 val info = list.layoutInfo

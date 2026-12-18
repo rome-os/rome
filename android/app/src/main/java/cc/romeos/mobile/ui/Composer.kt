@@ -50,7 +50,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cc.romeos.mobile.R
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Draft
 import cc.romeos.mobile.chat.DraftStore
@@ -128,18 +129,21 @@ fun Composer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // What the composer holds lives with the chat's screen on the back stack, so a screen over the
+    // chat (Settings, a task chat) that takes the composer out of composition keeps it as it was.
+    val kept = viewModel(key = "composer:${store.sessionId}") { ComposerModel() }
     // The chat's draft holds what is typed and picked, across chats, rotations and restarts.
-    var text by remember(store.sessionId) { mutableStateOf("") }
-    var picked by remember(store.sessionId) { mutableStateOf<List<PickedFile>>(emptyList()) }
+    var text by kept::text
+    var picked by kept::picked
     // The field as typed, with its cursor. Text put in from outside (a restored draft, dictation)
     // takes the cursor to its end.
-    var field by remember(store.sessionId) { mutableStateOf(TextFieldValue()) }
+    var field by kept::field
     val restore: (Draft) -> Unit = { draft ->
         text = draft.text
         picked = draft.files
         onRestoreReply(draft.replyTo)
     }
-    ComposerDraft(workspace.drafts, store, loaded, text, picked, replyTo, restore)
+    ComposerDraft(workspace.drafts, store, kept, loaded, text, picked, replyTo, restore)
     // A blank page's first message that could not start its chat comes back, before anything typed since.
     val takenBack = store.state.collectAsStateWithLifecycle().value.takenBack
     LaunchedEffect(takenBack) {
@@ -154,7 +158,7 @@ fun Composer(
     // Send's place (SendPlace): whether it took room as listening began, the last send until its
     // turn's Stop shows, and the last tap on it.
     var roomAtListen by remember { mutableStateOf(false) }
-    var sentAt by remember(store.sessionId) { mutableStateOf<Long?>(null) }
+    var sentAt by kept::sentAt
     var lastTap by remember { mutableStateOf<SendPlace.Tap?>(null) }
     val tapPlace: (SendPlace.Control, () -> Unit) -> Unit = { control, act ->
         val now = SystemClock.uptimeMillis()
@@ -202,11 +206,10 @@ fun Composer(
     // A new chat's blank page is for typing: the field takes the keyboard once the drawer has closed, as on iOS.
     val focus = remember { FocusRequester() }
     // Once per page: back from a screen over it (Settings opened from the drawer), the drawer may still be open.
-    var autofocused by rememberSaveable(store.sessionId) { mutableStateOf(false) }
     LaunchedEffect(store) {
-        if (!store.blank || autofocused) return@LaunchedEffect
+        if (!store.blank || kept.autofocused) return@LaunchedEffect
         delay(350)
-        autofocused = true
+        kept.autofocused = true
         runCatching { focus.requestFocus() }
     }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
@@ -538,6 +541,7 @@ private fun Thumbnails(files: List<PickedFile>, onRemove: (PickedFile) -> Unit) 
 private fun ComposerDraft(
     drafts: DraftStore?,
     store: ChatStore,
+    kept: ComposerModel,
     loaded: Boolean,
     text: String,
     picked: List<PickedFile>,
@@ -546,10 +550,12 @@ private fun ComposerDraft(
 ) {
     if (drafts == null) return
     val chat = store.sessionId
-    var restored by remember(chat) { mutableStateOf(false) }
-    var unsentTaken by remember(chat) { mutableStateOf(false) }
+    // Once per chat screen: back from under a screen over it, the composer already holds them.
+    var restored by kept::restored
+    var unsentTaken by kept::unsentTaken
     val composer by rememberUpdatedState(Draft(text, picked, replyTo))
     LaunchedEffect(chat) {
+        if (restored) return@LaunchedEffect
         val draft = drafts.live(chat)
         // Typed into while it loaded: both are kept, the draft first.
         if (draft != null) onRestore(if (composer.isEmpty) draft else DraftStore.combined(listOf(draft, composer)))
@@ -566,6 +572,21 @@ private fun ComposerDraft(
     }
     // Leaving the chat writes its draft at once.
     DisposableEffect(chat) { onDispose { drafts.writeNow() } }
+}
+
+/**
+ * What a chat's composer holds, kept by the chat's screen on the back stack while a screen over it
+ * takes the composer out of composition: what is typed and picked, whether its drafts came back
+ * (each comes back once), the last send until its Stop shows, and the blank page's first focus.
+ */
+class ComposerModel : ViewModel() {
+    var text by mutableStateOf("")
+    var picked by mutableStateOf<List<PickedFile>>(emptyList())
+    var field by mutableStateOf(TextFieldValue())
+    var restored by mutableStateOf(false)
+    var unsentTaken by mutableStateOf(false)
+    var sentAt by mutableStateOf<Long?>(null)
+    var autofocused = false
 }
 
 /** A picked file, or why it cannot go. */

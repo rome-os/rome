@@ -356,6 +356,8 @@ fun ChatScreen(
     // header's close, the composer's placeholder and the chat's own controls follow it.
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
+    // No chain on screen: a place kept for one (closed while a screen covered the chat, or as it handed back) goes.
+    if (thread == null && layer == null) kept.chainClosed()
     BackHandler(enabled = thread != null) { store.closeThread() }
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
