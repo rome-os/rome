@@ -348,6 +348,7 @@ describe("subscriptions", () => {
 
   it("decodes each skipped message at most once before its read", async () => {
     const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
+    const pages = rs.spyOn(EventDeliveriesRepository.prototype, "pending");
     try {
       const mail = new MailSubscriptions(events, []);
       mail.register(async () => {
@@ -360,9 +361,32 @@ describe("subscriptions", () => {
       await rs.advanceTimersByTimeAsync(1000);
       expect(owed()).toEqual([]);
       expect(lookup.mock.calls.length).toBeLessThanOrEqual(142);
+      const fetched = pages.mock.results.reduce(
+        (sum, result) => sum + (result.type === "return" ? result.value.length : 0),
+        0,
+      );
+      expect(fetched).toBeLessThanOrEqual(142);
     } finally {
+      pages.mockRestore();
       lookup.mockRestore();
     }
+  });
+
+  it("ignores reconciliation while draining both waiting and active mail", async () => {
+    const gate = deferred<DeliveryAnswer>();
+    const sub = events.subscribe(topic, "sub");
+    sub.attach((event) => (event.id === "first" ? "not_yet" : gate.promise));
+    publish("first");
+    await settle();
+    const deadline = owed()[0].nextAttemptAt;
+    publish("second");
+    await settle();
+    const done = events.stop();
+    sub.retryNow();
+    gate.resolve("not_yet");
+    await done;
+    expect(owed()[0].nextAttemptAt).toEqual(deadline);
+    expect(owed()[1].nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("rejects a publish during drain before recording its id", async () => {
@@ -450,6 +474,33 @@ describe("subscriptions", () => {
     await settle();
     expect(calls).toBe(12);
     expect(owed()).toHaveLength(0);
+  });
+
+  it("revisits a detached read skipped by the replacement handler's cursor", async () => {
+    const sub = events.subscribe(topic, "sub");
+    const gate = deferred<DeliveryAnswer>();
+    const detach = sub.attach(
+      () => gate.promise,
+      () => "a",
+    );
+    publish("first");
+    await settle();
+    detach();
+    const seen: string[] = [];
+    sub.attach(
+      (event) => {
+        seen.push(event.id);
+        return "taken";
+      },
+      (event) => event.id,
+    );
+    publish("second");
+    await settle();
+    expect(seen).toEqual(["second"]);
+    gate.resolve("taken");
+    await settle();
+    expect(seen).toEqual(["second", "first"]);
+    expect(owed()).toEqual([]);
   });
 
   it("honors retryNow during a call and ignores a detached answer until the old call returns", async () => {
