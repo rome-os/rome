@@ -70,13 +70,12 @@ export function ChangedFilesDialog({
   const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
   // The Undo waiting for its confirmation: every change, or one file's. Undo
-  // discards edits for good, so it asks in place first; this is already a
-  // dialog, and no dialog opens from one. It lasts one opening of one folder.
-  // `width` is the pressed Undo's: Cancel takes at least its whole place, so
-  // a second click anywhere on it cancels and never discards.
-  const [asking, setAsking] = useState<
-    (({ all: true } | { path: string }) & { width: number }) | null
-  >(null);
+  // discards edits for good, so it asks first on a line of its own under the
+  // pressed Undo. That Undo stays where it was and takes the question back, so
+  // a double press never lands on Discard however the dialog lays out. This
+  // is already a dialog, and no dialog opens from one. It lasts one opening of
+  // one folder.
+  const [asking, setAsking] = useState<{ all: true } | { path: string } | null>(null);
   const [selectedFile, setSelectedFile] = useState<ChangedFile | null>(null);
   const [diff, setDiff] = useState<ChangeDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -260,68 +259,48 @@ export function ChangedFilesDialog({
 
             {files && files.length > 0 ? (
               <>
-                {asking && "all" in asking ? (
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-aux text-destructive-fg">
-                      Every file goes back to how it was at the last sync, and files added since
-                      then are deleted. Discarded changes cannot be recovered.
-                    </p>
-                    {/* Cancel takes Undo all's place, so a double click cancels. */}
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="xs"
-                        onClick={() => void restoreAll()}
-                      >
-                        Discard all
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        style={{ minWidth: asking.width }}
-                        onClick={() => setAsking(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-aux text-muted-foreground">
-                      <span className="text-foreground">
-                        {total} file{total === 1 ? "" : "s"} changed
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-aux text-muted-foreground">
+                    <span className="text-foreground">
+                      {total} file{total === 1 ? "" : "s"} changed
+                    </span>
+                    {summary.map(({ change, count }) => (
+                      <span key={change} className="inline-flex items-center gap-2">
+                        <span
+                          className={cn("size-1.5 rounded-full", CHANGE_META[change].dot)}
+                          aria-hidden
+                        />
+                        {count} {CHANGE_META[change].label}
                       </span>
-                      {summary.map(({ change, count }) => (
-                        <span key={change} className="inline-flex items-center gap-2">
-                          <span
-                            className={cn("size-1.5 rounded-full", CHANGE_META[change].dot)}
-                            aria-hidden
-                          />
-                          {count} {CHANGE_META[change].label}
-                        </span>
-                      ))}
-                    </div>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="xs"
-                      disabled={restoringPath !== null || restoringAll}
-                      aria-label={restoringAll ? "Undoing all changes" : undefined}
-                      onClick={(event) =>
-                        setAsking({ all: true, width: event.currentTarget.offsetWidth })
-                      }
-                    >
-                      {restoringAll ? (
-                        <Spinner size="xs" label="Undoing all changes" />
-                      ) : (
-                        <Undo2 aria-hidden />
-                      )}
-                      Undo all
-                    </Button>
+                    ))}
                   </div>
-                )}
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="xs"
+                    disabled={restoringPath !== null || restoringAll}
+                    aria-label={restoringAll ? "Undoing all changes" : undefined}
+                    aria-expanded={asking !== null && "all" in asking}
+                    onClick={() =>
+                      setAsking((current) => (current && "all" in current ? null : { all: true }))
+                    }
+                  >
+                    {restoringAll ? (
+                      <Spinner size="xs" label="Undoing all changes" />
+                    ) : (
+                      <Undo2 aria-hidden />
+                    )}
+                    Undo all
+                  </Button>
+                </div>
+                {asking && "all" in asking ? (
+                  <UndoConfirm
+                    text="Every file goes back to how it was in the last commit, and files added since then are deleted. Discarded changes cannot be recovered."
+                    confirmLabel="Discard all"
+                    onConfirm={() => void restoreAll()}
+                    onCancel={() => setAsking(null)}
+                  />
+                ) : null}
 
                 <ul className="space-y-1">
                   {files.map((file) => {
@@ -358,67 +337,55 @@ export function ChangedFilesDialog({
                               <span className="shrink-0 text-foreground">{name}</span>
                             </span>
                           </button>
-                          {asking && "path" in asking && asking.path === file.path ? (
-                            <div className="mr-1 flex shrink-0 items-center gap-1">
-                              {/* An added file has no synced copy: undoing deletes it. Cancel takes
-                                  Undo's place, so a double click cancels. */}
-                              <Button
-                                type="button"
-                                variant="destructive"
-                                size="xs"
-                                title={
-                                  file.change === "added"
-                                    ? `${file.path} is deleted. It cannot be recovered.`
-                                    : `${file.path} goes back to how it was at the last sync. Discarded changes cannot be recovered.`
-                                }
-                                aria-label={
-                                  file.change === "added"
-                                    ? `Delete ${file.path}`
-                                    : `Discard the changes to ${file.path}`
-                                }
-                                onClick={() => void restore(file)}
-                              >
-                                {file.change === "added" ? "Delete" : "Discard"}
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                style={{ minWidth: asking.width }}
-                                onClick={() => setAsking(null)}
-                              >
-                                Cancel
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="destructive"
-                              size="xs"
-                              className="mr-1"
-                              title={`Undo ${file.path}`}
-                              disabled={restoringPath !== null || restoringAll}
-                              aria-label={
-                                restoringPath === file.path
-                                  ? `Undoing changes to ${file.path}`
-                                  : `Undo ${file.path}`
-                              }
-                              onClick={(event) =>
-                                setAsking({
-                                  path: file.path,
-                                  width: event.currentTarget.offsetWidth,
-                                })
-                              }
-                            >
-                              {restoringPath === file.path ? (
-                                <Spinner size="xs" label={`Undoing changes to ${file.path}`} />
-                              ) : (
-                                <Undo2 aria-hidden />
-                              )}
-                              Undo
-                            </Button>
-                          )}
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="xs"
+                            className="mr-1"
+                            title={`Undo ${file.path}`}
+                            disabled={restoringPath !== null || restoringAll}
+                            aria-label={
+                              restoringPath === file.path
+                                ? `Undoing changes to ${file.path}`
+                                : `Undo ${file.path}`
+                            }
+                            aria-expanded={
+                              asking !== null && "path" in asking && asking.path === file.path
+                            }
+                            onClick={() =>
+                              setAsking((current) =>
+                                current && "path" in current && current.path === file.path
+                                  ? null
+                                  : { path: file.path },
+                              )
+                            }
+                          >
+                            {restoringPath === file.path ? (
+                              <Spinner size="xs" label={`Undoing changes to ${file.path}`} />
+                            ) : (
+                              <Undo2 aria-hidden />
+                            )}
+                            Undo
+                          </Button>
                         </div>
+                        {asking && "path" in asking && asking.path === file.path ? (
+                          // An added file has no committed copy: undoing deletes it.
+                          <UndoConfirm
+                            text={
+                              file.change === "added"
+                                ? `${file.path} was added since the last commit, so undoing deletes it. It cannot be recovered.`
+                                : `${file.path} goes back to how it was in the last commit. Discarded changes cannot be recovered.`
+                            }
+                            confirmLabel={file.change === "added" ? "Delete" : "Discard"}
+                            confirmAriaLabel={
+                              file.change === "added"
+                                ? `Delete ${file.path}`
+                                : `Discard the changes to ${file.path}`
+                            }
+                            onConfirm={() => void restore(file)}
+                            onCancel={() => setAsking(null)}
+                          />
+                        ) : null}
                       </li>
                     );
                   })}
@@ -429,5 +396,43 @@ export function ChangedFilesDialog({
         )}
       </DialogBody>
     </Dialog>
+  );
+}
+
+/**
+ * The line under a pressed Undo that confirms it: what is lost, then the
+ * destructive action and Cancel, on a row of their own.
+ */
+function UndoConfirm({
+  text,
+  confirmLabel,
+  confirmAriaLabel,
+  onConfirm,
+  onCancel,
+}: {
+  text: string;
+  confirmLabel: string;
+  confirmAriaLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 rounded-8 bg-destructive-bg/40 px-2 py-1">
+      <p className="min-w-0 flex-1 basis-48 text-aux text-destructive-fg">{text}</p>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          size="xs"
+          aria-label={confirmAriaLabel}
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </Button>
+        <Button type="button" variant="outline" size="xs" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }

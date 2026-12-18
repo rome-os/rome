@@ -470,7 +470,11 @@ describe("ConnectionAppAccess", () => {
       ),
     ).toBeTruthy();
     expect(deletes).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Revoke all" }));
+    // A second press on the same Revoke all takes the question back.
+    fireEvent.click(revokeAll);
+    expect(screen.queryByText(/App A can no longer use this account/)).toBeNull();
+    fireEvent.click(revokeAll);
+    fireEvent.click(screen.getAllByRole("button", { name: "Revoke all" })[1] as HTMLElement);
     await waitFor(() =>
       expect(deletes).toEqual([
         `${endpoint}/policies/%40a%2Fapp-a/app/${write}`,

@@ -279,19 +279,23 @@ describe("ChangedFilesDialog", () => {
     ).toBe(true);
   });
 
-  it("gives Cancel at least the pressed Undo's whole width, so a second click cancels", async () => {
-    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) =>
-      String(input).startsWith("/api/sync/changes")
-        ? Response.json({ files: [{ path: "a.ts", change: "modified" }] })
-        : Response.json({}, { status: 404 })) as typeof fetch);
-    rs.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(85);
+  it("takes the question back on a second press of the same Undo, so a double click discards nothing", async () => {
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((async (input: RequestInfo | URL) =>
+        String(input).startsWith("/api/sync/changes")
+          ? Response.json({ files: [{ path: "a.ts", change: "modified" }] })
+          : Response.json({}, { status: 404 })) as typeof fetch);
 
     render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
-    expect(screen.getByRole("button", { name: "Cancel" }).style.minWidth).toBe("85px");
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.dblClick(await screen.findByRole("button", { name: "Undo all" }));
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+    await userEvent.dblClick(screen.getByRole("button", { name: "Undo a.ts" }));
+    expect(screen.queryByRole("button", { name: "Discard the changes to a.ts" })).toBeNull();
+    // The confirm says where the files go back to: the last commit.
     await userEvent.click(screen.getByRole("button", { name: "Undo a.ts" }));
-    expect(screen.getByRole("button", { name: "Cancel" }).style.minWidth).toBe("85px");
+    expect(screen.getByText(/how it was in the last commit/)).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("clears the previous file list when loading a different project", async () => {
