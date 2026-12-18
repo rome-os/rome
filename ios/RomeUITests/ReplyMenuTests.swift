@@ -29,13 +29,14 @@ final class ReplyMenuTests: XCTestCase {
         XCTAssertTrue(window.staticTexts.firstMatch.waitForExistence(timeout: 20))
         let height = window.frame.height
         for _ in 0..<8 {
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.87)))
             sleep(1)
             for index in 0..<texts.count {
                 let text = texts.element(boundBy: index)
                 let frame = text.frame
-                if frame.minY > height * 0.3, frame.maxY < height * 0.55 { return text }
+                // The notification offer can cover the top third of the chat.
+                if frame.minY > height * 0.36, frame.maxY < height * 0.61, text.isHittable { return text }
             }
         }
         XCTFail("no \(marker) bubble mid-screen:\n\(app.debugDescription)")
