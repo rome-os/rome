@@ -69,16 +69,34 @@ export class EventsRepo {
     `);
   }
 
+  private pending(through?: Date) {
+    return and(
+      isNull(emittedEvents.publishedAt),
+      lt(emittedEvents.publishAttempts, MAX_PUBLISH_ATTEMPTS),
+      through && lte(emittedEvents.receivedAt, through),
+    );
+  }
+
+  async nextPending(through: Date) {
+    const [row] = await this.db.connection
+      .select({ due: emittedEvents.nextAttemptAt })
+      .from(emittedEvents)
+      .where(this.pending(through))
+      .orderBy(asc(emittedEvents.nextAttemptAt))
+      .limit(1);
+    // SQLite sorts NULL (immediately due) first. No row ends the startup drain.
+    return row?.due;
+  }
+
   /**
    * Claims the oldest event that is owed a publish and due for an attempt, and
    * holds it for PUBLISH_CLAIM_LEASE_MS. Returns null when none is due. Two
    * concurrent callers never claim the same event, because SQLite runs each
    * UPDATE alone.
    */
-  async claimNextUnpublished(now: Date): Promise<ClaimedEvent | null> {
+  async claimNextUnpublished(now: Date, through?: Date): Promise<ClaimedEvent | null> {
     const due = and(
-      isNull(emittedEvents.publishedAt),
-      lt(emittedEvents.publishAttempts, MAX_PUBLISH_ATTEMPTS),
+      this.pending(through),
       or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
     );
     const oldest = this.db.connection

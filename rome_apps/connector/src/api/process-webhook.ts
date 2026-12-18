@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ActionResult, Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -77,10 +78,11 @@ export async function publishPendingEvents(
   runAction: RunAction,
   log: Logger,
   now: () => Date = () => new Date(),
+  through?: Date,
 ): Promise<void> {
   for (;;) {
     const claimedAt = now();
-    const event = await repo.claimNextUnpublished(claimedAt);
+    const event = await repo.claimNextUnpublished(claimedAt, through);
     if (!event) return;
     const fields = { eventId: event.eventId, topic: event.topic, provider: event.provider };
     if (claimedAt.getTime() - event.receivedAt.getTime() > MAX_EVENT_AGE_MS) {
@@ -226,4 +228,25 @@ export async function processGithubWebhook(
     return { kind: "emitted", event, topic };
   }
   return { kind: "deduped", event, topic };
+}
+
+/** After a provider moves to Core, there may never be another Connector
+ * webhook to wake the outbox. Finish only what was owed at app start. */
+export async function drainAtStartup(
+  repo: EventsRepo,
+  run: RunAction,
+  log: Logger,
+  now = () => new Date(),
+  wait: (ms: number) => Promise<void> = (ms) => sleep(ms, undefined, { ref: false }),
+) {
+  const through = now();
+  const deadline = through.getTime() + MAX_EVENT_AGE_MS;
+  do {
+    await publishPendingEvents(repo, run, log, now, through);
+    const next = await repo.nextPending(through);
+    if (next === undefined) return;
+    const time = now().getTime();
+    // A busy worker can leave other rows immediately due. Avoid a hot loop.
+    await wait(Math.max(1000, (next?.getTime() ?? time) - time));
+  } while (now().getTime() <= deadline);
 }

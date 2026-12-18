@@ -16,6 +16,7 @@ import {
   publishRetryDelayMs,
 } from "./events-repo.js";
 import {
+  drainAtStartup,
   processGithubWebhook,
   processVerifiedWebhook,
   MAX_EVENT_AGE_MS,
@@ -260,6 +261,59 @@ describe("publishPendingEvents", () => {
       at,
     );
   }
+
+  it("leaves later arrivals to the live drain and never wakes for them", async () => {
+    await store("old");
+    await store("later", at(2000));
+    const { run, calls } = recordingRunAction();
+    await drainAtStartup(
+      harness.repo,
+      run,
+      silentLog(),
+      () => receivedAt,
+      async () => {
+        throw new Error("unexpected wake");
+      },
+    );
+    expect(calls.map((c) => c.args.id)).toEqual(["old"]);
+    await publishPendingEvents(harness.repo, run, silentLog(), () => at(3000));
+    expect(calls.map((c) => c.args.id)).toEqual(["old", "later"]);
+  });
+
+  it("recovers a leased GitHub delivery and a failed retry with no new webhook", async () => {
+    let clock = new Date(Math.floor(receivedAt.getTime() / 1000) * 1000);
+    await harness.repo.insertEventIfAbsent({
+      eventId: "delivery-1",
+      provider: "github",
+      eventType: "issues",
+      topic: "provider:event:github.issues",
+      receivedAt: clock,
+      payloadJson: '{"number":42}',
+    });
+    await harness.repo.claimNextUnpublished(clock);
+    const { calls, run } = recordingRunAction();
+    const sleeps: number[] = [];
+    const wait = async (ms: number) => {
+      sleeps.push(ms);
+      if (sleeps.length > 2) throw new Error("unexpected wake");
+      clock = new Date(clock.getTime() + ms);
+    };
+    await drainAtStartup(
+      harness.repo,
+      async (name, args) => {
+        await run(name, args);
+        if (calls.length === 1) throw new Error("worker busy");
+        return { status: "ok" };
+      },
+      silentLog(),
+      () => clock,
+      wait,
+    );
+    expect(sleeps).toEqual([PUBLISH_CLAIM_LEASE_MS, publishRetryDelayMs(1)]);
+    expect(calls.map((c) => c.args.id)).toEqual(["delivery-1", "delivery-1"]);
+    await drainAtStartup(harness.repo, run, silentLog(), () => clock, wait);
+    expect(calls).toHaveLength(2);
+  });
 
   it("reuses the outbox identity when a publish response is lost", async () => {
     const { calls, run } = recordingRunAction();

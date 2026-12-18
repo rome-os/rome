@@ -2,7 +2,7 @@ formatVersion: 1
 id: connector
 name: Connector
 icon: assets/icon.svg
-version: 0.13.0
+version: 0.13.1
 # NOTE: the connectable-toolkit slugs below mirror SUPPORTED_CONNECTORS in
 # packages/app-runtime-sdk/src/index.ts (the source of truth for this app's UI,
 # server-side gates, and connector:connector_proxy default-host map). Keep the slug list in
@@ -48,6 +48,9 @@ db:
 components:
   - connect-card
   - login-card
+
+hooks:
+  - hooks/app-started
 
 actions:
   - actions/connector-login
