@@ -59,7 +59,6 @@ const section = (disconnect = () => {}) =>
         link: null,
       }}
       intro={<p>What it lets the agent do</p>}
-      onDisconnect={() => {}}
       disconnect={disconnect}
       disconnecting={false}
     />,
@@ -177,8 +176,8 @@ describe("the servers Rome's Discord bot was added to", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Discord" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Disconnect Discord?")).toBeTruthy();
-    expect(within(dialog).getByText(/leaves all of its servers/)).toBeTruthy();
-    expect(within(dialog).getByText(/direct messages to Rome on Discord stop too/)).toBeTruthy();
+    expect(within(dialog).getByText(/leaves all of its Discord servers/)).toBeTruthy();
+    expect(within(dialog).getByText(/direct messages to it on Discord stop too/)).toBeTruthy();
     expect(disconnect).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     expect(disconnect).toHaveBeenCalledTimes(1);

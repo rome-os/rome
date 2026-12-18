@@ -1,8 +1,8 @@
 // @rstest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@/i18n";
-import { createShare } from "@/lib/chat-api";
+import { createShare, listShares, revokeShare } from "@/lib/chat-api";
 import { ShareBar } from "./ShareBar";
 
 const placements = [
@@ -54,5 +54,18 @@ describe("ShareBar", () => {
     fireEvent.click(projects);
     expect(projects.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/Exposes every file in this project/)).toBeTruthy();
+  });
+
+  it("revokes a link only once confirmed", async () => {
+    rs.mocked(listShares).mockResolvedValue([
+      { id: "old", url: "/share/old", title: "Plan", createdAt: new Date().toISOString() },
+    ]);
+    rs.mocked(revokeShare).mockResolvedValue(undefined);
+    render(<ShareBar sessionId="s" selectedTurnIds={["t1"]} agentName="Flint" onExit={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke this link?" });
+    expect(revokeShare).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(revokeShare).toHaveBeenCalledWith("old"));
   });
 });

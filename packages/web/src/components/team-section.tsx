@@ -8,7 +8,7 @@ import { Check, Link2, Mail, MoreHorizontal, RefreshCw, TriangleAlert, X } from 
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
+import { RomeConfirmDialog, useConfirm } from "@/components/rome-confirm-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -83,6 +83,7 @@ export function TeamSection() {
   const { copy } = useCopyFeedback();
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
   const refresh = () => queryClient.invalidateQueries({ queryKey: TEAM_QUERY_KEY });
 
   // Every action ends by reading the team again, so the page shows what core holds.
@@ -340,7 +341,16 @@ export function TeamSection() {
                         disabled={busy}
                         className="text-destructive-fg hover:text-destructive-fg"
                         aria-label={t("team.invite.revokeLabel", { name })}
-                        onClick={() => revoke(invite)}
+                        onClick={() =>
+                          confirm(
+                            {
+                              title: t("team.invite.revokeTitle", { name }),
+                              description: t("team.invite.revokeBody"),
+                              confirmLabel: t("team.invite.revokeAction"),
+                            },
+                            () => revoke(invite),
+                          )
+                        }
                       >
                         {t("team.invite.revokeAction")}
                       </Button>
@@ -362,6 +372,7 @@ export function TeamSection() {
         onCancel={() => setRemoving(null)}
         onConfirm={() => removing && removeMember(removing)}
       />
+      {dialog}
     </div>
   );
 }

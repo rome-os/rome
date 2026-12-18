@@ -7,6 +7,7 @@ import { ArrowLeftRight, Link2, Unlink } from "lucide-react";
 import { DiscordIcon } from "@/components/brand-icons/connection-badges";
 import { AccountPanel } from "@/components/team-platforms";
 import { IconButton } from "@/components/ui/icon-button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { fetchJson } from "@/lib/fetch-json";
 import { reservePageTab } from "@/lib/external-page";
 
@@ -74,6 +75,7 @@ export function DiscordPanel({
   const { t } = useTranslation("settings");
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   async function connect() {
     const tab = reservePageTab();
@@ -133,7 +135,16 @@ export function DiscordPanel({
           icon={<Unlink />}
           className="text-muted-foreground hover:text-foreground"
           disabled={busy}
-          onClick={() => void disconnect()}
+          onClick={() =>
+            confirm(
+              {
+                title: t("team.discord.disconnectTitle"),
+                description: t("team.discord.disconnectBody"),
+                confirmLabel: t("common.disconnect"),
+              },
+              () => void disconnect(),
+            )
+          }
         />
       </>
     );
@@ -141,14 +152,17 @@ export function DiscordPanel({
 
   if (!discord?.on) return null;
   return (
-    <AccountPanel
-      icon={<DiscordIcon className="size-4 shrink-0 text-muted-foreground" />}
-      platform="Discord"
-      shown={shown ? { name: shown.name ?? shown.userId, avatarUrl: shown.avatarUrl } : null}
-      empty={t("team.discord.notConnected")}
-      tone={away ? "warning" : mine && !shown ? "open" : "filled"}
-      actions={actions}
-      note={away ? t("team.discord.directElsewhere") : undefined}
-    />
+    <>
+      <AccountPanel
+        icon={<DiscordIcon className="size-4 shrink-0 text-muted-foreground" />}
+        platform="Discord"
+        shown={shown ? { name: shown.name ?? shown.userId, avatarUrl: shown.avatarUrl } : null}
+        empty={t("team.discord.notConnected")}
+        tone={away ? "warning" : mine && !shown ? "open" : "filled"}
+        actions={actions}
+        note={away ? t("team.discord.directElsewhere") : undefined}
+      />
+      {dialog}
+    </>
   );
 }

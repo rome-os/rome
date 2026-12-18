@@ -150,6 +150,11 @@ describe("ChangedFilesDialog", () => {
     );
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo src/modified.ts" }));
+    // Undo discards edits for good, so the row asks in place first.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard the changes to src/modified.ts" }),
+    );
 
     expect(await screen.findByText(/No local changes/i)).toBeTruthy();
     expect(onChangesRestored).toHaveBeenCalledOnce();
@@ -172,6 +177,7 @@ describe("ChangedFilesDialog", () => {
 
     render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Undo kept.ts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard the changes to kept.ts" }));
 
     expect(await screen.findByText("Could not restore file")).toBeTruthy();
     expect(screen.getByText("kept.ts")).toBeTruthy();
@@ -206,10 +212,109 @@ describe("ChangedFilesDialog", () => {
     );
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
+    // It asks in place first; Cancel keeps every change.
+    expect(screen.getByText(/Discarded changes cannot be recovered/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Undo all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard all" }));
 
     expect(await screen.findByText(/No local changes/i)).toBeTruthy();
     expect(onChangesRestored).toHaveBeenCalledOnce();
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before an added file is deleted by its Undo", async () => {
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+    ) => {
+      if (String(input).startsWith("/api/sync/changes")) {
+        return Response.json({ files: [{ path: "new.ts", change: "added" }] });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch);
+
+    render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo new.ts" }));
+    expect(screen.getByRole("button", { name: "Delete new.ts" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Undo new.ts" })).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a waiting Undo when the dialog closes, and keeps a file named all to its own row", async () => {
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+    ) => {
+      if (String(input).startsWith("/api/sync/changes")) {
+        return Response.json({
+          files: [
+            { path: "all", change: "modified" },
+            { path: "b.ts", change: "modified" },
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch);
+
+    const { rerender } = render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await screen.findByRole("button", { name: "Undo b.ts" });
+    // The summary's Undo all comes first; the row of the file named "all" has the same name.
+    const [bulk] = screen.getAllByRole("button", { name: "Undo all" });
+    await userEvent.click(bulk as HTMLElement);
+    expect(screen.getByRole("button", { name: "Discard all" })).toBeTruthy();
+    rerender(<ChangedFilesDialog path="apps" open={false} onClose={() => {}} />);
+    rerender(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await screen.findByRole("button", { name: "Undo b.ts" });
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+
+    // The file named "all" arms its own row only.
+    const row = screen.getAllByRole("button", { name: "Undo all" })[1];
+    await userEvent.click(row as HTMLElement);
+    expect(screen.getByRole("button", { name: "Discard the changes to all" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      fetchSpy.mock.calls.every(([, init]) => (init as RequestInit | undefined)?.method !== "POST"),
+    ).toBe(true);
+  });
+
+  it("takes the question back on a second press of the same Undo, so a double click discards nothing", async () => {
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((async (input: RequestInfo | URL) =>
+        String(input).startsWith("/api/sync/changes")
+          ? Response.json({ files: [{ path: "a.ts", change: "modified" }] })
+          : Response.json({}, { status: 404 })) as typeof fetch);
+
+    render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await userEvent.dblClick(await screen.findByRole("button", { name: "Undo all" }));
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+    await userEvent.dblClick(screen.getByRole("button", { name: "Undo a.ts" }));
+    expect(screen.queryByRole("button", { name: "Discard the changes to a.ts" })).toBeNull();
+    // The confirm says where the files go back to: the last commit.
+    await userEvent.click(screen.getByRole("button", { name: "Undo a.ts" }));
+    expect(screen.getByText(/how it was in the last commit/)).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks only on the row pressed when a path is listed twice", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/sync/changes")
+        ? Response.json({
+            files: [
+              { path: "file.txt", change: "removed" },
+              { path: "file.txt", change: "added" },
+            ],
+          })
+        : Response.json({}, { status: 404 })) as typeof fetch);
+
+    render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await screen.findAllByRole("button", { name: "Undo file.txt" });
+    const [removed] = screen.getAllByRole("button", { name: "Undo file.txt" });
+    await userEvent.click(removed as HTMLElement);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Delete file.txt" })).toBeNull();
   });
 
   it("clears the previous file list when loading a different project", async () => {

@@ -917,6 +917,12 @@ function AppDetailDialog({
   };
 
   const busy = change.isPending;
+  // Revoke all asks first: the app loses every grant at once. It asks on a
+  // row of its own under the toolbar, and the Revoke all pressed stays where
+  // it was and takes the question back, so a double press never lands on the
+  // confirm. This is already a dialog, and no dialog opens from one.
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const revokeNoteId = useId();
   const canGrant = app.isEnabled && identity.actState === "available";
   const showToolbar =
     detail.identities.length > 1 || templates.length > 0 || appPolicies.length > 0;
@@ -1017,12 +1023,46 @@ function AppDetailDialog({
                     variant="ghost"
                     className="text-destructive-fg hover:text-destructive-fg"
                     disabled={busy}
-                    onClick={() => change.mutate(appPolicies.map((policy) => ({ revoke: policy })))}
+                    aria-expanded={confirmingRevoke}
+                    onClick={() => setConfirmingRevoke((open) => !open)}
                   >
                     {t("revokeAll")}
                   </Button>
                 )}
               </div>
+              {confirmingRevoke && (
+                <div className="flex basis-full flex-wrap items-center justify-end gap-2 rounded-8 bg-destructive-bg/40 px-3 py-2">
+                  <p
+                    id={revokeNoteId}
+                    className="min-w-0 flex-1 basis-48 text-aux text-destructive-fg"
+                  >
+                    {t("revokeAllBody", { app: app.displayName })}
+                  </p>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={busy}
+                      aria-describedby={revokeNoteId}
+                      onClick={() => {
+                        setConfirmingRevoke(false);
+                        change.mutate(appPolicies.map((policy) => ({ revoke: policy })));
+                      }}
+                    >
+                      {t("revokeAll")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setConfirmingRevoke(false)}
+                    >
+                      {t("cancel")}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

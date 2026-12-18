@@ -236,9 +236,13 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
         servers?: unknown;
         users?: unknown;
       } | null;
-      const servers = Array.isArray(data?.servers) ? data.servers : [];
-      const users = Array.isArray(data?.users) ? data.users : [];
-      return {
+      // An answer without both lists says nothing of the bindings, so it is
+      // refused rather than read as bound nowhere.
+      if (!Array.isArray(data?.servers) || !Array.isArray(data?.users)) {
+        throw refuse("invalid_response", undefined, 200);
+      }
+      const { servers, users } = data;
+      const bindings = {
         servers: servers.flatMap((row: Record<string, unknown>) =>
           isString(row?.serverId)
             ? [
@@ -257,6 +261,13 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
             : [],
         ),
       };
+      // Rows none of which can be read say nothing either: only lists that
+      // are empty mean bound nowhere.
+      const readNone = bindings.servers.length === 0 && bindings.users.length === 0;
+      if (readNone && servers.length + users.length > 0) {
+        throw refuse("invalid_response", undefined, 200);
+      }
+      return bindings;
     },
     async removeServer(serverId) {
       const data = (await worker(`/v1/bindings/${encodeURIComponent(serverId)}`, "DELETE")) as {

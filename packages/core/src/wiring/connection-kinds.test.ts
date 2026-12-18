@@ -59,6 +59,36 @@ function registerEveryKind(registry: ConnectionRegistry): void {
   }
 }
 
+// Which kinds only the dashboard finishes is core's answer, so the iOS app
+// sends the guardian there without starting a setup it cannot finish. LINE,
+// registered only behind its gate, is checked in its own descriptor's test.
+describe("kinds finished on the web", () => {
+  it("are the ones whose setup only the dashboard shows", () => {
+    const registered = new Map<string, ConnectionDescriptor>();
+    registerEveryKind({
+      register: (descriptor: ConnectionDescriptor) =>
+        registered.set(descriptor.connectionKind, descriptor),
+    } as unknown as ConnectionRegistry);
+
+    const finishedOn = (where: string) =>
+      [...registered.values()]
+        .filter((descriptor) => descriptor.finishesOn === where)
+        .map((descriptor) => descriptor.connectionKind)
+        .sort();
+    expect(finishedOn("web")).toEqual([
+      "discord",
+      "discord_app",
+      "feishu",
+      "linkedin",
+      "telegram",
+      "telegram_user",
+    ]);
+    // A QR code the phone's own app scans, and an install that comes back
+    // to a browser signed in to the dashboard.
+    expect(finishedOn("computer")).toEqual(["shopify", "whatsapp"]);
+  });
+});
+
 describe("registerBuiltinConnections", () => {
   afterEach(() => {
     rs.unstubAllGlobals();

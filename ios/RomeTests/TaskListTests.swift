@@ -262,7 +262,8 @@ private let listJSON = #"""
     /// Each row offers what the web's row menu does: a one-off task Mark as
     /// done and Stop, a scheduled one only Stop, an ended one nothing, a
     /// reminder Cancel, a follow Unfollow, a routine Pause or Resume and
-    /// Delete. Delete and Unfollow ask first.
+    /// Delete. What the list cannot undo asks first: Delete, Unfollow, a
+    /// reminder's Cancel and a scheduled task's Stop, not a one-off's.
     @Test func eachRowKindGetsItsMenu() throws {
         let list = try decoded()
         let rows = Dictionary(uniqueKeysWithValues: list.groups.flatMap(\.items).map { ($0.id, $0) })
@@ -278,7 +279,16 @@ private let listJSON = #"""
         guard case .routine(var routine)? = rows["routine:r1"] else { Issue.record("no routine"); return }
         routine.enabled = true
         #expect(TaskListAction.menu(for: .routine(routine)) == [.pause, .delete])
-        #expect(TaskListAction.allCases.filter(\.confirms) == [.delete, .unfollow])
+        func asks(_ id: String) -> [TaskListAction] {
+            guard let row = rows[id] else { return [] }
+            return TaskListAction.menu(for: row).filter { $0.confirms(on: row) }
+        }
+        #expect(asks("task:t1") == [])
+        #expect(asks("task:t2") == [.stop])
+        #expect(asks("check:k2") == [.cancel])
+        #expect(asks("follow:github:rome-os/rome") == [.unfollow])
+        #expect(asks("routine:r1") == [.delete])
+        #expect(asks("brief") == [])
     }
 
     /// Every action reaches its route with the row's own ids, shows its
@@ -381,6 +391,13 @@ private let listJSON = #"""
         let delete = TaskListConfirm(action: .delete, item: routine)
         #expect(delete.title == "Delete “Old summary”?")
         #expect(delete.message == "It stops running and is removed. This cannot be undone.")
+        let daily = list.groups[1].items[0], reminder = list.groups[1].items[1]
+        let stop = TaskListConfirm(action: .stop, item: daily)
+        #expect(stop.title == "Stop “Daily report”?")
+        #expect(stop.message.contains("its schedule ends"))
+        let cancel = TaskListConfirm(action: .cancel, item: reminder)
+        #expect(cancel.title == "Cancel the reminder “Look at the flight”?")
+        #expect(cancel.message == "It is removed and never comes. This cannot be undone.")
     }
 }
 

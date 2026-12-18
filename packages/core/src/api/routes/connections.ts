@@ -488,27 +488,31 @@ async function finishConnectionViews(
   views: ConnectionViewBase[],
   install: ApiDeps["githubAppInstall"],
 ): Promise<ConnectionView[]> {
+  const talkerOf = (id: string | null) =>
+    id ? registry.all().find((conn) => conn.id === id) : undefined;
   const talkerSettings = (id: string | null): NeededSetting[] =>
-    (id &&
-      registry
-        .all()
-        .find((conn) => conn.id === id)
-        ?.withTalker((t) => t.neededSettings?.())) ||
-    [];
-  return (await withGithubAppInstall(views, install)).map((view) => ({
-    ...view,
-    ...(view.state === "working" && view.install?.installations === null
-      ? { checking: true as const }
-      : {}),
-    status: connectionStatus({
-      grant: view.state,
-      accountUnknown: view.accountUnknown === true,
-      settings: [
-        ...(view.install ? githubAppSettings(view.install) : []),
-        ...talkerSettings(view.id),
-      ],
-    }),
-  }));
+    talkerOf(id)?.withTalker((t) => t.neededSettings?.()) || [];
+  const talkerChecking = (id: string | null): boolean =>
+    talkerOf(id)?.withTalker((t) => t.checking?.()) === true;
+  return (await withGithubAppInstall(views, install)).map((view) => {
+    // Settings first: reading them may start the talker's check, which this
+    // same answer then reports.
+    const settings = [
+      ...(view.install ? githubAppSettings(view.install) : []),
+      ...talkerSettings(view.id),
+    ];
+    const checking =
+      view.state === "working" && (view.install?.installations === null || talkerChecking(view.id));
+    return {
+      ...view,
+      ...(checking ? { checking: true as const } : {}),
+      status: connectionStatus({
+        grant: view.state,
+        accountUnknown: view.accountUnknown === true,
+        settings,
+      }),
+    };
+  });
 }
 
 export function connectionsRoutes(deps: ApiDeps): Hono {
@@ -539,6 +543,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       ...kindEntries(connections, {
         excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
         offers: (kind) => offersKind(registry, kind),
+        finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(composio ? composioKindEntries(composio) : []),
     ];

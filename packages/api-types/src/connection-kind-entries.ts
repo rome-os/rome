@@ -11,6 +11,7 @@ import type {
   ChatLink,
   ConnectionStatus,
   ConnectStart,
+  FinishesOn,
   KindEntry,
   NeededSetting,
 } from "./connection-kinds.js";
@@ -194,6 +195,9 @@ export interface KindRules {
   /** Whether this Rome offers the kind at all: false for a deprecated kind
    *  or a provider turned off here. */
   offers: (kind: string) => boolean;
+  /** Where a kind is finished when not every client can; undefined, any
+   *  client does. */
+  finishesOn?: (kind: string) => FinishesOn | undefined;
 }
 
 /**
@@ -216,6 +220,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
     const first = kindViews[0]!;
     const icon = serviceIconUrls(`brand:${kind}`);
     const addable = accounts.length === 0 || first.severalAccounts === true;
+    const finishesOn = rules.finishesOn?.(kind);
     entries.set(kind, {
       kind,
       name: first.kindLabel,
@@ -224,6 +229,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
       status: mostUrgent(accounts),
       connect: offered && addable ? startOf(first, kind) : null,
       accounts,
+      ...(finishesOn ? { finishesOn } : {}),
     });
   }
   for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {

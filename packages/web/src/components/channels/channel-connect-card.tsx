@@ -68,9 +68,8 @@ export interface ConnectedViewProps {
   slot: ConnectionSlot;
   /** What the connection lets the agent do, as every connection says it. */
   intro: ReactNode;
-  /** Disconnects the whole connection, asking first where the card asks. */
-  onDisconnect: () => void;
-  /** Disconnects at once, for a view that asks first in its own words. */
+  /** Disconnects the whole connection at once: the view asks first, in its
+   *  own words. */
   disconnect: () => void;
   disconnecting: boolean;
 }
@@ -206,9 +205,9 @@ export function ChannelConnectCard({
   const broken = slot.status?.state === "broken";
 
   const [disconnecting, setDisconnecting] = useState(false);
-  // Disconnecting an account removes it, so the guardian confirms the cost first.
+  // Disconnecting cannot be undone, so the guardian confirms the cost first.
+  // An account an agent is linked to is removed with its chats.
   const [confirming, setConfirming] = useState(false);
-  const confirmsDisconnect = Boolean(slot.link);
   const [error, setError] = useState<string | null>(null);
 
   // A connect started from a click that also opens a page: whether the page is
@@ -288,11 +287,13 @@ export function ChannelConnectCard({
     setDisconnecting(false);
   }
 
-  const requestDisconnect = () =>
-    confirmsDisconnect ? setConfirming(true) : void handleDisconnect();
-
   const disconnectButton = connected ? (
-    <Button variant="destructive" size="sm" onClick={requestDisconnect} disabled={disconnecting}>
+    <Button
+      variant="destructive"
+      size="sm"
+      onClick={() => setConfirming(true)}
+      disabled={disconnecting}
+    >
       {disconnecting ? t("common.disconnecting") : t("common.disconnect")}
     </Button>
   ) : undefined;
@@ -333,7 +334,9 @@ export function ChannelConnectCard({
           ? t("channels.disconnectConfirmTitle", { name: slot.identity })
           : t("channels.disconnectConfirmTitleUnnamed")
       }
-      description={t("channels.disconnectConfirmBody")}
+      description={
+        slot.link ? t("channels.disconnectConfirmBody") : t("channels.disconnectConfirmBodyAccess")
+      }
       confirmLabel={t("common.disconnect")}
       confirmDisabled={disconnecting}
       onCancel={() => setConfirming(false)}
@@ -351,7 +354,6 @@ export function ChannelConnectCard({
     return (
       <div className="space-y-4">
         {error && <p className="text-aux text-destructive-fg">{error}</p>}
-        {confirmDialog}
         <config.connectedView
           slot={slot}
           intro={
@@ -363,7 +365,6 @@ export function ChannelConnectCard({
               headerless
             />
           }
-          onDisconnect={requestDisconnect}
           disconnect={() => void handleDisconnect()}
           disconnecting={disconnecting}
         />

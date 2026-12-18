@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -684,6 +685,47 @@ function BriefRow({
   );
 }
 
+/** A row action that waits for its confirmation. */
+type Confirming =
+  | { kind: "delete"; item: TaskListRoutineItem }
+  | { kind: "unfollow"; item: TaskListFollowItem }
+  | { kind: "stop"; item: TaskListTaskItem }
+  | { kind: "cancel"; item: TaskListCheckItem };
+
+/** The confirm dialog's words for `asked`. */
+function confirmWords(
+  t: TFunction<"chat">,
+  asked: Confirming | null,
+): { title: string; description: string; confirmLabel: string; cancelLabel?: string } {
+  switch (asked?.kind) {
+    case "unfollow":
+      return {
+        title: t("concierge.taskList.unfollowConfirm.title", { target: asked.item.target }),
+        description: t("concierge.taskList.unfollowConfirm.description"),
+        confirmLabel: t("concierge.taskList.actions.unfollow"),
+      };
+    case "stop":
+      return {
+        title: t("concierge.taskList.stopScheduled.title", { name: asked.item.task.title }),
+        description: t("concierge.taskList.stopScheduled.description"),
+        confirmLabel: t("concierge.taskList.actions.stop"),
+      };
+    case "cancel":
+      return {
+        title: t("concierge.taskList.cancelReminder.title", { name: asked.item.check.name }),
+        description: t("concierge.taskList.cancelReminder.description"),
+        confirmLabel: t("concierge.taskList.cancelReminder.confirm"),
+        cancelLabel: t("concierge.taskList.cancelReminder.keep"),
+      };
+    default:
+      return {
+        title: t("concierge.taskList.deleteRoutine.title", { name: asked?.item.name ?? "" }),
+        description: t("concierge.taskList.deleteRoutine.description"),
+        confirmLabel: t("concierge.taskList.actions.delete"),
+      };
+  }
+}
+
 const itemKey = (item: TaskListItem) =>
   item.kind === "task"
     ? `task:${item.task.id}`
@@ -742,13 +784,10 @@ export function TaskList({
   const [loadingMore, setLoadingMore] = useState(false);
   // The rows whose action is under way, by their key.
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(new Map());
-  // The Delete or Unfollow that waits for its confirmation: neither is undone
-  // from the list.
-  const [confirming, setConfirming] = useState<
-    | { kind: "delete"; item: TaskListRoutineItem }
-    | { kind: "unfollow"; item: TaskListFollowItem }
-    | null
-  >(null);
+  // The action that waits for its confirmation: none is undone from the
+  // list. A scheduled task's Stop ends its schedule too; a one-off task's is
+  // undone by writing in its chat, so it does not ask.
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
   const { data, isError, reread } = useChatTaskList(chatId);
   // A re-read that changes the first page of ended rows may move rows across
   // the pages read before it: they go, and Show more reads on from the new
@@ -921,7 +960,7 @@ export function TaskList({
             item={item}
             now={now}
             pending={pending.get(key)}
-            onStop={() => stop(item)}
+            onStop={() => (item.schedule ? setConfirming({ kind: "stop", item }) : stop(item))}
             onDone={() => markDone(item)}
             onNavigate={onNavigate}
             onOpenTask={onOpenTask}
@@ -934,7 +973,7 @@ export function TaskList({
             item={item}
             now={now}
             pending={pending.get(key)}
-            onCancel={() => cancel(item)}
+            onCancel={() => setConfirming({ kind: "cancel", item })}
           />
         );
       case "follow":
@@ -1036,27 +1075,15 @@ export function TaskList({
       <RomeConfirmDialog
         open={confirming !== null}
         destructive
-        title={
-          confirming?.kind === "unfollow"
-            ? t("concierge.taskList.unfollowConfirm.title", { target: confirming.item.target })
-            : t("concierge.taskList.deleteRoutine.title", { name: confirming?.item.name ?? "" })
-        }
-        description={
-          confirming?.kind === "unfollow"
-            ? t("concierge.taskList.unfollowConfirm.description")
-            : t("concierge.taskList.deleteRoutine.description")
-        }
-        confirmLabel={
-          confirming?.kind === "unfollow"
-            ? t("concierge.taskList.actions.unfollow")
-            : t("concierge.taskList.actions.delete")
-        }
+        {...confirmWords(t, confirming)}
         onCancel={() => setConfirming(null)}
         onConfirm={() => {
           const asked = confirming;
           setConfirming(null);
           if (asked?.kind === "delete") remove(asked.item);
           if (asked?.kind === "unfollow") unfollow(asked.item);
+          if (asked?.kind === "stop") stop(asked.item);
+          if (asked?.kind === "cancel") cancel(asked.item);
         }}
       />
     </TooltipProvider>

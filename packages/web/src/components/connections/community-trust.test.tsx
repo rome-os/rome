@@ -77,7 +77,6 @@ const renderServers = () =>
         link: null,
       }}
       intro={null}
-      onDisconnect={() => {}}
       disconnect={() => {}}
       disconnecting={false}
     />,

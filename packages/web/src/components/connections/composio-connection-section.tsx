@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { ComposioProjectRow, ComposioWebhookRow } from "@/components/connections/composio-services";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/rome-confirm-dialog";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionSlotCard } from "@/components/connection-slot-card";
 import { runComposioLogin, runComposioLogout } from "@/lib/connection-connect";
@@ -46,6 +47,7 @@ export function ComposioConnectionSection({
   // blocker (iOS Safari) can refuse. Kept while the sign-in runs, so Open tab
   // can open it again from a click of its own.
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
 
   const installed = Boolean(composio?.installed);
   const loggedIn = Boolean(composio?.loggedIn);
@@ -104,7 +106,16 @@ export function ComposioConnectionSection({
       size="sm"
       disabled={pending !== null}
       aria-label={pending === "disconnect" ? t("common.disconnecting") : undefined}
-      onClick={() => void disconnect()}
+      onClick={() =>
+        confirm(
+          {
+            title: t("connections.composio.disconnectTitle"),
+            description: t("connections.composio.disconnectBody"),
+            confirmLabel: t("common.disconnect"),
+          },
+          () => void disconnect(),
+        )
+      }
     >
       {pending === "disconnect" && (
         <Spinner data-icon="inline-start" size="sm" label={t("common.disconnecting")} />
@@ -122,6 +133,7 @@ export function ComposioConnectionSection({
       icon={<ConnectionBrandBadge connection={card.service} />}
       action={disconnectAction}
     >
+      {dialog}
       {loggedIn ? (
         <div className="flex flex-col gap-2">
           <ComposioProjectRow onFlash={onFlash} />

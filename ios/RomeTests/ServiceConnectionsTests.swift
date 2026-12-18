@@ -377,6 +377,78 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.phases["slack"] == .failed("Slack is not set up on this Rome"))
     }
 
+    /// A kind the instance marks as connected on the web or a computer
+    /// reads where; a value this app does not know reads as no mark, and the
+    /// dashboard page is the kind's or the account's own.
+    @Test func readsWhereAKindIsConnected() async {
+        let backend = FakeBackend()
+        backend.origin = URL(string: "https://rome.example.com")
+        let start: (String) -> JSONValue = { .object(["start": .string("/api/connections/\($0)/start")]) }
+        var telegram = kind("telegram", "Telegram bot", connect: start("telegram"))
+        var whatsapp = kind("whatsapp", "WhatsApp", connect: start("whatsapp"))
+        var slack = kind("slack_app", "Slack", connect: start("slack_app"))
+        if case .object(var fields) = telegram { fields["finishesOn"] = .string("web"); telegram = .object(fields) }
+        if case .object(var fields) = whatsapp { fields["finishesOn"] = .string("computer"); whatsapp = .object(fields) }
+        if case .object(var fields) = slack { fields["finishesOn"] = .string("desk"); slack = .object(fields) }
+        backend.replies["/api/connections"] = [list(telegram, whatsapp, slack)]
+        let store = store(backend)
+        await store.load()
+        #expect(store.kind("telegram")?.managedElsewhere == .web)
+        #expect(store.kind("whatsapp")?.managedElsewhere == .computer)
+        #expect(store.kind("slack_app")?.managedElsewhere == nil)
+        #expect(store.kind("telegram")?.connect == .start("/api/connections/telegram/start"))
+        #expect(store.webPage("whatsapp")?.absoluteString == "https://rome.example.com/settings/connections/whatsapp")
+        #expect(store.webPage("t-1")?.absoluteString == "https://rome.example.com/settings/connections/t-1")
+    }
+
+    /// A kind the instance says this app cannot connect is managed where it
+    /// is connected, an account kept with no connect left to mark included.
+    @Test func readsWhereAKindIsManaged() async {
+        let backend = FakeBackend()
+        var line = kind("line", "LINE", status: working, accounts: [account("l-1", "Rome Bot")])
+        var shopify = kind("shopify", "Shopify", status: working, accounts: [account("s-1", "acme.myshopify.com")])
+        if case .object(var fields) = line { fields["finishesOn"] = .string("web"); line = .object(fields) }
+        if case .object(var fields) = shopify { fields["finishesOn"] = .string("computer"); shopify = .object(fields) }
+        backend.replies["/api/connections"] = [list(
+            line,
+            shopify,
+            kind("google", "Gmail", status: working, accounts: [account("g-1", "lin@example.com")]),
+        )]
+        let store = store(backend)
+        await store.load()
+        #expect(store.kind("line")?.connect == nil)
+        #expect(store.kind("line")?.managedElsewhere == .web)
+        #expect(store.kind("shopify")?.managedElsewhere == .computer)
+        #expect(store.kind("google")?.managedElsewhere == nil)
+    }
+
+    /// Rome's Discord bot in no server needs adding to one, which its
+    /// dashboard page does: the setting names no page of Discord's.
+    @Test func aDiscordBotInNoServerNeedsSetup() async {
+        let backend = FakeBackend()
+        let setup: JSONValue = .object([
+            "state": .string("needs-setup"),
+            "settings": .array([.object([
+                "id": .string("discord-app.add-to-server"),
+                "params": .object([:]),
+                "text": .string("Add Rome to a server you manage"),
+                "url": .null,
+            ])]),
+        ])
+        backend.replies["/api/connections"] = [list(
+            kind("discord_app", "Discord", status: setup, accounts: [account("d-1", "Rome", setup)]),
+        )]
+        let store = store(backend)
+        await store.load()
+        #expect(store.needAttention.map(\.kind) == ["discord_app"])
+        guard case .needsSetup(let settings) = store.kind("discord_app")?.accounts.first?.status else {
+            Issue.record("Discord should need setup")
+            return
+        }
+        #expect(settings.map(\.id) == ["discord-app.add-to-server"])
+        #expect(settings.first?.url == nil)
+    }
+
     /// A kind that can't be added starts nothing.
     @Test func anUnavailableConnectStartsNothing() async {
         let backend = FakeBackend()

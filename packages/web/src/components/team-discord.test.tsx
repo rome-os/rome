@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import { type DiscordAccountSeen, DiscordPanel, type TeamDiscord } from "@/components/team-discord";
 
@@ -103,6 +103,10 @@ describe("the Discord panel under each person's line on Settings → Team", () =
     });
     line({ ...base, you: { userId: "7", name: "Mei", avatarUrl: null }, directHere: true }, true);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect your account" }));
+    // It asks first, and nothing goes before the answer.
+    const dialog = await screen.findByRole("dialog", { name: "Disconnect your Discord account?" });
+    expect(calls).not.toContain("DELETE /api/connections/discord-app/account");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/connections/discord-app/account"));
   });
 });

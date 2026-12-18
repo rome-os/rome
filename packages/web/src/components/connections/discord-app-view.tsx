@@ -243,10 +243,10 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
       <RomeConfirmDialog
         open={confirming !== null}
         destructive
-        title={t("channels.discordApp.removeConfirmTitle", {
+        title={t("channels.discordApp.removeTitle", {
           name: confirming?.serverName || confirming?.serverId,
         })}
-        description={t("channels.discordApp.removeConfirmBody")}
+        description={t("channels.discordApp.removeBody")}
         confirmLabel={t("channels.discordApp.remove")}
         onCancel={() => setConfirming(null)}
         onConfirm={() => {

@@ -512,8 +512,8 @@
     "zhTW": "所有可見頻道都已綁定 — 請在上方編輯現有項目以修改。"
   },
   "settings:channels.discordApp.disconnectConfirmBody": {
-    "zhCN": "Rome 会退出全部服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。",
-    "zhTW": "Rome 會退出全部伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線時，它會從零開始，不帶之前的聊天。"
+    "zhCN": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。",
+    "zhTW": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線時，它會從零開始，不帶之前的聊天。"
   },
   "settings:channels.discordApp.disconnectConfirmTitle": {
     "zhCN": "要断开 Discord 吗？",
@@ -647,6 +647,10 @@
     "zhCN": "你的领英",
     "zhTW": "你的LinkedIn"
   },
+  "settings:connections.composio.disconnectTitle": {
+    "zhCN": "断开 Composio？",
+    "zhTW": "中斷 Composio 連線？"
+  },
   "settings:connections.oauth.advanced.github": {
     "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
     "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
@@ -711,6 +715,10 @@
     "zhCN": "无法断开 Discord，请重试。",
     "zhTW": "無法中斷與 Discord 的連線，請重試。"
   },
+  "settings:team.discord.disconnectTitle": {
+    "zhCN": "断开你的 Discord 账号？",
+    "zhTW": "中斷你的 Discord 帳號連線？"
+  },
   "settings:team.slack.disconnect": {
     "zhCN": "断开你的账号",
     "zhTW": "中斷帳號連線"
@@ -722,6 +730,10 @@
   "settings:team.slack.disconnectIn": {
     "zhCN": "断开你在 {{workspace}} 的账号",
     "zhTW": "中斷你在 {{workspace}} 的帳號連線"
+  },
+  "settings:team.slack.disconnectTitle": {
+    "zhCN": "断开你的 Slack 账号？",
+    "zhTW": "中斷你的 Slack 帳號連線？"
   },
   "settings:thisMac.rows.shareSelection.description": {
     "zhCN": "需要 Rome 的「辅助功能」权限。",

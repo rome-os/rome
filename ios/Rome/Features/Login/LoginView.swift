@@ -13,6 +13,9 @@ struct LoginView: View {
     @State private var signingInWithApple = false
     /// The browser sign-in running: its button shows progress.
     @State private var signingInWith: CloudSignInEntry?
+    /// Sign out asks first, as it does in Settings: it ends this phone's
+    /// session and erases what the app keeps on it.
+    @State private var confirmSignOut = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
 
@@ -78,6 +81,12 @@ struct LoginView: View {
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: model.phase)
         .animation(.easeOut(duration: 0.2), value: model.signInError)
+        // An alert, not an action sheet: on current iOS an action sheet opens
+        // as a popover at the button and drops Cancel.
+        .alert("Sign out?", isPresented: $confirmSignOut) {
+            Button("Sign out", role: .destructive) { Task { await model.signOut() } }
+            Button("Cancel", role: .cancel) {}
+        }
         // Only on this page, and only in the foreground: Rome Cloud's list
         // again every few seconds, with no opening screen. A Rome that runs
         // now opens.
@@ -272,7 +281,7 @@ struct LoginView: View {
 
     private var accountMenu: some View {
         Menu {
-            Button { Task { await model.signOut() } } label: {
+            Button { confirmSignOut = true } label: {
                 Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
             }
             Button(role: .destructive) { AccountDeletion.openPage(webAuthenticationSession, model: model) } label: {
@@ -307,7 +316,7 @@ struct LoginView: View {
     }
 
     private var signOutButton: some View {
-        Button("Sign out") { Task { await model.signOut() } }
+        Button("Sign out") { confirmSignOut = true }
             .romeFont(17)
             .foregroundStyle(Palette.sub)
             .frame(minHeight: 44)
