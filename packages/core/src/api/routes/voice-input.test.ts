@@ -17,7 +17,7 @@ describe("voice terms routes", () => {
       });
     try {
       expect(await (await app.request("/voice-input/terms")).json()).toEqual({
-        send: false,
+        send: true,
         exists: false,
       });
       const on = await put({ send: true });

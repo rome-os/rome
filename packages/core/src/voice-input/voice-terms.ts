@@ -157,12 +157,16 @@ const readIfPresent = (file: string) =>
     throw error;
   });
 
-/** Whether the guardian has turned the terms on, and whether the file exists yet. */
+/**
+ * Whether the terms are on, and whether the file exists yet. A missing file
+ * reads as on, the value it is created with, though no terms are sent until
+ * it exists.
+ */
 export async function readVoiceTermsSend(
   file = voiceTermsFile(),
 ): Promise<{ send: boolean; exists: boolean }> {
   const markdown = await readIfPresent(file);
-  if (markdown === null) return { send: false, exists: false };
+  if (markdown === null) return { send: true, exists: false };
   return { send: sendOn(markdown.replace(/\r\n/g, "\n").split("\n")), exists: true };
 }
 

@@ -58,18 +58,18 @@ function serve(initial: { send: boolean; exists: boolean }, saveStatus = 200) {
 const toggle = () => screen.getByRole("switch", { name: "Use voice terms" });
 
 describe("the voice terms row in Settings", () => {
-  it("shows the list off by default and turns it on", async () => {
-    const calls = serve({ send: false, exists: false });
+  it("shows the list on by default and turns it off", async () => {
+    const calls = serve({ send: true, exists: false });
     const user = userEvent.setup();
     await waitFor(() => expect(toggle().hasAttribute("disabled")).toBe(false));
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
     await user.click(toggle());
-    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
-    expect(calls).toContainEqual({ method: "PUT", body: { send: true } });
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
+    expect(calls).toContainEqual({ method: "PUT", body: { send: false } });
   });
 
-  it("creates a missing file, off, before Edit opens it in Memory", async () => {
-    const calls = serve({ send: false, exists: false });
+  it("creates a missing file, on, before Edit opens it in Memory", async () => {
+    const calls = serve({ send: true, exists: false });
     const user = userEvent.setup();
     const edit = screen.getByRole("button", { name: "Edit voice terms" });
     await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
@@ -80,22 +80,22 @@ describe("the voice terms row in Settings", () => {
     expect(calls).toContainEqual({ method: "PUT", body: { create: true } });
   });
 
-  it("keeps the list on when another tab made the file before Edit", async () => {
-    const calls = serve({ send: false, exists: false });
+  it("keeps the list off when another tab made the file before Edit", async () => {
+    const calls = serve({ send: true, exists: false });
     const user = userEvent.setup();
     const edit = screen.getByRole("button", { name: "Edit voice terms" });
     await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
-    // Another tab turns the list on, which creates the file.
-    await fetch("/api/voice-input/terms", { method: "PUT", body: JSON.stringify({ send: true }) });
+    // Another tab turns the list off, which creates the file.
+    await fetch("/api/voice-input/terms", { method: "PUT", body: JSON.stringify({ send: false }) });
     await user.click(edit);
     await waitFor(() =>
       expect(screen.getByTestId("where").textContent).toBe("/memory/voice-terms.md"),
     );
     expect(calls.filter((call) => call.method === "PUT")).toEqual([
-      { method: "PUT", body: { send: true } },
+      { method: "PUT", body: { send: false } },
       { method: "PUT", body: { create: true } },
     ]);
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
   });
 
   it("opens an existing file without saving anything", async () => {

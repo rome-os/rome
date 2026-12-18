@@ -104,8 +104,9 @@ export type VoiceInputServerMessage = z.infer<typeof voiceInputServerMessageSche
 /**
  * `GET` and `PUT /api/voice-input/terms`: whether dictation and voice
  * conversations send the guardian's terms list (memory/voice-terms.md) to the
- * transcription provider. `exists` is false until the file is created; a `PUT`
- * of `send` creates it from Dream's template.
+ * transcription provider. `exists` is false until the file is created, and
+ * `send` is then true, the value it is created with; a `PUT` of `send`
+ * creates it from Dream's template.
  */
 export const voiceTermsSettingSchema = z.object({
   send: z.boolean(),

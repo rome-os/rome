@@ -237,7 +237,7 @@ describe("voice terms switch", () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
     const file = path.join(dir, "voice-terms.md");
     try {
-      expect(await readVoiceTermsSend(file)).toEqual({ send: false, exists: false });
+      expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: false });
       expect(await saveVoiceTermsSend(true, file)).toBe(true);
       expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: true });
       expect(await readFile(file, "utf8")).toBe(VOICE_TERMS_TEMPLATE);
