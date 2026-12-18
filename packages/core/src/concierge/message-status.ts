@@ -63,6 +63,11 @@ interface TurnCalls {
 export class MessageStatusTracker {
   /** The chats with a message a running turn took. */
   private readonly open = new Set<string>();
+  /**
+   * The chats on a connection, where each message has a turn of its own,
+   * queued behind the running one: a turn's work shows only on its messages.
+   */
+  private readonly ownTurns = new Set<string>();
   /** Per chat, the messages that joined a turn after it called a tool. */
   private readonly joined = new Map<string, Set<string>>();
   /**
@@ -90,9 +95,10 @@ export class MessageStatusTracker {
     chatId: string,
     messageKey: string,
     turnId: string,
-    { joined = false }: { joined?: boolean } = {},
+    { joined = false, ownTurn = false }: { joined?: boolean; ownTurn?: boolean } = {},
   ): void {
     this.open.add(chatId);
+    if (ownTurn) this.ownTurns.add(chatId);
     this.callsOf(chatId, turnId);
     if (!joined) return;
     const keys = this.joined.get(chatId) ?? new Set<string>();
@@ -111,12 +117,12 @@ export class MessageStatusTracker {
     const turn = this.callsOf(chatId, turnId);
     turn.count += 1;
     // Work made of short calls is work too: the second one shows it.
-    if (turn.count === 2) return this.guard(this.ranLong(chatId));
+    if (turn.count === 2) return this.guard(this.ranLong(chatId, turnId));
     turn.running.get(callId)?.done();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         turn.running.delete(callId);
-        void this.guard(this.ranLong(chatId)).then(() => resolve());
+        void this.guard(this.ranLong(chatId, turnId)).then(() => resolve());
       }, this.graceMs);
       timer.unref?.();
       turn.running.set(callId, {
@@ -194,9 +200,14 @@ export class MessageStatusTracker {
 
   // Work handed on from an earlier turn is the work: the messages beside it
   // show none of their own.
-  private async ranLong(chatId: string): Promise<void> {
+  private async ranLong(chatId: string, callerTurn: string): Promise<void> {
+    // Only the messages of the turn whose call ran long, on a connection.
+    const turnId = this.ownTurns.has(chatId) ? callerTurn : undefined;
     if (await this.repo.anyInheritedWorking(chatId)) return;
-    await this.repo.markWorking(chatId, { except: [...(this.joined.get(chatId) ?? [])] });
+    await this.repo.markWorking(chatId, {
+      except: [...(this.joined.get(chatId) ?? [])],
+      ...(turnId ? { turnId } : {}),
+    });
   }
 
   // The status only shows how the work stands, so failing to write it never

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import type { ChatMessage } from "./chat-types";
 import {
   mergeChatMessage,
+  mergeLiveMessage,
   mergeLatestMessagePage,
   prependChatMessages,
   startsNewHistory,
@@ -55,6 +56,36 @@ describe("a live message", () => {
       "a",
       "db-user",
     ]);
+  });
+});
+
+describe("a live message rewritten in place", () => {
+  const held = [message("b"), message("c")];
+
+  it("replaces the held message with its id where it stands", () => {
+    const edited = message("b", "2026-01-01T00:00:00.000Z", "assistant", "[1]");
+    const merged = mergeLiveMessage(held, edited, true);
+    expect(ids(merged)).toEqual(["b", "c"]);
+    expect(merged[0]?.content).toBe("[1]");
+  });
+
+  it("stays out when it is not held, even said in the same second as the oldest held one", () => {
+    expect(mergeLiveMessage(held, message("a"), true)).toBe(held);
+  });
+
+  it("replaces a message whose insert came just before it, before any render", () => {
+    const inserted = mergeLiveMessage(held, message("d"), false);
+    const rewritten = mergeLiveMessage(
+      inserted,
+      message("d", "2026-01-01T00:00:00.000Z", "assistant", "[2]"),
+      true,
+    );
+    expect(ids(rewritten)).toEqual(["b", "c", "d"]);
+    expect(rewritten.at(-1)?.content).toBe("[2]");
+  });
+
+  it("goes last when it is a new message, whatever time it carries", () => {
+    expect(ids(mergeLiveMessage(held, message("a"), false))).toEqual(["b", "c", "a"]);
   });
 });
 

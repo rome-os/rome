@@ -1601,6 +1601,34 @@ async function main() {
     const id = channelRecords.byId(channel)?.connectionId;
     return id ? connectionRegistry.all().find((connection) => connection.id === id) : undefined;
   };
+  // What the Concierge says in a chat on a connection goes to the platform
+  // through the chat's speaker, which records it.
+  const sayAsConcierge = async (
+    chat: { id: string; channel: string },
+    { text, replyTo, turnId }: { text: string; replyTo?: string; turnId?: string },
+  ): Promise<string> => {
+    const channel = channels.find((candidate) => candidate.name === chat.channel);
+    if (!channel) throw new Error(`Channel "${chat.channel}" cannot send`);
+    const say = (quoting: string | undefined) =>
+      chatsWired.replies.send(
+        chat.id,
+        channel,
+        { text, ...(quoting ? { replyTo: { key: quoting } } : {}) },
+        { ...(turnId ? { turnId } : {}), agent: CONCIERGE_AGENT_ID },
+      );
+    let said: Awaited<ReturnType<typeof say>>;
+    try {
+      said = await say(replyTo);
+    } catch (error) {
+      // A platform that cannot quote that message takes it unquoted.
+      if (!replyTo || !isSendRefused(error) || error.reason !== "reply_unaddressable") {
+        throw error;
+      }
+      said = await say(undefined);
+    }
+    if (!said) throw new Error("This chat stands nowhere a message can be said.");
+    return said.sent;
+  };
   const concierge: ConciergeService = new ConciergeService({
     skillCatalog,
     settingsRepo,
@@ -1615,31 +1643,7 @@ async function main() {
       if (!added) throw new Error("This chat's account takes no reaction.");
       await added;
     },
-    // What the Concierge says in a chat on a connection goes to the platform
-    // through the chat's speaker, which records it.
-    sayInChat: async (chat, { text, replyTo, turnId }) => {
-      const channel = channels.find((candidate) => candidate.name === chat.channel);
-      if (!channel) throw new Error(`Channel "${chat.channel}" cannot send`);
-      const say = (quoting: string | undefined) =>
-        chatsWired.replies.send(
-          chat.id,
-          channel,
-          { text, ...(quoting ? { replyTo: { key: quoting } } : {}) },
-          { turnId, agent: CONCIERGE_AGENT_ID },
-        );
-      let said: Awaited<ReturnType<typeof say>>;
-      try {
-        said = await say(replyTo);
-      } catch (error) {
-        // A platform that cannot quote that message takes it unquoted.
-        if (!replyTo || !isSendRefused(error) || error.reason !== "reply_unaddressable") {
-          throw error;
-        }
-        said = await say(undefined);
-      }
-      if (!said) throw new Error("This chat stands nowhere a message can be said.");
-      return said.sent;
-    },
+    sayInChat: (chat, message) => sayAsConcierge(chat, message),
     // Who answers a chat on a connection, as Rome routes it: the
     // account's agent (a task started there reports there when it is the
     // Concierge).
@@ -1701,13 +1705,21 @@ async function main() {
       const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
         talker.reactions?.add(chat.threadId as ChatId, messageKey, emoji),
       );
-      if (added) await added;
+      if (!added) return false;
+      await added;
+      return true;
     },
     remove: async (chat, messageKey, emoji) => {
       const removed = connectionOfChannel(chat.channel)?.withTalker((talker) =>
         talker.reactions?.remove(chat.threadId as ChatId, messageKey, emoji),
       );
       if (removed) await removed;
+    },
+    // The status names the message by the platform's id; a reply quotes it
+    // by its key where the chat's speaker stands.
+    say: async (chat, messageKey, text) => {
+      const replyTo = chatsWired.speakerMessages.keyInSession(chat.id, messageKey) ?? undefined;
+      await sayAsConcierge(chat, { text, ...(replyTo ? { replyTo } : {}) });
     },
   });
   concierge.onMessageStatus((event) => {
@@ -1932,6 +1944,8 @@ async function main() {
     ),
     isTextPrivate,
     conciergeConnectionOpening,
+    // A Concierge turn there that could not open fails its message.
+    (turn) => concierge.connectionTurnUnopened(turn),
   );
   actionEngine.setAgentSessionBridge(agentSessionBridge);
 
@@ -2100,13 +2114,13 @@ async function main() {
       const thread = event.turn.threadContext;
       if (event.turn.parent || thread?.channel !== "webchat" || !thread.threadId) return;
       if (event.status === "completed") {
-        // Only a turn that answered a person, not a system or backend turn,
-        // supersedes a recovery still waiting to run.
-        const answers =
-          webchatRepo.getTurnPromptSenders({
-            sessionId: thread.threadId,
-            turnId: event.turn.turnId,
-          }).length > 0;
+        // Only a turn that answered a request, not a system or backend turn,
+        // supersedes a recovery still waiting to run. In a task chat the
+        // request is the Concierge's.
+        const answers = webchatRepo.turnAnswersRequest({
+          sessionId: thread.threadId,
+          turnId: event.turn.turnId,
+        });
         void providerFailures.succeeded(thread.threadId, answers).catch(() => undefined);
         return;
       }

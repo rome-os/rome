@@ -713,6 +713,28 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   };
 
   /**
+   * The latest reset time an incident's notice or its tasks' cards hold, as a
+   * time, or -Infinity when none is known. `except`'s card is the new failure's.
+   */
+  const resetAt = (outage: ProviderOutage, cards: OpenProviderCard[], except: string) =>
+    Math.max(
+      ...[
+        outage.until,
+        ...cards
+          .filter(
+            (card) =>
+              card.chatId !== except &&
+              card.part.provider === outage.provider &&
+              card.part.reason === outage.reason &&
+              outage.chats.some((chat) => chat.chatId === card.chatId),
+          )
+          .map((card) => card.part.until),
+      ]
+        .map((until) => (until ? Date.parse(until) : Number.NaN))
+        .filter((time) => !Number.isNaN(time)),
+    );
+
+  /**
    * Adds an unattended chat to its incident's notice, in its owner's main
    * chat, opening one with a push to that owner.
    */
@@ -722,15 +744,35 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       const owner = chat ? conciergeOwnerOf(chat) : GUARDIAN_OWNER;
       const noticeChatId = await deps.mainChatId(owner);
       if (!noticeChatId) return;
-      const outages = await readOutages();
-      const open = outages.find(
-        (outage) =>
-          outage.provider === part.provider &&
-          outage.reason === part.reason &&
-          outage.noticeChatId === noticeChatId,
-      );
+      const cards = await readCards();
+      const same = (outage: ProviderOutage) =>
+        outage.provider === part.provider &&
+        outage.reason === part.reason &&
+        outage.noticeChatId === noticeChatId;
+      // A usage limit after an earlier one's reset time is a new incident: the
+      // earlier notice reads as one line, and this one opens its own.
+      const over = (outage: ProviderOutage) => {
+        if (outage.reason !== "quota") return false;
+        const at = resetAt(outage, cards, turn.chatId);
+        return Number.isFinite(at) && at <= now().getTime();
+      };
+      const all = await readOutages();
+      const outages = all.filter((outage) => !(same(outage) && over(outage)));
+      for (const outage of all.filter((outage) => same(outage) && over(outage))) {
+        const at = now().toISOString();
+        await deps.webchatRepo
+          .updateMessageContent(
+            outage.noticeMessageId,
+            JSON.stringify([noticePart(outage, { at, by: "recovered", continued: false })]),
+          )
+          .catch(() => undefined);
+      }
+      const open = outages.find(same);
       if (open) {
-        if (open.chats.some((chat) => chat.chatId === turn.chatId)) return;
+        if (open.chats.some((chat) => chat.chatId === turn.chatId)) {
+          if (outages.length !== all.length) await writeOutages(outages);
+          return;
+        }
         open.chats.push({ chatId: turn.chatId, agentName: turn.agentName });
         open.part = noticePart(open);
         await writeOutages(outages);
@@ -1001,6 +1043,22 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       card.runsOn === provider && card.part.reason === "quota";
     void serial(async () => {
       const cards = await readCards();
+      // A notice that knows no reset time learns it too, so a later limit can end it.
+      const outages = await readOutages();
+      const unknown = outages.filter(
+        (outage) =>
+          outage.provider === provider &&
+          outage.reason === "quota" &&
+          resetAt(outage, cards, "") === -Infinity,
+      );
+      for (const outage of unknown) {
+        outage.until = until;
+        outage.part = noticePart(outage);
+        await deps.webchatRepo
+          .updateMessageContent(outage.noticeMessageId, JSON.stringify([outage.part]))
+          .catch(() => undefined);
+      }
+      if (unknown.length > 0) await writeOutages(outages);
       const learning = cards.filter((card) => waiting(card) && !card.part.until);
       if (learning.length === 0) return;
       for (const card of learning) {

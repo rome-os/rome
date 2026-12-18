@@ -135,9 +135,11 @@ export function toWebchatSessionResponse(
 ) {
   const activityAt = timestampToIso(session.activityAt);
   const pinnedModel = pinnedModelOf(session, held);
-  const lastSeenActivityAt = session.lastSeenActivityAt
-    ? timestampToIso(session.lastSeenActivityAt)
-    : null;
+  // A chat on a connection is read on its platform: it has no read mark here,
+  // and nothing in it is unread (docs/domains/chats.md#chat-on-a-connection).
+  const onConnection = session.type === "channel";
+  const lastSeenActivityAt =
+    session.lastSeenActivityAt && !onConnection ? timestampToIso(session.lastSeenActivityAt) : null;
   return {
     id: session.id,
     name: session.name,
@@ -166,9 +168,10 @@ export function toWebchatSessionResponse(
     activityAt,
     lastSeenActivityAt,
     unread:
-      session.unread ??
-      (session.lastSeenActivityAt != null &&
-        timestampToMillis(session.activityAt) > timestampToMillis(session.lastSeenActivityAt)),
+      !onConnection &&
+      (session.unread ??
+        (session.lastSeenActivityAt != null &&
+          timestampToMillis(session.activityAt) > timestampToMillis(session.lastSeenActivityAt))),
     messageCount,
   };
 }

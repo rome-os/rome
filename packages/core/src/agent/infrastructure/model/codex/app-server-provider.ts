@@ -731,6 +731,10 @@ export class CodexAppServerProvider implements ModelProvider {
     // before any turn runs) so concurrent sessions never pick up each other's
     // generated images.
     let threadId: string | null = null;
+    // Whether the thread has anything to resume: Codex names a thread as it
+    // opens, but keeps no rollout of it until a turn starts on it, and a
+    // resume of it before then fails ("no rollout found").
+    let threadWritten = params.thread.kind === "resume";
     const imageTracker: GeneratedImageTracker = await createGeneratedImageTracker({
       getThreadId: () => threadId ?? undefined,
     });
@@ -761,7 +765,9 @@ export class CodexAppServerProvider implements ModelProvider {
       providerId: this.id,
       model: params.config.model,
       events: sink.iter(),
+      // Named once it can be resumed, as the port says.
       get modelThreadId(): string | undefined {
+        if (!threadWritten) return undefined;
         return (
           threadId ?? (params.thread.kind === "resume" ? params.thread.modelThreadId : undefined)
         );
@@ -911,6 +917,7 @@ export class CodexAppServerProvider implements ModelProvider {
           if (activeTurn) {
             if (activeTurn.turnId && activeTurn.turnId !== p.turn?.id) return;
             nameProviderTurn(activeTurn, p.turn?.id);
+            if (activeTurn.turnId) threadWritten = true;
             const update = activeTurn.turnId ? usageByTurnId.get(activeTurn.turnId) : undefined;
             if (update?.hasNewRequestUsage) updateTurnUsage(activeTurn, update.usage);
           }
@@ -1253,6 +1260,7 @@ export class CodexAppServerProvider implements ModelProvider {
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;
         nameProviderTurn(turn, started?.turn?.id);
+        threadWritten = true;
         // turn/start can acknowledge before the native input becomes steerable.
         // Identified chat inputs wait for their user-message confirmation.
         if (runtime === sourceRuntime && !turn.initialInputId) resolveSourceStarted?.();
@@ -1461,7 +1469,8 @@ export class CodexAppServerProvider implements ModelProvider {
     };
 
     const liveThread: LiveCodexThread = {
-      modelThreadId: () => session.modelThreadId,
+      // A branch finds its source by the thread's id, written or not.
+      modelThreadId: () => threadId ?? undefined,
       branch: async (openParams, { at, lifetime }) => {
         if (closed || closing) throw new Error("Cannot branch a closed ModelSession");
         // A native thread/fork would copy the contaminated history into the

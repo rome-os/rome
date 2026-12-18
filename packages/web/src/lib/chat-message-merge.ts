@@ -3,7 +3,8 @@ import type { ChatMessage } from "./chat-types";
 // The server sends every message list in its final order, and the client never
 // sorts: a page is held as it came, an older page goes above the held ones, a
 // live message goes at the end in the order it arrived, and a message already
-// held is replaced where it stands. The order is right after a reload.
+// held is replaced where it stands. A rewrite of a message not loaded yet waits
+// for its page. The order is right after a reload.
 
 /** A live message: replaces the held message with its id where it stands, else goes last. */
 export function mergeChatMessage(
@@ -17,6 +18,21 @@ export function mergeChatMessage(
   return messages.flatMap((held, index) =>
     index === at ? [message] : held.id === message.id ? [] : [held],
   );
+}
+
+/**
+ * A live message, as `message_insert` brings it. A message rewritten in place
+ * (`rewritten`) that is not held belongs to history not loaded yet, such as a
+ * provider notice that settled: its older page shows it where it was said.
+ * Put last, it would stay below every newer message until a reload.
+ */
+export function mergeLiveMessage(
+  messages: ChatMessage[],
+  message: ChatMessage,
+  rewritten: boolean,
+): ChatMessage[] {
+  if (rewritten && !messages.some((held) => held.id === message.id)) return messages;
+  return mergeChatMessage(messages, message);
 }
 
 /**

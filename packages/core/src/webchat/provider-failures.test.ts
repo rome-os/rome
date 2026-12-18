@@ -1179,6 +1179,51 @@ describe("unattended chats", () => {
     expect(h.settings.get(PROVIDER_OUTAGES_SETTING_KEY)).toEqual([]);
   });
 
+  it("opens a new notice for a limit after the earlier one's reset time, ending the earlier", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const h = harness(
+      { a: { triggerKind: "concierge" }, b: { triggerKind: "concierge" }, main: {} },
+      { anthropic: reportOf("usage_limit_reached", {}, past), openai: reportOf("available") },
+    );
+    await h.fail("a", quota);
+    await h.fail("b", quota);
+    const notices = [...h.messages.values()]
+      .filter((message) => message.chatId === "main")
+      .flatMap((message) => message.parts as ProviderOutagePart[]);
+    expect(notices.map((part) => [part.chatIds, part.resolved?.by])).toEqual([
+      [["a"], "recovered"],
+      [["b"], undefined],
+    ]);
+    expect(h.pushes).toHaveLength(2);
+    // The task's own card waits for a turn of its chat.
+    expect((await h.failures.cards()).map((card) => card.chatId)).toEqual(["a", "b"]);
+  });
+
+  it("ends a notice that learned its reset time from a read when its task stops again after it", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("available"),
+      openai: reportOf("available"),
+    };
+    const h = harness({ a: { triggerKind: "concierge" }, main: {} }, reports);
+    // Refused before the account read knows when the limit ends.
+    await h.fail("a", quota);
+    expect(h.notice()?.until).toBeUndefined();
+    reports.anthropic = reportOf(
+      "usage_limit_reached",
+      {},
+      new Date(Date.now() - 60_000).toISOString(),
+    );
+    await h.accountChanged("anthropic");
+    expect(h.notice()?.until).toBeDefined();
+    reports.anthropic = reportOf("available");
+    await h.fail("a", quota);
+    const notices = [...h.messages.values()]
+      .filter((message) => message.chatId === "main")
+      .flatMap((message) => message.parts as ProviderOutagePart[]);
+    expect(notices.map((part) => part.resolved?.by)).toEqual(["recovered", undefined]);
+    expect(h.pushes).toHaveLength(2);
+  });
+
   it("groups a visitor's stopped task in that visitor's main chat, with a push to the visitor", async () => {
     const h = harness(
       {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ConciergeBriefSchedules } from "./brief-schedules.js";
 import type { ConciergeFollowItemRow } from "../db/repositories/concierge-follow-items.js";
 import type { AgentPlan, SystemInputSource } from "@rome/api-types/trace-segments";
@@ -2452,23 +2453,72 @@ export class ConciergeService {
     ) {
       return null;
     }
-    this.messageStatus.taken(chatId, messageKey, turnId);
+    // Its working triggers start with the turn: it may wait behind another.
     void this.deps.tasks.repo.takeMessage(turnId, { chatId, messageKey }).catch((error: unknown) =>
       log.warn("failed to record the message a turn took", {
         chatId,
         error: error instanceof Error ? error.message : String(error),
       }),
     );
+    let ending: string | undefined;
     return {
       event: (msg) => {
-        if (msg.type === "tool_use" && msg.tool && msg.id) {
+        if (msg.type === "turn_start") {
+          this.messageStatus.taken(chatId, messageKey, turnId, { ownTurn: true });
+        } else if (msg.type === "tool_use" && msg.tool && msg.id) {
           void this.messageStatus.toolCalled(chatId, turnId, msg.tool, msg.id);
         } else if (msg.type === "tool_result" && msg.toolUseId) {
           this.messageStatus.toolEnded(chatId, turnId, msg.toolUseId);
+        } else if (msg.type === "turn_end") {
+          ending = (msg as { status?: string }).status;
         }
       },
-      end: () => {},
+      end: () => {
+        // A turn stopped while it waited behind another never started, so no
+        // turn end settles its message: it settles here, as stopped. A turn
+        // on a connection is never handed on, its messages queue after.
+        if (ending !== "interrupted") return;
+        this.messageStatus.turnEnded(chatId, turnId);
+        void this.deps.tasks.repo
+          .answerTurn(chatId, turnId, new Date(), { stopped: true })
+          .catch((error: unknown) =>
+            log.warn("failed to settle a stopped turn's message", {
+              chatId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+      },
     };
+  }
+
+  /**
+   * Concierge turn `turnId` in chat on a connection `chatId` failed before it
+   * started: the messages it took and left open fail, and no other.
+   */
+  async connectionTurnFailed(chatId: string, turnId: string): Promise<void> {
+    this.messageStatus.turnEnded(chatId, turnId);
+    await this.deps.tasks.repo.answerTurn(chatId, turnId, new Date(), { failed: true });
+  }
+
+  /**
+   * A Concierge turn for a message said in a chat on a connection could not
+   * open its session, as on a model that cannot run: the message fails, as
+   * one whose turn failed before it started, so its sender sees ⚠️ or a short
+   * reply rather than nothing. Ignored for any other turn.
+   */
+  async connectionTurnUnopened(turn: {
+    agentName: string;
+    channel?: string;
+    chatId: string;
+    messageKey: string;
+  }): Promise<void> {
+    if (!isConciergeAgent(turn.agentName) || !turn.channel || turn.channel === "webchat") return;
+    if (!(await this.connectionChat(turn.chatId))) return;
+    // No turn ever had the message: one that never ran takes it, and fails.
+    const turnId = `unopened:${randomUUID()}`;
+    const target = { chatId: turn.chatId, messageKey: turn.messageKey };
+    await this.deps.tasks.repo.takeMessage(turnId, target);
+    await this.connectionTurnFailed(turn.chatId, turnId);
   }
 
   /** Whether Concierge turn `turnId` has said any message yet. */

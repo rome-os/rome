@@ -825,6 +825,8 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     if (inflight) {
       recordAcquire("coalesced");
       const shared = await inflight;
+      // A selection made since the shared open began applies from the next turn, as on reuse.
+      if (init?.selectionId !== undefined) shared.selectModel(init.selectionId);
       shared.lease();
       return shared;
     }

@@ -1545,10 +1545,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       });
     });
     // A message rewritten in place, as a provider failure card that settled:
-    // the client replaces the one it holds with the same id.
+    // the client replaces the one it holds with the same id. `rewritten` tells
+    // it apart from a new message, so one the client does not hold stays out.
     const unsubscribeUpdates = deps.webchatRepo.onMessageUpdated((message) => {
       if (message.sessionId !== sessionId) return;
-      inserting = inserting.then(() => emit("message_insert", message));
+      inserting = inserting.then(() => emit("message_insert", { ...message, rewritten: true }));
     });
     // A card a task card shows settled: the client patches it in place.
     const unsubscribeCards = deps.concierge?.onCardSettled((event) => {
@@ -3442,9 +3443,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const sessionId = c.req.param("id");
     const lookup = await getReadableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
-    // What a Concierge or task chat counts as unread is its owner's, and so is
-    // what a chat on a connection counts: the owner who keeps it.
-    const owner = lookup.connection?.owner ?? privateOwnerOf(lookup.session);
+    // A chat on a connection is read on its platform: Rome keeps no read mark
+    // for it, and nothing in it is unread (docs/domains/chats.md#chat-on-a-connection).
+    if (lookup.connection) {
+      return c.json({ sessionId, lastSeenActivityAt: null, unread: false });
+    }
+    // What a Concierge or task chat counts as unread is its owner's.
+    const owner = privateOwnerOf(lookup.session);
     const marked = owner === null || owner === (await currentChatOwner());
     const session = marked ? await deps.webchatRepo.markSessionRead(sessionId) : lookup.session;
     if (!session) return c.json({ error: "Session not found" }, 404);
@@ -3492,7 +3497,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ? {
             name: onConnection.chat.name,
             connection: connectionOf(onConnection.chat),
-            // Whether the caller keeps the chat: its pin and its read mark.
+            // Whether the caller keeps the chat: its pin.
             // Its Settings are anyone's who opens them (`canChange`).
             canChangeSettings: onConnection.chat.owner === (await currentChatOwner()),
           }

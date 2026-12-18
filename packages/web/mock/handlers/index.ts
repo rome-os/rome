@@ -1311,6 +1311,73 @@ transcripts[CARD_WIDTHS_CHAT_ID] = [
 ];
 
 /**
+ * Pictures the mock's asset store serves, by asset file name: each a plain
+ * drawing at its own size, so a sent picture keeps a real shape.
+ */
+const MOCK_ASSET_PICTURES: Record<string, { width: number; height: number; fill: string }> = {
+  "5a1e0c3b7d9f4e2a8c6b0d1f3e5a7c9b.png": { width: 1600, height: 820, fill: "#d8dee9" },
+  "6b2f1d4c8e0a5f3b9d7c1e2a4f6b8d0c.png": { width: 600, height: 600, fill: "#a3be8c" },
+  "7c3a2e5d9f1b6a4c0e8d2f3b5a7c9e1d.png": { width: 600, height: 600, fill: "#ebcb8b" },
+  "8d4b3f6e0a2c7b5d1f9e3a4c6b8d0f2e.png": { width: 600, height: 600, fill: "#88c0d0" },
+  "9e5c4a7f1b3d8c6e2a0f4b5d7c9e1a3f.png": { width: 600, height: 600, fill: "#b48ead" },
+  "af6d5b8a2c4e9d7f3b1a5c6e8d0f2b4a.png": { width: 600, height: 600, fill: "#d08770" },
+};
+
+function mockAssetPicture(name: string): string | null {
+  const picture = MOCK_ASSET_PICTURES[name];
+  if (!picture) return null;
+  const { width, height, fill } = picture;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="${fill}"/><rect x="${width * 0.08}" y="${height * 0.12}" width="${width * 0.5}" height="${height * 0.1}" rx="${height * 0.02}" fill="#ffffff" opacity="0.8"/><rect x="${width * 0.08}" y="${height * 0.3}" width="${width * 0.8}" height="${height * 0.05}" rx="${height * 0.01}" fill="#ffffff" opacity="0.6"/><rect x="${width * 0.08}" y="${height * 0.4}" width="${width * 0.65}" height="${height * 0.05}" rx="${height * 0.01}" fill="#ffffff" opacity="0.6"/></svg>`;
+}
+
+/** The lines the server appends for files sent with a message, and nothing else. */
+const uploadLines = (names: string[]): string =>
+  names.map((name, index) => `- File ${index + 1}: [${name}](</api/assets/${name}>)`).join("\n");
+
+// Messages of pictures or files alone, each with its mark on the corner of
+// the first one, however wide the column and the pictures are.
+const SENT_PICTURES_CHAT_ID = "mock-topic-sent-pictures";
+const [WIDE_SHOT, ...SQUARE_SHOTS] = Object.keys(MOCK_ASSET_PICTURES) as [string, ...string[]];
+/** A turn whose guardian message carries a mark: the Concierge's reaction or Rome's status. */
+const markedTurn = (
+  index: number,
+  at: string,
+  prompt: string,
+  reply: TranscriptPart[],
+  mark: Pick<ChatMessage, "reaction" | "status">,
+): ChatMessage[] => {
+  const [said, ...rest] = turn(SENT_PICTURES_CHAT_ID, index, at, prompt, reply);
+  return [{ ...said!, ...mark }, ...rest];
+};
+transcripts[SENT_PICTURES_CHAT_ID] = [
+  ...markedTurn(
+    1,
+    "2026-08-08T11:00:00.000Z",
+    uploadLines([WIDE_SHOT]),
+    [text("Got it: that is the Slack thread where @rome answered.")],
+    { reaction: "👍" },
+  ),
+  ...markedTurn(
+    2,
+    "2026-08-08T11:05:00.000Z",
+    uploadLines(SQUARE_SHOTS),
+    [text("Five photos from the garden, saved.")],
+    { reaction: "❤️" },
+  ),
+  ...markedTurn(
+    3,
+    "2026-08-08T11:10:00.000Z",
+    "- File 1: [lease-renewal.pdf](</api/assets/b07e6c9b3d5fa0e8c4b2d6f7a9c1e3b5.pdf>)",
+    [text("The lease renews on 1 October at the same rent.")],
+    { reaction: "👍" },
+  ),
+  // The latest, which the Concierge is still working on.
+  ...markedTurn(4, "2026-08-08T11:20:00.000Z", uploadLines([WIDE_SHOT]), [], {
+    status: "working",
+  }).slice(0, 1),
+];
+
+/**
  * A Discord channel the Concierge answers (docs/domains/chats.md#chat-on-a-connection):
  * its people's messages, each with who said it there, and the Concierge's
  * replies. The dashboard lists it with `includeChannelChats=1` and reads it.
@@ -1407,6 +1474,7 @@ const chatSessions: ChatSession[] = [
   },
   session(CARD_WIDTHS_CHAT_ID, "Card widths", "default", CONCIERGE_AGENT_ID),
   session(CONNECTED_CHAT_ID, "Connected accounts", "default", CONCIERGE_AGENT_ID),
+  session(SENT_PICTURES_CHAT_ID, "Sent pictures", "default", CONCIERGE_AGENT_ID),
   ...curatedChats.map((chat) => session(chat.id, chat.name, chat.project)),
   // One chat per sidebar mark: running, failed, done with new replies, waiting.
   {
@@ -1464,11 +1532,12 @@ const chatSessions: ChatSession[] = [
   },
 ];
 
-/** Unread agent messages per topic chat, so the chat list's Concierge dot shows. */
-// The Slack channel's unread count shows on its row, never on the Channels group's.
+/**
+ * Unread agent messages per topic chat, so the chat list's Concierge dot shows.
+ * A chat on a connection has none, as the server counts it.
+ */
 const topicChatUnread: Record<string, number> = {
   "mock-topic-travel": 2,
-  "channel:slack_app:C42": 3,
 };
 /** Each topic chat's working folders, as its Settings dialog edits them. */
 const topicWorkingFolders: Record<string, WorkingFolder[]> = {
@@ -1959,6 +2028,13 @@ const MOCK_SERVER_ICON = `data:image/svg+xml;utf8,${encodeURIComponent(
 
 export const handlers = [
   ...appConnectionAccessHandlers,
+  // The fixture pictures, at any thumbnail width. Any other asset falls through
+  // to the proxy, or to strict E2E mode's catch-all.
+  http.get("/api/assets/:name", ({ params }) => {
+    const picture = mockAssetPicture(String(params.name));
+    if (!picture) return undefined;
+    return new HttpResponse(picture, { headers: { "Content-Type": "image/svg+xml" } });
+  }),
   http.get("/api/health", () => HttpResponse.json({ status: "ok" })),
   // A healthy snapshot for the Advanced tab. Identity is already enrolled, so the
   // section shows the account row rather than a reconnect prompt.

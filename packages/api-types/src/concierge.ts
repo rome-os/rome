@@ -113,7 +113,10 @@ export interface ConciergeChatConnection {
 export interface ConciergeChatDto extends ConciergeChatRef {
   /** The other owner's name or email on an All chats row. */
   owner?: string;
-  /** Agent messages since the guardian last read the chat, at most the server's cap. */
+  /**
+   * Agent messages since the guardian last read the chat, at most the server's
+   * cap. Always 0 for a chat on a connection, which is read on its platform.
+   */
   unread: number;
   /**
    * What the chat is doing now, as the `concierge.activity` live-events topic
@@ -137,7 +140,7 @@ export interface ConciergeChatDto extends ConciergeChatRef {
   /**
    * The chat on a connection is in the Channels group
    * (docs/domains/chats.md#chat-list): every one that is not pinned, however
-   * new or unread. It wins over `older`. Absent for every other chat, and from
+   * new. It wins over `older`. Absent for every other chat, and from
    * servers before it.
    */
   channels?: true;

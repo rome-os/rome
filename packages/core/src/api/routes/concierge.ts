@@ -79,8 +79,8 @@ export function conciergeRoutes(
   });
 
   // The caller's Concierge chats: the main chat, created on first use, then
-  // the topic chats in list order, each with its unread count and whether it
-  // is in Older or, a chat on a connection, in Channels. `status=archived` lists only archived topic chats and `all`
+  // the topic chats in list order, each with its unread count, 0 for a chat
+  // on a connection, and whether it is in Older or, a chat on a connection, in Channels. `status=archived` lists only archived topic chats and `all`
   // lists them after the rest. `includeChannelChats=1` lists the chats on
   // connections among the topic chats; a client that cannot open one asks
   // without it. 404 without the Concierge service.
@@ -102,13 +102,13 @@ export function conciergeRoutes(
     const connections = c.req.query("includeChannelChats") === "1";
     const rows = await concierge.listChatRows(owner, allTopics, connections);
     // Counted once: the rows' counts and the total the app icons show. A chat
-    // on a connection counts on its own row only, as the pushed badge leaves
-    // it out (ConciergeService.unreadTotal).
-    const ownRows = rows.filter((row) => !row.ownerKey || row.ownerKey === owner);
-    const { unread } = await unreadOfChats(ownRows, deps.webchatRepo);
-    const unreadTotal = ownRows
-      .filter((row) => !row.connection)
-      .reduce((total, row) => total + (unread.get(row.id) ?? 0), 0);
+    // on a connection is read on its platform, so Rome counts nothing unread
+    // in it: its row says 0 and it adds nothing to the total
+    // (docs/domains/chats.md#chat-on-a-connection).
+    const ownRows = rows.filter(
+      (row) => (!row.ownerKey || row.ownerKey === owner) && !row.connection,
+    );
+    const { unread, total: unreadTotal } = await unreadOfChats(ownRows, deps.webchatRepo);
     const active = rows.map((row) => ({
       ...row,
       unread: unread.get(row.id) ?? 0,

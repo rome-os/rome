@@ -515,6 +515,32 @@ describe("CodexAppServerProvider", () => {
     expect(Object.fromEntries(policy)).toEqual(expected);
   });
 
+  it("names its thread only once a turn started on it, or when it resumes one", async () => {
+    const provider = new CodexAppServerProvider();
+    const fresh = await provider.openSession(buildParams());
+    // Codex keeps no rollout of a thread no turn started on: nothing to resume yet.
+    expect(fresh.modelThreadId).toBeUndefined();
+    const original = requestMock.getMockImplementation();
+    requestMock.mockImplementation(async (method: string, ...rest: unknown[]) => {
+      if (method !== "turn/start") return await original?.(method, ...rest);
+      captured.onNotification?.("turn/started", { threadId: "thr-1", turn: { id: "turn-1" } });
+      captured.onNotification?.("turn/completed", {
+        threadId: "thr-1",
+        turn: { id: "turn-1", status: "completed" },
+      });
+      return { turn: { id: "turn-1" } };
+    });
+    const done = collectUntilTerminal(fresh);
+    await fresh.sendUserInput({ text: "hi" });
+    await done;
+    expect(fresh.modelThreadId).toBe("thr-1");
+
+    const resumed = await provider.openSession(
+      buildParams({ thread: { kind: "resume", modelThreadId: "old-thread" } }),
+    );
+    expect(resumed.modelThreadId).toBe("old-thread");
+  });
+
   it("applies the agent's builtins when it resumes a thread opened with more", async () => {
     await new CodexAppServerProvider().openSession(
       buildParams({
@@ -881,6 +907,8 @@ describe("CodexAppServerProvider", () => {
 
     const provider = new CodexAppServerProvider();
     const source = await provider.openSession(buildParams({ config: { builtinTools: ["Bash"] } }));
+    // A turn writes the source's thread, so the source names it.
+    await completeSourceTurn(source);
     const forkSession = await provider.openSession(buildToollessBranchParams(lifetime));
 
     expect(requestMock).toHaveBeenCalledWith(

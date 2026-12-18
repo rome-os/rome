@@ -1,6 +1,11 @@
 // What a link to github.com names, and the card GitHub's REST API gives for it.
 
-import type { GithubItemStatus, GithubPerson, LinkPreview } from "@rome/api-types/link-preview";
+import type {
+  GithubChanges,
+  GithubItemStatus,
+  GithubPerson,
+  LinkPreview,
+} from "@rome/api-types/link-preview";
 
 const GITHUB_API = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -8,7 +13,8 @@ const REQUEST_TIMEOUT_MS = 5_000;
 /** The thing on GitHub a link names. */
 export type GithubTarget =
   | { kind: "repo"; owner: string; repo: string }
-  | { kind: "item"; owner: string; repo: string; number: number }
+  /** `pull`: the link said `pull`, so it most likely names a pull request. */
+  | { kind: "item"; owner: string; repo: string; number: number; pull: boolean }
   | { kind: "commit"; owner: string; repo: string; sha: string };
 
 // https://github.com/<owner> allows letters, digits and single hyphens.
@@ -42,7 +48,7 @@ export function githubTargetOf(href: string): GithubTarget | null {
     return SHA.test(subId) ? { kind: "commit", owner, repo, sha: subId.toLowerCase() } : null;
   }
   if ((section === "issues" || section === "pull") && id && NUMBER.test(id)) {
-    return { kind: "item", owner, repo, number: Number(id) };
+    return { kind: "item", owner, repo, number: Number(id), pull: section === "pull" };
   }
   if (section === "commit" && id && SHA.test(id)) {
     return { kind: "commit", owner, repo, sha: id.toLowerCase() };
@@ -72,14 +78,90 @@ export async function readGithubTarget(
   fetchImpl: typeof fetch,
 ): Promise<GithubRead> {
   const repoPath = `/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
-  // A commit is read from the list that starts at it, which leaves out the
-  // changed files that `/commits/{sha}` returns, sometimes megabytes of them.
-  const path =
-    target.kind === "item"
-      ? `${repoPath}/issues/${target.number}`
-      : target.kind === "commit"
-        ? `${repoPath}/commits?sha=${target.sha}&per_page=1`
-        : repoPath;
+  const repo = `${target.owner}/${target.repo}`;
+  const get = (path: string) => getJson(`${repoPath}${path}`, token, fetchImpl);
+  if (target.kind === "item") return readItem(target.number, target.pull, repo, get);
+  if (target.kind === "commit") return readCommit(target.sha, repo, get);
+  return found(await get(""), repoPreview);
+}
+
+type Get = (path: string) => Promise<GithubAnswer>;
+
+function found(answer: GithubAnswer, preview: (body: unknown) => LinkPreview | null): GithubRead {
+  if (answer.result === "gone") return { result: "gone" };
+  if (answer.result === "failed") return { result: "failed", status: answer.status };
+  const read = preview(answer.body);
+  return read ? { result: "found", preview: read } : { result: "gone" };
+}
+
+/**
+ * An issue or a pull request. GitHub's issue endpoint answers for both but has
+ * no line counts, so a link that says `pull` reads the pull request's own
+ * endpoint, which has everything. Only its 404, as for an issue's number, and
+ * its refusal to a token that may not read pull requests, as for a GitHub App
+ * installation that has not approved that permission, send the read on to the
+ * issue endpoint: any other failure, a rate limit included, is the read's
+ * answer. A pull request found through the issue
+ * endpoint reads its counts after, and goes without them when that read fails.
+ */
+async function readItem(
+  number: number,
+  pull: boolean,
+  repo: string,
+  get: Get,
+): Promise<GithubRead> {
+  if (pull) {
+    const answer = await get(`/pulls/${number}`);
+    const elsewhere =
+      answer.result === "gone"
+        ? answer.status === 404
+        : answer.result === "failed" && answer.denied;
+    if (!elsewhere) {
+      return found(answer, (body) => pullPreview(body, repo));
+    }
+  }
+  const read = found(await get(`/issues/${number}`), (body) => issuePreview(body, repo));
+  if (!pull && read.result === "found" && read.preview.kind === "github_pull") {
+    const answer = await get(`/pulls/${number}`);
+    const changes = answer.result === "body" ? changesOf(answer.body) : null;
+    if (changes) read.preview.changes = changes;
+  }
+  return read;
+}
+
+/**
+ * A commit, read with one changed file a page, since `/commits/{sha}`
+ * otherwise lists up to 300 of them, sometimes megabytes. Its `stats` still
+ * count every file. GitHub answers 422 for a diff too large to count in time
+ * as for a hash it does not have, so a 422 reads the list that starts at the
+ * commit, which counts nothing: the card then goes without line counts.
+ */
+async function readCommit(sha: string, repo: string, get: Get): Promise<GithubRead> {
+  const answer = await get(`/commits/${sha}?per_page=1`);
+  if (answer.result === "gone" && answer.status === 422) {
+    const list = await get(`/commits?sha=${sha}&per_page=1`);
+    return found(list, (body) => (Array.isArray(body) ? commitPreview(body[0], repo, sha) : null));
+  }
+  return found(answer, (body) => commitPreview(body, repo, sha));
+}
+
+/** One answer from GitHub: its body, or why it has none, with the status. */
+type GithubAnswer =
+  | { result: "body"; body: unknown }
+  | { result: "gone"; status: number }
+  /** `denied`: a 403 that names a permission the token lacks, not a limit. */
+  | { result: "failed"; status?: number; denied?: boolean };
+
+/** How GitHub's 403 starts for a token without the permission an endpoint
+ *  needs ("Resource not accessible by integration", "… by personal access
+ *  token"), as against a rate limit's. */
+const DENIED = "Resource not accessible by";
+
+async function getJson(
+  path: string,
+  token: string,
+  fetchImpl: typeof fetch,
+): Promise<GithubAnswer> {
   let res: Response;
   try {
     res = await fetchImpl(`${GITHUB_API}${path}`, {
@@ -95,23 +177,22 @@ export async function readGithubTarget(
   }
   // 404 is GitHub's answer both for a private repository the token cannot
   // read and for one that does not exist; 410 is a deleted issue; 422 is a
-  // commit list for a hash the repository does not have.
-  if (res.status === 404 || res.status === 410 || res.status === 422) return { result: "gone" };
+  // hash the repository does not have, or a diff too large to count.
+  if (res.status === 404 || res.status === 410 || res.status === 422) {
+    return { result: "gone", status: res.status };
+  }
+  if (res.status === 403) {
+    const message = record(await res.json().catch(() => null))?.message;
+    return typeof message === "string" && message.startsWith(DENIED)
+      ? { result: "failed", status: 403, denied: true }
+      : { result: "failed", status: 403 };
+  }
   if (!res.ok) return { result: "failed", status: res.status };
-  let body: unknown;
   try {
-    body = await res.json();
+    return { result: "body", body: await res.json() };
   } catch {
     return { result: "failed", status: res.status };
   }
-  const repo = `${target.owner}/${target.repo}`;
-  const preview =
-    target.kind === "item"
-      ? issuePreview(body, repo)
-      : target.kind === "commit"
-        ? commitPreview(body, repo, target.sha)
-        : repoPreview(body);
-  return preview ? { result: "found", preview } : { result: "gone" };
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -128,6 +209,18 @@ function person(user: unknown): GithubPerson | null {
   const fields = record(user);
   const name = text(fields?.login);
   return name ? { name, avatarUrl: text(fields?.avatar_url) } : null;
+}
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** The `additions` and `deletions` of a pull request or of a commit's `stats`. */
+function changesOf(fields: unknown): GithubChanges | null {
+  const counts = record(fields);
+  const additions = count(counts?.additions);
+  const deletions = count(counts?.deletions);
+  return additions === null || deletions === null ? null : { additions, deletions };
 }
 
 /** An issue or a pull request: GitHub's issue endpoint answers for both. */
@@ -167,25 +260,40 @@ function issuePreview(body: unknown, repo: string): LinkPreview | null {
   };
 }
 
+/** A pull request from its own endpoint, which has its line counts. */
+function pullPreview(body: unknown, repo: string): LinkPreview | null {
+  const pull = record(body);
+  if (!pull) return null;
+  // Read as the issue endpoint shows a pull request, with `merged_at` under
+  // `pull_request`.
+  const preview = issuePreview({ ...pull, pull_request: { merged_at: pull.merged_at } }, repo);
+  if (preview?.kind !== "github_pull") return null;
+  const changes = changesOf(pull);
+  return changes ? { ...preview, changes } : preview;
+}
+
 function commitPreview(body: unknown, repo: string, sha: string): LinkPreview | null {
-  const first = Array.isArray(body) ? record(body[0]) : null;
-  const fullSha = text(first?.sha);
-  // The list starts at whatever `sha` resolves to, which for a short hash that
-  // is also a branch name is the branch: keep only the commit the link names.
-  if (!first || !fullSha?.startsWith(sha)) return null;
-  const commit = record(first.commit);
+  const found = record(body);
+  const fullSha = text(found?.sha);
+  // `/commits/{ref}` answers for whatever `ref` resolves to, which for a short
+  // hash that is also a branch name is the branch: keep only the commit the
+  // link names.
+  if (!found || !fullSha?.startsWith(sha)) return null;
+  const commit = record(found.commit);
   const written = record(commit?.author);
   const message = text(commit?.message);
   const committedAt = text(written?.date);
   if (!message || !committedAt) return null;
   const writtenBy = text(written?.name);
+  const changes = changesOf(found.stats);
   return {
     kind: "github_commit",
     repo,
     sha: fullSha,
     title: message.split("\n", 1)[0].trim(),
-    author: person(first.author) ?? (writtenBy ? { name: writtenBy, avatarUrl: null } : null),
+    author: person(found.author) ?? (writtenBy ? { name: writtenBy, avatarUrl: null } : null),
     committedAt,
+    ...(changes ? { changes } : {}),
   };
 }
 
