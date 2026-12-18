@@ -12,4 +12,4 @@ const triggers = [
   "STRIPE_CHARGE_SUCCEEDED",
 ].map((slug) => ({ toolkit: service.toolkit, slug, config: {} }));
 
-export const stripeAdapter = composioWait(service, triggers).adapter;
+export const stripeAdapter = composioWait(service, triggers);

@@ -8,6 +8,7 @@ import {
   calendarAdapter,
 } from "../adapters/googlecalendar/index.js";
 import { LINEAR_COMMENT_CREATED } from "../adapters/linear/index.js";
+import { adapterForEvent, retiredSources, adapterOf } from "../registry.js";
 import { stripeAdapter } from "../adapters/stripe/index.js";
 import type { WatchEnv } from "../types.js";
 import { armsWatch } from "./composio.js";
@@ -81,23 +82,19 @@ describe("armsWatch for a workspace-wide trigger", () => {
 });
 
 describe("Composio adapters", () => {
-  const env = (active: () => Promise<ActiveTrigger[]>): WatchEnv => ({
+  const env = (): WatchEnv => ({
     app: {} as AppActionRuntimeDeps,
     relayDepositUrl: async () => "https://relay.example/h/mbox",
     relayEndpointUrl: async () => null,
     composio: {
       signedIn: async () => true,
       accounts: async () => [],
-      accountId: async () => "ca_me",
-      read: async () => ({}),
-      activeTriggers: active,
-      webhookTarget: async () => "ours",
       ensureTriggers: async () => ({ ok: true, subscription: "active" }),
     },
   });
 
   it("arms only the requested Stripe trigger in preview and live modes", async () => {
-    const context = env(async () => []);
+    const context = env();
     const calls: unknown[] = [];
     context.composio.ensureTriggers = async (...args) => {
       calls.push(args);
@@ -119,39 +116,23 @@ describe("Composio adapters", () => {
     );
   });
 
-  // Each Calendar trigger, armed for the connected account with this app's config.
-  const calendarTriggers = [CALENDAR_STARTING_SOON, CALENDAR_EVENT_SYNC, CALENDAR_RSVP].map(
-    (spec, index) =>
-      trigger({
-        triggerInstanceId: `ti_${index}`,
-        triggerName: spec.slug,
-        triggerConfig: { ...spec.config },
-      }),
-  );
-
-  it("names no kind when every trigger is armed for the connected account", async () => {
-    await expect(
-      calendarAdapter.unarmedKinds?.(env(async () => calendarTriggers)),
-    ).resolves.toEqual([]);
-  });
-
-  it("names a kind whose trigger is missing, or armed only for another account", async () => {
-    await expect(
-      calendarAdapter.unarmedKinds?.(env(async () => calendarTriggers.slice(1))),
-    ).resolves.toEqual(["meeting_starting_soon"]);
-    await expect(
-      calendarAdapter.unarmedKinds?.(
-        env(async () => [
-          { ...calendarTriggers[0], connectedAccountIds: ["ca_other"] },
-          ...calendarTriggers.slice(1),
-        ]),
-      ),
-    ).resolves.toEqual(["meeting_starting_soon"]);
-  });
-
-  it("throws when Composio cannot list the triggers", async () => {
-    await expect(
-      calendarAdapter.unarmedKinds?.(env(async () => Promise.reject(new Error("fetch failed")))),
-    ).rejects.toThrow("fetch failed");
+  it("arms one matching trigger for every retired Composio event", async () => {
+    const context = env();
+    const events = retiredSources()
+      .flatMap((r) => adapterOf(r.source)!.events)
+      .filter((event) => !event.endsWith("*"));
+    expect(events).toHaveLength(18);
+    for (const eventName of events) {
+      const adapter = adapterForEvent(eventName)!;
+      for (const preview of [true, false]) {
+        const calls: unknown[] = [];
+        context.composio.ensureTriggers = async (service, specs, dryRun) => {
+          calls.push([service.toolkit, specs.map((s) => s.slug), dryRun]);
+          return { ok: true, subscription: "active" };
+        };
+        await adapter.ensureEvent(context, { eventName, filter: [], dryRun: preview });
+        expect(calls).toEqual([[adapter.source, [eventName.split(".")[1].toUpperCase()], preview]]);
+      }
+    }
   });
 });

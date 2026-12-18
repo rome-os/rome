@@ -10,14 +10,18 @@ import { linearAdapter } from "./adapters/linear/index.js";
 import { createMicrosoftAdapter } from "./adapters/microsoft/index.js";
 import { notionAdapter } from "./adapters/notion/index.js";
 import { stripeAdapter } from "./adapters/stripe/index.js";
-import type { WatchAdapter, WaitAdapter } from "./types.js";
+import type { WaitAdapter } from "./types.js";
 
-const composio = [calendarAdapter, linearAdapter, notionAdapter];
 const followed = [createGoogleAdapter(), createMicrosoftAdapter()];
 // Following ends old follows with a notice. These sources still deliver raw events to defer.
-const retired: readonly WaitAdapter[] = [githubAdapter, ...composio, stripeAdapter];
+const retired: readonly WaitAdapter[] = [
+  githubAdapter,
+  calendarAdapter,
+  linearAdapter,
+  notionAdapter,
+  stripeAdapter,
+];
 
-export const ADAPTERS: readonly WatchAdapter[] = [...composio, ...followed];
 export const EVENT_ADAPTERS: readonly WaitAdapter[] = [...retired, ...followed];
 
 export const adapterOf = (source: string) => EVENT_ADAPTERS.find((a) => a.source === source);
