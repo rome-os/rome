@@ -1043,6 +1043,22 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       card.runsOn === provider && card.part.reason === "quota";
     void serial(async () => {
       const cards = await readCards();
+      // A notice that knows no reset time learns it too, so a later limit can end it.
+      const outages = await readOutages();
+      const unknown = outages.filter(
+        (outage) =>
+          outage.provider === provider &&
+          outage.reason === "quota" &&
+          resetAt(outage, cards, "") === -Infinity,
+      );
+      for (const outage of unknown) {
+        outage.until = until;
+        outage.part = noticePart(outage);
+        await deps.webchatRepo
+          .updateMessageContent(outage.noticeMessageId, JSON.stringify([outage.part]))
+          .catch(() => undefined);
+      }
+      if (unknown.length > 0) await writeOutages(outages);
       const learning = cards.filter((card) => waiting(card) && !card.part.until);
       if (learning.length === 0) return;
       for (const card of learning) {
