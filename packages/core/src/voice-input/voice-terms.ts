@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isMap, parseDocument } from "yaml";
+import { isMap, isNode, isScalar, parseDocument } from "yaml";
 import { createLogger } from "../logger.js";
 import { getProfileMemoryDir } from "../paths.js";
 
@@ -110,30 +110,40 @@ export async function readVoiceTerms(file = voiceTermsFile()): Promise<string[]>
 }
 
 /**
- * The file with its `send` line set to `on` or `off`, or the template with it
- * when there is no file. Only that line changes. Null when the front matter is
- * not valid YAML, which the guardian must fix first.
+ * The file with its `send` value set to `on` or `off`, or the template with it
+ * when there is no file. Only that value changes, or a `send` line is added.
+ * Null when the front matter is not valid YAML, which the guardian must fix first.
  */
 export function withVoiceTermsSend(markdown: string | null, send: boolean): string | null {
-  const value = `send: ${send ? "on" : "off"}`;
-  if (markdown === null) return VOICE_TERMS_TEMPLATE.replace("send: off", value);
-  const lines = markdown.split("\n");
-  // Each line keeps its own ending, so a CRLF file stays CRLF.
-  const bare = lines.map((line) => line.replace(/\r$/, ""));
-  if (bare[0] !== "---") {
-    const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
-    return ["---", value, "---", markdown].join(eol);
-  }
-  const end = bare.indexOf("---", 1);
+  const value = send ? "on" : "off";
+  if (markdown === null) return VOICE_TERMS_TEMPLATE.replace("send: off", `send: ${value}`);
+  const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const lines = markdown.split("\n").map((line) => line.replace(/\r$/, ""));
+  if (lines[0] !== "---") return ["---", `send: ${value}`, "---", markdown].join(eol);
+  const end = lines.indexOf("---", 1);
   if (end === -1) return null;
-  const at = bare.slice(1, end).findIndex((line) => /^send\s*:/.test(line));
-  const ending = lines[0].endsWith("\r") ? "\r" : "";
-  if (at === -1) lines.splice(1, 0, value + ending);
-  else lines[at + 1] = value + (lines[at + 1].endsWith("\r") ? "\r" : "");
-  const next = lines.slice(1, at === -1 ? end + 1 : end).join("\n");
-  const document = parseDocument(next);
-  if (document.errors.length || document.warnings.length || !isMap(document.contents)) return null;
-  return lines.join("\n");
+  // Offsets into the file: the front matter runs from the line after the
+  // opening `---` to the start of the closing one.
+  const from = markdown.indexOf("\n") + 1;
+  let to = from;
+  for (let i = 1; i < end; i++) to = markdown.indexOf("\n", to) + 1;
+  const frontMatter = markdown.slice(from, to);
+  const document = parseDocument(frontMatter);
+  const contents = document.contents;
+  if (document.errors.length || document.warnings.length || (contents !== null && !isMap(contents)))
+    return null;
+  const pair = contents?.items.find((item) => isScalar(item.key) && item.key.value === "send");
+  if (!pair) return `${markdown.slice(0, from)}send: ${value}${eol}${markdown.slice(from)}`;
+  const range = isNode(pair.value) ? pair.value.range : undefined;
+  if (!range) return null;
+  // `send:` with no value has an empty range, after the colon or before a comment.
+  const empty = range[0] === range[1];
+  const before = empty && !/\s/.test(frontMatter[range[0] - 1]) ? " " : "";
+  const after = empty && frontMatter[range[1]] === "#" ? " " : "";
+  const text = before + value + after;
+  // A block value's range takes its line ending, which the new value keeps.
+  const ending = /\r?\n$/.exec(frontMatter.slice(range[0], range[1]))?.[0] ?? "";
+  return markdown.slice(0, from + range[0]) + text + ending + markdown.slice(from + range[1]);
 }
 
 /** Whether the guardian has turned the terms on, and whether the file exists yet. */

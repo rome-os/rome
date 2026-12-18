@@ -1276,7 +1276,9 @@ function ModelSelectorAdvancedSection({
  */
 function VoiceSection() {
   const { t } = useTranslation("settings");
-  const info = useVoiceInputInfo();
+  // Whether Rome Cloud can serve voice input changes, so ask again each time
+  // Settings opens. The rows inside reuse this answer.
+  const info = useVoiceInputInfo({ refetchOnMount: "always" });
   if (!info.isError && !info.data?.available) return null;
 
   return (

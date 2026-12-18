@@ -26,9 +26,11 @@ describe("voice terms routes", () => {
       expect(await readFile(file, "utf8")).toMatch(/^---\nsend: on\n---\n# Voice terms\n/);
       expect(await (await put({ send: false })).json()).toEqual({ send: false, exists: true });
       expect((await put({ send: "on" })).status).toBe(400);
-      await writeFile(file, "---\nsend: on\n");
-      expect((await put({ send: false })).status).toBe(409);
-      expect(await readFile(file, "utf8")).toBe("---\nsend: on\n");
+      for (const broken of ["---\nsend: on\n", "---\nsend: [\n---\n## Mine\n"]) {
+        await writeFile(file, broken);
+        expect((await put({ send: true })).status).toBe(409);
+        expect(await readFile(file, "utf8")).toBe(broken);
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -33,9 +33,8 @@ import {
  */
 export function VoiceInputRow() {
   const { t } = useTranslation("settings");
-  // Whether Rome Cloud can serve voice input changes, so ask again each time
-  // Settings opens.
-  const query = useVoiceInputInfo({ refetchOnMount: "always" });
+  // The Voice group asks again each time Settings opens; this reuses its answer.
+  const query = useVoiceInputInfo();
   const info = query.data;
   if (query.isError) {
     return (

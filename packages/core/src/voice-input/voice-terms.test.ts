@@ -190,10 +190,40 @@ describe("voice terms switch", () => {
     );
   });
 
-  it("refuses front matter it cannot read", () => {
+  it("changes the send key YAML reads, however it is written", () => {
+    expect(withVoiceTermsSend('---\n"send": yes\n---\n', false)).toBe('---\n"send": off\n---\n');
+    expect(withVoiceTermsSend("---\nsend:note: keep\nsend: on\n---\n", false)).toBe(
+      "---\nsend:note: keep\nsend: off\n---\n",
+    );
+    expect(withVoiceTermsSend("---\nsend:note: keep\n---\n", true)).toBe(
+      "---\nsend: on\nsend:note: keep\n---\n",
+    );
+    expect(withVoiceTermsSend("---\nsend:\n---\n", true)).toBe("---\nsend: on\n---\n");
+    expect(withVoiceTermsSend("---\nsend: # keep\n---\n", true)).toBe(
+      "---\nsend: on # keep\n---\n",
+    );
+    expect(withVoiceTermsSend("---\nsend: |\n  on\n---\n", false)).toBe("---\nsend: off\n---\n");
+    expect(withVoiceTermsSend("---\nsend: on # keep this\n---\n", false)).toBe(
+      "---\nsend: off # keep this\n---\n",
+    );
+    for (const file of [
+      '---\n"send": yes\n---\n',
+      "---\nsend:note: keep\nsend: on\n---\n",
+      "---\nsend: # keep\n---\n",
+    ]) {
+      const off = withVoiceTermsSend(file, false) ?? "";
+      expect(parseVoiceTerms(`${off}## Mine\n- Soniox`)).toEqual([]);
+      const on = withVoiceTermsSend(file, true) ?? "";
+      expect(parseVoiceTerms(`${on}## Mine\n- Soniox`)).toEqual(["Soniox"]);
+    }
+  });
+
+  it("refuses front matter it cannot read, the send line included", () => {
     expect(withVoiceTermsSend("---\nsend: on\n## Mine\n", false)).toBeNull();
     expect(withVoiceTermsSend("---\ntitle: [\nsend: on\n---\n", false)).toBeNull();
     expect(withVoiceTermsSend("---\nsend: on\nsend: off\n---\n", false)).toBeNull();
+    expect(withVoiceTermsSend("---\nsend: [\n---\n", true)).toBeNull();
+    expect(withVoiceTermsSend("---\n- send\n---\n", true)).toBeNull();
   });
 
   it("reads and saves the file", async () => {
