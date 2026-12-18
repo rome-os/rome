@@ -3,67 +3,238 @@
     "$description": "Ash",
     "$type": "color",
     "neutral": {
-      "0": { "$value": { "colorSpace": "srgb", "components": [1, 1, 1], "hex": "#ffffff" } },
+      "0": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1, 1, 1],
+          "hex": "#ffffff"
+        }
+      },
       "25": {
-        "$value": { "colorSpace": "srgb", "components": [0.9961, 0.9922, 0.9843], "hex": "#fefdfb" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9961, 0.9922, 0.9843],
+          "hex": "#fefdfb"
+        }
       },
       "50": {
-        "$value": { "colorSpace": "srgb", "components": [0.9843, 0.9804, 0.9686], "hex": "#fbfaf7" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9843, 0.9804, 0.9686],
+          "hex": "#fbfaf7"
+        }
       },
       "100": {
-        "$value": { "colorSpace": "srgb", "components": [0.9725, 0.9686, 0.9569], "hex": "#f8f7f4" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9725, 0.9686, 0.9569],
+          "hex": "#f8f7f4"
+        }
       },
       "150": {
-        "$value": { "colorSpace": "srgb", "components": [0.9608, 0.9569, 0.9451], "hex": "#f5f4f1" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9608, 0.9569, 0.9451],
+          "hex": "#f5f4f1"
+        }
       },
       "200": {
-        "$value": { "colorSpace": "srgb", "components": [0.9059, 0.898, 0.8863], "hex": "#e7e5e2" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9059, 0.898, 0.8863],
+          "hex": "#e7e5e2"
+        }
       },
       "250": {
-        "$value": { "colorSpace": "srgb", "components": [0.8745, 0.8667, 0.851], "hex": "#dfddd9" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.8745, 0.8667, 0.851],
+          "hex": "#dfddd9"
+        }
       },
       "300": {
-        "$value": { "colorSpace": "srgb", "components": [0.8392, 0.8314, 0.8157], "hex": "#d6d4d0" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.8392, 0.8314, 0.8157],
+          "hex": "#d6d4d0"
+        }
       },
       "350": {
-        "$value": { "colorSpace": "srgb", "components": [0.8078, 0.7961, 0.7804], "hex": "#cecbc7" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.8078, 0.7961, 0.7804],
+          "hex": "#cecbc7"
+        }
       },
       "400": {
-        "$value": { "colorSpace": "srgb", "components": [0.7373, 0.7216, 0.702], "hex": "#bcb8b3" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7373, 0.7216, 0.702],
+          "hex": "#bcb8b3"
+        }
       },
       "450": {
-        "$value": { "colorSpace": "srgb", "components": [0.6902, 0.6353, 0.5804], "hex": "#b0a294" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6902, 0.6353, 0.5804],
+          "hex": "#b0a294"
+        }
       },
       "500": {
-        "$value": { "colorSpace": "srgb", "components": [0.5412, 0.4706, 0.4078], "hex": "#8a7868" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5412, 0.4706, 0.4078],
+          "hex": "#8a7868"
+        }
       },
       "550": {
-        "$value": { "colorSpace": "srgb", "components": [0.4784, 0.4078, 0.3412], "hex": "#7a6857" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4784, 0.4078, 0.3412],
+          "hex": "#7a6857"
+        }
       },
       "600": {
-        "$value": { "colorSpace": "srgb", "components": [0.4353, 0.3608, 0.3137], "hex": "#6f5c50" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4353, 0.3608, 0.3137],
+          "hex": "#6f5c50"
+        }
       },
-      "650": { "$value": { "colorSpace": "oklch", "components": [0.4, 0.009, 55] } },
-      "700": { "$value": { "colorSpace": "oklch", "components": [0.32, 0.009, 55] } },
-      "750": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.009, 55] } },
+      "650": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.4, 0.009, 55]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.32, 0.009, 55]
+        }
+      },
+      "750": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.27, 0.009, 55]
+        }
+      },
       "800": {
-        "$value": { "colorSpace": "srgb", "components": [0.1647, 0.1294, 0.1059], "hex": "#2a211b" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1647, 0.1294, 0.1059],
+          "hex": "#2a211b"
+        }
       },
-      "850": { "$value": { "colorSpace": "oklch", "components": [0.215, 0.008, 55] } },
+      "850": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.215, 0.008, 55]
+        }
+      },
       "900": {
-        "$value": { "colorSpace": "srgb", "components": [0.102, 0.0745, 0.0588], "hex": "#1a130f" }
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.102, 0.0745, 0.0588],
+          "hex": "#1a130f"
+        }
       },
-      "925": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.007, 55] } },
-      "950": { "$value": { "colorSpace": "oklch", "components": [0.14, 0.005, 55] } }
+      "925": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.18, 0.007, 55]
+        }
+      },
+      "950": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.14, 0.005, 55]
+        }
+      }
     },
-    "red": { "$extends": "{ramp.red}" },
-    "green": { "$extends": "{ramp.green-warm}" },
-    "amber": { "$extends": "{ramp.amber}" },
-    "blue": { "$extends": "{ramp.blue}" },
-    "orange": { "$extends": "{ramp.orange}" },
-    "sky": { "$extends": "{ramp.sky}" },
-    "teal": { "$extends": "{ramp.teal}" },
-    "violet": { "$extends": "{ramp.violet}" },
-    "pink": { "$extends": "{ramp.pink}" }
+    "charcoal": {
+      "100": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.37, 0.009, 55]
+        }
+      },
+      "200": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.35, 0.009, 55]
+        }
+      },
+      "300": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.33, 0.009, 55]
+        }
+      },
+      "400": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.31, 0.009, 55]
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.29, 0.009, 55]
+        }
+      },
+      "600": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.27, 0.009, 55]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.25, 0.009, 55]
+        }
+      },
+      "800": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.23, 0.009, 55]
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.21, 0.009, 55]
+        }
+      },
+      "$description": "The dark surface ladder: page, recessed, raised, floating and overlay steps, .02 OKLab L apart at the theme's dark hue and chroma."
+    },
+    "red": {
+      "$extends": "{ramp.red}"
+    },
+    "green": {
+      "$extends": "{ramp.green-warm}"
+    },
+    "amber": {
+      "$extends": "{ramp.amber}"
+    },
+    "blue": {
+      "$extends": "{ramp.blue}"
+    },
+    "orange": {
+      "$extends": "{ramp.orange}"
+    },
+    "sky": {
+      "$extends": "{ramp.sky}"
+    },
+    "teal": {
+      "$extends": "{ramp.teal}"
+    },
+    "violet": {
+      "$extends": "{ramp.violet}"
+    },
+    "pink": {
+      "$extends": "{ramp.pink}"
+    }
   }
 }

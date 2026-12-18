@@ -64,6 +64,10 @@ describe("the apps' dark surfaces", () => {
 
   it("never sit below the page", () => {
     for (const name of [
+      "surface-sunken",
+      "surface-raised",
+      "surface-floating",
+      "surface-overlay",
       "sheet",
       "elevated",
       "bubble",
@@ -82,13 +86,22 @@ describe("the apps' dark surfaces", () => {
     }
   });
 
-  it("climb page, raised layer, glass, menu at least 4 L* apart", () => {
-    const ladder = ["bg", "bubble", "glass", "menu"].map(l);
+  it("climb canvas, raised, floating and overlay at least 4 L* apart", () => {
+    const ladder = ["canvas", "surface-raised", "surface-floating", "surface-overlay"].map(l);
     for (let i = 1; i < ladder.length; i++)
       assert.ok(
         (ladder[i] as number) - (ladder[i - 1] as number) >= 4,
         `step ${i}: ${ladder.join(", ")}`,
       );
+  });
+
+  it("sink the recessed layer between the page and a raised surface", () => {
+    assert.ok(l("surface-sunken") > l("canvas") && l("surface-sunken") < l("surface-raised"));
+  });
+
+  it("float glass above a bubble and a menu above glass", () => {
+    assert.ok(l("glass") - l("bubble") >= 3);
+    assert.ok(l("menu") - l("glass") >= 3);
   });
 
   it("set the drawer a step above the page and its selected row a step above the board", () => {

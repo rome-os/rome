@@ -12,75 +12,105 @@ import androidx.compose.ui.graphics.Color
 @Immutable
 class RomeColors(
     /**
-     * The page: Chat, Apps, the Agent page. The lowest surface; nothing in dark mode sits below it.
+     * Semantic. The page: the lowest layer every screen starts from. In dark nothing sits below it
+     * (web `chat-canvas`).
      */
-    val bg: Color,
-    /** A half-height sheet over a page. */
-    val sheet: Color,
+    val canvas: Color,
     /**
-     * A raised layer on the page: the header's avatar disc, a card in a chat, the drawer's selected
-     * row.
+     * Semantic. A region recessed into the page or into a raised surface: darker than what holds it
+     * (web `surface-muted`).
      */
-    val elevated: Color,
-    /** The status mark's badge: lighter than the page in dark mode, so the emoji reads. */
-    val markFill: Color,
-    /** The Agent's message bubble, a step off the page. */
-    val bubble: Color,
-    /** A recessed fill on the page or a bubble: a track, a chip, a code block. */
+    val surfaceSunken: Color,
+    /** Semantic. One layer up from the page: a card, a bubble, a grouped list (web `surface`). */
+    val surfaceRaised: Color,
+    /**
+     * Semantic. Two layers up: a control or a sheet floating over scrolling content (web
+     * `surface-elevated`). In light it is told apart by a shadow, in dark by its step and a
+     * hairline.
+     */
+    val surfaceFloating: Color,
+    /** Semantic. The top layer: a menu or a popover over floating controls. */
+    val surfaceOverlay: Color,
+    /** Semantic. The text color, faint: a field or a track on any layer. */
+    val fillSubtle: Color,
+    /**
+     * Semantic. The text color at a stronger alpha: a secondary button, a chip, a pressed row, on
+     * any layer.
+     */
     val fill: Color,
+    /** Semantic. The strongest fill: a selected track, a chart's plain bars. */
+    val fillStrong: Color,
+    /** Component. The page of Chat, Apps and the Agent page. */
+    val bg: Color,
+    /** Component. A half-height sheet over a page. */
+    val sheet: Color,
+    /** Component. A raised layer on the page: the header's avatar disc, a card in a chat. */
+    val elevated: Color,
+    /**
+     * Component. The status mark's badge: lighter than the page in dark mode, so the emoji reads.
+     */
+    val markFill: Color,
+    /**
+     * Component. The Agent's message bubble: a well in the light page, a raised layer in the dark
+     * one, as the web's received bubble.
+     */
+    val bubble: Color,
     /**
      * Behind a task link's name: the text color, faint, so it reads on any bubble, as the web's
      * chip does.
      */
     val taskChip: Color,
-    /** A fill a step stronger than `fill`. */
-    val fillStrong: Color,
-    /** A row while it is pressed. */
+    /** Component. A row while it is pressed. */
     val pressed: Color,
     /**
-     * The drawer's board: a step below the page in light, a step above it in dark, so the open
-     * drawer and the page stay apart.
+     * Component. The drawer's board: a step below the page in light, a step above it in dark, so
+     * the open drawer and the page stay apart.
      */
     val drawer: Color,
-    /** The drawer's selected row: a step above the board. */
+    /** Component. The drawer's selected row: a layer above the board. */
     val drawerSelected: Color,
-    /** A field or disc on the drawer's board: the search field, the account row's gear. */
+    /**
+     * Component. A field or disc on the drawer's board: the search field, the account row's gear.
+     */
     val drawerField: Color,
     /**
-     * The page pushed aside by the open drawer: a step above the page, below the Agent's bubble in
-     * dark.
+     * Component. The page pushed aside by the open drawer: dimmed in light, kept at the page in
+     * dark so the raised board stands a full step above it.
      */
     val drawerPage: Color,
     /**
-     * A second-level page (Settings, an app): grey in light, so white cards stand out; a step above
-     * the page in dark.
+     * Component. A second-level page (Settings, an app): the same page as Chat, with its groups on
+     * `secondary-card`.
      */
     val secondaryPage: Color,
-    /** A card on a second-level page: a step above `secondary-page`. */
+    /** Component. A grouped list's card on a second-level page. */
     val secondaryCard: Color,
-    /** An icon tile or a track inside a `secondary-card`. */
+    /** Component. An icon tile or a track inside a `secondary-card`. */
     val secondaryFill: Color,
-    /** The picked segment raised out of a `secondary-fill` track. */
+    /** Component. The picked segment raised out of a `secondary-fill` track. */
     val segmentThumb: Color,
     /** Text. */
     val fg: Color,
-    /** Secondary text. Clears AA on every fill it lands on, the darkest being `secondary-page`. */
+    /** Secondary text (web `muted-foreground`). */
     val sub: Color,
     /**
-     * A step fainter than `sub`: a recessive note, such as a pinned chat's hint. Below AA by
-     * design; never carries a fact the reader needs.
+     * A step fainter than `sub`: a recessive note, such as a pinned chat's hint (web
+     * `subtle-foreground`). Below AA in light by design; never carries a fact the reader needs.
      */
     val faint: Color,
-    /** A hairline: the text color, or white, faint, so it reads on any fill. */
+    /** Semantic. A hairline: the text color, or white, faint, so it reads on any layer. */
     val hair: Color,
     /**
-     * A control floating over the page (header buttons, composer, status capsule): lighter than the
-     * page in both modes. iOS draws system glass instead.
+     * Component. A control floating over the page (header buttons, composer, status capsule):
+     * `surface-floating` at 88%. iOS draws system glass instead.
      */
     val glass: Color,
-    /** The hairline around a floating control or a menu: a shadow does not show on a dark page. */
+    /**
+     * Component. The hairline around a floating control or a menu: a shadow does not show on a dark
+     * page.
+     */
     val glassEdge: Color,
-    /** A menu's groups, a step above a glass control. iOS draws system menus. */
+    /** Component. A menu's groups. iOS draws system menus. */
     val menu: Color,
     /** A sheet's grabber. */
     val grabber: Color,
@@ -110,7 +140,7 @@ class RomeColors(
     val primaryIcon: Color,
     /** The accent, faint, behind an accent glyph. */
     val primarySoft: Color,
-    /** A link in a message (web `primary-text`): 4.6:1 in a light bubble. */
+    /** A link in a message (web `primary-text`). */
     val primaryText: Color,
     /** Material's primary container: a tonal fill of the accent. */
     val primaryContainer: Color,
@@ -143,7 +173,7 @@ class RomeColors(
     val success: Color,
     /** The success hue, faint. */
     val successSoft: Color,
-    /** A chart's plain bars, beside the highlighted ones. */
+    /** Component. A chart's plain bars, beside the highlighted ones. */
     val chartBar: Color,
     /**
      * Under the picture viewer's round buttons. The viewer is dark in both appearances, and
@@ -171,30 +201,36 @@ class RomeColors(
 )
 
 internal val LightColors = RomeColors(
+    canvas = Color(0xFFF4F3EF),
+    surfaceSunken = Color(0xFFEFE9E1),
+    surfaceRaised = Color(0xFFFFFFFF),
+    surfaceFloating = Color(0xFFFFFFFF),
+    surfaceOverlay = Color(0xFFFFFFFF),
+    fillSubtle = Color(0x0D1A130F),
+    fill = Color(0x141A130F),
+    fillStrong = Color(0x1F1A130F),
     bg = Color(0xFFF4F3EF),
     sheet = Color(0xFFF4F3EF),
     elevated = Color(0xFFFFFFFF),
     markFill = Color(0xFFFFFFFF),
-    bubble = Color(0xFFECE6DE),
-    fill = Color(0xFFEFE9E1),
+    bubble = Color(0xFFEFE9E1),
     taskChip = Color(0x171A130F),
-    fillStrong = Color(0xFFE5DFD6),
-    pressed = Color(0xFFEFE9E1),
-    drawer = Color(0xFFECE6DE),
+    pressed = Color(0x141A130F),
+    drawer = Color(0xFFEFE9E1),
     drawerSelected = Color(0xFFFFFFFF),
-    drawerField = Color(0xFFE5DFD6),
+    drawerField = Color(0x0D1A130F),
     drawerPage = Color(0xFFE5DFD6),
-    secondaryPage = Color(0xFFEAE6DF),
+    secondaryPage = Color(0xFFF4F3EF),
     secondaryCard = Color(0xFFFFFFFF),
-    secondaryFill = Color(0xFFEFE9E1),
+    secondaryFill = Color(0x141A130F),
     segmentThumb = Color(0xFFFFFFFF),
     fg = Color(0xFF1A130F),
     sub = Color(0xFF6F5C50),
     faint = Color(0xFFB0A294),
     hair = Color(0x171A130F),
     glass = Color(0xE0FFFFFF),
-    glassEdge = Color(0xFFE5DFD6),
-    menu = Color(0xFFEFE9E1),
+    glassEdge = Color(0x171A130F),
+    menu = Color(0xFFFFFFFF),
     grabber = Color(0x2E1A130F),
     scrim = Color(0x401A130F),
     sheetScrim = Color(0x33000000),
@@ -221,7 +257,7 @@ internal val LightColors = RomeColors(
     runningSoft = Color(0x1A0089ED),
     success = Color(0xFF5B7A4A),
     successSoft = Color(0x1F5B7A4A),
-    chartBar = Color(0xFFE0D8CD),
+    chartBar = Color(0x1F1A130F),
     viewerButton = Color(0xFF242424),
     viewerPill = Color(0xFF2E2E2E),
     stackAction = Color(0xFFE2C79C),
@@ -235,30 +271,36 @@ internal val LightColors = RomeColors(
 )
 
 internal val DarkColors = RomeColors(
-    bg = Color(0xFF0B0907),
-    sheet = Color(0xFF14110F),
-    elevated = Color(0xFF1A130F),
-    markFill = Color(0xFF4C4643),
-    bubble = Color(0xFF1C1916),
-    fill = Color(0xFF2A211B),
+    canvas = Color(0xFF1C1714),
+    surfaceSunken = Color(0xFF201C19),
+    surfaceRaised = Color(0xFF25211E),
+    surfaceFloating = Color(0xFF2F2A27),
+    surfaceOverlay = Color(0xFF393431),
+    fillSubtle = Color(0x12F4F3EF),
+    fill = Color(0x1AF4F3EF),
+    fillStrong = Color(0x24F4F3EF),
+    bg = Color(0xFF1C1714),
+    sheet = Color(0xFF2F2A27),
+    elevated = Color(0xFF25211E),
+    markFill = Color(0xFF393431),
+    bubble = Color(0xFF25211E),
     taskChip = Color(0x1FFFFFFF),
-    fillStrong = Color(0xFF2A2522),
-    pressed = Color(0xFF2A211B),
-    drawer = Color(0xFF1A130F),
-    drawerSelected = Color(0xFF2A2522),
-    drawerField = Color(0xFF2A2522),
-    drawerPage = Color(0xFF14110F),
-    secondaryPage = Color(0xFF1C1916),
-    secondaryCard = Color(0xFF2A2522),
-    secondaryFill = Color(0xFF37322F),
-    segmentThumb = Color(0xFF4C4643),
+    pressed = Color(0x1AF4F3EF),
+    drawer = Color(0xFF25211E),
+    drawerSelected = Color(0xFF2F2A27),
+    drawerField = Color(0x12F4F3EF),
+    drawerPage = Color(0xFF1C1714),
+    secondaryPage = Color(0xFF1C1714),
+    secondaryCard = Color(0xFF25211E),
+    secondaryFill = Color(0x1AF4F3EF),
+    segmentThumb = Color(0xFF393431),
     fg = Color(0xFFF4F3EF),
-    sub = Color(0xFFB0A294),
-    faint = Color(0xFF8A7868),
-    hair = Color(0x14FFFFFF),
-    glass = Color(0xE02A2522),
+    sub = Color(0xFFC0B4A7),
+    faint = Color(0xFFB0A294),
+    hair = Color(0x1AFFFFFF),
+    glass = Color(0xE02F2A27),
     glassEdge = Color(0x1AFFFFFF),
-    menu = Color(0xFF37322F),
+    menu = Color(0xFF393431),
     grabber = Color(0x38FFFFFF),
     scrim = Color(0x8C000000),
     sheetScrim = Color(0x73000000),
@@ -270,7 +312,7 @@ internal val DarkColors = RomeColors(
     onPrimary = Color(0xFFFFFFFF),
     primaryIcon = Color(0xFFD86F4C),
     primarySoft = Color(0x33D86F4C),
-    primaryText = Color(0xFFD86F4C),
+    primaryText = Color(0xFFF4A268),
     primaryContainer = Color(0xFF4A2618),
     onPrimaryContainer = Color(0xFFF4A268),
     destructive = Color(0xFFFF6056),
@@ -285,7 +327,7 @@ internal val DarkColors = RomeColors(
     runningSoft = Color(0x2939A3FF),
     success = Color(0xFF4AC06C),
     successSoft = Color(0x244AC06C),
-    chartBar = Color(0xFF4C4643),
+    chartBar = Color(0x24F4F3EF),
     viewerButton = Color(0xFF242424),
     viewerPill = Color(0xFF2E2E2E),
     stackAction = Color(0xFFB39466),

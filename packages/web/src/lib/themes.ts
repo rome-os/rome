@@ -77,6 +77,29 @@ const SHADOWS_DARK = {
   "rome-shadow-25": "0 25px 60px -12px rgb(0 0 0 / 0.7)",
 } satisfies ThemeTokens;
 
+/** The dark surface ladder every theme's dark half reads, on its own
+ *  `--charcoal-*` ramp: the page, then each layer a step lighter (.04 OKLab L),
+ *  so a raised card, a floating popover and the borders between them read on a
+ *  dark page where a shadow does not. `surface-muted` (recessed inside a card)
+ *  sits between the page and a card, darker than the card it is inside. The
+ *  apps read the same steps (`docs/ui/semantic-token/app-surfaces.md`). */
+const DARK_SURFACES = {
+  background: "var(--charcoal-900)",
+  "chat-canvas": "var(--charcoal-900)",
+  "app-canvas": "var(--charcoal-900)",
+  "surface-muted": "var(--charcoal-800)",
+  muted: "var(--charcoal-800)",
+  surface: "var(--charcoal-700)",
+  "surface-hover": "var(--charcoal-600)",
+  "border-subtle": "var(--charcoal-600)",
+  "surface-elevated": "var(--charcoal-500)",
+  secondary: "var(--charcoal-400)",
+  accent: "var(--charcoal-400)",
+  border: "var(--charcoal-300)",
+  input: "var(--charcoal-300)",
+  "border-strong": "var(--charcoal-100)",
+} satisfies ThemeTokens;
+
 /** The sidebar's unread count: one red with white numerals in every theme
  *  and mode, so a count reads the same everywhere (4.7:1). `destructive` can't
  *  serve it, since dark mode maps it to `red-300`. Like `running`, only the
@@ -231,48 +254,35 @@ const ember: ThemeDefinition = {
     ...LEGACY_STATUS_LABELS_WARM_LIGHT,
   },
   dark: {
-    background: "var(--neutral-950)",
-    "chat-canvas": "var(--neutral-950)",
-    "app-canvas": "var(--neutral-950)",
+    ...DARK_SURFACES,
     foreground: "var(--neutral-50)",
-
-    surface: "var(--neutral-925)",
     "surface-foreground": "var(--neutral-50)",
-    "surface-muted": "var(--neutral-850)",
-    "surface-muted-foreground": "var(--neutral-450)",
-    "surface-elevated": "var(--neutral-850)",
-    "surface-hover": "var(--neutral-750)",
+    "surface-muted-foreground": "var(--neutral-400)",
 
-    "muted-foreground": "var(--neutral-450)",
-    "subtle-foreground": "var(--neutral-500)",
+    // The charcoal page is lighter than the old near-black one, so the text
+    // tiers sit a step lighter too: subtle text reads at 4.5:1 on a card.
+    "muted-foreground": "var(--neutral-400)",
+    "subtle-foreground": "var(--neutral-450)",
 
     ...SHADOWS_DARK,
     "rome-shadow-card-hover": SHADOWS_DARK["rome-shadow-4"],
 
-    border: "var(--neutral-700)",
-    "border-strong": "var(--neutral-650)",
-    "border-subtle": "var(--neutral-850)",
-
     ring: "var(--orange-400)",
-    input: "var(--neutral-700)",
 
     // The fill is the light half's rust, so a sent message and a button keep a
-    // white label (5.1:1). As text the rust reads at only 3.9:1 on this
-    // canvas, so links and highlighted labels keep the coral (6.0:1).
+    // white label (5.1:1). As text the rust reads under 4:1 on the charcoal
+    // page, and the coral at 4.2:1 on a popover, so links and highlighted
+    // labels take the lighter peach step.
     primary: "var(--orange-650)",
     "primary-foreground": "var(--neutral-0)",
     "primary-hover": "var(--orange-850)",
-    "primary-text": "var(--orange-300)",
+    "primary-text": "var(--orange-200)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-950)",
 
     overlay: "color-mix(in srgb, black 60%, transparent)",
-
-    secondary: "var(--neutral-750)",
     "secondary-foreground": "var(--neutral-50)",
-    muted: "var(--neutral-850)",
-    accent: "var(--neutral-750)",
     "accent-foreground": "var(--neutral-50)",
 
     destructive: "var(--red-300)",
@@ -499,30 +509,18 @@ const slate: ThemeDefinition = {
     ...LEGACY_STATUS_LABELS_SLATE_LIGHT,
   },
   dark: {
-    background: "var(--neutral-950)",
-    "chat-canvas": "var(--neutral-950)",
-    "app-canvas": "var(--neutral-950)",
+    ...DARK_SURFACES,
     foreground: "var(--neutral-50)",
-
-    surface: "var(--neutral-900)",
     "surface-foreground": "var(--neutral-50)",
-    "surface-muted": "var(--neutral-850)",
     "surface-muted-foreground": "var(--neutral-400)",
-    "surface-elevated": "var(--neutral-850)",
-    "surface-hover": "var(--neutral-750)",
 
     "muted-foreground": "var(--neutral-400)",
-    "subtle-foreground": "var(--neutral-500)",
+    "subtle-foreground": "var(--neutral-450)",
 
     ...SHADOWS_DARK,
     "rome-shadow-card-hover": SHADOWS_DARK["rome-shadow-4"],
 
-    border: "var(--neutral-700)",
-    "border-strong": "var(--neutral-650)",
-    "border-subtle": "var(--neutral-800)",
-
     ring: "var(--neutral-50)",
-    input: "var(--neutral-700)",
 
     primary: "var(--neutral-50)",
     "primary-foreground": "var(--neutral-950)",
@@ -533,11 +531,7 @@ const slate: ThemeDefinition = {
     "brand-fg": "var(--neutral-950)",
 
     overlay: "color-mix(in srgb, black 60%, transparent)",
-
-    secondary: "var(--neutral-750)",
     "secondary-foreground": "var(--neutral-50)",
-    muted: "var(--neutral-750)",
-    accent: "var(--neutral-750)",
     "accent-foreground": "var(--neutral-50)",
 
     destructive: "var(--red-300)",
@@ -689,17 +683,15 @@ const pastelLight = (accent: PastelAccent) =>
 
 const pastelDark = (accent: PastelAccent) =>
   ({
-    background: "var(--neutral-950)",
-    "chat-canvas": "var(--neutral-950)",
-    "app-canvas": "var(--neutral-950)",
+    ...DARK_SURFACES,
+    // The ring is the accent's 500, held to 3:1 against the 200 primary fill,
+    // so the field edge and the secondary fill take a darker step than the
+    // other themes' for the ring to clear 3:1 on them too.
+    input: "var(--charcoal-500)",
+    secondary: "var(--charcoal-500)",
     foreground: "var(--neutral-50)",
-
-    surface: "var(--neutral-925)",
     "surface-foreground": "var(--neutral-50)",
-    "surface-muted": "var(--neutral-850)",
     "surface-muted-foreground": "var(--neutral-400)",
-    "surface-elevated": "var(--neutral-850)",
-    "surface-hover": "var(--neutral-750)",
 
     "muted-foreground": "var(--neutral-400)",
     "subtle-foreground": "var(--neutral-450)",
@@ -707,12 +699,7 @@ const pastelDark = (accent: PastelAccent) =>
     ...SHADOWS_DARK,
     "rome-shadow-card-hover": SHADOWS_DARK["rome-shadow-4"],
 
-    border: "var(--neutral-700)",
-    "border-strong": "var(--neutral-650)",
-    "border-subtle": "var(--neutral-850)",
-
     ring: `var(--${accent}-500)`,
-    input: "var(--neutral-700)",
 
     primary: `var(--${accent}-200)`,
     "primary-foreground": "var(--neutral-950)",
@@ -723,11 +710,7 @@ const pastelDark = (accent: PastelAccent) =>
     "brand-fg": "var(--neutral-950)",
 
     overlay: "color-mix(in srgb, black 60%, transparent)",
-
-    secondary: "var(--neutral-750)",
     "secondary-foreground": "var(--neutral-50)",
-    muted: "var(--neutral-850)",
-    accent: "var(--neutral-750)",
     "accent-foreground": "var(--neutral-50)",
 
     destructive: "var(--red-300)",

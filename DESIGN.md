@@ -297,8 +297,8 @@ The palette is a warm neutral ramp with a coral accent and four status hues held
 Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent but lightens its surfaces. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
 
 ### Primary
-- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary-text` token in dark mode, where links and highlighted labels read at 6.0:1 on the canvas. A white label on it reads at 3.3:1, so it never fills a control.
-- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, the selected filter chip and the guardian's message bubble, with a white label at 5.1:1. As link text it reads at only 4.2:1 in a received bubble, so light mode's `primary-text` is Ember Ink, and on the dark canvas at 3.9:1, so dark mode's `primary-text` stays coral. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
+- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash. A white label on it reads at 3.3:1, so it never fills a control. In dark mode links and highlighted labels take the lighter peach step (`#f4a268`, `--orange-200`), which reads at 6.9:1 or better on every dark layer.
+- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, the selected filter chip and the guardian's message bubble, with a white label at 5.1:1. As link text it reads at only 4.2:1 in a received bubble, so light mode's `primary-text` is Ember Ink, and under 4:1 on the dark page, so dark mode's `primary-text` is the peach step. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -384,7 +384,7 @@ Selection controls keep their glyph geometry inside accessible labels or their c
 
 ## Elevation & Depth
 
-Rome is flat at rest. Two context canvases sit beneath three content depths: a raised card (`surface`), a recessed region inside a card (`surface-muted`), and a floating layer (`surface-elevated`). Chat uses `chat-canvas`; compact app UI uses the brighter `app-canvas`; dashboard pages without a dedicated context use `background`. A canvas and card may share a fill, so the card's hairline border must still carry its boundary. In dark mode the distinct steps lighten as they rise, which is why depth names describe position rather than lightness.
+Rome is flat at rest. Two context canvases sit beneath three content depths: a raised card (`surface`), a recessed region inside a card (`surface-muted`), and a floating layer (`surface-elevated`). Chat uses `chat-canvas`; compact app UI uses the brighter `app-canvas`; dashboard pages without a dedicated context use `background`. A canvas and card may share a fill, so the card's hairline border must still carry its boundary. In dark mode every theme reads the same charcoal ladder: a warm charcoal page (`#1c1714` under Ember), and each layer one even step lighter, so a card, a popover and a menu stand apart where a shadow does not show. That is why depth names describe position rather than lightness.
 
 Shadows appear as a response to state or to floating. A card takes `shadow-4` on hover. A checked segment takes `shadow-1`, and the active sidebar row takes `shadow-4` with one outer edge. Menus, popovers, and selects take `shadow-4` with a 10% ink ring, and a submenu that opens beside a menu takes `shadow-10`. Dialogs and sheets take `shadow-25` over their backdrop. Nothing else in the kit casts. A dashboard page that paints `shadow-1` on a resting card is unfinished migration, not a pattern.
 
@@ -394,7 +394,7 @@ Shadows appear as a response to state or to floating. A card takes `shadow-4` on
 - **Submenu** (`box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)`): `shadow-10`, on a submenu that opens beside a menu, and on the dashboard's floating composer chrome.
 - **Modal** (`box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25)`): `shadow-25`, on dialogs and sheets.
 
-Dark mode deepens the ink (alpha 0.4 to 0.7) and widens the blur, because a 10% black cast vanishes on a near-black canvas. The values are per theme in `themes.ts`, and every theme carries all four steps in both halves.
+Dark mode deepens the ink (alpha 0.4 to 0.7) and widens the blur, because a 10% black cast vanishes on a charcoal canvas. The values are per theme in `themes.ts`, and every theme carries all four steps in both halves.
 
 ### Named Rules
 **The State Shadow Rule.** A surface at rest has a border and a tone, never a shadow. A shadow says hover, checked, or floating.

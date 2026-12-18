@@ -3,37 +3,222 @@
     "$description": "Lavender",
     "$type": "color",
     "neutral": {
-      "0": { "$value": { "colorSpace": "oklch", "components": [1, 0, 280] } },
-      "25": { "$value": { "colorSpace": "oklch", "components": [0.994, 0.001, 280] } },
-      "50": { "$value": { "colorSpace": "oklch", "components": [0.985, 0.004, 280] } },
-      "100": { "$value": { "colorSpace": "oklch", "components": [0.976, 0.004, 280] } },
-      "150": { "$value": { "colorSpace": "oklch", "components": [0.967, 0.004, 280] } },
-      "200": { "$value": { "colorSpace": "oklch", "components": [0.923, 0.004, 280] } },
-      "250": { "$value": { "colorSpace": "oklch", "components": [0.898, 0.004, 280] } },
-      "300": { "$value": { "colorSpace": "oklch", "components": [0.87, 0.004, 280] } },
-      "350": { "$value": { "colorSpace": "oklch", "components": [0.843, 0.004, 280] } },
-      "400": { "$value": { "colorSpace": "oklch", "components": [0.784, 0.004, 280] } },
-      "450": { "$value": { "colorSpace": "oklch", "components": [0.72, 0.004, 280] } },
-      "500": { "$value": { "colorSpace": "oklch", "components": [0.55, 0.004, 280] } },
-      "550": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.004, 280] } },
-      "600": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.004, 280] } },
-      "650": { "$value": { "colorSpace": "oklch", "components": [0.4, 0.004, 280] } },
-      "700": { "$value": { "colorSpace": "oklch", "components": [0.3, 0.004, 280] } },
-      "750": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.004, 280] } },
-      "800": { "$value": { "colorSpace": "oklch", "components": [0.24, 0.004, 280] } },
-      "850": { "$value": { "colorSpace": "oklch", "components": [0.215, 0.004, 280] } },
-      "900": { "$value": { "colorSpace": "oklch", "components": [0.19, 0.004, 280] } },
-      "925": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.004, 280] } },
-      "950": { "$value": { "colorSpace": "oklch", "components": [0.14, 0.004, 280] } }
+      "0": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [1, 0, 280]
+        }
+      },
+      "25": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.994, 0.001, 280]
+        }
+      },
+      "50": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.985, 0.004, 280]
+        }
+      },
+      "100": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.976, 0.004, 280]
+        }
+      },
+      "150": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.967, 0.004, 280]
+        }
+      },
+      "200": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.923, 0.004, 280]
+        }
+      },
+      "250": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.898, 0.004, 280]
+        }
+      },
+      "300": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.87, 0.004, 280]
+        }
+      },
+      "350": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.843, 0.004, 280]
+        }
+      },
+      "400": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.784, 0.004, 280]
+        }
+      },
+      "450": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.72, 0.004, 280]
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.55, 0.004, 280]
+        }
+      },
+      "550": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.5, 0.004, 280]
+        }
+      },
+      "600": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.45, 0.004, 280]
+        }
+      },
+      "650": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.4, 0.004, 280]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.3, 0.004, 280]
+        }
+      },
+      "750": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.27, 0.004, 280]
+        }
+      },
+      "800": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.24, 0.004, 280]
+        }
+      },
+      "850": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.215, 0.004, 280]
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.19, 0.004, 280]
+        }
+      },
+      "925": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.18, 0.004, 280]
+        }
+      },
+      "950": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.14, 0.004, 280]
+        }
+      }
     },
-    "red": { "$extends": "{ramp.red}" },
-    "green": { "$extends": "{ramp.green-fresh}" },
-    "amber": { "$extends": "{ramp.amber}" },
-    "blue": { "$extends": "{ramp.blue}" },
-    "orange": { "$extends": "{ramp.orange}" },
-    "sky": { "$extends": "{ramp.sky}" },
-    "teal": { "$extends": "{ramp.teal}" },
-    "violet": { "$extends": "{ramp.violet}" },
-    "pink": { "$extends": "{ramp.pink}" }
+    "charcoal": {
+      "100": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.37, 0.004, 280]
+        }
+      },
+      "200": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.35, 0.004, 280]
+        }
+      },
+      "300": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.33, 0.004, 280]
+        }
+      },
+      "400": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.31, 0.004, 280]
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.29, 0.004, 280]
+        }
+      },
+      "600": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.27, 0.004, 280]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.25, 0.004, 280]
+        }
+      },
+      "800": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.23, 0.004, 280]
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.21, 0.004, 280]
+        }
+      },
+      "$description": "The dark surface ladder: page, recessed, raised, floating and overlay steps, .02 OKLab L apart at the theme's dark hue and chroma."
+    },
+    "red": {
+      "$extends": "{ramp.red}"
+    },
+    "green": {
+      "$extends": "{ramp.green-fresh}"
+    },
+    "amber": {
+      "$extends": "{ramp.amber}"
+    },
+    "blue": {
+      "$extends": "{ramp.blue}"
+    },
+    "orange": {
+      "$extends": "{ramp.orange}"
+    },
+    "sky": {
+      "$extends": "{ramp.sky}"
+    },
+    "teal": {
+      "$extends": "{ramp.teal}"
+    },
+    "violet": {
+      "$extends": "{ramp.violet}"
+    },
+    "pink": {
+      "$extends": "{ramp.pink}"
+    }
   }
 }

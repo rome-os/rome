@@ -11,35 +11,38 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 
 // Rome's colors (`RomeColors`, generated from `packages/design-tokens`) laid on Material 3's
-// roles. A role takes the token that matches its use in each theme, so a few roles read a
-// different token in the dark: Material's container ladder runs the other way there.
+// roles. Material's container roles climb from Lowest to Highest in the dark, so they take the
+// surface layers in order there; in light Lowest is white, as Material's is. A translucent fill
+// is laid over the page first, since Material's components draw a container color as opaque.
 private fun scheme(c: RomeColors, dark: Boolean): ColorScheme {
     val base = if (dark) darkColorScheme() else lightColorScheme()
+    val opaque = { color: Color -> color.compositeOver(c.canvas) }
     return base.copy(
         primary = c.primary,
         onPrimary = c.onPrimary,
         primaryContainer = c.primaryContainer,
         onPrimaryContainer = c.onPrimaryContainer,
-        secondaryContainer = c.fillStrong,
+        secondaryContainer = opaque(c.fillStrong),
         onSecondaryContainer = c.fg,
         // A link in a message.
         tertiary = c.primaryText,
-        background = c.bg,
+        background = c.canvas,
         onBackground = c.fg,
-        surface = c.bg,
+        surface = c.canvas,
         onSurface = c.fg,
         surfaceVariant = c.bubble,
         onSurfaceVariant = c.sub,
         // The page, not below it, in the dark: nothing Rome draws sits under the page.
-        surfaceContainerLowest = if (dark) c.bg else c.elevated,
-        surfaceContainerLow = if (dark) c.sheet else c.pressed,
-        surfaceContainer = if (dark) c.elevated else c.fill,
+        surfaceContainerLowest = if (dark) c.canvas else c.surfaceRaised,
+        surfaceContainerLow = c.surfaceSunken,
+        surfaceContainer = if (dark) c.surfaceRaised else opaque(c.fill),
         surfaceContainerHigh = c.bubble,
-        surfaceContainerHighest = if (dark) c.fill else c.fillStrong,
+        surfaceContainerHighest = if (dark) c.surfaceFloating else opaque(c.fillStrong),
         outline = c.faint,
-        outlineVariant = if (dark) c.fillStrong else c.drawerField,
+        outlineVariant = opaque(c.hair),
         error = c.destructive,
     )
 }
