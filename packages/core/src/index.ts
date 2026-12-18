@@ -311,6 +311,8 @@ import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
+import { connectorMailbox, isLegacyGithub } from "./connections/github/legacy-mailbox.js";
+import { connectorGithubSecret } from "./db/repositories/connector-watch.js";
 import { githubAppReceiver } from "./connections/github-app/receiver.js";
 import { GithubAppSecret, GithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
@@ -2615,6 +2617,11 @@ async function main() {
   // a request's headers say which kind it is for.
   const slackSetupHolds = new SetupHolds();
   let routineListenersReady = false;
+  const githubHooks = githubAppReceiver(
+    () => connectorGithubSecret(db),
+    eventService,
+    () => routineListenersReady,
+  );
   const mailboxReceivers = new Map<string, Receiver>([
     [
       "github_app",
@@ -2639,7 +2646,11 @@ async function main() {
       : isDiscordFrame(event.headers)
         ? DISCORD_APP_KIND
         : null;
-    const receiver = kind ? mailboxReceivers.get(kind) : undefined;
+    const receiver = kind
+      ? mailboxReceivers.get(kind)
+      : drain.targetAppId === "connector" && isLegacyGithub(event.headers)
+        ? githubHooks
+        : undefined;
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
     if (!drain.targetAppId) {
       log.warn("relay webhook rejected: no installed app takes it");
@@ -2658,7 +2669,12 @@ async function main() {
     routeByUrl({
       byHeaders: routeByHeaders,
       kinds: mailboxReceivers,
-      app: (appId) => appMailboxReceiver(appCatalog, relayDispatcher, appId),
+      app: (appId) => {
+        const receiver = appMailboxReceiver(appCatalog, relayDispatcher, appId);
+        return appId === "connector" && receiver
+          ? connectorMailbox(githubHooks, receiver)
+          : receiver;
+      },
     }),
   );
 
