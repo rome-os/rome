@@ -694,7 +694,8 @@
       "link": "連結 Discord",
       "blurb": "在 Discord 裡找 Rome",
       "blurbDetail": "新增到伺服器後，即可 @Rome。",
-      "add": "新增到伺服器",
+      "add": "新增伺服器",
+      "addAnother": "再新增一個伺服器",
       "remove": "移除",
       "removing": "正在移除…",
       "retry": "重試",
@@ -1273,6 +1274,18 @@
         "Daniel": "男聲 · 英式男中音，低沉穩重",
         "Reid": "男聲 · 美式，低沉不急"
       }
+    }
+  },
+  "voice": {
+    "title": "語音",
+    "terms": {
+      "title": "語音詞表",
+      "description": "開啟後，語音輸入和語音對話會把你的專有詞表發給語音識別服務，識別更準。",
+      "toggleLabel": "使用語音詞表",
+      "edit": "編輯",
+      "editLabel": "編輯語音詞表",
+      "loadFailed": "無法讀取語音詞表設定。",
+      "saveFailed": "無法儲存語音詞表設定。"
     }
   },
   "easterEgg": {

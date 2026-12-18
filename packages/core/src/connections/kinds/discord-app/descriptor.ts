@@ -105,7 +105,7 @@ export interface DiscordAppDescriptorDeps {
 }
 
 /** Connect, with no form: the Worker starts depositing into this instance's
- *  mailbox. The card then offers Add to server. */
+ *  mailbox. The card then offers Add server. */
 export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
   return async (_interact, ctx) => {
     const depositUrl = await deps.depositUrl();

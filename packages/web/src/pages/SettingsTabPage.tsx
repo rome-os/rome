@@ -6,6 +6,7 @@ import { Measure, Section } from "@rome-os/ui/page";
 import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { VoiceConversationRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
+import { VoiceTermsRow } from "@/components/voice-terms-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
 import { ShortcutsGroup } from "@/components/shortcuts-group";
 import { ChatListLayoutRow } from "@/components/chat-list-layout-row";
@@ -101,6 +102,7 @@ import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
 import { RelayOwnerFailuresList, type RelayOwnerFailures } from "@/components/relay-owner-failures";
 import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
 import { useTheme } from "@/hooks/use-theme";
+import { useVoiceInputInfo } from "@/hooks/use-voice-input-info";
 import { StatusIndicator } from "@/lib/connection-status";
 import type { ThemePreference } from "@/lib/theme";
 import {
@@ -892,10 +894,9 @@ function AdvancedSection({
             <SystemVersionRow />
             <SystemDiagnosisRow details={<RelayHealthSection />} />
             <ComputerUseRow />
-            <VoiceInputRow />
-            <VoiceConversationRows />
           </FormRows>
         </SettingsGroup>
+        <VoiceSection />
         <FeaturesSection />
         <AccessControlSection settings={settings} onSave={onSave} saving={saving} />
         <DeveloperSettingsSection settings={settings} onSave={onSave} saving={saving} />
@@ -1266,6 +1267,28 @@ function ModelSelectorAdvancedSection({
       onChange={toggle}
       disabled={saving}
     />
+  );
+}
+
+/**
+ * The microphone, how Rome speaks in a voice conversation, and the terms list
+ * both send. Absent on an instance without voice input.
+ */
+function VoiceSection() {
+  const { t } = useTranslation("settings");
+  // Whether Rome Cloud can serve voice input changes, so ask again each time
+  // Settings opens. The microphone row shows this answer rather than asking again.
+  const info = useVoiceInputInfo({ refetchOnMount: "always" });
+  if (!info.isError && !info.data?.available) return null;
+
+  return (
+    <SettingsGroup title={t("voice.title")}>
+      <FormRows>
+        <VoiceInputRow info={info.data} failed={info.isError} />
+        <VoiceConversationRows />
+        <VoiceTermsRow />
+      </FormRows>
+    </SettingsGroup>
   );
 }
 

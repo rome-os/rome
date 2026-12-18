@@ -20,6 +20,9 @@ const STATUS_REACTIONS: Readonly<Record<ConciergeMessageStatus, string>> = {
 /** What says a failure where the account takes no reaction: its turn's, or a task's made for it. It names no cause. */
 export const FAILED_NOTICE = "⚠️ Something went wrong with this request.";
 
+/** What answers a message a turn left unanswered where the account takes no ✅ (docs/domains/chats.md#reaction). */
+export const HANDLED_NOTICE = "✅";
+
 /** A chat on a connection. */
 export interface ConnectionStatusChat {
   id: string;
