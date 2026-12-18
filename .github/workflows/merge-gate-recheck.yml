@@ -22,12 +22,12 @@ on:
     # `edited` covers a pull request retargeted to main without a push.
     types: [edited, labeled, unlabeled, ready_for_review, converted_to_draft]
 
-permissions:
-  actions: write
-  pull-requests: read
+permissions: {}
 
 jobs:
-  recheck:
+  eligible:
+    permissions:
+      pull-requests: read
     # Base and title edits matter immediately. Title checks also finish on body edits,
     # and each start and completion counts toward GitHub's limit of 50 re-runs.
     if: >-
@@ -39,16 +39,47 @@ jobs:
       || github.event.label.name == 'needs-human'
       || github.event.label.name == 'human-approved')
       || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      prs: ${{ steps.select.outputs.prs }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          NUMBERS: ${{ github.event.pull_request.number || join(github.event.workflow_run.pull_requests.*.number, ' ') }}
+        run: |
+          set -o pipefail
+          selected=()
+          for number in $NUMBERS; do
+            pr=$(gh api "repos/$GH_REPO/pulls/$number")
+            if jq -e --arg sha "$HEAD_SHA" '
+              .user.login == "zhangfand" and .state == "open" and
+              .head.repo.full_name == "rome-os/rome" and .head.sha == $sha
+            ' <<<"$pr" >/dev/null; then
+              selected+=("$number")
+            fi
+          done
+          echo "prs=$(jq -cn '$ARGS.positional' --args "${selected[@]}")" >> "$GITHUB_OUTPUT"
+
+  recheck:
+    needs: eligible
+    if: needs.eligible.outputs.prs != '[]'
+    permissions:
+      actions: write
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
         gate: [ordinary, ruleset]
-        pr: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests.*.number || fromJSON('[0]') }}
+        pr: ${{ fromJSON(needs.eligible.outputs.prs) }}
     # Only events that pass the job condition compete for a re-run. A late
     # CI completion on an old head must not displace a review of the new one.
     concurrency:
       group: >-
-        merge-gate-recheck-${{ github.event.pull_request.number || matrix.pr }}-${{
+        merge-gate-recheck-${{ matrix.pr }}-${{
         github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}-${{ matrix.gate }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
@@ -59,7 +90,7 @@ jobs:
           GATE_KIND: ${{ matrix.gate }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number || matrix.pr }}
+          PR_NUMBER: ${{ matrix.pr }}
         run: |
           set -o pipefail
           # A workflow run identifies its actor, who may be a reviewer or a pusher.

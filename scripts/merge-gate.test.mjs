@@ -276,6 +276,8 @@ test("completion rechecks each linked PR with its own concurrency key", () => {
   assert.match(workflow, /workflow_run\.pull_requests\.\*\.number/);
   assert.match(workflow, /merge-gate-recheck-.*matrix\.pr/);
   assert.match(workflow, /PR_NUMBER:.*matrix\.pr/);
+  assert.match(workflow, /fromJSON\(needs\.eligible\.outputs\.prs\)/);
+  assert.match(workflow, /eligible:[^]*?permissions:\s+pull-requests: read/);
 });
 
 test("the recheck finds ruleset runs through the repository run list", () => {
@@ -290,7 +292,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   assert.match(recheck, /actions\/runs\?event=pull_request/);
   assert.match(recheck, /actions\/runs\/\$run_id\/rerun/);
   assert.doesNotMatch(recheck, /actions\/workflows\/merge-gate/);
-  const script = recheck.split("        run: |\n")[1];
+  const script = recheck.split("        run: |\n").at(-1);
   const run = {
     event: "pull_request",
     path: ".github/workflows/merge-gate.yml",
@@ -447,6 +449,16 @@ test("wait for path-filtered workflows only when they ran for this PR", () => {
   });
   const base = [run("ci.yml"), run("pr-title.yml")];
   assert.deepEqual(pendingForHead(base, pull), []);
+  const collision = {
+    ...run("ci.yml@experimental.yml"),
+    workflow_id: 123,
+    run_number: 1,
+    conclusion: "failure",
+  };
+  assert.deepEqual(pendingForHead([...base, collision], pull), ["ci.yml@experimental.yml"]);
+  assert.deepEqual(pendingForHead([...base, { ...collision, path: base[0].path }], pull), [
+    "ci.yml",
+  ]);
   const shared = {
     ...run("host-helper.yml"),
     run_number: 5,

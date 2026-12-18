@@ -338,23 +338,27 @@ export function pendingForHead(runs, pr, events = []) {
   // GitHub rewrites old run links to show the current base. Keep the names
   // of checks that ran, but accept only results newer than the retarget.
   const change = events.findLast(changesBase);
-  const recent = change
-    ? runs.filter((run) => Date.parse(run.created_at) > Date.parse(change.created_at))
-    : runs;
-  const checks = new Set(["ci.yml", "pr-title.yml"]);
-  const pathOf = (run) => run.path.split("@", 1)[0];
+  const required = new Set(["ci.yml", "pr-title.yml"]);
+  const workflows = new Map();
   for (const run of runs) {
     if (!matchesHead(run, pr)) continue;
-    const name = pathOf(run).replace(/^\.github\/workflows\//, "");
-    if (name !== "merge-gate.yml" && name !== "merge-gate-recheck.yml") checks.add(name);
+    const path = run.path.replace(/^\.github\/workflows\//, "");
+    const name = /\.ya?ml$/.test(path) ? path : path.replace(/@.*$/, "");
+    if (name === "merge-gate.yml" || name === "merge-gate-recheck.yml") continue;
+    required.delete(name);
+    // Run numbers are comparable only within one workflow.
+    const key = JSON.stringify([run.workflow_id, name]);
+    if (!workflows.has(key)) workflows.set(key, { name, runs: [] });
+    workflows.get(key).runs.push(run);
   }
-  return [...checks].filter(
-    (name) =>
-      !passedForHead(
-        recent.filter((run) => pathOf(run) === `.github/workflows/${name}`),
-        pr,
-      ),
-  );
+  const pending = [...required];
+  for (const { name, runs: group } of workflows.values()) {
+    const candidates = change
+      ? group.filter((run) => Date.parse(run.created_at) > Date.parse(change.created_at))
+      : group;
+    if (!passedForHead(candidates, pr)) pending.push(name);
+  }
+  return pending;
 }
 
 export async function pendingChecks(pr, read = github, events = []) {
