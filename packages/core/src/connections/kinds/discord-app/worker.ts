@@ -236,8 +236,12 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
         servers?: unknown;
         users?: unknown;
       } | null;
-      const servers = Array.isArray(data?.servers) ? data.servers : [];
-      const users = Array.isArray(data?.users) ? data.users : [];
+      // An answer without both lists says nothing of the bindings, so it is
+      // refused rather than read as bound nowhere.
+      if (!Array.isArray(data?.servers) || !Array.isArray(data?.users)) {
+        throw refuse("invalid_response", undefined, 200);
+      }
+      const { servers, users } = data;
       return {
         servers: servers.flatMap((row: Record<string, unknown>) =>
           isString(row?.serverId)
