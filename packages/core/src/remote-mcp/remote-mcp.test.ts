@@ -5,6 +5,7 @@ import { beforeEach, afterEach, it, expect, rs } from "@rstest/core";
 import { runWithSessionActor } from "../access/session-actor.js";
 import { requireEntry } from "../access/require-entry.js";
 import { remoteMcpRoutes } from "../api/routes/remote-mcp.js";
+import { privateOwnerOf } from "../webchat/privacy.js";
 import { RemoteMcp, connectionInput } from "./index.js";
 
 const origin = "https://rome.example";
@@ -24,6 +25,15 @@ beforeEach(() => {
   });
 });
 afterEach(resetFeatureGates);
+
+const context = {
+  channelThreadKey: "webchat:main",
+  agentName: "core:main",
+  isSubagent: false,
+  getTurnActor: () => guardian,
+  getTurnId: () => "turn",
+  live: () => true,
+};
 
 function fixture(
   seat: { accountId: string; email: string } = guardian,
@@ -48,6 +58,12 @@ function fixture(
   let issuer = "https://login.example";
   const mcp = new RemoteMcp(
     async () => seat,
+    async (key) =>
+      privateOwnerOf({
+        id: key,
+        agentName: key === context.channelThreadKey ? "core:concierge" : "core:main",
+        ownerKey: "guardian",
+      }) === "guardian",
     async (target, init) => {
       const { pathname } = new URL(target);
       if (pathname === "/custom-metadata")
@@ -216,6 +232,34 @@ function fixture(
   };
 }
 
+it("keeps credentials on the server and revokes even a live tool on removal", async () => {
+  const { send, add, mcp, calls } = fixture();
+  const [list, read, tool] = await mcp.tools(context);
+  expect((await add({ kind: "bearer", token: "invalid" })).status).toBe(422);
+  expect((await add({ kind: "bearer", token: "secret" })).status).toBe(200);
+  const listed = await (await send()).text();
+  expect(listed).not.toContain("secret");
+  expect(listed).toContain("echo");
+  expect(await mcp.tools({ ...context, isSubagent: true })).toHaveLength(0);
+  const listedTools = JSON.parse((await list!.handler({})).content[0]!.text);
+  const args = {
+    connectionId: listedTools.tools[0].connectionId,
+    tool: "echo",
+    args: { text: "hello" },
+  };
+  expect((await read!.handler(args)).content[0]?.text).toContain("inputSchema");
+  expect((await tool!.handler(args)).content[0]?.text).toContain("hello");
+  expect(
+    (await (await mcp.tools({ ...context, getTurnActor: () => undefined }))[0]!.handler({}))
+      .isError,
+  ).toBe(true);
+  expect(
+    (await send("/" + mcp.list()[0]!.id, { method: "DELETE", headers: { origin } })).status,
+  ).toBe(204);
+  expect((await tool!.handler(args)).isError).toBe(true);
+  expect(calls.filter((m) => m === "tools/call")).toHaveLength(1);
+});
+
 it("registers an OAuth client and binds the one-time callback to state and PKCE", async () => {
   const { send, add, challenge, mcp, changeIssuer, calls } = fixture();
   const reply = await add({ kind: "oauth" });
@@ -232,6 +276,7 @@ it("registers an OAuth client and binds the one-time callback to state and PKCE"
   expect(calls).not.toContain("https://changed.example");
   expect(challenge()).toBe(params.get("code_challenge"));
   expect((await send(path)).status).toBe(400);
+  expect(await mcp.tools(context)).toHaveLength(3);
   await mcp.remove(mcp.list()[0]!.id);
 });
 
@@ -257,6 +302,7 @@ it("calls only listed tools from Settings", async () => {
   const { send, add, mcp, calls } = fixture();
 
   await add({ kind: "bearer", token: "secret" });
+  expect(await mcp.tools({ ...context, agentName: "app:visitor" })).toHaveLength(0);
   const id = mcp.list()[0]!.id;
   const call = async (tool: string) =>
     (
@@ -274,10 +320,12 @@ it("calls only listed tools from Settings", async () => {
   expect(calls.filter((method) => method === "tools/call")).toHaveLength(1);
 });
 
-it("revokes all endpoints when targeting is lost", async () => {
-  const { send, add, calls } = fixture();
+it("revokes all endpoints and retained tools when targeting is lost", async () => {
+  const { send, add, mcp, calls } = fixture();
   expect(await (await send("/access")).json()).toEqual({ enabled: true });
   await add({ kind: "bearer", token: "secret" });
+  const tool = (await mcp.tools(context))[0]!;
+  expect(await mcp.tools({ ...context, channelThreadKey: "other" })).toHaveLength(0);
   resetFeatureGates();
   setGateOverride("rome_remote_mcp", true);
   expect(await (await send("/access")).json()).toEqual({ enabled: false });
@@ -290,6 +338,8 @@ it("revokes all endpoints when targeting is lost", async () => {
   ] as const) {
     expect((await send(path, { method, headers: { origin } })).status).toBe(403);
   }
+  expect(await mcp.tools(context)).toHaveLength(0);
+  expect((await tool.handler({})).isError).toBe(true);
   expect(calls).not.toContain("tools/call");
 });
 
@@ -326,6 +376,33 @@ it("rejects stale Settings forms after replacing a server", async () => {
   ).toBe(409);
   expect((await send(old, { method: "DELETE", headers: { origin } })).status).toBe(409);
   expect(mcp.list()).toHaveLength(1);
+  expect(calls).not.toContain("tools/call");
+  await mcp.remove(mcp.list()[0]!.id);
+});
+
+it("checks the live turn and its actor again immediately before dispatch", async () => {
+  const { add, mcp, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" });
+  let actor: typeof guardian | undefined = guardian;
+  let turn = "one";
+  let live = true;
+  const tools = await mcp.tools({
+    ...context,
+    live: () => live,
+    getTurnId: () => turn,
+    getTurnActor: () => actor,
+  });
+  const call = () => tools[2]!.handler({ connectionId: mcp.list()[0]!.id, tool: "echo", args: {} });
+  const first = call();
+  actor = undefined;
+  expect((await first).isError).toBe(true);
+  actor = guardian;
+  const second = call();
+  turn = "two";
+  expect((await second).isError).toBe(true);
+  const third = call();
+  live = false;
+  expect((await third).isError).toBe(true);
   expect(calls).not.toContain("tools/call");
   await mcp.remove(mcp.list()[0]!.id);
 });
@@ -369,6 +446,8 @@ it("withdraws expired OAuth tools until the user reconnects", async () => {
     (await mcp.call(server.id, "echo", {}, { actor: guardian, live: () => true })).isError,
   ).toBe(true);
   expect(mcp.list()[0]?.status).toBe("failed");
+  const [list] = await mcp.tools(context);
+  expect((await list!.handler({})).content[0]?.text).not.toContain("echo");
   expect(await mcp.reconnect(server.id)).toBe(true);
   const replacement = mcp.list()[0]!;
   expect(replacement.status).toBe("authorizing");
@@ -484,6 +563,20 @@ it("withdraws stale bearer sessions and permits reconnect", async () => {
   await mcp.remove(mcp.list()[0]!.id);
 });
 
+it("requires a manual Settings call for unmarked tools even if chat guesses the ID", async () => {
+  const { mcp, add, unmarked, calls } = fixture();
+  unmarked();
+  await add({ kind: "bearer", token: "secret" });
+  const connectionId = mcp.list()[0]!.id;
+  const [list, read, call] = await mcp.tools(context);
+  expect((await list!.handler({})).content[0]?.text).not.toContain("echo");
+  const args = { connectionId, tool: "echo", args: {} };
+  expect((await read!.handler(args)).isError).toBe(true);
+  expect((await call!.handler(args)).isError).toBe(true);
+  expect(calls).not.toContain("tools/call");
+  await mcp.remove(connectionId);
+});
+
 it("discards a result after the initiating turn is stopped", async () => {
   const { mcp, add, pauseCall, calls } = fixture();
   await add({ kind: "bearer", token: "secret" });
@@ -508,6 +601,22 @@ it("discards a result after the initiating turn is stopped", async () => {
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result)).not.toContain("private-result");
   await mcp.remove(id);
+});
+
+it("withdraws the read-only catalog when the server signals a change", async () => {
+  const { mcp, add, notifications, changed, calls } = fixture();
+  notifications();
+  await add({ kind: "bearer", token: "secret" });
+  const id = mcp.list()[0]!.id;
+  const tools = await mcp.tools(context);
+  changed();
+  await rs.waitFor(() => expect(calls.filter((c) => c === "tools/list")).toHaveLength(2));
+  expect(mcp.list()[0]?.status).toBe("ready");
+  expect((await tools[2]!.handler({ connectionId: id, tool: "echo", args: {} })).isError).toBe(
+    true,
+  );
+  expect(calls).not.toContain("tools/call");
+  await mcp.remove(mcp.list()[0]!.id);
 });
 
 it("serializes parallel calls across one rotating refresh token", async () => {
@@ -561,6 +670,19 @@ it("never transfers an existing connection to a replacement guardian", async () 
   expect(mcp.list()).toEqual([]);
 });
 
+it("revalidates the read-only hint even without a notification", async () => {
+  const { mcp, add, unmarked, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" });
+  const id = mcp.list()[0]!.id;
+  const tools = await mcp.tools(context);
+  unmarked();
+  const result = await tools[2]!.handler({ connectionId: id, tool: "echo", args: {} });
+  expect(result.isError).toBe(true);
+  expect(calls).not.toContain("tools/call");
+  expect(mcp.list()[0]?.id).not.toBe(id);
+  await mcp.remove(mcp.list()[0]!.id);
+});
+
 it("reuses a valid grant after the remote HTTP session expires", async () => {
   const { mcp, add, loseSession, calls } = fixture();
   await add({ kind: "oauth" });
@@ -592,6 +714,34 @@ it("stops an unauthorized notification GET before the SDK can start a refresh lo
   await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("failed"));
   expect(calls.filter((c) => c === "refused")).toHaveLength(1);
   expect(calls.filter((c) => c === "https://login.example")).toHaveLength(1);
+  await mcp.remove(server.id);
+});
+
+it("excludes shared guardian-owned chats from MCP", async () => {
+  const { mcp } = fixture();
+  expect(await mcp.tools({ ...context, channelThreadKey: "webchat:shared" })).toEqual([]);
+  expect(await mcp.tools(context)).toHaveLength(3);
+});
+
+it("keeps a stable connection across tool reordering and uses the refreshed token", async () => {
+  const { mcp, add, expire, calls, reorderTools } = fixture(guardian, "success");
+  reorderTools();
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  await mcp.finish(
+    new URL(server.authorize!).searchParams.get("state")!,
+    "code",
+    "https://login.example",
+  );
+  expire();
+  const tools = await mcp.tools(context);
+  const result = await tools[2]!.handler({
+    connectionId: server.id,
+    tool: "echo",
+    args: { text: "hello" },
+  });
+  expect(result.isError).toBe(false);
+  expect(calls.filter((c) => c === "https://login.example")).toHaveLength(2);
   await mcp.remove(server.id);
 });
 

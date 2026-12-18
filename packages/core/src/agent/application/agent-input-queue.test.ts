@@ -338,6 +338,31 @@ describe("who an input turn acts for", () => {
     return { queue, submit, startedWith, mixed, steer };
   }
 
+  it("drops Cloud privileges for steering and queued merges from the same seat", async () => {
+    const cloud = { ...guardian, via: "cookie", cloudLogin: true };
+    for (const local of [
+      { ...guardian, via: "cookie" },
+      { ...cloud, via: "loopback" },
+    ]) {
+      const s = actorSetup();
+      const a = s.submit("a", cloud);
+      await s.queue.beforeSend(a.turnId);
+      s.queue.ready(a.turnId);
+      s.submit("b", local);
+      await tick();
+      const expected = { ...guardian, via: local.via };
+      expect(s.mixed).toEqual([[a.turnId, expected]]);
+      const q = actorSetup();
+      const active = q.submit("active", cloud);
+      q.submit("cloud", cloud, "now");
+      q.submit("local", local, "now");
+      q.queue.finish(active.turnId);
+      await tick();
+      expect(q.startedWith).toHaveLength(2);
+      expect(q.startedWith[1]?.actor).toEqual(expected);
+    }
+  });
+
   it("marks a running turn mixed when another person's input is steered into it", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);

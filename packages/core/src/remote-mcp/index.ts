@@ -25,6 +25,7 @@ import type {
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { RomeTool } from "../agent/index.js";
+import type { SessionToolContext } from "../core/session-tools.js";
 import { readCatalog } from "./catalog.js";
 import { publicEndpoint, remoteFetch } from "./transport.js";
 
@@ -207,6 +208,7 @@ export class RemoteMcp {
     private readonly seat: () => Promise<
       { accountId: string | null; email: string | null } | undefined
     >,
+    private readonly guardianChat: (key: string) => Promise<boolean>,
     private readonly request = remoteFetch,
     private readonly callTimeoutMs = 30000,
   ) {}
@@ -624,5 +626,126 @@ export class RemoteMcp {
       lifetime.abort();
       release?.();
     }
+  }
+
+  async tools(
+    context: Pick<
+      SessionToolContext,
+      "agentName" | "channelThreadKey" | "isSubagent" | "getTurnActor" | "getTurnId" | "live"
+    >,
+  ): Promise<RomeTool[]> {
+    if (
+      context.isSubagent ||
+      !["core:main", "core:concierge"].includes(context.agentName) ||
+      !(await this.guardianChat(context.channelThreadKey)) ||
+      !(await this.allowedSeat())
+    )
+      return [];
+
+    // Provider threads retain these definitions on resume. Resolve the live
+    // catalog at invocation time and never expose authorization URLs here.
+    const authorize = () => {
+      const turnId = context.getTurnId();
+      const actor = context.getTurnActor?.();
+      const granted = this.canUse(actor);
+      return {
+        granted,
+        actor,
+        live: () =>
+          context.live?.() === true &&
+          !!turnId &&
+          turnId === context.getTurnId() &&
+          actor === context.getTurnActor?.(),
+      };
+    };
+    const denied = {
+      isError: true,
+      content: [
+        { type: "text" as const, text: "MCP access unavailable or tool no longer connected" },
+      ],
+    };
+    const reply = (data: unknown) => ({
+      content: [{ type: "text" as const, text: JSON.stringify(data) }],
+    });
+    const target = z.object({ connectionId: z.string(), tool: z.string() });
+    const properties = { connectionId: { type: "string" }, tool: { type: "string" } };
+    return [
+      {
+        name: "mcp_list_tools",
+        description:
+          "List remote MCP tools marked read-only. Other tools require a manual call in Settings. Use the returned connectionId and tool name to read a schema before calling.",
+        inputSchema: { type: "object", properties: { offset: { type: "integer", minimum: 0 } } },
+        handler: async (args) => {
+          const check = authorize();
+          if (!(await check.granted) || !check.live()) return denied;
+          const offset = z
+            .number()
+            .int()
+            .nonnegative()
+            .safeParse(args.offset ?? 0);
+          if (!offset.success) return denied;
+          const tools = [...this.servers.values()]
+            .filter((s) => s.status === "ready")
+            .flatMap((s) =>
+              s.tools
+                .filter((t) => t.annotations?.readOnlyHint === true)
+                .map((t) => ({
+                  connectionId: s.id,
+                  server: s.input.name,
+                  tool: t.name,
+                  description: t.description?.slice(0, 240),
+                })),
+            );
+          const end = offset.data + 32;
+          return reply({
+            tools: tools.slice(offset.data, end),
+            nextOffset: end < tools.length ? end : null,
+          });
+        },
+      },
+      {
+        name: "mcp_read_tool",
+        description: "Read a connected remote MCP tool's description and JSON input schema.",
+        inputSchema: { type: "object", properties, required: ["connectionId", "tool"] },
+        handler: async (args) => {
+          const input = target.safeParse(args);
+          const check = authorize();
+          if (!input.success || !(await check.granted) || !check.live()) return denied;
+          const server = this.servers.get(input.data.connectionId);
+          const tool =
+            server?.status === "ready" && server.tools.find((t) => t.name === input.data.tool);
+          return tool && tool.annotations?.readOnlyHint === true
+            ? reply({ description: tool.description, inputSchema: tool.inputSchema })
+            : denied;
+        },
+      },
+      {
+        name: "mcp_call_tool",
+        description:
+          "Call a connected remote MCP tool using its connectionId, tool name and arguments matching its schema.",
+        inputSchema: {
+          type: "object",
+          properties: { ...properties, args: { type: "object", additionalProperties: true } },
+          required: ["connectionId", "tool", "args"],
+        },
+        handler: async (args) => {
+          const input = target.extend({ args: z.record(z.string(), z.unknown()) }).safeParse(args);
+          const check = authorize();
+          if (!input.success || !(await check.granted) || !check.live()) return denied;
+          // Until chat has an approval flow, other tools require an explicit
+          // call from Settings. Enforce this even for a guessed name.
+          const server = this.servers.get(input.data.connectionId);
+          if (
+            !server?.tools.some(
+              (t) => t.name === input.data.tool && t.annotations?.readOnlyHint === true,
+            )
+          )
+            return denied;
+          return this.call(input.data.connectionId, input.data.tool, input.data.args, {
+            ...check,
+          });
+        },
+      },
+    ];
   }
 }

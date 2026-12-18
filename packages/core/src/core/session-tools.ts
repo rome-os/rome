@@ -15,6 +15,8 @@ export interface SessionToolContext {
   widgets: WidgetDrawing;
   /** The running turn's id, or undefined between turns. */
   getTurnId(): string | undefined;
+  /** False as soon as the current turn stops, even during cleanup. */
+  live?(): boolean;
   getTurnSharedContext?(): Record<string, unknown> | undefined;
   /** The running turn's thread, else the session's. */
   getThreadContext(): ThreadContext | undefined;

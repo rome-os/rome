@@ -18,6 +18,8 @@ export interface TurnActor {
   readonly accountId?: string;
   /** The guardian's seat. */
   readonly userId?: string;
+  readonly via?: string;
+  readonly cloudLogin?: boolean;
   /** A community account, by its platform's id. */
   readonly account?: { readonly platform: string; readonly id: string };
   /** The installation a community account belongs to. */

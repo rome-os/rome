@@ -11,7 +11,7 @@ import {
   startUsageLimitContinuation,
   usageLimitContinuationTakes,
 } from "./webchat/usage-limit-continuation.js";
-import { webchatSessionKey } from "./core/agent-session-key.js";
+import { webchatConversationOfKey, webchatSessionKey } from "./core/agent-session-key.js";
 import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
 import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
@@ -1752,6 +1752,10 @@ async function main() {
           .from(guardianAuth)
           .limit(1)
       )[0],
+    async (key) => {
+      const id = webchatConversationOfKey(key);
+      return !!id && (await privateOwnerOfChat(id)) === GUARDIAN_OWNER;
+    },
   );
   const agentSessionManager = createSessions(
     {
@@ -1822,7 +1826,10 @@ async function main() {
         actionEngine,
         webchatRepo,
         eventSources,
-        sessionTools: (context) => buildConciergeTools(concierge, context),
+        sessionTools: async (context) => [
+          ...(await buildConciergeTools(concierge, context)),
+          ...(await remoteMcp.tools(context)),
+        ],
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
         // A repeating check fires in its owner's zone, as their task schedules
