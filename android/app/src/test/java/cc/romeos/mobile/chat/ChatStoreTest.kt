@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
@@ -74,6 +75,7 @@ class ChatStoreTest {
     }
 
     @After fun stop() {
+        Connectivity.offline = { false }
         scope.cancel()
         server.close()
         dir.deleteRecursively()
@@ -86,6 +88,10 @@ class ChatStoreTest {
     }
 
     private val dir: File = Files.createTempDirectory("drafts").toFile()
+
+    private companion object {
+        const val MESSAGES = "/api/chat/sessions/c1/messages"
+    }
 
     private fun store(drafts: DraftStore? = null, cache: TranscriptCache? = null): ChatStore {
         val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
@@ -181,7 +187,7 @@ class ChatStoreTest {
         disk.countDown()
         store.cachedShown()
         assertEquals(listOf("k1", "live"), ids(store))
-        assertFalse(store.state.value.failed)
+        assertTrue(store.state.value.loaded)
         cache.flush()
         TranscriptCache.settle()
         assertEquals(listOf("k1", "live"), cache().messages("c1")!!.map { it.id })
@@ -218,7 +224,8 @@ class ChatStoreTest {
         answer("/api/chat/sessions/c1/messages", json("""{"error":"Session not found"}""", 404))
         val store = store(cache = cache())
         store.start()
-        waitFor { store.state.value.failed }
+        // Gone for good: the bar shows at once, and the read is not tried again.
+        waitFor { store.state.value.loadError == LoadError.Failed }
         assertTrue(ids(store).isEmpty())
         TranscriptCache.settle()
         assertEquals(null, cache().messages("c1"))
@@ -258,17 +265,107 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun offlineTheKeptMessagesStayWithoutAFailure() = runBlocking {
+    @Test fun aFailedReadKeepsTheKeptMessagesUnderItsBar() = runBlocking {
         cache().apply { save("c1", kept("k1")) }.close()
         TranscriptCache.settle()
-        answer("/api/chat/sessions/c1/messages", *Array(5) { json("{}", 503) })
+        answer(MESSAGES, *Array(5) { json("{}", 503) })
         val store = store(cache = cache())
+        store.autoRetryFirst = 50
         store.start()
-        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/messages" } }
-        Thread.sleep(300)
+        waitFor { store.state.value.loadError == LoadError.Failed }
         assertTrue(store.state.value.loaded)
-        assertFalse(store.state.value.failed)
         assertEquals(listOf("k1"), ids(store))
+        store.stop()
+    }
+
+    // The load bar (iOS `readFailed`, `retryLoad`).
+
+    private fun reads() = requests.count { it.url.encodedPath == MESSAGES }
+
+    @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runBlocking {
+        answer(MESSAGES, json("{}", 503), json("{}", 503))
+        val store = store()
+        store.autoRetryFirst = 200
+        store.start()
+        waitFor { reads() == 1 }
+        delay(100)
+        // One failure is a blip: still the spinner, no bar.
+        assertNull(store.state.value.loadError)
+        assertFalse(store.state.value.loaded)
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
+        // The next try, 400 ms later, works: the bar goes and the chat shows.
+        waitFor { store.state.value.loaded }
+        assertNull(store.state.value.loadError)
+        assertEquals(3, reads())
+        store.stop()
+    }
+
+    @Test fun withNoNetworkTheBarSaysSo() = runBlocking {
+        Connectivity.offline = { true }
+        // Nothing listens there: the read fails before any answer, as with no network.
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:1", "tok", renew = { null }))
+        val store = ChatStore("c1", api, LiveEvents(api, scope), scope)
+        store.autoRetryFirst = 50
+        store.start()
+        waitFor { store.state.value.loadError == LoadError.Offline }
+        assertEquals(LoadBar.Offline, LoadBar.of(store.state.value))
+        // The network is back but the Rome does not answer: the bar says that now.
+        Connectivity.offline = { false }
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        store.stop()
+    }
+
+    @Test fun aLostSessionShowsAtOnceAndIsNotTriedAgain() = runBlocking {
+        answer(MESSAGES, *Array(5) { json("{}", 401) })
+        val store = store()
+        store.autoRetryFirst = 50
+        store.start()
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        delay(300)
+        assertEquals(1, reads())
+        store.stop()
+    }
+
+    @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
+        answer(MESSAGES, json("{}", 503), json("{}", 503))
+        val store = store()
+        store.autoRetryFirst = 200
+        store.start()
+        waitFor { reads() == 1 }
+        store.endOpen()
+        delay(500)
+        assertEquals(1, reads())
+        store.reopen()
+        waitFor { reads() == 2 }
+        // The second failure in a row shows the bar; the next try, while open, works.
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        waitFor { store.state.value.loaded && store.state.value.loadError == null }
+        store.stop()
+    }
+
+    @Test fun retrySpinsAtLeastItsHoldAndAFailureShakesTheBar() = runBlocking {
+        answer(MESSAGES, *Array(3) { json("{}", 503) })
+        val store = store()
+        store.autoRetryFirst = 50
+        store.retryHold = 300
+        store.start()
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        // Off screen: only Retry reads from here on.
+        store.endOpen()
+        assertEquals(2, reads())
+        val started = System.currentTimeMillis()
+        store.retryLoad()
+        assertEquals(LoadBar.Failed(busy = true), LoadBar.of(store.state.value))
+        waitFor { !store.state.value.retrying }
+        assertTrue(System.currentTimeMillis() - started >= 300)
+        assertEquals(1, store.state.value.retryFailures)
+        assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
+        // The next Retry works: the bar goes once its spinner has shown.
+        store.retryLoad()
+        waitFor { !store.state.value.retrying }
+        assertNull(LoadBar.of(store.state.value))
+        assertEquals(1, store.state.value.retryFailures)
         store.stop()
     }
 
@@ -459,7 +556,7 @@ class ChatStoreTest {
         val store = store()
         store.refresh()
         waitFor { store.state.value.loaded }
-        assertFalse(store.state.value.failed)
+        assertNull(store.state.value.loadError)
         assertFalse(store.state.value.running)
     }
 

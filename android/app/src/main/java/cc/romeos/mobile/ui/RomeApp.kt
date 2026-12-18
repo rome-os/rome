@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,7 +78,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                     Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
                     is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
                     is Phase.NoRome -> NoRomePage(current, model)
-                    is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
+                    is Phase.Failed -> FailedPage(current, model)
                     // Drawn above, as `shown`.
                     is Phase.Ready -> Unit
                 }
@@ -192,23 +191,5 @@ private fun Instances(phase: Phase.Choosing, onOpen: (cc.romeos.mobile.net.Cloud
                 ) { Text(instance.name) }
             }
         }
-    }
-}
-
-@Composable
-private fun Notice(@StringRes title: Int, @StringRes detail: Int?, onRetry: () -> Unit, onSignOut: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        if (detail != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(detail), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        }
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
-        TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) }
     }
 }

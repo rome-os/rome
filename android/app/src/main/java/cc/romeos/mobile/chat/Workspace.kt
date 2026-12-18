@@ -486,9 +486,12 @@ class Workspace(
             refreshChats()
             // Back in front, the chat opens again: what arrived meanwhile is unread.
             _current.value?.reopen()
+            _task.value?.reopen()
         } else {
             live.pause()
+            // In the background a chat tries no failed read again.
             _current.value?.endOpen()
+            _task.value?.endOpen()
             // Drafts and the chats' newest messages are written before the app may be killed.
             drafts?.writeNow()
             transcripts?.flush()

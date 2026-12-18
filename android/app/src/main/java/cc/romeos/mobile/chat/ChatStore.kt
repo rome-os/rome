@@ -4,6 +4,7 @@ import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.min
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -36,7 +38,12 @@ data class ChatState(
      * show the chat (`loaded`) but say nothing of sends since.
      */
     val readOnce: Boolean = false,
-    val failed: Boolean = false,
+    /** The newest page could not be read, twice in a row (or once, for a lost session or a gone chat): the bar above the chat says why. */
+    val loadError: LoadError? = null,
+    /** The bar's Retry runs: its button shows a spinner. */
+    val retrying: Boolean = false,
+    /** Goes up each time a Retry ends in failure: the bar shakes once. */
+    val retryFailures: Int = 0,
     val hasOlder: Boolean = false,
     val loadingOlder: Boolean = false,
     /** A turn runs: the composer offers Stop. */
@@ -88,6 +95,9 @@ data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: S
         }
     }
 }
+
+/** The longest wait between two automatic tries of a failed read (iOS `autoRetryMost`). */
+private const val AUTO_RETRY_MOST = 30_000L
 
 /**
  * One chat's transcript: its pages, its sends, and its live events. The server sends
@@ -151,6 +161,20 @@ class ChatStore(
     /** The messages last handed to [cache], so only a change is kept again. */
     private var kept: List<ChatMessage> = messages
 
+    // A failed read of the newest page (iOS `readFailed`). One failure is often a blip, such as the
+    // network waking after the screen was locked, so only the second in a row shows its bar. While
+    // the chat is open, the read is tried again by itself after 1, 2, 4… seconds, at most 30.
+    /** Failed reads of the newest page in a row; a read that fails while a retry waits is not counted. */
+    private var failedLoads = 0
+    /** The next automatic try; null while none waits. */
+    private var autoRetry: Job? = null
+    /** The chat is open: started, and neither closed nor in the background. Only then is a read tried again by itself. */
+    private var onScreen = false
+    /** How long the first automatic try waits; each next one waits twice as long, at most [AUTO_RETRY_MOST]. */
+    var autoRetryFirst = 1_000L
+    /** The least time Retry's spinner shows, so an attempt that fails at once is still seen. */
+    var retryHold = 1_000L
+
     /** The ids of the guardian's messages held now: a kept send among them got through. */
     val sentIds: Set<String> get() = messages.filter { it.isUser }.map { it.id }.toSet()
 
@@ -192,6 +216,7 @@ class ChatStore(
         if (blank || empty) publish { it.copy(loaded = true, readOnce = true) }
         if (blank) return
         showCached()
+        onScreen = true
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
         beginOpen()
         refresh()
@@ -214,7 +239,7 @@ class ChatStore(
             if (live.isEmpty()) kept = messages
             cursor = null
             cachedIds = found.map { it.id }.toSet()
-            publish { it.copy(loaded = true, failed = false, hasOlder = false) }
+            publish { it.copy(loaded = true, hasOlder = false) }
         }
     }
 
@@ -257,6 +282,10 @@ class ChatStore(
 
     /** The chat closed or went to the background: the line goes, and the next open looks again. */
     fun endOpen() {
+        // Off screen nothing is tried again; the next open reads at once.
+        onScreen = false
+        autoRetry?.cancel()
+        autoRetry = null
         openRead?.cancel()
         openRead = null
         openMark = null
@@ -272,8 +301,54 @@ class ChatStore(
 
     /** The app came back to the front: a new open, which the read of the newest page completes. */
     fun reopen() {
+        onScreen = !stopped
         beginOpen()
-        refresh()
+        // A chat whose read failed tries again where it shows: the bar's spinner runs at once.
+        if (_state.value.loadError == LoadError.Failed) retryLoad() else refresh()
+    }
+
+    /**
+     * The bar's Retry: reads the newest page again, visibly. The spinner shows for at least
+     * [retryHold]; then the bar goes, or shows Retry again and shakes.
+     */
+    fun retryLoad() {
+        if (blank || _state.value.retrying) return
+        publish { it.copy(retrying = true) }
+        scope.launch {
+            val started = System.currentTimeMillis()
+            refresh()
+            refreshing?.join()
+            val left = retryHold - (System.currentTimeMillis() - started)
+            if (left > 0) delay(left)
+            publish { it.copy(retrying = false, retryFailures = it.retryFailures + if (it.loadError == LoadError.Failed) 1 else 0) }
+        }
+    }
+
+    private fun loadWorked() {
+        failedLoads = 0
+        autoRetry?.cancel()
+        autoRetry = null
+    }
+
+    /**
+     * A read of the newest page failed. The bar shows when the read before it failed too, or at
+     * once for a lost session or a chat gone from the server, which no retry mends. While the chat
+     * is open, any other failed read is tried again.
+     */
+    private fun readFailed(error: Exception) {
+        if (autoRetry == null) failedLoads += 1
+        val lost = error is ApiException && (error.status == 401 || error.status == 404)
+        if (lost || failedLoads >= 2) {
+            val cause = if (error !is ApiException && Connectivity.offline()) LoadError.Offline else LoadError.Failed
+            publish { it.copy(loadError = cause) }
+        }
+        if (lost || !onScreen || autoRetry != null) return
+        val wait = min(autoRetryFirst shl min(failedLoads - 1, 5), AUTO_RETRY_MOST)
+        autoRetry = scope.launch {
+            delay(wait)
+            autoRetry = null
+            refresh()
+        }
     }
 
     /** Fixes what was unread at open, once the read mark and the newest page are both known. */
@@ -356,13 +431,14 @@ class ChatStore(
                         it.copy(
                             loaded = true,
                             readOnce = true,
-                            failed = false,
+                            loadError = null,
                             hasOlder = cursor != null,
                             running = running,
                             writing = running && it.writing,
                             arrivals = it.arrivals + if (arrived) 1 else 0,
                         )
                     }
+                    loadWorked()
                     markRead()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -377,7 +453,7 @@ class ChatStore(
                             publish { it.copy(loaded = false) }
                         }
                     }
-                    publish { it.copy(failed = !it.loaded) }
+                    readFailed(e)
                 }
             } while (refreshAgain)
         }

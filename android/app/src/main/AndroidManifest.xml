@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Tells "No network connection" from a Rome that does not answer, when a read fails. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Dictation: audio goes to the instance as it is heard, and is never stored. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->

@@ -29,7 +29,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -72,6 +71,7 @@ import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.TopicList
+import cc.romeos.mobile.chat.LoadBar
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
@@ -327,6 +327,7 @@ fun ChatScreen(
         // it, seen blurred through its glass, and its last row rests above it.
         val backdrop = rememberBackdrop()
         var composerHeight by remember { mutableStateOf(0.dp) }
+        var barHeight by remember { mutableStateOf(0.dp) }
         BoxWithConstraints(modifier.imePadding()) {
             // The conversation keeps one centered column of the readable width at most; the lists
             // still run the page's full width, so a drag anywhere on it scrolls them.
@@ -384,10 +385,8 @@ fun ChatScreen(
                             ) { row -> TranscriptRowView(row, store, workspace, onReply = { replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
-                    state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(R.string.load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = store::refresh) { Text(stringResource(R.string.try_again)) }
-                    }
+                    // Never read, and the bar above says why: nothing under it, as on iOS.
+                    state.loadError != null -> Unit
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
                 if (state.loaded && layer == null) {
@@ -414,11 +413,21 @@ fun ChatScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = side),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp + barHeight, end = side),
                     )
                 }
-                // A failed action's notice slides down under the header for a few seconds.
-                ChatNoticeBanner(state.notice, Modifier.align(Alignment.TopCenter).padding(top = top + 8.dp, start = side, end = side))
+                // Why the newest messages could not be read, under the header; the pill moves below it.
+                LoadBarView(
+                    bar = LoadBar.of(state),
+                    retryFailures = state.retryFailures,
+                    onRetry = store::retryLoad,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = top + 8.dp, start = side, end = side)
+                        .onSizeChanged { barHeight = if (it.height == 0) 0.dp else with(density) { it.height.toDp() } + 8.dp },
+                )
+                // A failed action's notice slides down under the header for a few seconds, below the load bar (iOS `TranscriptBanners`).
+                ChatNoticeBanner(state.notice, Modifier.align(Alignment.TopCenter).padding(top = top + 8.dp + barHeight, start = side, end = side))
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
                 SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }

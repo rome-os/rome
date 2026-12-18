@@ -18,6 +18,7 @@ import cc.romeos.mobile.chat.TranscriptCache
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.CloudInstance
+import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
@@ -214,6 +215,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     init {
         // Before anything draws a picture: the one loader, which signs pictures in with the open Rome.
         SingletonImageLoader.setSafe { ImageAuth.loader(application) }
+        // A chat whose read failed says "No network connection" when the phone has none.
+        Connectivity.watch(application)
         // Rome Cloud's word on a Rome an upgrade waits on: one it no longer holds as upgrading, still
         // on the old release, did not update. A local Rome has no Rome Cloud.
         romeUpdate.cloudStatus = { id ->
