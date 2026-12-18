@@ -1,3 +1,4 @@
+import { gmailMessage } from "../../../api/mail-events.js";
 // Gmail through Rome's own Google connection: new mail in the inbox, announced
 // by Gmail through Rome Cloud's Google gateway instead of polled. The source is
 // named after the connection (`google`), so a follower lists it under the
@@ -12,7 +13,6 @@ import { normalizeGoogleMail } from "./normalize.js";
 import {
   baseline,
   ensureGoogleWebhookSecret,
-  GMAIL_NEW_MESSAGE_EVENT,
   GMAIL_NEW_MESSAGE_TYPE,
   GMAIL_READ_ACTION,
   GMAIL_WATCH_ACTION,
@@ -102,7 +102,7 @@ export function createGoogleAdapter(): WatchAdapter {
   return {
     source: GOOGLE_PROVIDER,
     catalog: GOOGLE_WATCHABLE,
-    events: [GMAIL_NEW_MESSAGE_EVENT],
+    events: [gmailMessage.topic],
     connected: async (env) => {
       try {
         await mailbox(env);
@@ -115,9 +115,11 @@ export function createGoogleAdapter(): WatchAdapter {
     ensure: (env, { dryRun }) => ensureWatch(env, dryRun),
     ensureEvent: (env, { dryRun }) => ensureWatch(env, dryRun),
     async normalize(env, { eventName, payload, account, kinds }) {
-      if (eventName !== GMAIL_NEW_MESSAGE_EVENT) return null;
+      if (eventName !== gmailMessage.topic) return null;
       if (!kinds.includes("new_mail")) return { keep: false, reason: KIND_OFF };
-      return normalizeGoogleMail(env.app.appContext, payload, account);
+      const mail = gmailMessage.schema.safeParse(payload);
+      if (!mail.success) return { keep: false, reason: "invalid mail payload" };
+      return normalizeGoogleMail(env.app.appContext, mail.data, account);
     },
   };
 }

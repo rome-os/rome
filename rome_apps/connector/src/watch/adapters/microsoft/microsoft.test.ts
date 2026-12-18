@@ -425,7 +425,13 @@ describe("normalizeOutlookMail", () => {
   it("persists the returned immutable id instead of the notification's mutable id", async () => {
     handlers["core:outlook_read /v1.0/me/messages/mutable"] = () =>
       read({ id: "immutable", subject: "Moved later" });
-    expect(await normalizeOutlookMail(ctx(), { messageId: "mutable" }, ME)).toMatchObject({
+    expect(
+      await normalizeOutlookMail(
+        ctx(),
+        { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "mutable" },
+        ME,
+      ),
+    ).toMatchObject({
       keep: true,
       event: { id: `microsoft:${ME}:immutable`, messageId: "immutable" },
     });
@@ -451,7 +457,11 @@ describe("normalizeOutlookMail", () => {
       expect((args.query as { $select: string }).$select).toContain("internetMessageHeaders");
       return read(graphMessage);
     };
-    const result = await normalizeOutlookMail(ctx(), { messageId: "m1" }, ME);
+    const result = await normalizeOutlookMail(
+      ctx(),
+      { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" },
+      ME,
+    );
     expect(result).toEqual({
       keep: true,
       event: {
@@ -483,7 +493,13 @@ describe("normalizeOutlookMail", () => {
         inferenceClassification: "focused",
         internetMessageHeaders: [{ name: "Precedence", value: "bulk" }],
       });
-    expect(await normalizeOutlookMail(ctx(), { messageId: "m1" }, ME)).toMatchObject({
+    expect(
+      await normalizeOutlookMail(
+        ctx(),
+        { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" },
+        ME,
+      ),
+    ).toMatchObject({
       event: { actor: ME, byYou: true, addressedTo: "copy", labels: ["bulk"] },
     });
   });
@@ -491,7 +507,13 @@ describe("normalizeOutlookMail", () => {
   it("drops a draft, a message deleted before it was read, and throws on other failures", async () => {
     handlers["core:outlook_read /v1.0/me/messages/m1"] = () =>
       read({ ...graphMessage, isDraft: true });
-    expect(await normalizeOutlookMail(ctx(), { messageId: "m1" }, ME)).toEqual({
+    expect(
+      await normalizeOutlookMail(
+        ctx(),
+        { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" },
+        ME,
+      ),
+    ).toEqual({
       keep: false,
       reason: "a draft",
     });
@@ -499,7 +521,13 @@ describe("normalizeOutlookMail", () => {
       status: "error",
       error: "Microsoft Graph returned HTTP 404.",
     });
-    expect(await normalizeOutlookMail(ctx(), { messageId: "m1" }, ME)).toEqual({
+    expect(
+      await normalizeOutlookMail(
+        ctx(),
+        { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" },
+        ME,
+      ),
+    ).toEqual({
       keep: false,
       reason: "message is gone",
     });
@@ -507,19 +535,31 @@ describe("normalizeOutlookMail", () => {
       status: "error",
       error: "Microsoft Graph returned HTTP 500.",
     });
-    await expect(normalizeOutlookMail(ctx(), { messageId: "m1" }, ME)).rejects.toThrow();
+    await expect(
+      normalizeOutlookMail(ctx(), { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" }, ME),
+    ).rejects.toThrow();
   });
 
   it("drops another mailbox's mail for a follow of the mailbox connected before", async () => {
     expect(
-      await normalizeOutlookMail(ctx(), { messageId: "m1", emailAddress: "new@contoso.com" }, ME),
+      await normalizeOutlookMail(
+        ctx(),
+        { mailboxId: MAILBOX_ID, messageId: "m1", emailAddress: "new@contoso.com" },
+        ME,
+      ),
     ).toEqual({ keep: false, reason: "mail of another mailbox" });
     expect(calls).toEqual([]);
   });
 
   it("reads no path a payload could smuggle in", async () => {
     for (const messageId of ["../me", "a.b", "m1?$expand=x", "m1%2F..%2Fme"]) {
-      expect(await normalizeOutlookMail(ctx(), { messageId }, ME)).toEqual({
+      expect(
+        await normalizeOutlookMail(
+          ctx(),
+          { mailboxId: MAILBOX_ID, emailAddress: ME, messageId },
+          ME,
+        ),
+      ).toEqual({
         keep: false,
         reason: "no message id",
       });
@@ -530,7 +570,11 @@ describe("normalizeOutlookMail", () => {
   it("keeps only an https link to the message", async () => {
     handlers["core:outlook_read /v1.0/me/messages/m1"] = () =>
       read({ ...graphMessage, webLink: "javascript:alert(1)" });
-    const result = await normalizeOutlookMail(ctx(), { messageId: "m1" }, ME);
+    const result = await normalizeOutlookMail(
+      ctx(),
+      { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" },
+      ME,
+    );
     expect(result.keep && result.event.url).toBeUndefined();
   });
 });

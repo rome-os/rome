@@ -313,7 +313,7 @@ describe("normalizeGoogleMail", () => {
       expect(args.query).toEqual({ format: "metadata" });
       return read(message);
     };
-    const result = await normalizeGoogleMail(ctx(), { messageId: "m1" }, ME);
+    const result = await normalizeGoogleMail(ctx(), { emailAddress: ME, messageId: "m1" }, ME);
     expect(result).toEqual({
       keep: true,
       event: {
@@ -340,7 +340,7 @@ describe("normalizeGoogleMail", () => {
       status: "error",
       error: "Gmail API returned HTTP 404.",
     });
-    expect(await normalizeGoogleMail(ctx(), { messageId: "m1" }, ME)).toEqual({
+    expect(await normalizeGoogleMail(ctx(), { emailAddress: ME, messageId: "m1" }, ME)).toEqual({
       keep: false,
       reason: "message is gone",
     });
@@ -348,7 +348,9 @@ describe("normalizeGoogleMail", () => {
       status: "error",
       error: "Gmail API returned HTTP 500.",
     });
-    await expect(normalizeGoogleMail(ctx(), { messageId: "m1" }, ME)).rejects.toThrow();
+    await expect(
+      normalizeGoogleMail(ctx(), { emailAddress: ME, messageId: "m1" }, ME),
+    ).rejects.toThrow();
   });
 
   it("drops another mailbox's mail for a follow of the mailbox connected before", async () => {
@@ -363,7 +365,9 @@ describe("normalizeGoogleMail", () => {
   });
 
   it("reads no path a payload could smuggle in", async () => {
-    expect(await normalizeGoogleMail(ctx(), { messageId: "../profile" }, ME)).toEqual({
+    expect(
+      await normalizeGoogleMail(ctx(), { emailAddress: ME, messageId: "../profile" }, ME),
+    ).toEqual({
       keep: false,
       reason: "no message id",
     });

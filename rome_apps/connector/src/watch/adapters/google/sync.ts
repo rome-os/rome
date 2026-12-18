@@ -7,6 +7,7 @@
 // Reading from the last point is what makes a dropped or repeated announcement
 // harmless: the next one reads what the lost one would have.
 
+import { gmailMessage } from "../../../api/mail-events.js";
 import { randomBytes } from "node:crypto";
 import type { RomeAppContext } from "@rome-os/app-runtime";
 import { EventsRepo } from "../../../api/events-repo.js";
@@ -194,13 +195,11 @@ export async function syncMailbox(ctx: SyncContext, emailAddress: string): Promi
     const receivedAt = new Date();
     for (const { message, at } of addedMessages(reply.data)) {
       const inserted = await events.insertEventIfAbsent({
-        eventId: `google:${key}:${message.id}`,
-        topic: GMAIL_NEW_MESSAGE_EVENT,
         provider: GOOGLE_PROVIDER,
         eventType: GMAIL_NEW_MESSAGE_TYPE,
         receivedAt,
         // Ids only: the follower reads the message when it needs it.
-        payloadJson: JSON.stringify({
+        ...gmailMessage.encode({
           emailAddress: key,
           messageId: message.id,
           ...(message.threadId ? { threadId: message.threadId } : {}),
