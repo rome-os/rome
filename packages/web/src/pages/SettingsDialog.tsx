@@ -45,7 +45,7 @@ export default function SettingsDialog({
     refetchInterval: 30000,
     refetchOnWindowFocus: "always",
   });
-  const mcpEnabled = access.isSuccess && access.data.enabled === true;
+  const mcpEnabled = access.data?.enabled === true;
   useDocumentTitle([activeTab ? t(`tabs.${activeTab}` as const) : null, t("page.title")], "dialog");
 
   return (

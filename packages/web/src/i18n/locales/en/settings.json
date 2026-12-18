@@ -48,8 +48,7 @@
     "back": "Back",
     "invalid": "Enter a valid JSON object.",
     "unavailable": "Sign in as the guardian to manage MCP servers.",
-    "echo": "Return the text you send.",
-    "time": "Read the current time in UTC."
+    "reconnect": "Reconnect"
   },
   "page": {
     "title": "Settings",

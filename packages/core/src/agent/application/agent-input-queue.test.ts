@@ -350,15 +350,16 @@ describe("who an input turn acts for", () => {
       s.queue.ready(a.turnId);
       s.submit("b", local);
       await tick();
-      expect(s.mixed).toEqual([[a.turnId, undefined]]);
+      const expected = { ...guardian, via: local.via };
+      expect(s.mixed).toEqual([[a.turnId, expected]]);
       const q = actorSetup();
-      const active = q.submit("active", guardian);
+      const active = q.submit("active", cloud);
       q.submit("cloud", cloud, "now");
       q.submit("local", local, "now");
       q.queue.finish(active.turnId);
       await tick();
       expect(q.startedWith).toHaveLength(2);
-      expect(q.startedWith[1]).not.toHaveProperty("actor");
+      expect(q.startedWith[1]?.actor).toEqual(expected);
     }
   });
 

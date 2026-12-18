@@ -1,10 +1,11 @@
 import { checkAccountGate } from "@rome-os/libs/feature-flags";
 import type { SessionActor } from "../access/session-actor.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   auth,
+  UnauthorizedError,
   type OAuthDiscoveryState,
   type OAuthClientProvider,
 } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -70,6 +71,7 @@ class Grant implements OAuthClientProvider {
   authorize?: string;
   constructor(
     readonly redirectUrl: string,
+    private readonly onReauthorize: () => void,
     clientId?: string,
   ) {
     if (clientId) this.client = { client_id: clientId };
@@ -106,19 +108,16 @@ class Grant implements OAuthClientProvider {
   }
   redirectToAuthorization(url: URL) {
     if (!publicEndpoint(url)) throw new Error("Invalid authorization endpoint");
+    if (this.token) {
+      this.onReauthorize();
+      throw new UnauthorizedError();
+    }
     this.authorize = url.href;
   }
 }
 
-export function remoteToolName(server: string, tool: string) {
-  const digest = createHash("sha256")
-    .update(JSON.stringify([server, tool]))
-    .digest("hex")
-    .slice(0, 16);
-  return "mcp_" + (server + "_" + tool).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 39) + "_" + digest;
-}
-
 type Connection = {
+  abort: AbortController;
   id: string;
   input: Input;
   grant?: Grant;
@@ -128,10 +127,6 @@ type Connection = {
 };
 
 export class RemoteMcp {
-  private revision = 1;
-  revisionFor(name: string) {
-    return ["core:main", "core:concierge"].includes(name) ? this.revision : 0;
-  }
   private servers = new Map<string, Connection>();
   constructor(
     private readonly seat: () => Promise<
@@ -193,21 +188,41 @@ export class RemoteMcp {
       this.servers.size >= 12
     )
       throw new Error("Name unavailable");
-    const server: Connection = { id: randomUUID(), input, tools: [], status: "connecting" };
+    const server: Connection = {
+      abort: new AbortController(),
+      id: randomUUID(),
+      input,
+      tools: [],
+      status: "connecting",
+    };
     this.servers.set(server.id, server);
     try {
       if (input.auth.kind === "oauth") {
-        const grant = new Grant(redirectUrl, input.auth.clientId);
-        server.grant = grant;
-        await auth(grant, { serverUrl: input.url, fetchFn: this.request });
-        if (!grant.authorize) throw new Error("No authorization URL");
-        server.status = "authorizing";
-        return {};
+        // Let the SDK initialize first so it can honor resource_metadata
+        // and scope from the server's WWW-Authenticate challenge.
+        server.grant = new Grant(
+          redirectUrl,
+          () => {
+            server.status = "failed";
+            server.abort.abort();
+            void server.client?.close().catch(() => {});
+          },
+          input.auth.clientId,
+        );
       }
       await this.connect(server);
       return {};
     } catch (error) {
-      if (this.servers.get(server.id) === server) this.servers.delete(server.id);
+      if (
+        error instanceof UnauthorizedError &&
+        server.grant?.authorize &&
+        !server.abort.signal.aborted
+      ) {
+        server.status = "authorizing";
+        return {};
+      }
+      server.abort.abort();
+      this.servers.delete(server.id);
       throw error;
     }
   }
@@ -223,7 +238,7 @@ export class RemoteMcp {
       const result = await auth(server.grant, {
         serverUrl: server.input.url,
         authorizationCode: code,
-        fetchFn: this.request,
+        fetchFn: this.fetchFor(server),
       });
       if (result !== "AUTHORIZED") throw new Error("Authorization incomplete");
       await this.connect(server);
@@ -234,11 +249,25 @@ export class RemoteMcp {
     }
   }
 
+  private fetchFor(server: Connection): typeof remoteFetch {
+    return async (input, init) => {
+      const signal = server.abort.signal;
+      signal.throwIfAborted();
+      const response = await this.request(input, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      });
+      signal.throwIfAborted();
+      return response;
+    };
+  }
+
   private async connect(server: Connection) {
+    server.abort.signal.throwIfAborted();
     const { input, grant } = server;
     const client = new Client({ name: "Rome", version: "1.0" });
     const transport = new StreamableHTTPClientTransport(new URL(input.url), {
-      fetch: this.request,
+      fetch: this.fetchFor(server),
       authProvider: grant,
       requestInit:
         input.auth.kind === "bearer"
@@ -250,18 +279,15 @@ export class RemoteMcp {
       const tools: Tool[] = [];
       let cursor: string | undefined;
       let remaining = 1024 * 1024;
-      const names = new Set(
-        [...this.servers.values()].flatMap((s) =>
-          s.tools.map((t) => remoteToolName(s.input.name, t.name)),
-        ),
-      );
+      const names = new Set<string>();
       for (let page = 0; page < 10; page++) {
+        server.abort.signal.throwIfAborted();
         const result = await client.listTools({ cursor }, { timeout: 15000 });
         remaining -= Buffer.byteLength(JSON.stringify(result.tools));
         if (remaining < 0 || tools.length + result.tools.length > 128)
           throw new Error("MCP catalog too large");
         for (const tool of result.tools) {
-          const name = remoteToolName(input.name, tool.name);
+          const name = tool.name;
           if (names.has(name)) throw new Error("Duplicate MCP tool");
           names.add(name);
         }
@@ -269,14 +295,13 @@ export class RemoteMcp {
         cursor = result.nextCursor;
         if (!cursor) break;
       }
+      server.abort.signal.throwIfAborted();
       if (cursor || tools.length > 128 || this.servers.get(server.id) !== server)
         throw new Error("Cannot attach tools");
       server.tools = tools;
       server.client = client;
       server.status = "ready";
-      this.revision++;
       client.onclose = () => {
-        if (this.servers.get(server.id) === server) this.revision++;
         server.status = "failed";
       };
     } catch (error) {
@@ -285,14 +310,22 @@ export class RemoteMcp {
     }
   }
 
+  async reconnect(id: string) {
+    const server = this.servers.get(id);
+    if (!server?.grant || server.status !== "failed") return false;
+    await this.remove(id);
+    await this.add(server.input, server.grant.redirectUrl);
+    return true;
+  }
+
   has(id: string) {
     return this.servers.has(id);
   }
 
   async remove(id: string) {
     const server = this.servers.get(id);
-    if (server?.status === "ready") this.revision++;
     this.servers.delete(id);
+    server?.abort.abort();
     await server?.client?.close();
   }
 
@@ -335,52 +368,107 @@ export class RemoteMcp {
     }
   }
 
-  async catalog(key: Pick<SessionToolContext, "agentName" | "channelThreadKey">) {
-    const tools = await this.tools({ ...key, isSubagent: false });
-    if (!tools.length) return undefined;
-    return createHash("sha256")
-      .update(
-        JSON.stringify(
-          tools.map(({ name, description, inputSchema }) => [name, description, inputSchema]),
-        ),
-      )
-      .digest("hex");
-  }
-
   async tools(
     context: Pick<
       SessionToolContext,
-      "agentName" | "channelThreadKey" | "isSubagent" | "getTurnActor"
+      "agentName" | "channelThreadKey" | "isSubagent" | "getTurnActor" | "getTurnId"
     >,
   ): Promise<RomeTool[]> {
-    if (context.isSubagent || !this.revisionFor(context.agentName)) return [];
-    // Providers can open before a turn. Recheck the actual caller on every invocation.
     if (
-      !this.servers.size ||
+      context.isSubagent ||
+      !["core:main", "core:concierge"].includes(context.agentName) ||
       !(await this.guardianChat(context.channelThreadKey)) ||
       !(await this.allowedSeat())
     )
       return [];
-    return [...this.servers.values()].flatMap((server) => {
-      const { input, client } = server;
-      if (!client || server.status !== "ready") return [];
-      return server.tools.map(
-        (tool): RomeTool => ({
-          name: remoteToolName(input.name, tool.name),
-          description: tool.description || tool.name,
-          inputSchema: tool.inputSchema,
-          handler: async (args) => {
-            const actor = context.getTurnActor?.();
-            if (
-              !(await this.canUse(actor)) ||
-              this.servers.get(server.id) !== server ||
-              server.status !== "ready"
-            )
-              return { isError: true, content: [{ type: "text", text: "MCP access unavailable" }] };
-            return this.call(server.id, tool.name, args);
-          },
-        }),
-      );
+
+    // Provider threads retain these definitions on resume. Resolve the live
+    // catalog at invocation time and never expose authorization URLs here.
+    const authorize = () => {
+      const turnId = context.getTurnId();
+      const actor = context.getTurnActor?.();
+      const granted = this.canUse(actor);
+      return {
+        granted,
+        live: () =>
+          !!turnId && turnId === context.getTurnId() && actor === context.getTurnActor?.(),
+      };
+    };
+    const denied = {
+      isError: true,
+      content: [
+        { type: "text" as const, text: "MCP access unavailable or tool no longer connected" },
+      ],
+    };
+    const reply = (data: unknown) => ({
+      content: [{ type: "text" as const, text: JSON.stringify(data) }],
     });
+    const target = z.object({ connectionId: z.string(), tool: z.string() });
+    const properties = { connectionId: { type: "string" }, tool: { type: "string" } };
+    return [
+      {
+        name: "mcp_list_tools",
+        description:
+          "List the currently connected remote MCP tools. Use the returned connectionId and tool name to read a schema before calling.",
+        inputSchema: { type: "object", properties: { offset: { type: "integer", minimum: 0 } } },
+        handler: async (args) => {
+          const check = authorize();
+          if (!(await check.granted) || !check.live()) return denied;
+          const offset = z
+            .number()
+            .int()
+            .nonnegative()
+            .safeParse(args.offset ?? 0);
+          if (!offset.success) return denied;
+          const tools = [...this.servers.values()]
+            .filter((s) => s.status === "ready")
+            .flatMap((s) =>
+              s.tools.map((t) => ({
+                connectionId: s.id,
+                server: s.input.name,
+                tool: t.name,
+                description: t.description?.slice(0, 240),
+              })),
+            );
+          const end = offset.data + 32;
+          return reply({
+            tools: tools.slice(offset.data, end),
+            nextOffset: end < tools.length ? end : null,
+          });
+        },
+      },
+      {
+        name: "mcp_read_tool",
+        description: "Read a connected remote MCP tool's description and JSON input schema.",
+        inputSchema: { type: "object", properties, required: ["connectionId", "tool"] },
+        handler: async (args) => {
+          const input = target.safeParse(args);
+          const check = authorize();
+          if (!input.success || !(await check.granted) || !check.live()) return denied;
+          const server = this.servers.get(input.data.connectionId);
+          const tool =
+            server?.status === "ready" && server.tools.find((t) => t.name === input.data.tool);
+          return tool
+            ? reply({ description: tool.description, inputSchema: tool.inputSchema })
+            : denied;
+        },
+      },
+      {
+        name: "mcp_call_tool",
+        description:
+          "Call a connected remote MCP tool using its connectionId, tool name and arguments matching its schema.",
+        inputSchema: {
+          type: "object",
+          properties: { ...properties, args: { type: "object", additionalProperties: true } },
+          required: ["connectionId", "tool", "args"],
+        },
+        handler: async (args) => {
+          const input = target.extend({ args: z.record(z.string(), z.unknown()) }).safeParse(args);
+          const check = authorize();
+          if (!input.success || !(await check.granted) || !check.live()) return denied;
+          return this.call(input.data.connectionId, input.data.tool, input.data.args);
+        },
+      },
+    ];
   }
 }

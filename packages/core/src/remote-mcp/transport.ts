@@ -32,26 +32,66 @@ const dispatcher = new Agent({
 
 export async function remoteFetch(input: string | URL, init?: RequestInit) {
   if (!publicEndpoint(new URL(input))) throw new Error("Expected a public HTTPS endpoint");
-  const timeout = AbortSignal.timeout(30000);
-  const options = {
-    ...init,
-    dispatcher,
-    redirect: "error" as const,
-    signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout,
-  };
-  return limitResponse(await fetch(input, options));
+  const stream =
+    init?.method === "GET" &&
+    new Headers(init.headers).get("accept")?.includes("text/event-stream");
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), 30000);
+  timer.unref();
+  try {
+    const response = await fetch(input, {
+      ...init,
+      dispatcher,
+      redirect: "error",
+      signal: init?.signal ? AbortSignal.any([deadline.signal, init.signal]) : deadline.signal,
+    });
+    // Only the standalone notifications stream can outlive the request
+    // deadline. Its lifetime is still bounded by disconnect.
+    if (
+      stream &&
+      response.ok &&
+      response.headers.get("content-type")?.split(";")[0].trim() === "text/event-stream"
+    ) {
+      clearTimeout(timer);
+      return limitResponse(response, undefined, true);
+    }
+    return limitResponse(response);
+  } catch (error) {
+    clearTimeout(timer);
+    throw error;
+  }
 }
 
-// Count decompressed bytes before JSON parsing or SSE event assembly. Bound
-// the whole stream, including a single event with no terminating newline.
-export function limitResponse(response: Response, limit = 2 * 1024 * 1024): Response {
+// Count decompressed bytes before the SDK parses JSON or assembles events.
+export function limitResponse(
+  response: Response,
+  limit = 2 * 1024 * 1024,
+  events = false,
+): Response {
   if (!response.body) return response;
   let remaining = limit;
+  let lineEmpty = true;
+  let previousCR = false;
   const body = response.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
-        remaining -= chunk.byteLength;
-        if (remaining < 0) throw new Error("MCP response too large");
+        if (!events) {
+          remaining -= chunk.byteLength;
+          if (remaining < 0) throw new Error("MCP response too large");
+        } else {
+          for (const byte of chunk) {
+            if (--remaining < 0) throw new Error("MCP event too large");
+            if (byte === 10 && previousCR) {
+              previousCR = false;
+              continue;
+            }
+            previousCR = byte === 13;
+            if (previousCR || byte === 10) {
+              if (lineEmpty) remaining = limit;
+              lineEmpty = true;
+            } else lineEmpty = false;
+          }
+        }
         controller.enqueue(chunk);
       },
     }),

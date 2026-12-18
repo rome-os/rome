@@ -48,8 +48,7 @@
     "back": "返回",
     "invalid": "请输入有效的 JSON 对象。",
     "unavailable": "请用管理员账号登录后管理 MCP 服务器。",
-    "echo": "原样返回你发送的文字。",
-    "time": "获取当前 UTC 时间。"
+    "reconnect": "重新连接"
   },
   "page": {
     "title": "设置",

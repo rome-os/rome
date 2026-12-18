@@ -402,8 +402,6 @@ interface ManagerDeps {
   defer: Pick<DeferTool, "schedule">;
   /** Where each session's own tools come from. */
   sessionTools: SessionTools;
-  sessionCatalog?: (key: AgentSessionKey) => Promise<string | undefined>;
-  sessionToolsRevision?: (agentName: string) => number;
   /** The MCP servers found on the network, served to an agent whose
    *  definition asks for network discovery. */
   networkMcpServers: () => Record<string, McpServerConfig>;
@@ -555,7 +553,6 @@ async function waitUntilQuiescent(session: AgentSessionImpl, timeoutMs?: number)
 export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}): Sessions {
   const { log } = deps;
   const sessions = new Map<string, AgentSessionImpl>();
-  const toolRevisions = new WeakMap<AgentSessionImpl, number>();
   const acquireLocks = new Map<string, Promise<AgentSessionImpl>>();
   const keepAlive = options.keepAliveAcrossTurns === true;
   const idleTtlMs = options.idleTtlMs ?? 30 * 60 * 1000;
@@ -803,11 +800,7 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         await waitUntilQuiescent(existing);
         await existing.close("idle");
         reopen = true;
-      } else if (
-        existingIsQuiescent &&
-        ((explicitResume && !keepAlive) ||
-          toolRevisions.get(existing) !== deps.sessionToolsRevision?.(key.agentName))
-      ) {
+      } else if (explicitResume && !keepAlive && existingIsQuiescent) {
         await existing.close("idle");
       } else {
         // Provider/model changes are resolved at the serialized turn boundary.
@@ -839,7 +832,6 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     }
     recordAcquire(reopen ? "reopen" : "cold");
     const promise = (async () => {
-      const revision = deps.sessionToolsRevision?.(key.agentName);
       const sess = await openSession(deps, key, init ?? {}, {
         keepAlive,
         onClosed: onSessionClosed,
@@ -857,7 +849,6 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         await sess.close("shutdown").catch(() => undefined);
         throw new Error("Agent sessions are shut down");
       }
-      if (revision !== undefined) toolRevisions.set(sess, revision);
       sessions.set(k, sess);
       return sess;
     })();
@@ -1233,13 +1224,7 @@ function sessionSetupOf(
     deferTool,
     romeTools,
     async fingerprint(key, opening) {
-      if (isSubagent) return undefined;
-      if (!policy.freshSessionOnSetupChange) {
-        // A resumed Codex thread keeps its original dynamic tools. Only track
-        // the changing catalog for agents that otherwise keep their setup.
-        const catalog = await deps.sessionCatalog?.(key);
-        return catalog ? "catalog:" + catalog : undefined;
-      }
+      if (isSubagent || !policy.freshSessionOnSetupChange) return undefined;
       // Facts of no turn: the tools only list their names and schemas here.
       const turn: TurnFacts = {
         agentName: key.agentName,
@@ -1464,7 +1449,7 @@ async function openSession(
   // What the session opens with, and its fingerprint, which a session this
   // open creates records and a later cold open compares.
   const active = await prepareSetup(deps, agent, key, init, !!opts.isSubagent);
-  let setupNow = active.fingerprint;
+  const setupNow = active.fingerprint;
   // The session the working-dir check below writes in place of the stored one.
   let prepared: Session | undefined;
   let resumed: Session | undefined;
@@ -1486,9 +1471,6 @@ async function openSession(
     resumed =
       (await deps.sessionRepository.current(key.channelThreadKey, key.agentName)) ?? undefined;
   }
-
-  // Removing the last tool also needs one fresh thread, even after a restart.
-  if (!setupNow && resumed?.setup?.startsWith("catalog:")) setupNow = "catalog:";
 
   // The provider keeps a transcript per cwd, so a resumed session reopens
   // where it was written unless the caller names a dir. Legacy rows record none.

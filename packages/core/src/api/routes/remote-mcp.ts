@@ -37,6 +37,15 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
     if (c.req.header("accept")?.includes("text/html")) return c.redirect("/settings/mcp", 303);
     return c.json({ ok }, ok ? 200 : 400);
   });
+  app.post("/:id/reconnect", async (c) => {
+    try {
+      if (!(await mcp.reconnect(c.req.param("id"))))
+        return c.json({ error: "Connection expired" }, 409);
+      return c.body(null, 204);
+    } catch {
+      return c.json({ error: "MCP connection failed" }, 422);
+    }
+  });
   app.post("/:id/call", async (c) => {
     const body = z
       .object({ tool: z.string(), args: z.record(z.string(), z.unknown()) })

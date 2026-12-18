@@ -3813,52 +3813,6 @@ describe("AgentRunner", () => {
         held.clear();
       });
 
-      it("renews a persisted tool catalog with a handoff even when ordinary setup changes are ignored", async () => {
-        const found = agentLoader.find("test-renewing")! as { definition: AgentDefinition };
-        const original = found.definition;
-        const provider = threadedProvider(4);
-        let revision = 1;
-        let catalog: string | undefined;
-        try {
-          found.definition = {
-            ...original,
-            policy: { ...original.policy, freshSessionOnSetupChange: false },
-          };
-          const runner = renewingRunner(provider, undefined, {
-            sessionToolsRevision: () => revision,
-            sessionCatalog: async () => catalog,
-          });
-          const first = await turn(runner);
-          const idle = async () => {
-            const live = managerOf
-              .get(runner)
-              ?.find({ agentName: "test-renewing", channelThreadKey: key }) as
-              | { isQuiescentForRotation: boolean }
-              | undefined;
-            await rs.waitFor(() => expect(live?.isQuiescentForRotation).toBe(true));
-          };
-          await idle();
-          sessionTools.push({ ...tool("Read notes"), name: "mcp_notes" });
-          catalog = "notes";
-          revision++;
-          const second = await turn(runner, { live: true });
-          expect(second).toBeDefined();
-          expect(second).not.toBe(first);
-          expect(provider.sessions[1]?.thread.kind).toBe("new");
-          expect(provider.calls[1]?.prompt).toContain("<continuation>");
-          expect(toolNames(provider.sessions.at(-1)!.tools, "ask_user")).toContain("mcp_notes");
-          expect(await turn(runner)).toBe(second);
-          await idle();
-          sessionTools.pop();
-          catalog = undefined;
-          revision++;
-          expect(await turn(runner, { live: true })).not.toBe(second);
-          expect(toolNames(provider.sessions.at(-1)!.tools, "ask_user")).not.toContain("mcp_notes");
-        } finally {
-          found.definition = original;
-        }
-      });
-
       it("keeps the session while the setup is unchanged", async () => {
         const runner = renewingRunner(new MockModelProvider(replies(2)));
         const first = await turn(runner);

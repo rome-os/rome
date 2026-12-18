@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { resetFeatureGates, setFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
-import { beforeEach, afterEach, it, expect } from "@rstest/core";
+import { beforeEach, afterEach, it, expect, rs } from "@rstest/core";
 import { runWithSessionActor } from "../access/session-actor.js";
 import { requireEntry } from "../access/require-entry.js";
 import { remoteMcpRoutes } from "../api/routes/remote-mcp.js";
 import { limitResponse } from "./transport.js";
-import { RemoteMcp, remoteToolName, connectionInput } from "./index.js";
+import { RemoteMcp, connectionInput } from "./index.js";
 
 const origin = "https://rome.example";
 const url = "https://tools.example/mcp";
@@ -31,18 +31,21 @@ const context = {
   agentName: "core:main",
   isSubagent: false,
   getTurnActor: () => guardian,
+  getTurnId: () => "turn",
 };
 
 function fixture(seat: { accountId: string; email: string } = guardian) {
   const calls: string[] = [];
   let challenge = "";
+  let expired = false;
+  let tokenWait: Promise<void> | undefined;
   let issuer = "https://login.example";
   const mcp = new RemoteMcp(
     async () => seat,
     async (key) => key === context.channelThreadKey,
     async (target, init) => {
       const { pathname } = new URL(target);
-      if (pathname.startsWith("/.well-known/oauth-protected-resource"))
+      if (pathname === "/custom-metadata")
         return Response.json({ resource: url, authorization_servers: [issuer] });
       if (pathname.startsWith("/.well-known/"))
         return Response.json({
@@ -57,6 +60,7 @@ function fixture(seat: { accountId: string; email: string } = guardian) {
         return Response.json({ client_id: "rome", ...JSON.parse(String(init?.body)) });
       if (pathname === "/token") {
         calls.push(new URL(target).origin);
+        await tokenWait;
         const form = new URLSearchParams(String(init?.body));
         challenge = createHash("sha256")
           .update(form.get("code_verifier") ?? "")
@@ -64,8 +68,14 @@ function fixture(seat: { accountId: string; email: string } = guardian) {
         return Response.json({ access_token: "secret", token_type: "Bearer" });
       }
       if (init?.method !== "POST") return new Response(null, { status: 405 });
-      if (new Headers(init.headers).get("authorization") !== "Bearer secret")
-        return new Response(null, { status: 401 });
+      if (expired || new Headers(init.headers).get("authorization") !== "Bearer secret")
+        return new Response(null, {
+          status: 401,
+          headers: {
+            "WWW-Authenticate":
+              'Bearer resource_metadata="https://tools.example/custom-metadata", scope="notes:read"',
+          },
+        });
       const { method, id, params } = JSON.parse(String(init.body));
       calls.push(method);
       if (id === undefined) return new Response(null, { status: 202 });
@@ -109,6 +119,12 @@ function fixture(seat: { accountId: string; email: string } = guardian) {
     add,
     mcp,
     calls,
+    expire: () => {
+      expired = true;
+    },
+    pauseToken: (wait: Promise<void>) => {
+      tokenWait = wait;
+    },
     changeIssuer: () => {
       issuer = "https://changed.example";
     },
@@ -118,14 +134,21 @@ function fixture(seat: { accountId: string; email: string } = guardian) {
 
 it("keeps credentials on the server and revokes even a live tool on removal", async () => {
   const { send, add, mcp, calls } = fixture();
+  const [list, read, tool] = await mcp.tools(context);
   expect((await add({ kind: "bearer", token: "invalid" })).status).toBe(422);
   expect((await add({ kind: "bearer", token: "secret" })).status).toBe(200);
   const listed = await (await send()).text();
   expect(listed).not.toContain("secret");
   expect(listed).toContain("echo");
   expect(await mcp.tools({ ...context, isSubagent: true })).toHaveLength(0);
-  const tool = (await mcp.tools(context))[0]!;
-  expect((await tool.handler({ text: "hello" })).content[0]?.text).toContain("hello");
+  const listedTools = JSON.parse((await list!.handler({})).content[0]!.text);
+  const args = {
+    connectionId: listedTools.tools[0].connectionId,
+    tool: "echo",
+    args: { text: "hello" },
+  };
+  expect((await read!.handler(args)).content[0]?.text).toContain("inputSchema");
+  expect((await tool!.handler(args)).content[0]?.text).toContain("hello");
   expect(
     (await (await mcp.tools({ ...context, getTurnActor: () => undefined }))[0]!.handler({}))
       .isError,
@@ -133,7 +156,7 @@ it("keeps credentials on the server and revokes even a live tool on removal", as
   expect(
     (await send("/" + mcp.list()[0]!.id, { method: "DELETE", headers: { origin } })).status,
   ).toBe(204);
-  expect((await tool.handler({})).isError).toBe(true);
+  expect((await tool!.handler(args)).isError).toBe(true);
   expect(calls.filter((m) => m === "tools/call")).toHaveLength(1);
 });
 
@@ -143,6 +166,7 @@ it("registers an OAuth client and binds the one-time callback to state and PKCE"
   expect(reply.status).toBe(200);
   const authorize = mcp.list()[0]!.authorize!;
   const params = new URL(authorize).searchParams;
+  expect(params.get("scope")).toBe("notes:read");
   expect(params.get("redirect_uri")).toBe(origin + "/api/remote-mcp/callback");
   expect((await send("/callback?state=bad&code=x")).status).toBe(400);
   const path = "/callback?state=" + params.get("state") + "&code=x";
@@ -152,7 +176,7 @@ it("registers an OAuth client and binds the one-time callback to state and PKCE"
   expect(calls).not.toContain("https://changed.example");
   expect(challenge()).toBe(params.get("code_challenge"));
   expect((await send(path)).status).toBe(400);
-  expect(await mcp.tools(context)).toHaveLength(1);
+  expect(await mcp.tools(context)).toHaveLength(3);
   await mcp.remove(mcp.list()[0]!.id);
 });
 
@@ -174,13 +198,11 @@ it("rejects anonymous, cross-origin, loopback and insecure requests", async () =
   }
 });
 
-it("refreshes the dashboard agents and calls only listed tools from Settings", async () => {
+it("calls only listed tools from Settings", async () => {
   const { send, add, mcp, calls } = fixture();
-  const before = mcp.revisionFor("core:concierge");
+
   await add({ kind: "bearer", token: "secret" });
-  const after = mcp.revisionFor("core:concierge");
-  expect(after).toBeGreaterThan(before);
-  expect(mcp.revisionFor("app:visitor")).toBe(0);
+  expect(await mcp.tools({ ...context, agentName: "app:visitor" })).toHaveLength(0);
   const id = mcp.list()[0]!.id;
   const call = async (tool: string) =>
     (
@@ -193,7 +215,7 @@ it("refreshes the dashboard agents and calls only listed tools from Settings", a
   expect(await call("echo")).toMatchObject({ content: [{ text: "test message" }] });
   expect(await call("other")).toMatchObject({ isError: true });
   await mcp.remove(mcp.list()[0]!.id);
-  expect(mcp.revisionFor("core:concierge")).toBeGreaterThan(after);
+
   expect(await call("echo")).toMatchObject({ error: "Connection expired" });
   expect(calls.filter((method) => method === "tools/call")).toHaveLength(1);
 });
@@ -258,13 +280,6 @@ it("rejects stale Settings forms after replacing a server", async () => {
   await mcp.remove(mcp.list()[0]!.id);
 });
 
-it("keeps ambiguous and truncated tool names distinct", () => {
-  expect(remoteToolName("docs", "x_0_echo")).not.toBe(remoteToolName("docs_0_x", "echo"));
-  const long = "x".repeat(100);
-  expect(remoteToolName("docs", long + "?")).not.toBe(remoteToolName("docs", long + "!"));
-  expect(remoteToolName("docs", long)).toHaveLength(60);
-});
-
 it("bounds chunked JSON and unterminated SSE before parsing", async () => {
   for (const type of ["application/json", "text/event-stream"]) {
     const stream = new ReadableStream({
@@ -277,4 +292,79 @@ it("bounds chunked JSON and unterminated SSE before parsing", async () => {
     const response = limitResponse(new Response(stream, { headers: { "Content-Type": type } }), 10);
     await expect(response.text()).rejects.toThrow("MCP response too large");
   }
+});
+
+it("checks the live turn and its actor again immediately before dispatch", async () => {
+  const { add, mcp, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" });
+  let actor: typeof guardian | undefined = guardian;
+  let turn = "one";
+  const tools = await mcp.tools({ ...context, getTurnId: () => turn, getTurnActor: () => actor });
+  const call = () => tools[2]!.handler({ connectionId: mcp.list()[0]!.id, tool: "echo", args: {} });
+  const first = call();
+  actor = undefined;
+  expect((await first).isError).toBe(true);
+  actor = guardian;
+  const second = call();
+  turn = "two";
+  expect((await second).isError).toBe(true);
+  expect(calls).not.toContain("tools/call");
+  await mcp.remove(mcp.list()[0]!.id);
+});
+
+it("cancels a connection removed during OAuth exchange", async () => {
+  const { add, mcp, calls, pauseToken } = fixture();
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  let release!: () => void;
+  pauseToken(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const finished = mcp.finish(new URL(server.authorize!).searchParams.get("state")!, "code");
+  await rs.waitFor(() => expect(calls).toContain("https://login.example"));
+  await mcp.remove(server.id);
+  release();
+  expect(await finished).toBe(false);
+  expect(calls).not.toContain("initialize");
+  expect(calls).not.toContain("tools/list");
+});
+
+it("withdraws expired OAuth tools until the user reconnects", async () => {
+  const { add, mcp, expire } = fixture();
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  expect(await mcp.finish(new URL(server.authorize!).searchParams.get("state")!, "code")).toBe(
+    true,
+  );
+  expire();
+  expect((await mcp.call(server.id, "echo", {})).isError).toBe(true);
+  expect(mcp.list()[0]?.status).toBe("failed");
+  const [list] = await mcp.tools(context);
+  expect((await list!.handler({})).content[0]?.text).not.toContain("echo");
+  expect(await mcp.reconnect(server.id)).toBe(true);
+  const replacement = mcp.list()[0]!;
+  expect(replacement.status).toBe("authorizing");
+  expect(replacement.id).not.toBe(server.id);
+  expect(replacement.authorize).not.toBe(server.authorize);
+  await mcp.remove(replacement.id);
+});
+
+it("bounds each notification even across split CRLF delimiters", async () => {
+  const events = (parts: string[]) =>
+    limitResponse(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            for (const part of parts) c.enqueue(new TextEncoder().encode(part));
+            c.close();
+          },
+        }),
+      ),
+      14,
+      true,
+    ).text();
+  await expect(events(["data: a\r", "\n\r", "\ndata: b\n\n"])).resolves.toContain("data: b");
+  await expect(events(["data: a\r", "\ndata: b\n\n"])).rejects.toThrow("event too large");
 });

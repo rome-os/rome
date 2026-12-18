@@ -17,7 +17,6 @@ import {
   Link2,
   LoaderCircle,
   LockKeyholeOpen,
-  MessageSquareText,
   Play,
   Plus,
   PlugZap,
@@ -99,7 +98,9 @@ export function RemoteMcpPanel() {
     refetchInterval: (q) =>
       q.state.data?.some((s) => s.status === "connecting" || s.status === "authorizing")
         ? 2500
-        : false,
+        : q.state.data?.length
+          ? 15000
+          : false,
   });
   const refresh = async () => {
     await servers.refetch();
@@ -173,12 +174,12 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
   const [filter, setFilter] = useState("");
   const [active, setActive] = useState("");
   const ready = s.status === "ready";
-  async function remove() {
+  async function updateConnection(reconnect = false) {
     setPending(true);
     setError(false);
     try {
-      await fetchJson(api + "/" + encodeURIComponent(s.id), {
-        method: "DELETE",
+      await fetchJson(api + "/" + encodeURIComponent(s.id) + (reconnect ? "/reconnect" : ""), {
+        method: reconnect ? "POST" : "DELETE",
         fallback: t("mcp.error"),
       });
       await refresh();
@@ -244,7 +245,7 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
             <Button size="sm" variant="outline" onClick={() => setConfirm(false)}>
               {t("mcp.cancel")}
             </Button>
-            <Button size="sm" disabled={pending} onClick={() => void remove()}>
+            <Button size="sm" disabled={pending} onClick={() => void updateConnection()}>
               {t("mcp.removeConfirm")}
             </Button>
           </div>
@@ -254,6 +255,13 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
         <p className="p-4 text-destructive" role="alert">
           {t("mcp.error")}
         </p>
+      )}
+      {s.status === "failed" && s.auth === "oauth" && (
+        <div className="border-t border-border p-4">
+          <Button disabled={pending} onClick={() => void updateConnection(true)}>
+            {t("mcp.reconnect")}
+          </Button>
+        </div>
       )}
       {s.status === "authorizing" && s.authorize && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
@@ -301,19 +309,7 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
               )}
               <div className="divide-y divide-border pb-1">
                 {matches.map(({ name, index }) => {
-                  const Icon = /time|clock/.test(name)
-                    ? Clock3
-                    : /echo|message/.test(name)
-                      ? MessageSquareText
-                      : /search/.test(name)
-                        ? Search
-                        : Box;
-                  const description =
-                    s.host === "tools.rome.invalid" && name === "echo"
-                      ? t("mcp.echo")
-                      : s.host === "tools.rome.invalid" && name === "utc_time"
-                        ? t("mcp.time")
-                        : s.descriptions?.[index];
+                  const description = s.descriptions?.[index];
                   return (
                     <div key={name}>
                       <button
@@ -323,7 +319,7 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
                         aria-expanded={active === name}
                       >
                         <span className="grid size-9 shrink-0 place-items-center rounded-8 bg-surface-muted text-muted-foreground group-hover:text-primary-text">
-                          <Icon className="size-4" />
+                          <Box className="size-4" />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block break-all font-mono text-ui">{name}</span>

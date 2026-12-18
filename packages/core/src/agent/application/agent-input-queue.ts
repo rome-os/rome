@@ -62,6 +62,16 @@ export interface AgentInputReceipt {
 /** The options of an input the queue holds, whose priority is the queue's own. */
 type QueueOptions = Omit<SubmitOptions, "priority"> & { priority?: InputPriority };
 
+// Identity survives a change of login method, but the turn only keeps
+// privileges proven by every input. A later steer cannot restore them.
+function sharedAuthority(actor: TurnActor | undefined, other: TurnActor | undefined) {
+  if (actor?.kind !== "guardian" || other?.kind !== "guardian") return actor;
+  if (actor.via === other.via && actor.cloudLogin === other.cloudLogin) return actor;
+  const via = actor.via === other.via ? actor.via : "loopback";
+  const { cloudLogin: _cloudLogin, ...seat } = actor;
+  return { ...seat, via };
+}
+
 interface Entry {
   input: AgentTurnInput & { inputId: string };
   options: QueueOptions;
@@ -185,7 +195,12 @@ export class AgentInputQueue {
     // The guardian asked for the turn when any of its inputs is theirs.
     const askedByGuardian = [first, ...joined].some((part) => part.options.askedByGuardian);
     const { actor: _firstActor, ...rest } = first.options;
-    const actor = mixed ? communityActor([first, ...joined]) : first.options.actor;
+    const actor = mixed
+      ? communityActor([first, ...joined])
+      : joined.reduce<TurnActor | undefined>(
+          (actor, part) => sharedAuthority(actor, part.options.actor),
+          first.options.actor,
+        );
     const prompt = joinPrompts(
       first.input,
       turn.prompted.map((part) => part.input),
@@ -262,6 +277,12 @@ export class AgentInputQueue {
       active.mixed = true;
       active.actor = communityActor([{ options: { actor: active.actor } }, entry]);
       this.mixActors(active.handle.id, active.actor);
+    } else if (!active.mixed) {
+      const shared = sharedAuthority(active.actor, joins);
+      if (shared !== active.actor) {
+        active.actor = shared;
+        this.mixActors(active.handle.id, shared);
+      }
     }
     active.turn = steer(active.turn, entry);
     entry.turnId = active.handle.id;
