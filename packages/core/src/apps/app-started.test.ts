@@ -23,6 +23,7 @@ interface StartedCall {
 }
 
 type AppStartedGlobal = typeof globalThis & {
+  __appStartedSignals?: AbortSignal[];
   __appStartedCalls?: StartedCall[];
   __appStartedContexts?: Array<HookInvocationContext | undefined>;
   __appStartedCaptureContext?: () => void;
@@ -39,6 +40,7 @@ describe("AppStartedDispatcher", () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
+    delete testGlobal.__appStartedSignals;
     delete testGlobal.__appStartedCalls;
     delete testGlobal.__appStartedContexts;
     delete testGlobal.__appStartedCaptureContext;
@@ -150,6 +152,29 @@ describe("AppStartedDispatcher", () => {
     await flush();
 
     expect(calledAppIds()).toEqual(["app.same"]);
+  });
+
+  it("ends only the activation that was replaced or disabled", async () => {
+    const signals: AbortSignal[] = [];
+    testGlobal.__appStartedSignals = signals;
+    const dir = await hookDir(
+      "lifetime",
+      "return { onAppStarted(_event, signal) { globalThis.__appStartedSignals.push(signal); } };",
+    );
+    const catalog = fakeCatalog([app("app.toggle", [dir])]);
+    const dispatcher = createDispatcher(catalog);
+    await dispatcher.reconcile(catalog);
+    dispatcher.open(catalog);
+    await flush();
+    await settle(dispatcher, catalog);
+    expect(signals[0]?.aborted).toBe(false);
+    catalog.set([app("app.toggle", [dir], { hash: "2", version: "2.0.0" })]);
+    await settle(dispatcher, catalog);
+    await flush();
+    expect(signals.map((s) => s.aborted)).toEqual([true, false]);
+    catalog.set([]);
+    await settle(dispatcher, catalog);
+    expect(signals[1].aborted).toBe(true);
   });
 
   it("calls again when an upgrade changes the bundle", async () => {

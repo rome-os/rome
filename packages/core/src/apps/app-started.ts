@@ -83,7 +83,7 @@ export function createAppStartedDispatcher(
   // Each map is keyed by app id. `seen` holds the start key last loaded for
   // the app. `pending` and `failures` hold entries for that same start only,
   // and are cleared with it.
-  const seen = new Map<AppId, string>();
+  const seen = new Map<AppId, { key: string; controller: AbortController }>();
   const pending = new Map<AppId, LoadedAppStartedHook[]>();
   const failures = new Map<AppId, AppStartedHookLoadFailure[]>();
   // Loading awaits module imports. Unserialized, a second call could forget
@@ -93,6 +93,7 @@ export function createAppStartedDispatcher(
   let opened = false;
 
   const forget = (appId: AppId): void => {
+    seen.get(appId)?.controller.abort();
     seen.delete(appId);
     pending.delete(appId);
     failures.delete(appId);
@@ -102,9 +103,10 @@ export function createAppStartedDispatcher(
     if (!opened) return;
     for (const [appId, entries] of pending) {
       const app = catalog.get(appId);
-      if (!isRunnable(app) || startKey(app) !== seen.get(appId)) continue;
+      const start = seen.get(appId);
+      if (!start || !isRunnable(app) || startKey(app) !== start.key) continue;
       pending.delete(appId);
-      for (const entry of entries) dispatch(entry);
+      for (const entry of entries) dispatch(entry, start.controller.signal);
     }
   };
 
@@ -126,7 +128,7 @@ export function createAppStartedDispatcher(
     for (const appId of [...seen.keys()]) {
       const app = active.get(appId);
       if (app) {
-        if (startKey(app.app) !== seen.get(appId)) forget(appId);
+        if (startKey(app.app) !== seen.get(appId)?.key) forget(appId);
         continue;
       }
       forget(appId);
@@ -134,7 +136,7 @@ export function createAppStartedDispatcher(
 
     for (const [appId, { app, artifacts }] of active) {
       if (seen.has(appId)) continue;
-      seen.set(appId, startKey(app));
+      seen.set(appId, { key: startKey(app), controller: new AbortController() });
 
       const loaded: LoadedAppStartedHook[] = [];
       const appFailures: AppStartedHookLoadFailure[] = [];
@@ -205,7 +207,7 @@ function assertAppStartedHook(
   );
 }
 
-function dispatch(loaded: LoadedAppStartedHook): void {
+function dispatch(loaded: LoadedAppStartedHook, signal: AbortSignal): void {
   const identity: HookIdentity = {
     hookType: "app",
     appId: loaded.appId,
@@ -226,7 +228,8 @@ function dispatch(loaded: LoadedAppStartedHook): void {
     .then(() =>
       runWithHookInvocationContext(decision.nextContext, () =>
         wrapHookSpan(APP_STARTED_HOOK_NAME, hookTelemetryAttrs(decision), async () => {
-          await loaded.hook.onAppStarted(structuredClone(loaded.event));
+          if (!signal.aborted)
+            await loaded.hook.onAppStarted(structuredClone(loaded.event), signal);
         }),
       ),
     )

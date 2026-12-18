@@ -728,7 +728,9 @@ export interface AppStartedEvent {
  * creating it.
  */
 export interface AppStartedHook {
-  onAppStarted(event: AppStartedEvent): Promise<void> | void;
+  /** Rome aborts the signal on disable, uninstall or bundle replacement.
+   * Older hosts omit it. Check it before resuming work after a wait. */
+  onAppStarted(event: AppStartedEvent, signal?: AbortSignal): Promise<void> | void;
 }
 
 export interface AppStartedHookDeps {
