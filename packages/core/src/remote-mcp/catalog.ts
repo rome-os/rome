@@ -11,7 +11,11 @@ export async function readCatalog(client: Client, signal: AbortSignal, selected?
   let earlier: { cursor?: string; tools: Tool[] } | undefined;
   const list = (cursor?: string) => {
     signal.throwIfAborted();
-    return client.listTools({ cursor }, { signal, timeout: 15000 });
+    const close = () => void client.close();
+    signal.addEventListener("abort", close, { once: true });
+    return client
+      .listTools({ cursor }, { signal, timeout: 15000 })
+      .finally(() => signal.removeEventListener("abort", close));
   };
   for (let page = 0; page < 10; page++) {
     const result = await list(cursor);
@@ -28,11 +32,13 @@ export async function readCatalog(client: Client, signal: AbortSignal, selected?
     cursor = result.nextCursor;
     if (cursor === undefined) {
       // SDK 1.29 retains task metadata and output validators only for the last page read.
+      let selectedPage = result.tools;
       if (earlier) {
         const page = await list(earlier.cursor);
+        selectedPage = page.tools;
         if (!isDeepStrictEqual(page.tools, earlier.tools)) throw new Error("MCP tool changed");
       }
-      const output = tools.find((t) => t.name === selected)?.outputSchema;
+      const output = selectedPage.find((t) => t.name === selected)?.outputSchema;
       if (output) prepare(output);
       return tools;
     }
