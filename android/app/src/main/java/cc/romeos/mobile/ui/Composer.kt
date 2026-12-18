@@ -205,8 +205,9 @@ fun Composer(
     }
     LaunchedEffect(kept.told) {
         val text = kept.told ?: return@LaunchedEffect
-        kept.told = null
+        // Cleared once shown: one cut short by a screen over the chat shows when the composer comes back.
         notices.showSnackbar(resources.getString(text))
+        if (kept.told == text) kept.told = null
     }
     // A file's read runs in the model's scope, so a screen over the chat does not cancel it.
     val reads = kept.viewModelScope

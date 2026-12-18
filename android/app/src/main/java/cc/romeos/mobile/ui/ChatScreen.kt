@@ -457,13 +457,17 @@ fun ChatScreen(
                                 kept.unreadJump = false
                             }
                             false -> {
-                                kept.unreadJump = false
                                 unreadNotFound = true
-                                delay(2_500)
-                                unreadNotFound = false
+                                kept.unreadJump = false
                             }
                             null -> kept.unreadJump = false
                         }
+                    }
+                    // Its own effect, so clearing the jump does not cut the notice short.
+                    LaunchedEffect(unreadNotFound) {
+                        if (!unreadNotFound) return@LaunchedEffect
+                        delay(2_500)
+                        unreadNotFound = false
                     }
                     UnreadPillButton(
                         store = store,

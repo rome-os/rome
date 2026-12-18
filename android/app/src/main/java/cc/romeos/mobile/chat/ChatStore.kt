@@ -16,6 +16,7 @@ import cc.romeos.mobile.net.RoutineRef
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -406,7 +407,13 @@ class ChatStore(
      * The pill was tapped: older pages come in until the line is drawn. True when it is,
      * false when the start of the run cannot be found, null when the chat closed meanwhile.
      */
-    suspend fun revealUnread(): Boolean? = owned { revealUnreadNow() }
+    suspend fun revealUnread(): Boolean? {
+        // One lookup for the pill's jump: a screen back from under another awaits the one still going.
+        val lookup = revealing?.takeIf { it.isActive } ?: scope.async { revealUnreadNow() }.also { revealing = it }
+        return lookup.await()
+    }
+
+    private var revealing: Deferred<Boolean?>? = null
 
     private suspend fun revealUnreadNow(): Boolean? {
         if (unread == null) return null
