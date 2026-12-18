@@ -116,16 +116,16 @@ class ThreadHandoff(val scope: SharedTransitionScope, private val main: LazyList
         handing = true
     }
 
-    /**
-     * Moves the shared rows to the chain's list (`toLayer`) or back to the chat's, and waits
-     * until they land. `paired`: `pair` ran at least a frame ago.
-     */
     /** The chain was open before its screen left composition: it shows again at once, without the handoff. */
     suspend fun reshow() {
         shown = true
         layerAlpha.snapTo(1f)
     }
 
+    /**
+     * Moves the shared rows to the chain's list (`toLayer`) or back to the chat's, and waits
+     * until they land. `paired`: `pair` ran at least a frame ago.
+     */
     suspend fun move(toLayer: Boolean, paired: Boolean = false) {
         if (!paired) {
             pair()
