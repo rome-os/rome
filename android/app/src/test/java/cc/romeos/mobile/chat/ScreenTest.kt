@@ -41,6 +41,10 @@ class ScreenTest {
         )
     }
 
+    @Test fun settingsShowBeforeAChatOpens() {
+        assertEquals(listOf<Screen>(Screen.Settings(SettingsPage.Main)), Screen.stack(null, agentPage = false, task = null, settings = listOf(SettingsPage.Main)))
+    }
+
     @Test fun backLeavesTheScreenOnTop() {
         val workspace = Workspace("Rome", api, scope)
         workspace.openTask("t1")

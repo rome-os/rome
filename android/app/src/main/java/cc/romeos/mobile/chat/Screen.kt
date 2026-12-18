@@ -23,7 +23,10 @@ sealed interface Screen {
     data class Settings(val page: SettingsPage) : Screen
 
     companion object {
-        /** The back stack the workspace's state stands for; empty before a chat opens. */
+        /**
+         * The back stack the workspace's state stands for. Before a chat opens it holds only
+         * Settings, if they are open (a wide window's pinned list opens them with no chat).
+         */
         fun stack(
             current: ChatStore?,
             agentPage: Boolean,
@@ -31,9 +34,8 @@ sealed interface Screen {
             chatSettings: ChatSettingsSession? = null,
             settings: List<SettingsPage> = emptyList(),
         ): List<Screen> {
-            if (current == null) return emptyList()
-            return listOfNotNull(Chat(current), Agent.takeIf { agentPage }, task?.let(::Task), chatSettings?.let(::ChatSettings)) +
-                settings.map(::Settings)
+            val chat = current?.let { listOfNotNull(Chat(it), Agent.takeIf { agentPage }, task?.let(::Task), chatSettings?.let(::ChatSettings)) }
+            return chat.orEmpty() + settings.map(::Settings)
         }
     }
 }
