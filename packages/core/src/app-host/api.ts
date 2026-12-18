@@ -37,6 +37,8 @@ interface RomeAppApiModule {
   createApiHandler?: (ctx: RomeAppContext) => RomeAppApiHandler;
 }
 
+export type ConnectorWebhook = (request: RomeAppApiRequest) => Response | undefined;
+
 export class AppApiDispatcher {
   constructor(
     private readonly catalog: AppCatalog,
@@ -47,6 +49,7 @@ export class AppApiDispatcher {
       repositories: AppRuntimeRepositories;
       favorService?: AppFavorRequests;
       appConnections?: AppConnectionsContextFactory;
+      connectorWebhook?: ConnectorWebhook;
     },
   ) {}
 
@@ -61,6 +64,10 @@ export class AppApiDispatcher {
     const view = this.catalog.get(appId);
     if (!isResolvedWithApi(view)) {
       throw new Error(`App "${appId}" has no API entrypoint`);
+    }
+    if (appId === "connector") {
+      const response = this.services.connectorWebhook?.(request);
+      if (response) return response;
     }
     const app = view;
     const module = (await importModuleWithCacheBuster(app.api.entryPath)) as RomeAppApiModule;

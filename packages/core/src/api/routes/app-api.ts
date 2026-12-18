@@ -33,6 +33,7 @@ function buildDispatcher(deps: ApiDeps): AppApiDispatcher {
     repositories: deps.appRuntimeRepositories,
     favorService: deps.favorService,
     appConnections: deps.appConnections,
+    connectorWebhook: deps.connectorWebhook,
   });
 }
 

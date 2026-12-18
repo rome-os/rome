@@ -373,6 +373,7 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { resumeGithubEvents } from "./connections/github/pending.js";
+import { githubWebhook } from "./connections/github/webhook.js";
 import { EventService } from "./events/event-service.js";
 import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
@@ -2588,7 +2589,10 @@ async function main() {
   const resolveDrains = (): Promise<RelayDrain[]> =>
     resolveRelayDrains(settingsRepo, appCatalog, mailboxClaims);
   const relayDrains = await resolveDrains();
+  let routinesReady = false;
+  const connectorWebhook = githubWebhook(db, eventService, () => routinesReady);
   const relayDispatcher = new AppApiDispatcher(appCatalog, {
+    connectorWebhook,
     db,
     actionEngine,
     routinesRepo,
@@ -3489,6 +3493,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
+      connectorWebhook,
       githubAppInstall: readGithubAppInstall,
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       composio: new ComposioConnections({
@@ -3518,6 +3523,7 @@ async function main() {
   });
 
   await routineEngine.start();
+  routinesReady = true;
 
   // Snapshot only after the listeners exist. An earlier publish consumes the
   // delivery ID even if its routine hasn't started yet.
@@ -3827,6 +3833,7 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
+    routinesReady = false;
     unsubscribeGithubRecovery();
     stopGithubRecovery?.();
     const eventsStopped = events.stop();

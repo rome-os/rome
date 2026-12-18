@@ -58,6 +58,7 @@ export interface AppWebSocketDeps {
   appRuntimeRepositories: AppRuntimeRepositories;
   favorService?: AppFavorRequests;
   appConnections?: AppConnectionsContextFactory;
+  connectorWebhook?: import("../../app-host/api.js").ConnectorWebhook;
 }
 
 interface MatchedPath {
@@ -157,6 +158,7 @@ export function attachAppWebSocket(server: Server, deps: AppWebSocketDeps): { cl
     repositories: deps.appRuntimeRepositories,
     favorService: deps.favorService,
     appConnections: deps.appConnections,
+    connectorWebhook: deps.connectorWebhook,
   });
 
   // Live connections, keyed by appId, so a catalog change can close them all.

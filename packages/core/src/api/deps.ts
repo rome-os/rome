@@ -243,6 +243,7 @@ export interface ApiDeps {
   refreshAppRuntime: () => Promise<void>;
   appRuntimeRepositories: AppRuntimeRepositories;
   appConnections?: AppConnectionsContextFactory;
+  connectorWebhook?: import("../app-host/api.js").ConnectorWebhook;
   sentinelLogRepo: SentinelLogRepository;
   actionExecutionsRepo: ActionExecutionsRepository;
   sessionRepository: SessionRepository;
