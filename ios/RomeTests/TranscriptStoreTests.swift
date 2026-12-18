@@ -526,6 +526,12 @@ final class FakeBackend: RomeBackend {
         guard let answer else { throw APIError.network }
         return answer
     }
+    var grants: [VaultGrant] = []
+    var grantFailure: VaultFailure?
+    func grantVault(_ request: VaultGrant, pin: String) async throws {
+        grants.append(request)
+        if let grantFailure { throw grantFailure }
+    }
     /// What a decision on an approval fails with; nil lets it through.
     var resolveError: APIError? = .network
     var resolved: [String] = []
