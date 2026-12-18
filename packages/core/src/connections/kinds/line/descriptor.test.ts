@@ -159,6 +159,9 @@ describe("the LINE kind", () => {
   it("holds one account per Rome, so it offers no other account", () => {
     expect(createLineDescriptor({ webhookUrl: async () => null }).severalAccounts).toBeFalsy();
   });
+  it("is finished on the dashboard, whose form asks for the channel's id and secret", () => {
+    expect(createLineDescriptor({ webhookUrl: async () => null }).finishesOn).toBe("web");
+  });
 });
 
 describe("the LINE talker", () => {

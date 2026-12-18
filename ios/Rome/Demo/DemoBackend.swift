@@ -1191,8 +1191,10 @@ final class DemoBackend: RomeBackend {
         ("telegram", "Telegram", "brand:telegram", "connection", "dashboard"),
         ("line", "LINE", nil, "connection", "dashboard"),
         ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
-        ("discord_app", "Discord", nil, "connection", "oauth"),
-        ("whatsapp", "WhatsApp", nil, "connection", "unavailable"),
+        ("discord_app", "Discord", nil, "connection", "dashboard"),
+        ("linkedin", "LinkedIn", nil, "connection", "dashboard"),
+        ("whatsapp", "WhatsApp", nil, "connection", "computer"),
+        ("shopify", "Shopify", nil, "connection", "computer"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
         ("slack", "Slack", "brand:slack", "composio", "composio"),
@@ -1349,7 +1351,13 @@ final class DemoBackend: RomeBackend {
         }
         let urls = DemoServiceMarks.urls(entry.icon)
         let worst = accounts.compactMap { $0["status"] }.max { rank($0) < rank($1) } ?? .null
+        let managed: JSONValue = switch entry.kind {
+        case "dashboard": .string("web")
+        case "computer": .string("computer")
+        default: .null
+        }
         return .object([
+            "finishesOn": managed,
             "kind": .string(kind),
             "name": .string(entry.label),
             "icon": .object(["url": urls.light.map(JSONValue.string) ?? .null, "darkUrl": urls.dark.map(JSONValue.string) ?? .null]),

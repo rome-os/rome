@@ -334,4 +334,23 @@ describe("the Discord gateway Worker and Rome Cloud, as the instance calls them"
       users: [{ userId: "7", createdAt: 11 }],
     });
   });
+
+  it("refuses an answer without both lists, so no status reads it as bound nowhere", async () => {
+    for (const body of [
+      {},
+      { servers: [] },
+      null,
+      { servers: [{ serverName: "Lab" }], users: [] },
+    ]) {
+      const refused = await answering(200, body)
+        .cloud.bindings()
+        .catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(DiscordAppRefused);
+      expect(isDiscordAppCredentialError(refused)).toBe(false);
+    }
+    expect(await answering(200, { servers: [], users: [] }).cloud.bindings()).toEqual({
+      servers: [],
+      users: [],
+    });
+  });
 });

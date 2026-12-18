@@ -16,7 +16,7 @@ import type {
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
-import type { ChatLink, NeededSetting } from "@rome/api-types/connection-kinds";
+import type { ChatLink, FinishesOn, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -446,6 +446,10 @@ export interface Talker extends TalkFeatures {
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
   neededSettings?(): NeededSetting[];
+  /** True while a read of the talker's settings on the platform has not
+   *  answered, so `neededSettings` may change within seconds and the account
+   *  is marked as being checked. Absent means never. */
+  checking?(): boolean;
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */
@@ -560,6 +564,15 @@ export interface ConnectionDescriptor {
    *  keeps working. Clients draw the list as core answers it and filter
    *  nothing. Vocabulary: docs/design/connections.md. */
   unlisted?: boolean;
+  /** Where connecting this kind is finished when not every client can:
+   *  `"web"` when only the dashboard finishes it, as a setup that asks for a
+   *  form or Rome's browser, or an account of use only after a step on the
+   *  dashboard's page; `"computer"` when the dashboard must be on a device
+   *  apart from the phone, as a QR code the phone's own app scans. The
+   *  Connections list says so on the kind, so the iOS app neither starts a
+   *  setup it cannot finish nor disconnects what it cannot connect. Absent,
+   *  any client finishes it. Vocabulary: docs/design/connections.md. */
+  finishesOn?: FinishesOn;
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
    *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */

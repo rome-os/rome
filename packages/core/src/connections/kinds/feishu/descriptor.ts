@@ -564,6 +564,8 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   return {
     connectionKind: "feishu",
     label: "Feishu",
+    // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
+    finishesOn: "web",
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (wiring/connection-kinds.test.ts names it).
     intro: {

@@ -1,3 +1,4 @@
+import type { FinishesOn } from "@rome/api-types/connection-kinds";
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
 import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
 import { GMAIL_INTRO, GMAIL_SUGGESTION } from "../gmail/suggestion.js";
@@ -23,6 +24,9 @@ export interface OAuthProviderDescriptor {
   suggestion?: ConnectionSuggestion;
   /** What the guardian can say once it is connected. */
   intro?: ConnectionIntro;
+  /** Where connecting it is finished when not every client can
+   *  (`ConnectionDescriptor.finishesOn`). */
+  finishesOn?: FinishesOn;
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
@@ -52,6 +56,9 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "shopify",
     label: "Shopify",
     description: "Products, inventory, and orders in your Shopify store.",
+    // Shopify's install comes back to the dashboard's own signed-in page,
+    // in a new browser tab, which a phone's app opens signed out.
+    finishesOn: "computer",
   },
   microsoft: {
     id: "microsoft",

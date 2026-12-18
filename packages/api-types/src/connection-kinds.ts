@@ -45,6 +45,12 @@ export type ConnectionStatus =
   | { state: "needs-setup"; settings: NeededSetting[] }
   | { state: "broken"; reason: BrokenReason };
 
+/** Where a connection is finished when not every client can: `"web"` on the
+ *  dashboard, which a phone can open too, as for a setup that asks for a
+ *  form; `"computer"` on the dashboard from a device apart from the phone,
+ *  as for a QR code the phone's own app must scan. */
+export type FinishesOn = "web" | "computer";
+
 /** How a client starts connecting: POST `start`, or why this Rome cannot. */
 export type ConnectStart = { start: string } | { unavailable: string };
 
@@ -96,6 +102,12 @@ export interface KindEntry {
   connect: ConnectStart | null;
   /** Another kind that reaches the same account, offered under this one. */
   otherWays?: KindEntry[];
+  /** Where accounts of the kind are connected and managed when not every
+   *  client can: a client that cannot finish connecting one, as the iOS app,
+   *  neither connects, reconnects nor disconnects one itself, and sends the
+   *  guardian to the dashboard. A client meets a value it does not know as
+   *  no mark. Absent, any client does all of it. */
+  finishesOn?: FinishesOn;
   accounts: AccountEntry[];
   /** What a connection of the kind lets the agent do; absent for a kind
    *  Rome says nothing of, such as a service through Composio. */

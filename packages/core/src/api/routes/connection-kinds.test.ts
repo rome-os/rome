@@ -146,6 +146,29 @@ describe("kindEntries", () => {
     });
   });
 
+  it("says where a kind is connected and managed when not every client can", () => {
+    const rules = {
+      ...noExcludes,
+      finishesOn: (kind: string) =>
+        kind === "line"
+          ? ("web" as const)
+          : kind === "whatsapp"
+            ? ("computer" as const)
+            : undefined,
+    };
+    const [line, whatsapp, gmail] = kindEntries(
+      [account("line", "l1", broken), view("whatsapp"), account("google", "g1", working)],
+      rules,
+    );
+    // Kept on a kind with no connect left to mark, and not on its starts.
+    expect(line!.connect).toBeNull();
+    expect(line!.finishesOn).toBe("web");
+    expect(line!.accounts[0]!.reconnect).toEqual({ start: "/api/connections/l1/start" });
+    expect(whatsapp!.finishesOn).toBe("computer");
+    expect(whatsapp!.connect).toEqual({ start: "/api/connections/whatsapp/start" });
+    expect(gmail).not.toHaveProperty("finishesOn");
+  });
+
   it("marks an account Rome is still asking the platform about, and only that one", () => {
     const [app] = kindEntries(
       [account("github_app", "a1", working, { checking: true })],

@@ -1,7 +1,12 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../../errors.js";
 import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../types.js";
-import { createDiscordAppDescriptor, makeDiscordAppSetup } from "./descriptor.js";
+import {
+  ADD_TO_SERVER,
+  createDiscordAppDescriptor,
+  makeDiscordAppSetup,
+  SERVERS_RECHECK_MS,
+} from "./descriptor.js";
 import type { DiscordAppCloud } from "./worker.js";
 import { DiscordAppRefused } from "./worker.js";
 
@@ -216,5 +221,125 @@ describe("Rome's Discord bot connection", () => {
     expect(await reader?.(unsigned)).toBe("not_mine");
     await talker.stop();
     expect(reader).toBeUndefined();
+  });
+
+  it("needs adding to a server while it is bound nowhere, and works once it is in one", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let servers: Array<{ serverId: string; serverName: string; createdAt: number }> = [];
+    let users: Array<{ userId: string; createdAt: number }> = [];
+    let down = false;
+    const bindings = rs.fn(async () => {
+      if (down) throw new Error("Worker unreachable");
+      return { servers, users };
+    });
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ bindings }),
+      depositUrl: async () => "https://ingest.test/h/a.b",
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    let now = 1_000_000;
+    const clock = rs.spyOn(Date, "now").mockImplementation(() => now);
+    const recheck = async (expected: unknown) => {
+      now += SERVERS_RECHECK_MS + 1;
+      const before = bindings.mock.calls.length;
+      talker.neededSettings?.();
+      await rs.waitFor(() => expect(bindings.mock.calls.length).toBe(before + 1));
+      await rs.waitFor(() => expect(talker.neededSettings?.()).toEqual(expected));
+    };
+    try {
+      talker.start(
+        () => Promise.resolve(),
+        () => {},
+      );
+      await rs.waitFor(() => expect(bindings).toHaveBeenCalledTimes(1));
+      await rs.waitFor(() => expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]));
+      // Within the recheck window a status read asks the Worker nothing more.
+      expect(bindings).toHaveBeenCalledTimes(1);
+      // A person's direct messages are enough to hear something.
+      users = [{ userId: "7", createdAt: 1 }];
+      await recheck([]);
+      users = [];
+      servers = [{ serverId: "5", serverName: "Wall Street", createdAt: 1 }];
+      await recheck([]);
+      // The last server removed shows within the recheck, not the reread.
+      servers = [];
+      await recheck([ADD_TO_SERVER]);
+      // A Worker that cannot say keeps the last answer.
+      down = true;
+      await recheck([ADD_TO_SERVER]);
+    } finally {
+      clock.mockRestore();
+      await talker.stop();
+    }
+  });
+
+  it("is being checked until the Worker first says where it is bound", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let answer: (value: { servers: never[]; users: never[] }) => void = () => {};
+    const bindings = rs.fn(
+      () => new Promise<{ servers: never[]; users: never[] }>((resolve) => (answer = resolve)),
+    );
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ bindings }),
+      depositUrl: async () => null,
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    expect(talker.checking?.()).toBe(false);
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    await rs.waitFor(() => expect(bindings).toHaveBeenCalledTimes(1));
+    expect(talker.checking?.()).toBe(true);
+    answer({ servers: [], users: [] });
+    await rs.waitFor(() => expect(talker.checking?.()).toBe(false));
+    expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]);
+    await talker.stop();
+  });
+
+  it("never faults the grant from a status read the Worker refuses", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    const faults: unknown[] = [];
+    const bindings = rs.fn(async () => {
+      throw new DiscordAppRefused("not_enrolled", "This Rome is not enrolled.", 401);
+    });
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ bindings }),
+      depositUrl: async () => null,
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    talker.start(
+      () => Promise.resolve(),
+      (fault) => faults.push(fault),
+    );
+    await rs.waitFor(() => expect(bindings).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(faults).toEqual([]);
+    expect(talker.neededSettings?.()).toEqual([]);
+    await talker.stop();
   });
 });

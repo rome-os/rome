@@ -426,6 +426,7 @@ export function makeOAuthProviderDescriptor(
     // What the provider's own definition declares for once it is connected.
     ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
+    ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     capabilities: CORE_ONLY_ACTORS[provider]
       ? { actor: { build: CORE_ONLY_ACTORS[provider] } }
       : {},
