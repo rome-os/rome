@@ -480,10 +480,56 @@ describe("the Slack app's channels in chat settings", () => {
     );
   }
 
-  it("offers no reactions, which the Slack gateway Worker does not make", () => {
-    const talker = channelTalker(async () => ({ channels: [] }));
-    expect(talker).toBeDefined();
+  it("reacts through the Worker, and takes no reaction once Slack refuses the app's reactions", async () => {
+    const addReaction = rs.fn<SlackAppWebApi["addReaction"]>(async () => {});
+    const talker = descriptor({ api: fakeApi({ addReaction }) }).capabilities.talker?.build(
+      { material: MATERIAL, expiresAt: "never" },
+      kit().kit,
+    );
+
+    await talker?.reactions?.add("C_NEWS" as never, "1.0", "👀");
+    expect(addReaction).toHaveBeenCalledWith(
+      "T_A",
+      { channel: "C_NEWS", timestamp: "1.0", name: "eyes" },
+      expect.anything(),
+    );
+
+    // Any other refusal leaves reactions on.
+    addReaction.mockRejectedValueOnce(new SlackApiError("message_not_found"));
+    await expect(talker?.reactions?.add("C_NEWS" as never, "2.0", "👀")).rejects.toThrow();
+    expect(talker?.reactions).toBeDefined();
+
+    // A workspace approved before the app asked for reactions:write.
+    addReaction.mockRejectedValueOnce(new SlackApiError("missing_scope"));
+    await expect(talker?.reactions?.add("C_NEWS" as never, "3.0", "😂")).rejects.toThrow();
     expect(talker?.reactions).toBeUndefined();
+  });
+
+  it("takes no reaction once the Worker refuses Slack's reaction calls", async () => {
+    const talker = descriptor({
+      api: fakeApi({
+        removeReaction: async () => {
+          throw new SlackApiError("method_not_allowed");
+        },
+      }),
+    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+
+    await expect(talker?.reactions?.remove("C_NEWS" as never, "1.0", "👀")).rejects.toThrow();
+    expect(talker?.reactions).toBeUndefined();
+  });
+
+  it("reads a refused token on a reaction as the credential Slack no longer takes", async () => {
+    const talker = descriptor({
+      api: fakeApi({
+        addReaction: async () => {
+          throw new SlackApiError("token_revoked");
+        },
+      }),
+    }).capabilities.talker?.build({ material: MATERIAL, expiresAt: "never" }, kit().kit);
+
+    await expect(talker?.reactions?.add("C_NEWS" as never, "1.0", "👀")).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 
   it("lists the channels the app is a member of by name, and finds one by part of it", async () => {
