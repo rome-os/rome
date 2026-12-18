@@ -54,6 +54,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -597,6 +598,11 @@ private fun TranscriptRowView(
     showsHint: Boolean = true,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    fun openOnWeb() {
+        val main = workspace.chats.value.any { it.main && it.id == store.sessionId }
+        openInTab(context, approvalPage(workspace.api.originUrl, store.sessionId, main))
+    }
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
     when (row) {
         is TranscriptRow.Time -> TimeLine(row.at)
@@ -622,9 +628,9 @@ private fun TranscriptRowView(
         // An archived chat reads only: no Back to default.
         is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web))
-        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
-        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
-        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
+        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store, ::openOnWeb) }
         is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
         is TranscriptRow.RoutineDraft -> Box(card) { RoutineDraftCard(row.part, store, workspace.api) }
         is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)

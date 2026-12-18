@@ -37,8 +37,8 @@ data class ApprovalPart(
     val title: String,
     val summary: String?,
     val fields: List<Pair<String, String>>,
-    /** Set by Rome when a task's wait ran out (`rome:task-ended`) or its task stopped (`rome:task-stopped`). */
-    val resolvedBy: String?,
+    val status: ApprovalStatus? = null,
+    val needsPin: Boolean = false,
 )
 
 /**
@@ -165,7 +165,8 @@ sealed interface Part {
                 title = title?.takeIf { it.isNotBlank() } ?: actionTitle(value.str("actionName")),
                 summary = summary,
                 fields = fields,
-                resolvedBy = value.str("resolvedBy"),
+                status = ApprovalStatus.shown(value.str("status"), value.str("resolvedBy")),
+                needsPin = value.str("actionName") == "system:vault_apply",
             )
         }
 

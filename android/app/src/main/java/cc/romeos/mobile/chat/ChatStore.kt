@@ -2,7 +2,6 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.net.ApiException
-import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.Connectivity
@@ -915,14 +914,13 @@ class ChatStore(
         }
     }
 
-    /** Approves or rejects, then reads the page again so the card shows the outcome. */
-    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = try {
-        api.resolveApproval(id, approve)
-        refresh()
-        true
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        false
+    private val approvals = mutableMapOf<String, Approval>()
+    private val reconnects = MutableStateFlow(0)
+
+    internal fun approval(id: String): Approval = approvals.getOrPut(id) {
+        Approval(scope, reconnects, { api.approval(id) }, { api.resolveApproval(id, it) }) {
+            if (!stopped) refresh()
+        }
     }
 
     private val _routineCards = MutableStateFlow(RoutineCards())
@@ -980,9 +978,6 @@ class ChatStore(
             _routineCards.update { it.copy(turningOn = it.turningOn - id) }
         }
     }
-
-    /** Whether an approval is answered; null when the instance cannot say now. */
-    suspend fun approval(id: String): ApprovalRecord? = runCatching { api.approval(id) }.getOrNull()
 
     /** A card's `bind`: a GET in the app's own API, as JSON. */
     suspend fun appRead(appId: String, path: String): JsonElement? =
@@ -1044,6 +1039,7 @@ class ChatStore(
             is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
             // A reconnect may follow a change of the default made elsewhere: whether the chat is pinned is read again too.
             LiveEvent.Reconnected -> {
+                reconnects.value++
                 refresh()
                 readChat()
             }

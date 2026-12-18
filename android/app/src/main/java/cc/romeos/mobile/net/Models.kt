@@ -177,13 +177,14 @@ data class RoutineRef(
     val enabled: Boolean? = null,
 )
 
-/** `GET /approvals/:id`: whether an approval is answered. A stored `approval_card` part always says `pending`. */
+/** `GET /approvals/:id`: the decision and the state of its execution. */
 @Serializable
 data class ApprovalRecord(
     val id: String,
     val status: String,
     val executionState: String? = null,
     val executionError: String? = null,
+    val resolvedBy: String? = null,
 )
 
 /** `GET /voice-input`. */
