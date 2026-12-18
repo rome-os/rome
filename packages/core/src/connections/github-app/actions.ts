@@ -50,6 +50,7 @@ export interface GithubAppWatch {
 /** Where the watches are kept, so they can be renewed: the gateway keeps one for a day. */
 export interface GithubAppWatchStore {
   keys(): string[];
+  resolve(repo: string): GithubAppWatch | undefined;
   get(repo: string): GithubAppWatch | undefined;
   put(watch: GithubAppWatch): void;
   remove(repo: string): void;
@@ -189,11 +190,13 @@ export function registerGithubAppActions(
     if (depositUrl && depositSecret) {
       const canonical = typeof body?.repo === "string" ? body.repo : repo;
       const followedAs = input.followedAs ?? repo;
-      options.watches.put(
-        canonical.toLowerCase() === followedAs.toLowerCase()
-          ? { repo: canonical }
-          : { repo: followedAs, gatewayRepo: canonical },
-      );
+      if (canonical.toLowerCase() === followedAs.toLowerCase()) {
+        options.watches.put({ repo: canonical });
+      } else {
+        options.watches.put({ repo: followedAs, gatewayRepo: canonical });
+        // A follow under the new name may have arrived before this renewal.
+        options.watches.remove(canonical);
+      }
       release ??= options.claimMailbox();
     }
     return { status: "ok", data: body ?? {} };
@@ -216,17 +219,15 @@ export function registerGithubAppActions(
       const { repo, dryRun, stop } = parsed.data;
       if (stop) {
         return inTurn(async () => {
-          const result = await call({
-            kind: "stop",
-            repo: options.watches.get(repo)?.gatewayRepo ?? repo,
-          });
+          const watch = options.watches.resolve(repo);
+          const result = await call({ kind: "stop", repo: watch?.gatewayRepo ?? repo });
           // Not connected by repository, nothing at the gateway is left to stop,
           // and a later reconnect must not bring the repository back.
           const gone =
             result.status === "ok" ||
             (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
           if (gone) {
-            options.watches.remove(repo);
+            options.watches.remove(watch?.repo ?? repo);
             if (!options.watches.keys().length) {
               release?.();
               release = undefined;
@@ -236,7 +237,14 @@ export function registerGithubAppActions(
         });
       }
       if (dryRun) return call({ kind: "check", repo });
-      return inTurn(() => call({ kind: "watch", repo }));
+      return inTurn(() => {
+        const watch = options.watches.resolve(repo);
+        return call({
+          kind: "watch",
+          repo: watch?.gatewayRepo ?? repo,
+          followedAs: watch?.repo ?? repo,
+        });
+      });
     },
   });
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { GithubAppWatch, GithubAppWatchStore } from "../../connections/github-app/actions.js";
 import type { DrizzleDb } from "../index.js";
 import { watchState } from "../schema.js";
@@ -24,6 +24,23 @@ export class GithubAppWatches implements GithubAppWatchStore {
   get(repo: string): GithubAppWatch | undefined {
     return this.db.select({ value: watchState.value }).from(watchState).where(byRepo(repo)).get()
       ?.value as GithubAppWatch | undefined;
+  }
+
+  // Only explicit follow/stop requests need an alias lookup. Renewal uses the primary key.
+  resolve(repo: string): GithubAppWatch | undefined {
+    return (
+      this.get(repo) ??
+      (this.db
+        .select({ value: watchState.value })
+        .from(watchState)
+        .where(
+          and(
+            github,
+            sql`lower(json_extract(${watchState.value}, '$.gatewayRepo')) = ${keyOf(repo)}`,
+          ),
+        )
+        .get()?.value as GithubAppWatch | undefined)
+    );
   }
 
   put(watch: GithubAppWatch): void {

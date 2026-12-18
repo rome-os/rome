@@ -273,6 +273,34 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("coalesces a follow by the new name and also stops by that name", async () => {
+    const s = setup({
+      kept: [{ repo: "acme/old" }],
+      answer: { status: 200, body: { repo: "Acme/New" } },
+    });
+    await s.renew();
+    await s.run({ repo: "acme/new" });
+    expect(s.kept()).toEqual([{ repo: "acme/old", gatewayRepo: "Acme/New" }]);
+    await s.run({ repo: "ACME/New", stop: true });
+    expect(s.kept()).toEqual([]);
+    expect(s.release).toHaveBeenCalledTimes(1);
+    s.fetchImpl.mockClear();
+    await s.renew();
+    expect(s.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("merges a new-name follow that preceded renewal of the old name", async () => {
+    const s = setup({
+      kept: [{ repo: "acme/old" }],
+      answer: { status: 200, body: { repo: "Acme/New" } },
+    });
+    await s.run({ repo: "acme/new" });
+    await s.renew();
+    expect(s.kept()).toHaveLength(1);
+    await s.run({ repo: "acme/old", stop: true });
+    expect(s.kept()).toEqual([]);
+  });
+
   it("never sends a watch again that a stop ended during a renewal pass", async () => {
     const kept = ["acme/a", "acme/b"].map((repo) => ({
       repo,
