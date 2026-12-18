@@ -762,6 +762,44 @@ describe("subscriptions", () => {
     expect(owed().map((row) => row.attempts)).toEqual(answer === "taken" ? [] : [1]);
   });
 
+  it("commits ready answers together without waiting for a slower handler", async () => {
+    const slow = deferred<DeliveryAnswer>();
+    events.subscribe(topic, "sub").attach(({ id }) => (id === "slow" ? slow.promise : "taken"));
+    publish("first");
+    publish("slow");
+    publish("third");
+    const writes = rs.spyOn(test.db, "transaction");
+    await settle();
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(owed().map((row) => row.seq)).toEqual([2]);
+    expect(kept().map((row) => row.data)).toEqual([{}, { subject: "slow" }, {}]);
+    slow.resolve("taken");
+    await settle();
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(owed()).toEqual([]);
+  });
+
+  it("rolls back the batch and retries writes separately without repeating handlers", async () => {
+    const handle = rs.fn(() => "taken" as const);
+    events.subscribe(topic, "sub").attach(handle);
+    publish("one");
+    publish("two");
+    test.db.run(
+      sql.raw(
+        "CREATE TRIGGER fail_second BEFORE DELETE ON event_deliveries WHEN OLD.seq=2 BEGIN SELECT RAISE(ABORT,'busy'); END",
+      ),
+    );
+    await settle();
+    expect(owed()).toHaveLength(2);
+    expect(kept().map((row) => row.data)).toEqual([{ subject: "one" }, { subject: "two" }]);
+    await rs.advanceTimersByTimeAsync(100);
+    expect(owed().map((row) => row.seq)).toEqual([2]);
+    test.db.run(sql.raw("DROP TRIGGER fail_second"));
+    await rs.advanceTimersByTimeAsync(200);
+    expect(owed()).toEqual([]);
+    expect(handle).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps failed answer writes in flight across wakes and abandons them on detach", async () => {
     const sub = events.subscribe(topic, "sub");
     const seen: string[] = [];

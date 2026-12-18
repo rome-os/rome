@@ -4,7 +4,30 @@ import { eventDeliveries as owed, events } from "../schema.js";
 
 const matches = (name: string, seq: number) => and(eq(owed.subscription, name), eq(owed.seq, seq));
 
+type AnswerTx = Pick<DrizzleDb, "update" | "delete" | "select">;
+
+function prepareFinish(tx: AnswerTx) {
+  const seq = sql.placeholder("seq");
+  const remove = tx
+    .delete(owed)
+    .where(and(eq(owed.subscription, sql.placeholder("name")), eq(owed.seq, seq)))
+    .prepare();
+  const clear = tx
+    .update(events)
+    .set({ data: {} })
+    .where(
+      and(
+        eq(events.seq, seq),
+        notExists(tx.select({ seq: owed.seq }).from(owed).where(eq(owed.seq, seq))),
+      ),
+    )
+    .prepare();
+  return { remove, clear };
+}
+
 export class EventDeliveriesRepository {
+  private statements?: ReturnType<typeof prepareFinish>;
+
   constructor(private readonly db: DrizzleDb) {}
 
   topic(name: string) {
@@ -49,10 +72,7 @@ export class EventDeliveriesRepository {
   /** Retry a busy database asynchronously so lock waits never stack up
    * across concurrent answers. BEGIN IMMEDIATE takes the
    * write lock before the final deadline check. No await may split this scope. */
-  private writeAnswer(
-    deadline: number,
-    write: (tx: Pick<DrizzleDb, "update" | "delete" | "select">) => void,
-  ) {
+  private writeAnswer(deadline: number, write: (tx: AnswerTx) => void) {
     const previous = this.db.get<{ timeout: number }>(sql`PRAGMA busy_timeout`).timeout;
     try {
       this.db.get(sql`PRAGMA busy_timeout = 0`);
@@ -67,18 +87,12 @@ export class EventDeliveriesRepository {
     }
   }
 
-  finish(name: string, seq: number, deadline: number) {
+  finish(name: string, seqs: readonly number[], deadline: number) {
     this.writeAnswer(deadline, (tx) => {
-      if (!tx.delete(owed).where(matches(name, seq)).run().changes) return;
-      tx.update(events)
-        .set({ data: {} })
-        .where(
-          and(
-            eq(events.seq, seq),
-            notExists(tx.select({ seq: owed.seq }).from(owed).where(eq(owed.seq, seq))),
-          ),
-        )
-        .run();
+      const { remove, clear } = (this.statements ??= prepareFinish(tx));
+      for (const seq of seqs) {
+        if (remove.run({ name, seq }).changes) clear.run({ seq });
+      }
     });
   }
 
