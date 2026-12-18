@@ -17,14 +17,16 @@ export const outlookMessage = z.looseObject({
 });
 
 /** The same message in another mailbox is a different event. Graph addresses can change. */
-export function mailIdentity(topic: string, payload: unknown): { id?: string } {
+export function mailIdentity(topic: string, payload: unknown): { id?: string } | null {
   if (topic === GMAIL_NEW_MESSAGE_EVENT) {
-    const mail = gmailMessage.parse(payload);
-    return { id: messageKey(mail.emailAddress, mail.messageId) };
+    const mail = gmailMessage.safeParse(payload);
+    if (!mail.success) return null;
+    return { id: messageKey(mail.data.emailAddress, mail.data.messageId) };
   }
   if (topic === OUTLOOK_NEW_MESSAGE_EVENT) {
-    const mail = outlookMessage.parse(payload);
-    return { id: messageKey(mail.mailboxId, mail.messageId) };
+    const mail = outlookMessage.safeParse(payload);
+    if (!mail.success) return null;
+    return { id: messageKey(mail.data.mailboxId, mail.data.messageId) };
   }
   return {};
 }

@@ -92,11 +92,17 @@ export async function publishPendingEvents(
     }
     try {
       const payload = busPayload(event);
+      const identity = mailIdentity(event.topic, payload);
+      if (!identity) {
+        await repo.abandon(event.eventId);
+        log.error("gave up publishing event to bus", { ...fields, reason: "invalid mail payload" });
+        continue;
+      }
       await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
-        ...mailIdentity(event.topic, payload),
+        ...identity,
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;

@@ -261,7 +261,7 @@ describe("publishPendingEvents", () => {
     );
   }
 
-  it("does not publish malformed mail read from the outbox", async () => {
+  it("abandons malformed mail and publishes the next event in the same pass", async () => {
     const { calls, run } = recordingRunAction();
     await harness.repo.insertEventIfAbsent({
       eventId: "missing-mailbox",
@@ -271,8 +271,15 @@ describe("publishPendingEvents", () => {
       receivedAt,
       payloadJson: JSON.stringify({ emailAddress: "a@example.org", messageId: "m" }),
     });
-    await publishPendingEvents(harness.repo, run, silentLog());
-    expect(calls).toEqual([]);
+    await store("good", at(1));
+    const log = silentLog();
+    await publishPendingEvents(harness.repo, run, log, () => at(2));
+    expect(log.error).toHaveBeenCalledWith(
+      "gave up publishing event to bus",
+      expect.objectContaining({ reason: "invalid mail payload" }),
+    );
+    expect(calls.map((c) => c.args.name)).toEqual(["provider:event:gmail.gmail_new_gmail_message"]);
+    expect(await harness.repo.claimNextUnpublished(at(3600000))).toBeNull();
   });
 
   it("identifies mail by a stable mailbox and the exact message id", async () => {
