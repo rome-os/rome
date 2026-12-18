@@ -221,8 +221,8 @@ import {
   TURN_RESUME_MAX_DELAY_MS,
 } from "@/lib/chat-sse";
 import {
-  inUnloadedHistory,
   mergeChatMessage,
+  mergeLiveMessage,
   mergeLatestMessagePage,
   startsNewHistory,
 } from "@/lib/chat-message-merge";
@@ -327,6 +327,9 @@ const chatMessageSchema: z.ZodType<ChatMessage> = z.object({
   chatThreadId: z.string().nullable().optional(),
 });
 
+/** `message_insert`: a message, and whether the server rewrote it in place. */
+const liveMessageSchema = chatMessageSchema.and(z.object({ rewritten: z.boolean().optional() }));
+
 const sessionNameSchema = z.object({
   sessionId: z.string(),
   name: z.string(),
@@ -344,7 +347,8 @@ const messageWritingSchema: z.ZodType<MessageWritingEvent> = z.object({
 
 interface ChatSessionEventsProps {
   sessionId: string;
-  onMessageInsert: (sessionId: string, message: ChatMessage) => void;
+  /** A live message; `rewritten` when the server rewrote one in place. */
+  onMessageInsert: (sessionId: string, message: ChatMessage, rewritten: boolean) => void;
   /** The Concierge changed the reaction on a guardian message of its chat. */
   onMessageReaction?: (event: z.infer<typeof messageReactionSchema>) => void;
   /** Rome changed the status on a guardian message of a Concierge chat. */
@@ -373,8 +377,8 @@ function ChatSessionEvents({
     chatSessionTopic(sessionId),
     {
       message_insert: {
-        schema: chatMessageSchema,
-        fn: (message) => onMessageInsert(sessionId, message),
+        schema: liveMessageSchema,
+        fn: ({ rewritten, ...message }) => onMessageInsert(sessionId, message, rewritten === true),
       },
       session_name: {
         schema: sessionNameSchema,
@@ -1700,11 +1704,11 @@ export function Chat({
   // Turns a provider card explains: their end shows no error banner.
   const cardedTurnsRef = useRef(new Set<string>());
   const handleMessageInsert = useCallback(
-    (sid: string, message: ChatMessage) => {
+    (sid: string, message: ChatMessage, rewritten: boolean) => {
       if (message.sessionId !== sid) return;
       // A message rewritten in history not loaded yet shows when its page does.
       const held = messagesRef.current.get(sid) ?? [];
-      if (inUnloadedHistory(held, message, olderRef.current.hasOlder(sid))) return;
+      if (rewritten && !held.some((one) => one.id === message.id)) return;
       // A provider failure card says why the turn stopped and what to do, so
       // the composer's error banner would only repeat it.
       if (message.content.includes('"provider_failure"')) {
@@ -1714,7 +1718,7 @@ export function Chat({
       setMessages((prev) => {
         const next = new Map(prev);
         const existing = next.get(sid) ?? [];
-        next.set(sid, mergeChatMessage(existing, message));
+        next.set(sid, mergeLiveMessage(existing, message, rewritten));
         return next;
       });
       if (sid === mainSessionIdRef.current) chain.onLive(message);
