@@ -112,6 +112,41 @@ describe("subscriptions", () => {
     expect(owed().map((r) => r.nextAttemptAt.getTime())).toEqual([Date.now(), Date.now()]);
   });
 
+  it("retries concurrent answers without blocking on a writer before shutdown", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "rome-busy-"));
+    const open = createTestDbFile(join(folder, "db.sqlite"));
+    const first = open();
+    const writer = open();
+    const bus = new Events(first.db);
+    const gate = deferred<DeliveryAnswer>();
+    const handle = rs.fn(() => gate.promise);
+    try {
+      first.sqlite.pragma("busy_timeout=400");
+      bus.subscribe(topic, "sub").attach(handle);
+      for (const id of ["1", "2", "3"])
+        bus.publish(topic, { id, publisher: "connector", data: {} });
+      await settle();
+      writer.sqlite.exec("BEGIN IMMEDIATE");
+      const start = wallTime();
+      gate.resolve("taken");
+      await settle();
+      const elapsed = wallTime() - start;
+      writer.sqlite.exec("ROLLBACK");
+      expect(first.sqlite.pragma("busy_timeout", { simple: true })).toBe(400);
+      await rs.advanceTimersByTimeAsync(500);
+      expect(first.db.select().from(eventDeliveries).all()).toEqual([]);
+      expect(handle).toHaveBeenCalledTimes(3);
+      expect(elapsed).toBeLessThan(600);
+    } finally {
+      writer.close();
+      const done = bus.stop();
+      await rs.advanceTimersByTimeAsync(30001);
+      await done;
+      first.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     "taken",
     "not_yet",

@@ -47,14 +47,13 @@ export class EventDeliveriesRepository {
     return this.db.select().from(events).where(eq(events.seq, seq)).get();
   }
 
-  /** During shutdown, retry a busy database asynchronously so a synchronous
-   * lock wait cannot consume the remaining time. BEGIN IMMEDIATE takes the
+  /** Retry a busy database asynchronously so lock waits never stack up
+   * across concurrent answers. BEGIN IMMEDIATE takes the
    * write lock before the final deadline check. No await may split this scope. */
   private writeAnswer(
     deadline: number,
     write: (tx: Pick<DrizzleDb, "update" | "delete" | "select">) => void,
   ) {
-    if (!Number.isFinite(deadline)) return this.db.transaction(write, { behavior: "immediate" });
     const previous = this.db.get<{ timeout: number }>(sql`PRAGMA busy_timeout`).timeout;
     try {
       this.db.get(sql`PRAGMA busy_timeout = 0`);

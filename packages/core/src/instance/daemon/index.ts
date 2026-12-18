@@ -219,6 +219,7 @@ class ManagedServiceRunner {
     readonly name: ManagedServiceName,
     private readonly command: ServiceCommand,
     private readonly healthTimeoutMs: number,
+    private readonly shutdown: AbortSignal,
     private readonly onUnexpectedExit: (service: ManagedServiceName) => void,
   ) {}
 
@@ -241,7 +242,7 @@ class ManagedServiceRunner {
 
   /** Spawns the service and resolves once it answers healthy. `onSpawned` runs right after the spawn. */
   async start(reason: string, onSpawned?: () => void): Promise<void> {
-    if (this.child) {
+    if (this.shutdown.aborted || this.child) {
       return;
     }
 
@@ -284,9 +285,11 @@ class ManagedServiceRunner {
 
     try {
       await this.waitUntilHealthy();
+      if (this.shutdown.aborted) return;
       this.state = "running";
       log.info("service is healthy", { service: this.name });
     } catch (error) {
+      if (this.shutdown.aborted) return;
       this.state = "unhealthy";
       await this.stop(`${reason}:startup_failed`);
       throw error;
@@ -316,6 +319,7 @@ class ManagedServiceRunner {
   }
 
   async restart(reason: string): Promise<void> {
+    if (this.shutdown.aborted) return;
     this.restartCount += 1;
     this.lastRestartAt = new Date().toISOString();
     this.state = "restarting";
@@ -341,7 +345,7 @@ class ManagedServiceRunner {
     this.lastHealthCheckAt = new Date().toISOString();
     try {
       const response = await fetch(this.command.healthUrl, {
-        signal: AbortSignal.timeout(this.healthTimeoutMs),
+        signal: AbortSignal.any([this.shutdown, AbortSignal.timeout(this.healthTimeoutMs)]),
       });
       if (!response.ok) {
         this.lastUnhealthyAt = new Date().toISOString();
@@ -372,7 +376,7 @@ class ManagedServiceRunner {
       if (await withTracingSuppressed(() => this.probeHealth())) {
         return;
       }
-      await delay(START_HEALTH_POLL_MS);
+      await delay(START_HEALTH_POLL_MS, undefined, { signal: this.shutdown });
     }
     throw new Error(`${this.name} did not become healthy within ${this.command.startTimeoutMs}ms`);
   }
@@ -395,6 +399,7 @@ export class HealthCheckDaemon {
   private server: Server | null = null;
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
   private activeActionCount = 0;
+  private readonly shutdown = new AbortController();
   private healthCheckPending = false;
   private readonly operationMutex = new Mutex();
   private startedAt = Date.now();
@@ -411,6 +416,7 @@ export class HealthCheckDaemon {
           startTimeoutMs: ROME_START_TIMEOUT_MS,
         },
         this.config.healthTimeoutMs,
+        this.shutdown.signal,
         (service) => {
           void this.scheduleUnexpectedExitRecovery(service);
         },
@@ -422,12 +428,14 @@ export class HealthCheckDaemon {
     this.startedAt = Date.now();
     await this.startHttpServer();
     await this.services.rome.start("startup", options.onRomeSpawned);
+    if (this.shutdown.signal.aborted) return;
     try {
       await this.hostFilesystem.restore();
     } catch (error) {
       log.error("failed to restore host filesystem mounts", { error });
     }
 
+    if (this.shutdown.signal.aborted) return;
     this.intervalHandle = setInterval(() => {
       if (this.healthCheckPending) return;
       this.healthCheckPending = true;
@@ -442,6 +450,8 @@ export class HealthCheckDaemon {
   }
 
   async stop(): Promise<void> {
+    // Cancel probes and delays before waiting for the operation that owns the mutex.
+    this.shutdown.abort();
     if (this.intervalHandle) {
       clearInterval(this.intervalHandle);
       this.intervalHandle = null;
@@ -637,6 +647,7 @@ export class HealthCheckDaemon {
     this.activeActionCount += 1;
     try {
       await this.operationMutex.runExclusive(async () => {
+        this.shutdown.signal.throwIfAborted();
         await this.executeAction(actionRequest);
       });
       return {
@@ -672,6 +683,7 @@ export class HealthCheckDaemon {
 
   private async restartRome(threadId: string): Promise<void> {
     await this.services.rome.restart("restart_rome");
+    this.shutdown.signal.throwIfAborted();
     await this.sendRomeReloadedMessage(threadId);
   }
 
@@ -683,7 +695,7 @@ export class HealthCheckDaemon {
         threadId,
         text: "Rome reloaded.",
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(30_000)]),
     });
 
     const contentType = response.headers.get("content-type") ?? "";
@@ -714,21 +726,35 @@ export class HealthCheckDaemon {
     return `http://127.0.0.1:${this.config.romePort}`;
   }
 
+  private async waitForRetry(ms: number): Promise<boolean> {
+    const { signal } = this.shutdown;
+    try {
+      await delay(ms, undefined, { signal });
+      return !signal.aborted;
+    } catch (error) {
+      if (signal.aborted) return false;
+      throw error;
+    }
+  }
+
   private async runHealthChecks(): Promise<void> {
     log.debug("running scheduled health checks");
     for (const service of Object.values(this.services)) {
+      if (this.shutdown.signal.aborted) return;
       const healthy = await service.probeHealth();
+      if (this.shutdown.signal.aborted) return;
       if (healthy) {
         continue;
       }
 
       log.warn("service failed health check, retrying", { service: service.name });
-      await delay(this.config.healthRetryDelayMs);
+      if (!(await this.waitForRetry(this.config.healthRetryDelayMs))) return;
       if (await service.probeHealth()) {
         log.info("service recovered on retry", { service: service.name });
         continue;
       }
 
+      if (this.shutdown.signal.aborted) return;
       log.warn("service still unhealthy, restarting", { service: service.name });
       try {
         await service.restart("health_check_failed");
@@ -741,7 +767,7 @@ export class HealthCheckDaemon {
   private async scheduleUnexpectedExitRecovery(serviceName: ManagedServiceName): Promise<void> {
     await this.operationMutex.runExclusive(async () => {
       log.warn("recovering service after unexpected exit", { service: serviceName });
-      await delay(1_000);
+      if (!(await this.waitForRetry(1_000))) return;
       try {
         await this.services[serviceName].start("unexpected_exit");
       } catch (error) {
