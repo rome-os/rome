@@ -3,18 +3,20 @@ name: Android CI
 # Builds the native app in android/, debug and release, and runs its unit tests
 # and Android lint. The release build goes through R8, so an R8 error fails a PR
 # rather than a release tag. The app is a Gradle project outside the pnpm
-# workspace, so the main CI never sees it; this job runs only when android/ or
-# this file changes.
+# workspace, so the main CI never sees it. Both mobile jobs run when the shared
+# chat link examples change.
 
 on:
   pull_request:
     paths:
       - "android/**"
+      - "tests/fixtures/chat-links.md"
       - ".github/workflows/android-ci.yml"
   push:
     branches: [main]
     paths:
       - "android/**"
+      - "tests/fixtures/chat-links.md"
       - ".github/workflows/android-ci.yml"
   workflow_dispatch:
 

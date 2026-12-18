@@ -7,35 +7,9 @@ import UIKit
 @Suite struct LinkTargetTests {
     /// A link whose target has a space is a link, not raw Markdown.
     @Test func spacedTargetsBecomeLinks() {
-        #expect(LinkTargets.bracketed("[f](/projects/my report.md)") == "[f](</projects/my report.md>)")
-        #expect(LinkTargets.bracketed(#"see [f](/a b.md "Plan") now"#) == #"see [f](</a b.md> "Plan") now"#)
-        #expect(LinkTargets.bracketed("[f](/a b.md 'Plan')") == "[f](</a b.md> 'Plan')")
-        #expect(LinkTargets.bracketed("[f](/a b.md (Plan))") == "[f](</a b.md> (Plan))")
-        #expect(LinkTargets.bracketed("[f](/a.md 'Plan')") == "[f](/a.md 'Plan')")
-        #expect(LinkTargets.bracketed("[f](/my report(final).pdf)") == "[f](</my report(final).pdf>)")
-        #expect(LinkTargets.bracketed(#"[f](/a b.md "Click ) here")"#) == #"[f](</a b.md> "Click ) here")"#)
-        #expect(LinkTargets.bracketed("![p](/x/my pic.png)") == "![p](</x/my pic.png>)")
         let line = MarkdownParser.inline("Open [the plan](/projects/my report.md).")
         #expect(String(line.characters) == "Open the plan.")
         #expect(line.runs.compactMap(\.link).map(\.relativeString) == ["/projects/my%20report.md"])
-    }
-
-    /// Code spans, bracketed targets and targets without spaces stay as written.
-    @Test func everythingElseStays() {
-        for text in [
-            "Run `[f](/a b.md)` first",
-            "``x ` [f](/a b.md)``",
-            "[f](</a b.md>)",
-            #"[f](/projects/a.md "Click ) here")"#,
-            "[f](/projects/a.md 'it ( is')",
-            "[f](/a.md) and [g](https://example.com/q?a=1)",
-            "[f](/a b.md\nnext)",
-            "no link (a b)",
-            "\\](/a b)",
-        ] {
-            #expect(LinkTargets.bracketed(text) == text, "\(text)")
-        }
-        #expect(LinkTargets.bracketed("`code` then [f](/a b.md)") == "`code` then [f](</a b.md>)")
     }
 }
 
@@ -1046,6 +1020,40 @@ final class StubBackend: RomeBackend {
 
     private func link(_ text: String, origin: URL? = ChatLinkTests.origin) throws -> AppLinks.ChatLink {
         AppLinks.chatLink(try #require(URL(string: text)), origin: origin, apps: Self.apps)
+    }
+
+    @Test func sharedMarkdownFileLinks() throws {
+        let source = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "tests/fixtures/chat-links.md")
+        let examples = try String(contentsOf: source, encoding: .utf8)
+        for example in examples.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n") {
+            let lines = example.split(separator: "\n", maxSplits: 1)
+            try #require(lines.count == 2)
+            let header = try #require(lines[0].wholeMatch(of: /<!-- (.+) -->/))
+            let expected = String(header.1)
+            let markdown = String(lines[1])
+            if expected == "unchanged" || expected.hasPrefix("prepare ") {
+                let prepared = expected == "unchanged" ? markdown : String(expected.dropFirst("prepare ".count))
+                #expect(LinkTargets.bracketed(markdown) == prepared, "\(markdown)")
+                continue
+            }
+            let links = MarkdownParser.inline(markdown).runs.compactMap(\.link).map { url in
+                switch AppLinks.chatLink(url, origin: Self.origin, apps: Self.apps) {
+                case .file(let file): return "/api" + file.readPath + (file.query.map { "?" + $0 } ?? "")
+                case .unopenableFile: return "blocked"
+                case .external: return "external"
+                case .system: return "system " + url.relativeString
+                default: return "unexpected " + url.relativeString
+                }
+            }
+            let actual = links.isEmpty ? "none" : links.joined(separator: " ")
+            withKnownIssue("Foundation escapes %20 twice when the same path contains a literal emoji") {
+                #expect(actual == expected, "\(markdown)")
+            } when: {
+                markdown.contains("my%20📄.pdf") && actual == expected.replacingOccurrences(of: "%20", with: "%2520")
+            }
+        }
     }
 
     /// `/apps/<id>` as the Concierge writes it, the full page, and the same on the origin open the app.
