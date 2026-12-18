@@ -28,6 +28,7 @@ permissions:
 concurrency:
   group: >-
     merge-gate-recheck-${{ github.event.pull_request.number }}-${{
+    github.event.pull_request.user.login == 'zhangfand' &&
     (github.event_name == 'pull_request_review'
     || github.event.action == 'ready_for_review'
     || github.event.action == 'converted_to_draft'
@@ -42,12 +43,13 @@ jobs:
     # the gate's two. Nothing else changes what the gate reads, and GitHub caps
     # a run at 50 re-runs.
     if: >-
-      github.event_name == 'pull_request_review'
+      github.event.pull_request.user.login == 'zhangfand' &&
+      (github.event_name == 'pull_request_review'
       || github.event.action == 'ready_for_review'
       || github.event.action == 'converted_to_draft'
       || (github.event.action == 'edited' && github.event.changes.base && true)
       || github.event.label.name == 'needs-human'
-      || github.event.label.name == 'human-approved'
+      || github.event.label.name == 'human-approved')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

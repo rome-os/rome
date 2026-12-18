@@ -282,11 +282,20 @@ export function sameRevision(before, after) {
   return before.head.sha === after.head.sha && before.base.ref === after.base.ref;
 }
 
+// Older workflow runs also load this script from main when they run again.
+export function inTrial(pr) {
+  return pr.user.login.toLowerCase() === "zhangfand";
+}
+
 async function main() {
   const number = process.env.PR_NUMBER;
   // Every base is judged alike. Only `main` requires the check, and a PR
   // retargeted to `main` must not carry a green it got for free.
   const pr = await github(`/pulls/${number}`);
+  if (!inTrial(pr)) {
+    console.log("Skipping the merge gate for a PR outside the trial.");
+    return;
+  }
   // A re-run keeps the commit of its first run, and its result lands on that
   // commit. A newer head has a run of its own.
   if (pr.head.sha !== process.env.HEAD_SHA) {
