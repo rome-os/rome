@@ -40,6 +40,16 @@ object ScreenMotion {
         put(NavDisplay.PredictivePopTransitionKey) { zoom(opening = false) }
     }
 
+    /**
+     * The drawer's Search page: a fade through, as Material moves between a drawer's destinations
+     * (the old page fades out, the new one fades in from 92%); a back gesture previews the chat under it.
+     */
+    val search = metadata {
+        put(NavDisplay.TransitionKey) { fadeThrough() }
+        put(NavDisplay.PopTransitionKey) { fadeThrough() }
+        put(NavDisplay.PredictivePopTransitionKey) { backPreview() }
+    }
+
     /** A task chat: forward and back on the shared x axis. */
     fun task(density: Density) = with(density) { SHARED_AXIS_SHIFT.roundToPx() }.let { shift ->
         metadata {
@@ -54,6 +64,8 @@ object ScreenMotion {
 
     private const val SHARED_AXIS = 350
     private const val BACK_PREVIEW = 300
+    private const val FADE_THROUGH = 300
+    private const val FADE_OUT = 90
     private val SHARED_AXIS_SHIFT = 30.dp
 
     private fun zoom(opening: Boolean): ContentTransform =
@@ -78,6 +90,12 @@ object ScreenMotion {
                 fadeOut(tween(fadeOut, easing = LinearEasing))
             )
     }
+
+    private fun fadeThrough(): ContentTransform =
+        (
+            fadeIn(tween(FADE_THROUGH - FADE_OUT, delayMillis = FADE_OUT, easing = Emphasized)) +
+                scaleIn(tween(FADE_THROUGH - FADE_OUT, delayMillis = FADE_OUT, easing = Emphasized), initialScale = 0.92f)
+            ) togetherWith fadeOut(tween(FADE_OUT, easing = LinearEasing))
 
     /** Seeked by the gesture: the top screen to 90% and gone by 35%, the one below from 110% after it. */
     private fun backPreview(): ContentTransform {

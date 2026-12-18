@@ -13,6 +13,7 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
+import cc.romeos.mobile.net.SearchHit
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.ChatGptLogin
@@ -139,6 +140,10 @@ class Workspace(
     /** The Agent page of the Concierge chat on screen, on this tab; null while closed. */
     val agentPage: StateFlow<AgentTab?> = _agentPage.asStateFlow()
 
+    private val _search = MutableStateFlow<MessageSearch?>(null)
+    /** The drawer's Search page, over the chat on screen; null while closed. Each opening starts with an empty field, as on iOS. */
+    val search: StateFlow<MessageSearch?> = _search.asStateFlow()
+
     private val _agentTab = MutableStateFlow(AgentTab.Tasks)
     /** The Agent page's tab, kept after the page closes, so the page draws it while it slides away. */
     val agentTab: StateFlow<AgentTab> = _agentTab.asStateFlow()
@@ -250,6 +255,7 @@ class Workspace(
         if (_current.value?.sessionId == chatId) {
             closeTask()
             closeAgentPage()
+            closeSearch()
             return
         }
         show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts))
@@ -265,6 +271,7 @@ class Workspace(
         if (current?.blank == true && !failed) {
             closeTask()
             closeAgentPage()
+            closeSearch()
             return
         }
         // Each blank page starts empty. A first message whose chat a kill cut off being made
@@ -316,8 +323,9 @@ class Workspace(
             _current,
             _task,
             _agentPage,
-        ) { seeing, current, task, agentPage ->
-            if (!seeing) null else task ?: current.takeIf { agentPage == null }
+            _search,
+        ) { seeing, current, task, agentPage, search ->
+            if (!seeing) null else task ?: current.takeIf { agentPage == null && search == null }
         }
 
     /** Whether `store` is the chat the guardian sees, as it changes. */
@@ -326,6 +334,7 @@ class Workspace(
     private fun show(store: ChatStore, empty: Boolean = false) {
         closeTask()
         closeAgentPage()
+        closeSearch()
         _current.value?.stop()
         _current.value = store.also { it.start(empty, visibility(it)) }
         // A blank page has no tasks yet.
@@ -335,9 +344,52 @@ class Workspace(
         _taskLinks.value = if (store.blank) null else TaskLinkStore(store.sessionId, api, live, scope).also { it.start() }
     }
 
+    /** Opens the Search page over the chat on screen. */
+    fun openSearch() {
+        if (_current.value == null) return
+        closeTask()
+        closeAgentPage()
+        if (_search.value == null) _search.value = MessageSearch(scope) { api.search(it) }
+    }
+
+    fun closeSearch() {
+        _search.value?.stop()
+        _search.value = null
+    }
+
+    /**
+     * Opens a search hit as iOS does: the main Chat, a topic chat, or a task chat over the Search
+     * page. The hit's own archive state wins over the drawer's lists, which may be older: an
+     * archived topic chat opens read only, and leaves the drawer's list if it was still there.
+     */
+    fun openSearchHit(hit: SearchHit) {
+        val mainId = _chats.value.firstOrNull { it.main }?.id
+        when (val target = SearchTarget.of(hit.session, mainId)) {
+            SearchTarget.Main -> open(mainId ?: hit.session.id)
+            is SearchTarget.Topic -> {
+                val id = target.id
+                if (target.archived) {
+                    if (_archived.value.none { it.id == id }) {
+                        val listed = _chats.value.firstOrNull { it.id == id }
+                        _archived.value = listOf((listed ?: ConciergeChat(id, hit.session.name)).copy(archived = true, pinnedAt = null)) + _archived.value
+                        refreshArchived()
+                    }
+                    if (_chats.value.any { it.id == id }) _chats.value = _chats.value.filterNot { it.id == id }
+                } else {
+                    if (_archived.value.any { it.id == id }) _archived.value = _archived.value.filterNot { it.id == id }
+                    // A topic chat started or unarchived elsewhere is not listed yet.
+                    if (_chats.value.none { it.id == id }) refreshChats()
+                }
+                open(id)
+            }
+            is SearchTarget.Task -> openTask(target.id)
+        }
+    }
+
     /** Opens the Agent page of the Concierge chat on screen, on `tab`. */
     fun openAgentPage(tab: AgentTab) {
         val current = _current.value ?: return
+        closeSearch()
         val chatId = current.sessionId
         if (_outputs.value?.chatId != chatId) {
             _outputs.value?.stop()
@@ -468,9 +520,13 @@ class Workspace(
         _task.value = null
     }
 
-    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Agent page. */
+    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Search page, else the Agent page. */
     fun back() {
-        if (_task.value != null) closeTask() else closeAgentPage()
+        when {
+            _task.value != null -> closeTask()
+            _search.value != null -> closeSearch()
+            else -> closeAgentPage()
+        }
     }
 
     /**
@@ -583,6 +639,7 @@ class Workspace(
         connections.stop()
         _current.value?.stop()
         _task.value?.stop()
+        _search.value?.stop()
         _tasks.value?.stop()
         _taskLinks.value?.stop()
         _outputs.value?.stop()
