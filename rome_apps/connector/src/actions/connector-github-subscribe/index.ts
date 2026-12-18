@@ -111,7 +111,7 @@ export async function subscribeGithubWebhook(
 
   const migrated = legacyHooks.length > 0;
   const existing = [canonical, ...duplicates].flatMap((hook) =>
-    hook.active === false ? [] : (hook.events ?? []),
+    hook !== canonical && hook.active === false ? [] : (hook.events ?? []),
   );
   const nextEvents = unionGithubEvents(existing, input.requestedEvents);
   let hookId = canonical.id;
@@ -120,8 +120,9 @@ export async function subscribeGithubWebhook(
     const updated = await input.client.updateHook(canonical.id, mutation(nextEvents));
     hookId = updated.id;
   } catch (err) {
-    // A mixed migration must leave both routes intact if the relay refuses the update.
-    if ((migrated && relayHooks.length) || !isNonRetryableUpdateFailure(err)) throw err;
+    // GitHub can reject overlapping events on identical relay URLs. Deleting
+    // one hook and retrying the same union risks losing its subscriptions.
+    if (duplicates.length > 0 || !isNonRetryableUpdateFailure(err)) throw err;
     await input.client.deleteHook(canonical.id);
     try {
       const replacement = await input.client.createHook(mutation(nextEvents));

@@ -186,6 +186,36 @@ describe("subscribeGithubWebhook", () => {
     expect(result.events).toEqual(["push", "release"]);
   });
 
+  it("keeps the subscriptions of the relay it reactivates", async () => {
+    const client = makeClient([{ ...hook(1, RELAY_URL, ["issues"]), active: false }]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: null,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["issues", "release"]);
+  });
+
+  it("leaves both relays intact when GitHub rejects overlapping events", async () => {
+    const original = [hook(1, RELAY_URL), hook(2, RELAY_URL, ["issues"])];
+    const client = makeClient(original);
+    client.updateHook = async () => {
+      throw Object.assign(new Error("overlap"), { status: 422 });
+    };
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        relayDepositUrl: RELAY_URL,
+        legacyInstanceUrl: null,
+        requestedEvents: ["release"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow("overlap");
+    expect(await client.listHooks()).toEqual(original);
+  });
+
   it("keeps both routes if GitHub rejects a mixed migration", async () => {
     const client = makeClient([hook(1, RELAY_URL), hook(2, LEGACY_URL, ["issues"])]);
     client.updateHook = async () => {
