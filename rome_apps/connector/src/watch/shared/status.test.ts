@@ -1,6 +1,5 @@
 import type { AppActionRuntimeDeps } from "@rome-os/app-runtime";
 import { describe, expect, it, rs } from "@rstest/core";
-import { createGithubAdapter } from "../adapters/github/index.js";
 import { ADAPTERS } from "../registry.js";
 import type { ActiveTrigger } from "../../api/composio-client.js";
 import type { WatchEnv } from "../types.js";
@@ -12,11 +11,9 @@ import {
   NO_RELAY_REASON,
 } from "./status.js";
 
-/** What the statuses read, as fakes: GitHub's token and login, the relay, and Composio. */
+/** What the statuses read, as fakes: the relay and Composio. */
 interface WatchSourceDeps {
-  githubToken(): Promise<string | null>;
   relayDepositUrl(): Promise<string | null>;
-  githubLogin(token: string): Promise<string>;
   composioSignedIn(): Promise<boolean>;
   composioAccounts(): Promise<{ toolkit: string; status: string }[]>;
   composioAccount(service: string): Promise<string>;
@@ -24,18 +21,11 @@ interface WatchSourceDeps {
   composioActiveTriggers(): Promise<ActiveTrigger[]>;
 }
 
-/** The registry's adapters over the fakes: GitHub's deps injected, each Composio account read from them. */
 const listWatchSources = (d: WatchSourceDeps) => {
-  const github = createGithubAdapter({
-    token: d.githubToken,
-    login: d.githubLogin,
-    isTeamMember: async () => false,
-  });
-  const adapters = ADAPTERS.map((adapter) =>
-    adapter.source === github.source
-      ? github
-      : { ...adapter, account: () => d.composioAccount(adapter.source) },
-  );
+  const adapters = ADAPTERS.map((adapter) => ({
+    ...adapter,
+    account: () => d.composioAccount(adapter.source),
+  }));
   const env: WatchEnv = {
     app: {} as AppActionRuntimeDeps,
     relayDepositUrl: d.relayDepositUrl,
@@ -54,9 +44,7 @@ const listWatchSources = (d: WatchSourceDeps) => {
 };
 
 const deps = (extra: Partial<WatchSourceDeps> = {}): WatchSourceDeps => ({
-  githubToken: async () => "gho_test",
   relayDepositUrl: async () => "https://relay.example/h/mbox",
-  githubLogin: async () => "octo-me",
   composioSignedIn: async () => true,
   composioAccounts: async () => [
     { toolkit: "googlecalendar", status: "ACTIVE" },
@@ -112,7 +100,6 @@ describe("listWatchSources", () => {
   it("gives each watchable service its status, account, kinds with their bus events, and options", async () => {
     const { watch } = await listWatchSources(deps());
     expect(watch.map((w) => [w.service, w.status, w.account])).toEqual([
-      ["github", "ready", "octo-me"],
       ["googlecalendar", "ready", "me@example.com"],
       ["linear", "ready", "me@example.com"],
       ["notion", "not_connected", undefined],
@@ -121,7 +108,7 @@ describe("listWatchSources", () => {
       ["google", "not_connected", undefined],
       ["microsoft", "not_connected", undefined],
     ]);
-    expect(watch[1]?.kinds[0]?.triggers[0]?.eventName).toBe(
+    expect(watch[0]?.kinds[0]?.triggers[0]?.eventName).toBe(
       "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
     );
     // Gmail moved from Composio to Rome's own connection: its follows move with it.
@@ -150,9 +137,7 @@ describe("listWatchSources", () => {
   });
 
   it("says what is missing: a connection, the relay, or the account's identity", async () => {
-    const off = await listWatchSources(
-      deps({ githubToken: async () => null, composioSignedIn: async () => false }),
-    );
+    const off = await listWatchSources(deps({ composioSignedIn: async () => false }));
     expect(new Set(off.watch.map((w) => w.status))).toEqual(new Set(["not_connected"]));
     const noRelay = await listWatchSources(deps({ relayDepositUrl: async () => null }));
     expect(noRelay.watch[0]).toMatchObject({ status: "no_relay", statusReason: NO_RELAY_REASON });
@@ -164,7 +149,7 @@ describe("listWatchSources", () => {
         },
       }),
     );
-    expect(broken.watch[1]).toMatchObject({
+    expect(broken.watch[0]).toMatchObject({
       status: "error",
       statusReason: expect.stringContaining("401"),
     });
@@ -174,7 +159,6 @@ describe("listWatchSources", () => {
     const target = rs.fn(async () => "elsewhere" as const);
     const { watch } = await listWatchSources(deps({ composioWebhookTarget: target }));
     expect(watch.map((w) => [w.service, w.status])).toEqual([
-      ["github", "ready"],
       ["googlecalendar", "error"],
       ["linear", "error"],
       ["notion", "not_connected"],
@@ -182,7 +166,7 @@ describe("listWatchSources", () => {
       ["google", "not_connected"],
       ["microsoft", "not_connected"],
     ]);
-    expect(watch[1]?.statusReason).toBe(COMPOSIO_WEBHOOK_ELSEWHERE_REASON);
+    expect(watch[0]?.statusReason).toBe(COMPOSIO_WEBHOOK_ELSEWHERE_REASON);
     expect(target).toHaveBeenCalledTimes(1);
   });
 
@@ -197,7 +181,7 @@ describe("listWatchSources", () => {
     expect(failing.watch.filter((w) => w.status === "error")).toEqual([]);
   });
 
-  it("says which kinds of a ready Composio source have no active trigger, and leaves GitHub alone", async () => {
+  it("says which kinds of a ready Composio source have no active trigger", async () => {
     const active = rs.fn(async (): Promise<ActiveTrigger[]> => []);
     const { watch } = await listWatchSources(deps({ composioActiveTriggers: active }));
     const byService = new Map(watch.map((w) => [w.service, w]));
@@ -208,7 +192,6 @@ describe("listWatchSources", () => {
         reason: COMPOSIO_TRIGGER_MISSING_REASON,
       },
     });
-    expect(byService.get("github")?.undelivered).toBeUndefined();
     expect(byService.get("notion")?.undelivered).toBeUndefined();
     expect(active).toHaveBeenCalledTimes(1);
   });
@@ -233,8 +216,7 @@ describe("listWatchSources", () => {
     const linearOnly = await listWatchSources(
       deps({ composioAccounts: async () => [{ toolkit: "linear", status: "ACTIVE" }] }),
     );
-    expect(linearOnly.watch.map((w) => [w.service, w.status]).slice(0, 3)).toEqual([
-      ["github", "ready"],
+    expect(linearOnly.watch.map((w) => [w.service, w.status]).slice(0, 2)).toEqual([
       ["googlecalendar", "not_connected"],
       ["linear", "ready"],
     ]);
@@ -246,10 +228,10 @@ describe("listWatchSources", () => {
         },
       }),
     );
-    expect(broken.watch[1]).toMatchObject({
+    expect(broken.watch[0]).toMatchObject({
       status: "error",
       statusReason: expect.stringContaining("403"),
     });
-    expect(broken.watch[1]?.target).toBeNull();
+    expect(broken.watch[0]?.target).toBeNull();
   });
 });
