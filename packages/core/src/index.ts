@@ -496,7 +496,8 @@ import {
 import {
   ConnectionRegistry,
   DrizzleConnectionsRepository,
-  loadRemoteMcpTools,
+  loadRemoteMcpEndpoints,
+  RemoteMcpTools,
 } from "./connections/index.js";
 import { startExpiringCredentialRenewal } from "./connections/expiring-renewal.js";
 import { SetupManager } from "./connections/setup/manager.js";
@@ -583,7 +584,7 @@ import type { MessagePageCursor } from "./webchat/repository.js";
 
 async function main() {
   const config = loadConfig();
-  const remoteMcp = await loadRemoteMcpTools(config.remoteMcpFile);
+  const remoteMcp = new RemoteMcpTools(await loadRemoteMcpEndpoints(config.remoteMcpFile));
 
   if (config.database.type === "sqlite") {
     const dbPath = config.database.sqlitePath;

@@ -2,22 +2,30 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { RemoteMcpTools } from "./tools.js";
+import { randomUUID } from "node:crypto";
+import { publicEndpoint } from "../../remote-mcp/transport.js";
+import { type McpEndpoint } from "./tools.js";
 
 const endpoints = z
   .array(
-    z.strictObject({
-      name: z.string(),
-      url: z.string(),
-      bearer: z.string().optional(),
-    }),
+    z
+      .strictObject({
+        name: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/),
+        url: z.string(),
+        anonymous: z.literal(true).optional(),
+        bearer: z
+          .string()
+          .regex(/^[!-~]{1,8192}$/)
+          .optional(),
+      })
+      .refine(({ anonymous, bearer }) => Boolean(anonymous) !== (bearer !== undefined)),
   )
   .max(16);
 
 /** The operator supplies an instance-wide connection list. Keep endpoints
  * and credentials out of the process environment and startup diagnostics. */
-export async function loadRemoteMcpTools(file?: string) {
-  const tools = new RemoteMcpTools();
+export async function loadRemoteMcpEndpoints(file?: string) {
+  const tools = new Map<string, McpEndpoint>();
   if (file === undefined) return tools;
   try {
     if (!isAbsolute(file)) throw new Error();
@@ -36,8 +44,24 @@ export async function loadRemoteMcpTools(file?: string) {
         offset += bytesRead;
       }
       if (offset === buffer.length) throw new Error();
-      for (const server of endpoints.parse(JSON.parse(buffer.toString("utf8", 0, offset))))
-        tools.connect(server);
+      for (const { name, url, bearer } of endpoints.parse(
+        JSON.parse(buffer.toString("utf8", 0, offset)),
+      )) {
+        if (tools.has(name) || !publicEndpoint(new URL(url))) throw new Error();
+        const signal = new AbortController().signal;
+        tools.set(
+          name,
+          bearer === undefined
+            ? { url, signal, auth: "anonymous" }
+            : {
+                url,
+                signal,
+                auth: "bearer",
+                grantEpoch: randomUUID(),
+                authorize: async () => bearer,
+              },
+        );
+      }
     } finally {
       await handle.close();
     }

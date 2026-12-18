@@ -16,4 +16,4 @@ export {
   type McpEndpoint as RemoteMcpEndpoint,
   type Selection as RemoteMcpSelection,
 } from "./remote-mcp/tools.js";
-export { loadRemoteMcpTools } from "./remote-mcp/endpoints.js";
+export { loadRemoteMcpEndpoints } from "./remote-mcp/endpoints.js";

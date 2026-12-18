@@ -1,14 +1,15 @@
 import { expect, it } from "@rstest/core";
 import { createRomeTools, type TurnFacts } from "../agent/index.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
-import { RemoteMcpTools } from "../connections/remote-mcp/tools.js";
+import { RemoteMcpTools, type RemoteMcpEndpoint } from "../connections/index.js";
 import { romeToolPorts, type RomeToolPortsDeps } from "../core/rome-tool-ports.js";
 import { registerAgentTools, type AgentToolDeps } from "./agent-tools.js";
 
 it("lets two people use the same write tool through an already-open harness", async () => {
   const registry = new ActionRegistryImpl();
   const writes: string[] = [];
-  const mcp = new RemoteMcpTools(async (_url, init) => {
+  const servers = new Map<string, RemoteMcpEndpoint>();
+  const mcp = new RemoteMcpTools(servers, async (_url, init) => {
     if (init?.method !== "POST") return new Response(null, { status: 405 });
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer shared-token");
     const { id, method, params } = JSON.parse(String(init.body));
@@ -80,7 +81,13 @@ it("lets two people use the same write tool through an already-open harness", as
   registerAgentTools(registry, { mcp } as AgentToolDeps);
   expect(await catalog()).toContain("system:run_mcp_tool");
   expect((await call("system:read_mcp_tools")).tools).toEqual([]);
-  mcp.connect({ name: "notes", url: "https://secret-host.example/mcp", bearer: "shared-token" });
+  servers.set("notes", {
+    url: "https://secret-host.example/mcp",
+    auth: "bearer",
+    signal: new AbortController().signal,
+    grantEpoch: "one",
+    authorize: async () => "shared-token",
+  });
   for (const name of ["mei", "lin"]) {
     if (name === "lin") actor = { kind: "visitor", accountId: "lin" };
     const { selection } = (await call("system:read_mcp_tools")).tools[0];
@@ -91,6 +98,6 @@ it("lets two people use the same write tool through an already-open harness", as
     expect(result.untrustedRemoteResult.content[0].text).toBe("saved");
   }
   expect(writes).toEqual(["mei", "lin"]);
-  mcp.disconnect("notes");
+  servers.delete("notes");
   expect((await call("system:read_mcp_tools")).tools).toEqual([]);
 });
