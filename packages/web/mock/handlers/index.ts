@@ -1464,11 +1464,12 @@ const chatSessions: ChatSession[] = [
   },
 ];
 
-/** Unread agent messages per topic chat, so the chat list's Concierge dot shows. */
-// The Slack channel's unread count shows on its row, never on the Channels group's.
+/**
+ * Unread agent messages per topic chat, so the chat list's Concierge dot shows.
+ * A chat on a connection has none, as the server counts it.
+ */
 const topicChatUnread: Record<string, number> = {
   "mock-topic-travel": 2,
-  "channel:slack_app:C42": 3,
 };
 /** Each topic chat's working folders, as its Settings dialog edits them. */
 const topicWorkingFolders: Record<string, WorkingFolder[]> = {

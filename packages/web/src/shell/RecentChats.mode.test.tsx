@@ -658,28 +658,6 @@ describe("the dots on the switch", () => {
     }
   });
 
-  it("leaves the dot off for unread messages in a chat on a connection", async () => {
-    seedChatListMode({ mode: "chat" });
-    concierge.chats = [
-      ...unreadChats(0, 0),
-      {
-        id: "channel:discord_app:301",
-        name: "plans",
-        main: false,
-        unread: 4,
-        connection: { platform: "discord", reachable: true },
-      },
-    ];
-    serve([chat("mine", "My chat")]);
-    open("/chat/mine");
-    await screen.findByRole("link", { name: "My chat" });
-    expect(
-      within(radio("Agent")).queryByRole("img", {
-        name: "Unread Agent messages or a task waiting for you",
-      }),
-    ).toBeNull();
-  });
-
   it("puts the red dot on Concierge in Chat mode while a task chat waits for the guardian", async () => {
     seedChatListMode({ mode: "chat" });
     concierge.chats = unreadChats(0, 0);
