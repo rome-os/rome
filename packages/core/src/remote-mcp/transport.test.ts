@@ -1,5 +1,5 @@
 import { it, expect } from "@rstest/core";
-import { limitResponse, publicEndpoint } from "./transport.js";
+import { isPublicAddress, limitResponse, publicEndpoint } from "./transport.js";
 
 it("accepts only HTTPS hostnames without embedded credentials or fragments", () => {
   expect(publicEndpoint(new URL("https://tools.example/mcp"))).toBe(true);
@@ -45,4 +45,22 @@ it("bounds each notification even across split CRLF delimiters", async () => {
     ).text();
   await expect(events(["data: a\r", "\n\r", "\ndata: b\n\n"])).resolves.toContain("data: b");
   await expect(events(["data: a\r", "\ndata: b\n\n"])).rejects.toThrow("event too large");
+});
+
+it("rejects non-public DNS answers including the full benchmark range", () => {
+  for (const address of [
+    "198.18.0.0",
+    "198.19.255.255",
+    "169.254.169.254",
+    "127.0.0.1",
+    "10.1.1.1",
+    "::1",
+  ])
+    expect(isPublicAddress(address)).toBe(false);
+  expect(isPublicAddress("1.1.1.1")).toBe(true);
+});
+
+it("cancels a stalled streamed call", async () => {
+  const response = limitResponse(new Response(new ReadableStream()), 100, false, 10);
+  await expect(response.text()).rejects.toThrow();
 });
