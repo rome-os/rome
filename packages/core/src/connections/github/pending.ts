@@ -10,7 +10,7 @@ import { createLogger } from "../../logger.js";
 const log = createLogger("github-pending");
 // Connector stores seconds and gives up after five failures or one day.
 const owed = sql`provider='github' AND published_at IS NULL AND publish_attempts<5`;
-type Pending = { id: string; due: number | null };
+type Pending = { id: string; due?: number };
 
 type Publisher = Pick<EventService, "keep" | "observe">;
 
@@ -69,7 +69,7 @@ export function resumeGithubEvents(
       )
         return;
       batch = db.all<Pending>(
-        sql`SELECT event_id AS id, next_attempt_at AS due
+        sql`SELECT event_id AS id
             FROM connector__emitted_events
             WHERE ${owed} ORDER BY received_at, rowid`,
       );
@@ -85,6 +85,7 @@ export function resumeGithubEvents(
         continue;
       }
       const next = deliver(db, service, id, now);
+      failures = 0;
       if (next) later.push({ id, due: next });
     }
     if (index < batch.length) {
@@ -118,7 +119,12 @@ function deliver(db: DrizzleDb, service: Publisher, id: string, now: number) {
           FROM connector__emitted_events WHERE event_id=${id} AND ${owed}`,
     );
     if (!row) return;
-    if (row.next_attempt_at && row.next_attempt_at > now) return row.next_attempt_at;
+    if (row.next_attempt_at && row.next_attempt_at > now) {
+      // A worker can replace its 15-minute lease with a shorter retry.
+      // Recheck at the earliest retry, always respecting the stored deadline.
+      const earliest = now + 60 * 4 ** row.publish_attempts;
+      return Math.min(row.next_attempt_at, earliest);
+    }
     const expired = Date.now() - row.received_at * 1000 > 86_400_000;
     let kept;
     try {

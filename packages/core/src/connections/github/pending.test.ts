@@ -206,3 +206,43 @@ it("ignores a refresh while active and takes another snapshot on reactivation", 
   await rs.advanceTimersByTimeAsync(10);
   expect(state("new")).toMatchObject({ published_at: now() });
 });
+
+it("gives successive IDs independent storage retries", async () => {
+  install();
+  const tried = new Set<string>();
+  for (let i = 0; i < 6; i++) add(String(i));
+  stop = resumeGithubEvents(
+    t.db,
+    {
+      keep(event) {
+        if (!tried.has(event.id!)) {
+          tried.add(event.id!);
+          throw Error("interrupted");
+        }
+        return service.keep(event);
+      },
+      observe: (event) => service.observe(event),
+    },
+    () => true,
+  );
+  await rs.advanceTimersByTimeAsync(100000);
+  for (let i = 0; i < 6; i++)
+    expect(state(String(i))).toMatchObject({
+      published_at: expect.any(Number),
+      publish_attempts: 0,
+    });
+});
+
+it("notices a live worker shortening a lease to a retry before the event expires", async () => {
+  install();
+  add("short", 900, "github", 85800);
+  stop = resumeGithubEvents(t.db, service, () => true);
+  await rs.advanceTimersByTimeAsync(1000);
+  t.db.run(
+    sql`UPDATE connector__emitted_events SET next_attempt_at=${now() + 60},publish_attempts=1`,
+  );
+  await rs.advanceTimersByTimeAsync(59000);
+  expect(state("short")).toMatchObject({ published_at: null });
+  await rs.advanceTimersByTimeAsync(60000);
+  expect(state("short")).toMatchObject({ published_at: expect.any(Number), publish_attempts: 1 });
+});
