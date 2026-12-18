@@ -1,5 +1,12 @@
 package cc.romeos.mobile.chat
 
+import java.io.File
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.ast.getTextInNode
+import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
+import org.intellij.markdown.parser.MarkdownParser
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -10,6 +17,46 @@ class ChatLinksTest {
     private fun link(text: String, origin: String? = this.origin) = ChatLinks.classify(text, origin)
 
     private fun file(link: String, name: String, logical: String? = null) = ChatLink.File(LinkedFile(link, name, logical))
+
+    @Test fun sharedMarkdownFileLinks() {
+        val parser = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
+        val examples = File("../../tests/fixtures/chat-links.md").readText().trim().split("\n\n")
+        for (example in examples) {
+            val expected = example.substringBefore('\n').removeSurrounding("<!-- ", " -->")
+            val source = example.substringAfter('\n')
+            val content = LinkTargets.prepare(source)
+            val links = mutableListOf<String>()
+            fun visit(node: ASTNode) {
+                if (node.type == MarkdownElementTypes.INLINE_LINK) {
+                    val target = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION } ?: return
+                    val href = target.getTextInNode(content).toString()
+                    links += when (val result = link(href)) {
+                        is ChatLink.File -> result.file.link
+                        ChatLink.UnopenableFile -> "blocked"
+                        ChatLink.Other -> "external"
+                        else -> "unexpected $href"
+                    }
+                } else {
+                    node.children.forEach(::visit)
+                }
+            }
+            visit(parser.buildMarkdownTreeFromString(content as CharSequence))
+            val actual = links.joinToString(" ").ifEmpty { "none" }
+            assertEquals(source, expected, actual)
+        }
+    }
+
+    @Test fun preparingLinksPreservesCodeAndTitles() {
+        val example = "[file](<https://me.romeos.cc/projects/a.md>)"
+        for (marker in listOf("`", "``", "```", "~~~")) {
+            val code = "$marker\n$example\n$marker"
+            assertEquals(code, LinkTargets.prepare(code))
+        }
+        assertEquals("[file](https://me.romeos.cc/projects/a.md)", LinkTargets.prepare(example))
+        val title = "[file](/projects/a.md \"Click ) here\")"
+        assertEquals(title, LinkTargets.prepare(title))
+        assertEquals("[incomplete](<https://me.romeos.cc/a>", LinkTargets.prepare("[incomplete](<https://me.romeos.cc/a>"))
+    }
 
     @Test fun projectAndMemoryPathsAreFilesReadWithTheSession() {
         assertEquals(

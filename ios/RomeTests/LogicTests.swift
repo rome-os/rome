@@ -1048,6 +1048,34 @@ final class StubBackend: RomeBackend {
         AppLinks.chatLink(try #require(URL(string: text)), origin: origin, apps: Self.apps)
     }
 
+    @Test func sharedMarkdownFileLinks() throws {
+        let source = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "tests/fixtures/chat-links.md")
+        let examples = try String(contentsOf: source, encoding: .utf8)
+        for example in examples.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n") {
+            let lines = example.split(separator: "\n", maxSplits: 1)
+            try #require(lines.count == 2)
+            let header = try #require(lines[0].wholeMatch(of: /<!-- (.+) -->/))
+            let expected = String(header.1)
+            let markdown = String(lines[1])
+            let links = MarkdownParser.inline(markdown).runs.compactMap(\.link).map { url in
+                switch AppLinks.chatLink(url, origin: Self.origin, apps: Self.apps) {
+                case .file(let file): return "/api" + file.readPath + (file.query.map { "?" + $0 } ?? "")
+                case .unopenableFile: return "blocked"
+                case .external: return "external"
+                default: return "unexpected " + url.relativeString
+                }
+            }
+            let actual = links.isEmpty ? "none" : links.joined(separator: " ")
+            withKnownIssue("Foundation escapes %20 twice when the same path contains a literal emoji") {
+                #expect(actual == expected, "\(markdown)")
+            } when: {
+                markdown.contains("my%20📄.pdf") && actual == expected.replacingOccurrences(of: "%20", with: "%2520")
+            }
+        }
+    }
+
     /// `/apps/<id>` as the Concierge writes it, the full page, and the same on the origin open the app.
     @Test func appLinksOpenTheApp() throws {
         let page = URL(string: "https://me.romeos.cc/apps/habit-tracker")

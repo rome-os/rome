@@ -210,8 +210,10 @@ object ChatLinks {
                 out.write(hex)
                 i += 3
             } else {
-                out.write(c.toString().toByteArray(Charsets.UTF_8))
-                i += 1
+                // Keep surrogate pairs together when a path mixes Unicode and percent escapes.
+                val end = value.indexOf('%', i + 1).takeIf { it >= 0 } ?: value.length
+                out.write(value.substring(i, end).toByteArray(Charsets.UTF_8))
+                i = end
             }
         }
         return out.toString(Charsets.UTF_8.name())
