@@ -112,6 +112,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // A new drawer, closed, each time the window crosses the width: the drawer measures its
     // closed place from its sheet, which a wide window leaves empty.
     val drawer = remember(wide) { DrawerState(DrawerValue.Closed) }
+    // The drawer is drawn inside the chat's screen, which a newly opened chat replaces: where its
+    // list stands lives here, so the next chat's drawer opens where the last one was.
+    val drawerList = remember(workspace) { LazyListState() }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over the chat while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
@@ -168,6 +171,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                 closeDrawer()
             },
             romeUpdate = app.romeUpdate,
+            // An archive or delete the guardian confirmed finishes after the chat it was made over leaves.
+            scope = scope,
+            list = drawerList,
         )
     }
     // How far the pinned list has slid in: the page gives up that much of its width.

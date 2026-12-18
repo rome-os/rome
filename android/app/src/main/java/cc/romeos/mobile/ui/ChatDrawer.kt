@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,6 +106,13 @@ fun ChatDrawer(
     onSettings: (ConciergeChat) -> Unit = {},
     /** The open Rome's release: its row offers a newer one, and shows a background upgrade. */
     romeUpdate: InstanceUpdater? = null,
+    /**
+     * Where an archive, restore or delete runs: the shell's, so one the guardian confirmed
+     * finishes even when the drawer leaves with the chat it slid out over.
+     */
+    scope: CoroutineScope = rememberCoroutineScope(),
+    /** Where the list stands; the shell's, so the next chat's drawer opens where this one was. */
+    list: LazyListState = rememberLazyListState(),
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -116,7 +124,6 @@ fun ChatDrawer(
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
     val hold = remember(workspace) { OpenHold() }
     val retire = remember(workspace) { Retire(workspace) }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(open) { if (open) workspace.refreshArchived() }
     // The chat on screen is read as it shows: its count leaves the list now.
@@ -162,7 +169,6 @@ fun ChatDrawer(
             ) {
                 // A row that moves to the top (a pin, a new chat) shows there while the list is at its top:
                 // the list keeps its first row in place otherwise, which would leave the new top row above it.
-                val list = rememberLazyListState()
                 val top = if (folded) null else current.firstOrNull()?.id
                 val lastTop = remember { arrayOfNulls<String>(1) }
                 if (top != lastTop[0]) {

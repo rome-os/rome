@@ -118,9 +118,10 @@ private fun <T : Any> SheetCard(pages: List<NavEntry<T>>, onBack: () -> Unit, on
                     targetState = pages.last(),
                     contentKey = { it.contentKey },
                     transitionSpec = {
-                        // Forward while the page it leaves is still open under it.
+                        // Forward while the page it leaves is still open under it. A deeper page draws
+                        // above a shallower one, however many pages came and went before.
                         val forward = pages.any { it.contentKey == initialState.contentKey }
-                        ScreenMotion.push(forward).apply { targetContentZIndex = if (forward) 1f else -1f }
+                        ScreenMotion.push(forward).apply { targetContentZIndex = pages.size.toFloat() }
                     },
                     label = "sheet",
                 ) { page -> page.Content() }
