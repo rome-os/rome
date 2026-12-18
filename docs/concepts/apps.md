@@ -366,7 +366,7 @@ A **channel-message** hook hears every message that arrives through any of Rome'
 
 Apps can also observe the agent turn lifecycle with the **agent-turn-started** and **agent-turn-finished** hooks. Lifecycle payloads carry stable session and turn ids, agent name, channel thread context, timing, metrics, status, and final output text where available. The agent context tells Rome a turn started or ended through the `TurnLifecycle` port in [`packages/core/src/agent/domain/turn-lifecycle.ts`](../../packages/core/src/agent/domain/turn-lifecycle.ts), and `AppTurnHooks` in [`packages/core/src/app-host/app-turn-hooks.ts`](../../packages/core/src/app-host/app-turn-hooks.ts) delivers it to these hooks.
 
-An app sets up the state it depends on, such as a routine it must always have, with the **app-started** hook. An *app start* is one installed bundle of one enabled app becoming active in the daemon. Boot starts every enabled app, and an install, an upgrade, or a re-enable starts that app again. A re-install of identical content is not a new start. Rome calls the hook's `onAppStarted(event)` once per app start, and `event` carries the app id and its manifest version.
+An app sets up the state it depends on, such as a routine it must always have, with the **app-started** hook. An *app start* is one installed bundle of one enabled app becoming active in the daemon. Boot starts every enabled app, and an install, an upgrade, or a re-enable starts that app again. A re-install of identical content is not a new start. Rome calls the hook's `onAppStarted(event, signal)` once per app start, and `event` carries the app id and its manifest version.
 
 **Contracts:**
 
@@ -376,6 +376,7 @@ An app sets up the state it depends on, such as a routine it must always have, w
 - Lifecycle payloads never include the prompt text (start metrics carry only its length).
 - Lifecycle hooks fire for root agent turns and subagent turns. Subagent events carry a parent reference (parent session, turn, and agent). Apps that only care about root turns filter for events without one.
 - An app-started hook runs after boot finishes, so the actions, routines, and agents of every app are available to it. Its deps always carry `appContext`.
+- Rome aborts the optional `AbortSignal` when the app is disabled, removed, or replaced. A refresh of the same bundle keeps the signal active. Older hosts can omit the signal. A hook checks it before it resumes work after a wait. Daemon shutdown does not guarantee a cancellation notice.
 - An app-started hook is best-effort and non-blocking. Neither boot nor the install waits for it. Rome logs a throw and does not call the hook again until the next app start.
 - Every boot is a new app start, so an app-started hook must be idempotent. It checks that its state exists before it creates the state.
 - An app-started module that does not export `createHook`, or whose hook has no `onAppStarted`, marks the app failed in its runtime status.

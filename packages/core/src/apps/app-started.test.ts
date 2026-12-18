@@ -389,6 +389,34 @@ describe("AppStartedDispatcher through the app manager", () => {
     delete testGlobal.__appStartedCalls;
   });
 
+  it("cancels a waiting hook before the first subscriber handles disable", async () => {
+    const harness = await createTestApps();
+    let duringDisable: boolean | undefined;
+    try {
+      harness.catalog.subscribe(async (event) => {
+        if (event.current?.enabled === false) {
+          await flush();
+          duringDisable = testGlobal.__appStartedSignals?.[0]?.aborted;
+        }
+      });
+      wireLikeBoot(harness.catalog, createDispatcher(harness.catalog));
+      const v1 = await packHookApp(
+        harness.profileRoot,
+        "abort",
+        "0.0.1",
+        "globalThis.__appStartedSignals = [signal];",
+      );
+      await harness.appManager.install({ source: { mode: "bundle", path: v1 } });
+      await flush();
+      expect(testGlobal.__appStartedSignals?.[0]?.aborted).toBe(false);
+      await harness.appManager.setEnabled("starter", false);
+      expect(duringDisable).toBe(true);
+    } finally {
+      delete testGlobal.__appStartedSignals;
+      await harness.cleanup();
+    }
+  });
+
   it("starts once per bundle across install, re-install, upgrade, and re-enable", async () => {
     const harness = await createTestApps();
     try {
@@ -558,7 +586,7 @@ hooks:
     join(workspace, "hooks", "app-started", "index.js"),
     `export function createHook(deps) {
   return {
-    async onAppStarted(event) {
+    async onAppStarted(event, signal) {
       globalThis.__appStartedCalls ??= [];
       globalThis.__appStartedCalls.push({ appId: deps.appId, event, hasAppContext: true });
       ${afterRecord}
@@ -629,6 +657,7 @@ type FakeCatalog = AppCatalog & { set(apps: ResolvedApp[]): void };
 function fakeCatalog(initial: ResolvedApp[]): FakeCatalog {
   let apps = initial;
   return {
+    onViewChange: () => () => {},
     set(next: ResolvedApp[]) {
       apps = next;
     },

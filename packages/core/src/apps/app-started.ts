@@ -118,6 +118,19 @@ export function createAppStartedDispatcher(
     open(catalog) {
       if (opened) return;
       opened = true;
+      catalog.onViewChange(({ appId, current }) => {
+        const start = seen.get(appId);
+        if (!start) return;
+        // Reinstall keeps the old bundle active until its replacement is ready.
+        if (
+          isResolvedApp(current) &&
+          current.enabled &&
+          (current.state === "installed" || current.state === "installing") &&
+          startKey(current) === start.key
+        )
+          return;
+        forget(appId);
+      });
       flush(catalog);
     },
   };

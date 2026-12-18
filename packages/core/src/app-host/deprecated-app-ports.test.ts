@@ -278,6 +278,7 @@ export function createHook(deps) {
       const app = startedApp("old-app", dir);
       const catalog = {
         get: (appId: string) => (appId === app.appId ? app : null),
+        onViewChange: () => () => {},
         listResolved: () => [app],
       } as unknown as AppCatalog;
       const { uses, report } = recordedUses();

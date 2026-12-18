@@ -57,6 +57,7 @@ An [app start](../concepts/apps.md#hooks) calls the app's `app-started` hook. Th
 
 ### Invariants
 
+- When the catalog disables, removes, or replaces a bundle, the dispatcher aborts its signal before the first subscriber runs. A reinstall keeps the signal active while the old bundle still serves requests.
 - The dispatcher subscribes after the action loader and the other hook loaders, so an app's actions are registered before its app-started hook loads. Its subscriber only loads and queues hooks.
 - A settled listener calls the queued hooks, so a hook runs after every subscriber has handled the event that started its app. In particular, the warm action workers have been recycled, and an action the hook runs reaches a worker that knows the new bundle.
 - Boot loads app-started hooks with the other hook kinds and calls none until boot finishes. The API already serves requests by then, so boot opens the dispatcher between catalog refreshes, never during one.

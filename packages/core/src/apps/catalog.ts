@@ -57,6 +57,7 @@ export class AppCatalog {
   private readonly getInFlight: InFlightLookupFn;
   private readonly markBroken: MarkBrokenFn;
   private readonly internalMap = new Map<AppId, AppView | ResolvedApp>();
+  private readonly invalidators = new Set<(event: CatalogEvent) => void>();
   private readonly subscribers: RegisteredSubscriber[] = [];
   private readonly settledListeners: RegisteredSubscriber[] = [];
   private readonly refreshMutex = new Mutex();
@@ -108,6 +109,14 @@ export class AppCatalog {
       out.push(...app.artifacts[kind]);
     }
     return Object.freeze(out);
+  }
+
+  /** Invalidate work tied to the previous view before any subscriber can wait. */
+  onViewChange(handler: (event: CatalogEvent) => void): Unsubscribe {
+    this.invalidators.add(handler);
+    return () => {
+      this.invalidators.delete(handler);
+    };
   }
 
   subscribe(handler: SubscriberHandler): Unsubscribe {
@@ -240,6 +249,13 @@ export class AppCatalog {
   }
 
   private async fireEvent(event: CatalogEvent): Promise<void> {
+    for (const invalidate of this.invalidators) {
+      try {
+        invalidate(event);
+      } catch (err) {
+        log.error("catalog invalidation failed", { appId: event.appId, error: String(err) });
+      }
+    }
     for (const subscriber of [...this.subscribers, ...this.settledListeners]) {
       try {
         await subscriber.handler(event);
