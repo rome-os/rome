@@ -88,8 +88,8 @@ export async function subscribeGithubWebhook(
     },
   });
 
-  // Prefer the relay, but preserve the subscriptions of every active hook
-  // that will disappear once the canonical hook is up to date.
+  // Prefer the relay and migrate only direct hooks. GitHub requires
+  // separate hooks with the same configuration to have disjoint events.
   const relayHooks = hooks.filter((hook) => hook.config?.url === input.relayDepositUrl);
   const legacyHooks = hooks.filter(
     (hook) =>
@@ -114,14 +114,25 @@ export async function subscribeGithubWebhook(
     hook !== canonical && hook.active === false ? [] : (hook.events ?? []),
   );
   const nextEvents = unionGithubEvents(existing, input.requestedEvents);
+  const covered = new Set(
+    relayHooks.slice(1).flatMap((h) => (h.active === false ? [] : (h.events ?? []))),
+  );
+  const onCanonical = nextEvents.filter((event) => !covered.has(event));
+  const obsolete = legacyHooks.filter((h) => h.id !== canonical.id);
   let hookId = canonical.id;
   let created = false;
   try {
-    const updated = await input.client.updateHook(canonical.id, mutation(nextEvents));
+    const updated = await input.client.updateHook(canonical.id, mutation(onCanonical));
     hookId = updated.id;
   } catch (err) {
     // GitHub can reject overlapping events on identical relay URLs. Deleting
     // one hook and retrying the same union risks losing its subscriptions.
+    if (relayHooks.length > 1 && (err as { status?: unknown } | null)?.status === 422) {
+      throw new Error(
+        "GitHub refused the subscription. Check the relay hooks in Settings → Webhooks for overlapping events before retrying. No hook was deleted.",
+        { cause: err },
+      );
+    }
     if (duplicates.length > 0 || !isNonRetryableUpdateFailure(err)) throw err;
     await input.client.deleteHook(canonical.id);
     try {
@@ -140,8 +151,8 @@ export async function subscribeGithubWebhook(
     }
   }
 
-  for (const hook of duplicates) await input.client.deleteHook(hook.id);
-  return { hookId, events: nextEvents, created, migrated, deletedDuplicates: duplicates.length };
+  for (const hook of obsolete) await input.client.deleteHook(hook.id);
+  return { hookId, events: nextEvents, created, migrated, deletedDuplicates: obsolete.length };
 }
 
 /** What every GitHub hook call needs: the guardian's token and where Rome's
