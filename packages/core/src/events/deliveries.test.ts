@@ -804,6 +804,43 @@ function makeLegacyQueue(db: Database.Database) {
   db.exec(migration("0176_events"));
 }
 
+it.each([
+  ["missing delivery", "DELETE FROM __new_event_deliveries WHERE seq = NEW.seq"],
+  ["wrong payload", "UPDATE events SET data = '{}' WHERE seq = NEW.seq"],
+  ["lost error", "UPDATE __new_event_deliveries SET last_error = NULL WHERE seq = NEW.seq"],
+])("rolls back the queue upgrade on a %s", (_fault, damage) => {
+  const db = new Database(":memory:");
+  try {
+    makeLegacyQueue(db);
+    db.exec(`INSERT INTO events VALUES(1,'old','id','source',NULL,'{}',1);
+      INSERT INTO event_deliveries VALUES
+        ('core:mail','a','mail','connector','{"id":"a"}','unknown','box',0,123,NULL,123),
+        ('core:mail','b','mail','connector','{"id":"b"}','unknown','box',2,999,'offline',124);`);
+    const snapshot = () => ({
+      queue: db.prepare("SELECT * FROM event_deliveries ORDER BY event_id").all(),
+      events: db.prepare("SELECT * FROM events ORDER BY seq").all(),
+      schema: db.prepare("SELECT name,sql FROM sqlite_master ORDER BY name").all(),
+      sequence: db.prepare("SELECT * FROM sqlite_sequence").all(),
+    });
+    const before = snapshot();
+    const upgrade = db.transaction(() => {
+      const [create, ...steps] = migration("0177_subscriptions").split("--> statement-breakpoint");
+      db.exec(create!);
+      // Simulate a silent write failure without changing the migration under test.
+      db.exec(`CREATE TEMP TRIGGER damage_copy AFTER INSERT ON __new_event_deliveries
+        WHEN NEW.attempts = 2 BEGIN ${damage}; END;`);
+      for (const step of steps) db.exec(step);
+    });
+    expect(upgrade).toThrow("event_deliveries_copy_complete");
+    expect(snapshot()).toEqual(before);
+    expect(db.prepare("SELECT name FROM sqlite_temp_master").all()).toEqual([]);
+    db.transaction(() => db.exec(migration("0177_subscriptions")))();
+    expect(db.prepare("SELECT count(*) FROM event_deliveries").pluck().get()).toBe(2);
+  } finally {
+    db.close();
+  }
+});
+
 it("reads only pending deliveries in due order without sorting the backlog", () => {
   const db = new Database(":memory:");
   try {
