@@ -148,8 +148,12 @@ describe("subscribeGithubWebhook", () => {
       events: ["push", "issues", "pull_request", "release"],
     });
     expect(client.calls[1].input?.events).toEqual(["push", "pull_request", "release"]);
-    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete"]);
-    expect(client.calls.slice(2).map((c) => c.hookId)).toEqual([3]);
+    expect(client.calls[2]).toMatchObject({
+      op: "update",
+      hookId: 2,
+      input: { events: ["issues"], config: { content_type: "json", secret: "secret" } },
+    });
+    expect(client.calls.slice(3)).toEqual([{ op: "delete", hookId: 3 }]);
   });
 
   it("keeps a wildcard during direct hook migration without adopting unrelated hooks", async () => {
@@ -214,11 +218,47 @@ describe("subscribeGithubWebhook", () => {
     ]);
   });
 
+  it("keeps the first relay's events when a second relay covers everything", async () => {
+    const client = makeClient([hook(1, RELAY_URL), hook(2, RELAY_URL, ["*"])]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: null,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["*"]);
+    expect(client.calls.slice(1).map((c) => c.input?.events)).toEqual([["push"], ["*"]]);
+  });
+
+  it("keeps the direct hook if a secondary relay cannot be signed", async () => {
+    const client = makeClient([
+      hook(1, RELAY_URL),
+      hook(2, RELAY_URL, ["issues"]),
+      hook(3, LEGACY_URL, ["issues"]),
+    ]);
+    const update = client.updateHook;
+    client.updateHook = async (id, input) => {
+      if (id === 2) throw new Error("cannot sign");
+      return update(id, input);
+    };
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        relayDepositUrl: RELAY_URL,
+        legacyInstanceUrl: LEGACY_URL,
+        requestedEvents: ["release"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow("cannot sign");
+    expect((await client.listHooks()).map((h) => h.id)).toEqual([1, 2, 3]);
+  });
+
   it("leaves both relays intact when GitHub rejects overlapping events", async () => {
     const original = [hook(1, RELAY_URL), hook(2, RELAY_URL, ["issues"])];
     const client = makeClient(original);
     client.updateHook = async () => {
-      throw Object.assign(new Error("overlap"), { status: 422 });
+      throw Object.assign(new Error("Invalid event"), { status: 422 });
     };
     await expect(
       subscribeGithubWebhook({
@@ -228,7 +268,7 @@ describe("subscribeGithubWebhook", () => {
         requestedEvents: ["release"],
         secret: "secret",
       }),
-    ).rejects.toThrow(/GitHub.*Webhooks/);
+    ).rejects.toThrow(/Invalid event.*Webhooks/);
     expect(await client.listHooks()).toEqual(original);
   });
 

@@ -114,22 +114,28 @@ export async function subscribeGithubWebhook(
     hook !== canonical && hook.active === false ? [] : (hook.events ?? []),
   );
   const nextEvents = unionGithubEvents(existing, input.requestedEvents);
-  const covered = new Set(
-    relayHooks.slice(1).flatMap((h) => (h.active === false ? [] : (h.events ?? []))),
+  const secondary = relayHooks.slice(1).filter((h) => h.active !== false && h.events?.length);
+  const covered = new Set(secondary.flatMap((h) => h.events!));
+  const onCanonical = unionGithubEvents(
+    canonical.events,
+    covered.has("*") ? [] : nextEvents.filter((event) => !covered.has(event)),
   );
-  const onCanonical = nextEvents.filter((event) => !covered.has(event));
   const obsolete = legacyHooks.filter((h) => h.id !== canonical.id);
   let hookId = canonical.id;
   let created = false;
   try {
     const updated = await input.client.updateHook(canonical.id, mutation(onCanonical));
     hookId = updated.id;
+    // A matching URL alone does not mean the secondary signs its deliveries.
+    // Refresh it before retiring any direct hook that covers the same events.
+    for (const hook of secondary) await input.client.updateHook(hook.id, mutation(hook.events!));
   } catch (err) {
     // GitHub can reject overlapping events on identical relay URLs. Deleting
     // one hook and retrying the same union risks losing its subscriptions.
     if (relayHooks.length > 1 && (err as { status?: unknown } | null)?.status === 422) {
+      const reason = err instanceof Error ? err.message : "Validation failed";
       throw new Error(
-        "GitHub refused the subscription. Check the relay hooks in Settings → Webhooks for overlapping events before retrying. No hook was deleted.",
+        `GitHub refused the subscription. ${reason}. Check event names and overlapping relay events in Settings → Webhooks. No hook was deleted.`,
         { cause: err },
       );
     }
