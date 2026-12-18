@@ -4,7 +4,7 @@ import { createResumeSessionAction } from "../../../../rome_apps/system/src/acti
 import { runDefer, type DeferContext } from "../routines/defer.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
-import { EventBus } from "../events/event-bus.js";
+import { testEvents } from "../test/events.js";
 import { systemClock } from "../lib/clock.js";
 import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
 import { RoutineEngine } from "../routines/engine.js";
@@ -143,8 +143,8 @@ describe("defer session continuity", () => {
       0,
       systemClock,
     );
-    const bus = new EventBus();
-    const provider = new EventBusTriggerProvider(bus, routinesRepo);
+    const bus = testEvents(testRome.db);
+    const provider = new EventBusTriggerProvider(bus.events, routinesRepo);
     routineEngine.registerProvider("event-bus", provider);
 
     let routineId = "";
@@ -187,20 +187,17 @@ describe("defer session continuity", () => {
       name: "github.check_suite",
       source: "connector",
       payload: { pr: "13" },
-      emittedAt: new Date().toISOString(),
     });
     bus.publish({
       name: "github.check_suite",
       source: "connector",
       payload: { pr: "12", conclusion: "success", log: "x".repeat(1_000) },
-      emittedAt: new Date().toISOString(),
     });
     // A second match must not wake the session again.
     bus.publish({
       name: "github.check_suite",
       source: "connector",
       payload: { pr: "12", conclusion: "failure" },
-      emittedAt: new Date().toISOString(),
     });
 
     const deadline = Date.now() + 10_000;

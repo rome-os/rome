@@ -5,7 +5,7 @@ import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
 import { EventCatalog } from "../event-catalog.js";
-import { EventBus } from "../events/event-bus.js";
+import { Events } from "../events/events.js";
 import { EventService } from "../events/event-service.js";
 import { systemClock } from "../lib/clock.js";
 import { RoutineEngine } from "../routines/engine.js";
@@ -16,7 +16,7 @@ import { buildAction, recordingAction } from "../test/kit/index.js";
 describe("system:publish_event as a coordination root", () => {
   it("publishes from main, and a routine it fires runs as its own root", async () => {
     const { db } = createTestDb();
-    const bus = new EventBus();
+    const bus = new Events(db);
     const registry = new ActionRegistryImpl();
     registry.register(
       createPublishEventAction(

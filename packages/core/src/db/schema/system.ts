@@ -1921,10 +1921,30 @@ export const sourceRecords = sqliteTable(
   ],
 );
 
+/** Each published event, kept once (docs/design/events.md). It is also the
+ * record that catches a repeat, kept eight days. A committed `seq` is never
+ * given to another publish. */
+export const events = sqliteTable(
+  "events",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    topic: text("topic").notNull(),
+    eventId: text("event_id").notNull(),
+    publisher: text("publisher").notNull(),
+    orderingKey: text("ordering_key"),
+    data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    publishedAt: integer("published_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("events_repeat_idx").on(t.topic, t.eventId, t.seq),
+    index("events_published_idx").on(t.publishedAt),
+  ],
+);
+
 // Events a consumer must acknowledge, one row per consumer that takes the
-// event, kept only until that consumer answers taken or rejected. The bus
-// itself keeps nothing; a row here outlives a restart and is delivered again
-// until the consumer answers (events/deliveries.ts).
+// event, kept only until that consumer answers taken or rejected. A row here
+// outlives a restart and is delivered again until the consumer answers
+// (events/deliveries.ts).
 export const eventDeliveries = sqliteTable(
   "event_deliveries",
   {

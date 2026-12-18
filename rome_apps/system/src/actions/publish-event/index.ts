@@ -31,6 +31,14 @@ export const publishEventInputSchema = z.object({
     .describe(
       "Optional producer id (matched against a routine's sourcePattern). Defaults to the app id.",
     ),
+  id: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "The publisher's id for this happening. Publishing the same id again within eight days does nothing.",
+    ),
 });
 
 export type PublishEventInput = z.infer<typeof publishEventInputSchema>;
@@ -43,11 +51,12 @@ export function createPublishEventAction(
   return defineAction({
     config,
     schema: publishEventInputSchema,
-    execute: async ({ name, payload, source: inputSource }) => {
+    execute: async ({ name, payload, source: inputSource, id }) => {
       const result = await deps.eventBus.publish({
         name,
         source: inputSource ?? source,
         payload: payload ?? {},
+        ...(id ? { id } : {}),
       });
       log.info("published event", { name, source: inputSource ?? source });
       return { status: "ok", data: result };

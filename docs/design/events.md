@@ -37,14 +37,14 @@ Events carries word that something happened from the part of Rome that saw it to
 ## Constraints
 
 - **Events never drops an owed event.** It is owed until a handler takes or rejects it, however long that takes. Case: mail owed while a Gmail connection is broken for a week is still owed when it is reconnected. Not yet true: W16c makes it true for mail.
-- **One happening is one event, for eight days.** A publish with the id of an event published on the topic less than eight days before keeps nothing new and reaches nobody. Eight days after that event was published, the same id is a new event. Not yet true: W16b makes it true.
+- **One happening is one event, for eight days.** A publish with the id of an event published on the topic less than eight days before keeps nothing new and reaches nobody. Eight days after that event was published, the same id is a new event.
 - **Events of one ordering key reach a subscription one at a time, in the order published.** A later event of the key waits while an earlier one is owed, and while a detached handler is still working on one. Not yet true: W16c makes it true for mail.
-- **A publish that is rolled back reaches nobody.** Nothing of it is kept, and no handler or listener sees it. Not yet true: W16b makes it true.
-- **A listener gets an event at most once, and only if it was listening when the event was published.** Not yet true: W16b makes it true.
+- **A publish that is rolled back reaches nobody.** Nothing of it is kept, and no handler or listener sees it.
+- **A listener gets an event at most once, and only if it was listening when the event was published.**
 
 ## Behavior at the edges
 
-1. **`publish` keeps an event on its topic and answers whether it was new or a repeat. Trying again with the same event id within eight days of its first publish is always safe; a repeat does not extend the eight days.** Not yet true: W16b makes it true.
+1. **`publish` keeps an event on its topic and answers whether it was new or a repeat. Trying again with the same event id within eight days of its first publish is always safe; a repeat does not extend the eight days.**
    - Data is kept as JSON writes it: a date becomes its string and an undefined field is left out.
    - Data that is not a JSON object, an event id, ordering key or publisher that is empty or over 200 characters, or a topic or key with control characters, is refused with an error, and nothing is kept.
    - Data over 256 KB reaches listeners but is owed to no subscription, as the mail store skipped large mail before; a warning names the topic, the event id and each subscription skipped.
@@ -73,13 +73,13 @@ Events carries word that something happened from the part of Rome that saw it to
 
 5. **Detaching a handler stops giving it events and keeps what the subscription owes.** An answer the handler gives afterwards changes nothing. Its ordering key stays blocked until that call ends, so a handler attached meanwhile gets the event only then, before any later event of the key. Not yet true: W16c makes it true for mail.
 
-6. **`listen` calls a listener with each event of one topic, until the listener is removed.** Not yet true: W16b makes it true.
+6. **`listen` calls a listener with each event of one topic, until the listener is removed.**
    - The listener is called after the event is committed, in the order events were published. Events does not wait for one call to end before the next.
    - An event not yet handed on when Rome stops never reaches it.
    - A listener that fails is logged, and harms neither the publisher nor any other listener.
    - A listener may be called before any subscription has taken the event. Case: a routine on a received mail cannot count on the mail being stored yet.
 
-7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`. Partly checked: no test covers the 30 seconds. Not yet true: W16b makes it true.
+7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`. Partly checked: no test covers the 30 seconds. Not yet true for handlers: W16c makes it true.
 
 ## What it uses
 

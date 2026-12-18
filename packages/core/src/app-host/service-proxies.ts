@@ -1,7 +1,7 @@
 // Worker-side typed proxies for main-process services.
 //
 // An action worker is a forked subprocess that holds no live reference to the
-// main-process singletons (RoutineEngine, EventBus, EventCatalog, AppManager) —
+// main-process singletons (RoutineEngine, Events, EventCatalog, AppManager) —
 // those own in-memory state (trigger timers, subscriber sets, child-process
 // handles) that cannot be duplicated across processes. Each proxy below
 // presents the action-facing surface of one service but forwards every call to
@@ -223,7 +223,7 @@ export class ActionRegistryProxy {
 }
 
 /**
- * Worker-side stand-in for the main-process `EventBus`. Publishing a domain
+ * Worker-side stand-in for the main-process `EventService`. Publishing a domain
  * event also declares its type to the event catalog — both happen in
  * the main process's `events.publish` handler.
  */
@@ -232,6 +232,7 @@ export class EventBusProxy implements EventPublisher {
     name: string;
     source: string;
     payload?: Record<string, unknown>;
+    id?: string;
   }): Promise<{ accepted: true }> {
     // No `?? {}` here: the `events.publish` Zod schema defaults a missing
     // payload to `{}` at the (validated) wire boundary, so defaulting again on
@@ -240,6 +241,7 @@ export class EventBusProxy implements EventPublisher {
       name: event.name,
       source: event.source,
       payload: event.payload,
+      ...(event.id !== undefined ? { id: event.id } : {}),
     });
   }
 }

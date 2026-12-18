@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { EventCatalog } from "../event-catalog.js";
-import { EventBus } from "./event-bus.js";
+import { testEvents } from "../test/events.js";
 import { EventService } from "./event-service.js";
 import { EventSources, type RunEnsureAction } from "./event-sources.js";
 
@@ -20,7 +20,7 @@ function setup(run: RunEnsureAction = rs.fn<RunEnsureAction>()) {
     ],
     isKnownEventType: (name) => catalog.get(name) !== undefined,
   });
-  const service = new EventService(new EventBus(), catalog, { sources, run });
+  const service = new EventService(testEvents().events, catalog, { sources, run });
   return { service, run };
 }
 
@@ -100,5 +100,26 @@ describe("EventService.search", () => {
     expect(entries.every((e) => e.active === undefined)).toBe(true);
     expect(matchError).toContain("needs a filter on repository.full_name");
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("EventService.publish", () => {
+  it("keeps the observed schema of the first publish when a repeat brings other data", async () => {
+    const catalog = new EventCatalog();
+    const service = new EventService(testEvents().events, catalog);
+    await service.publish({
+      name: "test.ci.done",
+      source: "tests",
+      id: "run-1",
+      payload: { a: 1 },
+    });
+    const before = JSON.stringify(catalog.get("test.ci.done"));
+    await service.publish({
+      name: "test.ci.done",
+      source: "tests",
+      id: "run-1",
+      payload: { b: "other" },
+    });
+    expect(JSON.stringify(catalog.get("test.ci.done"))).toBe(before);
   });
 });

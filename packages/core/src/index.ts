@@ -372,7 +372,7 @@ import type { TurnOpening } from "./core/turn-opening.js";
 import { stopActiveConversationTurn } from "./core/chat-stop.js";
 import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
-import { EventBus } from "./events/event-bus.js";
+import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
 import { EventDeliveries } from "./events/deliveries.js";
 import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
@@ -1421,10 +1421,11 @@ async function main() {
   // registers, read by routine creation.
   const eventCatalog = new EventCatalog();
 
-  // In-memory event bus (data plane): apps publish into it via the
-  // `events.publish` RPC; the event-bus trigger provider reads from it.
-  const eventBus = new EventBus();
-  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(eventBus, routinesRepo));
+  // Events (data plane): apps publish into it via the `events.publish` RPC;
+  // each event is kept once and handed to listeners, such as event-bus
+  // routines, at most once.
+  const events = new Events(db);
+  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(events, routinesRepo));
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1451,13 +1452,16 @@ async function main() {
   // delivered until answered. Delivery starts once connections are loaded.
   const eventDeliveries = new EventDeliveries(new EventDeliveriesRepository(db));
   const eventService = new EventService(
-    eventBus,
+    events,
     eventCatalog,
     {
       sources: eventSources,
       run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
     },
-    eventDeliveries,
+    {
+      accept: (event) => eventDeliveries.accept(event),
+      inTransaction: (fn) => db.transaction(() => fn()),
+    },
   );
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
@@ -3792,6 +3796,7 @@ async function main() {
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
     eventDeliveries.stop();
+    events.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 
