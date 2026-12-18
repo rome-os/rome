@@ -53,6 +53,7 @@ export const RISKY_PATHS = {
     /^(Dockerfile|(docker-)?compose[^/]*|sshd_config|Caddyfile|package\.json|pnpm-workspace\.yaml|\.npmrc)$/,
     /^scripts\/docker\//,
     /^scripts\/merge-gate/,
+    /^scripts\/check-pr-title\.sh$/,
     // CI runs the branch's copy of these to choose which tests run.
     /^scripts\/(ci-changed-areas|test-env)/,
     /(^|\/)CODEOWNERS$/,
@@ -276,11 +277,15 @@ export function standingRelease(events) {
 }
 
 /**
- * Whether a PR still has the head commit, title and base branch a judgement started
- * from. A judgement of anything else belongs to no commit GitHub would merge.
+ * A push, an edit or a hold can arrive while the gate reads CI results.
+ * The old verdict must not open the gate while the next run waits.
  */
 export function sameRevision(before, after) {
+  const has = (pr, name) => pr.labels.some((label) => label.name === name);
   return (
+    before.draft === after.draft &&
+    has(before, HELD) === has(after, HELD) &&
+    has(before, RELEASED) === has(after, RELEASED) &&
     before.head.sha === after.head.sha &&
     before.base.ref === after.base.ref &&
     before.title === after.title
@@ -289,7 +294,10 @@ export function sameRevision(before, after) {
 
 export function validTitle(title) {
   const validator = fileURLToPath(new URL("./check-pr-title.sh", import.meta.url));
-  return spawnSync("bash", [validator, title], { stdio: "ignore" }).status === 0;
+  return (
+    spawnSync("bash", [validator, title], { stdio: "ignore", env: { PATH: process.env.PATH } })
+      .status === 0
+  );
 }
 
 // Older workflow runs also load this script from main when they run again.

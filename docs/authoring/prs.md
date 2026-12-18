@@ -123,7 +123,9 @@ The `merge-gate` trial covers only PRs opened by `zhangfand`. Other authors can 
 
 When an agent opens a non-draft PR as `zhangfand` from `rome-os/rome` into `main`, it runs `scripts/merge-gate-request.sh NUMBER` from a trusted checkout of `main` once the gate appears. The script asks GitHub for native squash auto-merge on that head commit. If GitHub does not require the gate or the request fails, leave the PR open for its owner. Never fall back to a direct merge.
 
-Before requiring `.github/workflows/merge-gate.yml` from `refs/heads/main` through an organization ruleset, check that every open PR has a result on its current head. Older PRs without a result could wait indefinitely. Other authors skip the job. GitHub accepts their skipped result. Keep the repository setting for auto-merge off until the gate checks CI and the required rule is in force.
+An organization admin first sets **Require workflows to pass before merging** to **Evaluate** for `rome-os/rome` on `main` alone. Select `.github/workflows/merge-gate.yml` from `refs/heads/main`. In Rule Insights, verify the ruleset workflow on each open PR at its current head. A check with the same name can come from a different workflow. Older PRs may need a push or a reopen to trigger the rule.
+
+Verify a release PR when the release job opens it and when the job updates it. The job uses `GITHUB_TOKEN`, and [those events do not trigger ruleset workflows](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules#supported-ruleset-workflow-events). Keep the rule in **Evaluate** if any PR lacks coverage. Confirm that other authors can merge with a skipped gate before switching to **Active**. Enable repository auto-merge only after the rule takes effect.
 
 A person judges the direction of a PR, and the review bot judges its code. So the gate keeps two states apart.
 

@@ -77,6 +77,7 @@ test("each risky group holds the PR for its owner", () => {
     "packages/app-runtime-sdk/src/index.ts",
     ".github/workflows/merge-gate.yml",
     "scripts/merge-gate.mjs",
+    "scripts/check-pr-title.sh",
     "packages/web/AGENTS.md",
     "docs/authoring/prs.md",
     "Dockerfile",
@@ -304,15 +305,29 @@ test("CI and title results belong to the latest run for this PR and head", () =>
   }
 });
 
+test("a hold, a withdrawn release or a draft invalidates a pending result", () => {
+  const before = {
+    head: { sha: HEAD },
+    base: { ref: "main" },
+    labels: [{ name: "human-approved" }],
+    draft: false,
+  };
+  const withLabel = (name) => ({ ...before, labels: [...before.labels, { name }] });
+  assert.equal(sameRevision(before, withLabel("needs-human")), false);
+  assert.equal(sameRevision(before, { ...before, labels: [] }), false);
+  assert.equal(sameRevision(before, { ...before, draft: true }), false);
+  assert.equal(sameRevision(before, withLabel("bug")), true);
+});
+
 test("an edited title invalidates the result even on the same commit", () => {
-  const before = { head: { sha: HEAD }, base: { ref: "main" }, title: "fix: one" };
+  const before = { head: { sha: HEAD }, base: { ref: "main" }, title: "fix: one", labels: [] };
   assert.equal(sameRevision(before, { ...before, title: "fix: two" }), false);
   assert.equal(validTitle(before.title), true);
   assert.equal(validTitle("not conventional"), false);
 });
 
 test("a judgement that spans a push or a new base is of no revision", () => {
-  const at = (sha, ref) => ({ head: { sha }, base: { ref } });
+  const at = (sha, ref) => ({ head: { sha }, base: { ref }, labels: [] });
   assert.equal(sameRevision(at("a", "main"), at("a", "main")), true);
   assert.equal(sameRevision(at("a", "main"), at("b", "main")), false);
   assert.equal(sameRevision(at("a", "stack"), at("a", "main")), false);
