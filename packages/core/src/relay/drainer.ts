@@ -223,6 +223,9 @@ export interface RelayDrainStatus {
  */
 export class RelayDrainer {
   private readonly connections: DrainConnection[] = [];
+  private stopped = false;
+  private disconnecting?: Promise<void>;
+  private reloadVersion = 0;
 
   constructor(
     private drains: RelayDrain[],
@@ -231,6 +234,7 @@ export class RelayDrainer {
   ) {}
 
   start(): void {
+    if (this.stopped) return;
     if (this.connections.length > 0) {
       // Already started; starting again would open a second socket per drain and
       // double every delivery. Callers that want to re-point the drainer use
@@ -252,7 +256,11 @@ export class RelayDrainer {
    * (mirrors `ChannelManager.reload`). Passing `[]` fully disconnects.
    */
   async reload(drains: RelayDrain[]): Promise<void> {
-    await this.stop();
+    if (this.stopped) return;
+    // Overlapping reloads share the disconnect. Only the newest may reconnect.
+    const version = ++this.reloadVersion;
+    await this.disconnect();
+    if (this.stopped || version !== this.reloadVersion) return;
     this.drains = drains;
     this.start();
   }
@@ -262,9 +270,21 @@ export class RelayDrainer {
     return this.connections.map((conn) => conn.status());
   }
 
-  async stop(): Promise<void> {
-    await Promise.all(this.connections.map((conn) => conn.stop()));
-    this.connections.length = 0;
+  /** Terminal shutdown. A pending reload must never reopen webhook intake. */
+  stop(): Promise<void> {
+    this.stopped = true;
+    return this.disconnect();
+  }
+
+  private disconnect(): Promise<void> {
+    this.disconnecting ??= Promise.all(this.connections.map((conn) => conn.stop()))
+      .then(() => {
+        this.connections.length = 0;
+      })
+      .finally(() => {
+        this.disconnecting = undefined;
+      });
+    return this.disconnecting;
   }
 }
 
