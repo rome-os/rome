@@ -8,6 +8,8 @@ import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +36,8 @@ class NewTopicStartTest {
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val dir: File = Files.createTempDirectory("new-topic").toFile()
     @Volatile private var startFails = false
+    /** A start of a topic chat waits for it. */
+    @Volatile private var holdStart: CountDownLatch? = null
     @Volatile private var me = """{"kind":"guardian","userId":"g","displayName":"Ada Lovelace"}"""
 
     @Before fun start() {
@@ -45,7 +49,8 @@ class NewTopicStartTest {
                     // No live socket: its retries run on the test's one thread, and nothing stays open.
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" ->
-                        if (startFails) json("""{"error":"Device is offline"}""", 400) else json("""{"id":"topic-1","name":""}""")
+                        if (holdStart?.await(10, TimeUnit.SECONDS) == false) json("{}", 500)
+                        else if (startFails) json("""{"error":"Device is offline"}""", 400) else json("""{"id":"topic-1","name":""}""")
                     path == "/api/concierge/chats" -> json("""{"chats":[{"id":"main","main":true}]}""")
                     path == "/api/auth/me" -> json(me)
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
@@ -59,6 +64,7 @@ class NewTopicStartTest {
     }
 
     @After fun stop() {
+        holdStart?.countDown()
         scope.cancel()
         server.close()
         dir.deleteRecursively()
@@ -94,6 +100,23 @@ class NewTopicStartTest {
         TranscriptCache.settle()
         assertEquals(listOf("main", "topic-1"), TranscriptCache(File(dir, "Transcripts"), "rome", scope).launch()!!.chats.map { it.id })
         space.close()
+    }
+
+    @Test fun aChatStartedAfterTheWorkspaceClosedOnlySends() = runBlocking {
+        holdStart = CountDownLatch(1)
+        val space = workspace()
+        space.load()
+        space.newChat()
+        val blank = space.current.value!!
+        blank.send("Hello")
+        waitFor { starts().size == 1 }
+        // Another Rome opens, or the guardian signs out, before the server answers.
+        space.close()
+        holdStart!!.countDown()
+        // The message still goes to its new chat, but nothing opens it: no live topic, no retries.
+        waitFor { sendsTo("topic-1").isNotEmpty() }
+        delay(300)
+        assertTrue(space.current.value === blank)
     }
 
     @Test fun aBlankTopicChatStartsInItsPickedFoldersAndAppThenForgetsThem() = runBlocking {

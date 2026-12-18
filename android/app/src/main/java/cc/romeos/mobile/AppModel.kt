@@ -206,6 +206,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     private var starting: Workspace? = null
 
+    /**
+     * The app is in front; a workspace made meanwhile starts knowing it. Set before `init`, whose
+     * cached launch can make the workspace before its first suspension.
+     */
+    private var inFront = true
+
     /** Starts an open, replacing the one under way. */
     private fun opening(block: suspend CoroutineScope.() -> Unit): Job {
         opening?.cancel()
@@ -623,6 +629,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun foreground(on: Boolean) {
         front.value = on
+        // The workspace still opening hears it too: it shows in the state the app is in.
+        starting?.foreground(on)
         ((_phase.value as? Phase.Ready)?.workspace ?: _preview.value)?.foreground(on)
         if (!on) return
         update?.foreground()

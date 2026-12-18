@@ -45,6 +45,9 @@ class Workspace(
 ) {
     val live = LiveEvents(api, scope)
 
+    /** The app is in front: the live socket runs, and the chat on top is open. */
+    private var inFront = inFront.also { if (!it) live.pause() }
+
     private val _name = MutableStateFlow(name)
     /** The Rome's name: the one kept, until the open has Rome Cloud's. */
     val name: StateFlow<String> = _name.asStateFlow()
@@ -278,7 +281,8 @@ class Workspace(
         // The next launch, offline too, lists it.
         keepLaunch()
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
-        if (_current.value === blank) show(store, empty = true)
+        // A closed workspace (another Rome opened, signed out) starts nothing: the store only sends.
+        if (_current.value === blank && !closed) show(store, empty = true)
         return store
     }
 
@@ -303,8 +307,9 @@ class Workspace(
             openEnded = true
         } else {
             for (store in stores) {
-                // A new open reads the read mark first; the read then waits for it.
-                if (openEnded) store.reopen()
+                // A new open reads the read mark first; the read then waits for it. Only the store
+                // on top opens, and only in front.
+                if (openEnded && inFront && store === visible()) store.reopen()
                 store.releaseReads()
             }
             openEnded = false
@@ -312,8 +317,8 @@ class Workspace(
     }
 
     private fun show(store: ChatStore, empty: Boolean = false) {
-        closeTask()
-        closeAgentPage()
+        dropTask()
+        dropAgentPage()
         _current.value?.stop()
         if (covered) store.holdReads()
         // Made while the app is in the background (a first send's chat, landing late): it opens when the app comes back.
@@ -336,12 +341,31 @@ class Workspace(
         }
         _outputs.value?.start()
         _agentTab.value = tab
+        // The page covers the chat: its open ends, and what arrives meanwhile is not marked read.
+        if (_agentPage.value == null && _task.value == null) current.endOpen()
         _agentPage.value = tab
     }
 
     fun closeAgentPage() {
+        val open = _agentPage.value != null
+        dropAgentPage()
+        if (open) uncovered()
+    }
+
+    private fun dropAgentPage() {
         _agentPage.value = null
         _outputs.value?.stop()
+    }
+
+    /** The store on top of [Screen.stack], the one the guardian sees: a task chat, else the chat unless the Agent page covers it. */
+    private fun visible(): ChatStore? = _task.value ?: _current.value.takeIf { _agentPage.value == null }
+
+    /**
+     * A task chat or the Agent page closed: the chat under it, when it is on top again, opens
+     * again (iOS `ChatLeaveWatch`), so what arrived meanwhile gets its unread line.
+     */
+    private fun uncovered() {
+        if (inFront && !covered && visible() === _current.value) _current.value?.reopen()
     }
 
     private val _chatSettings = MutableStateFlow<ChatSettingsSession?>(null)
@@ -449,6 +473,8 @@ class Workspace(
 
     fun openTask(chatId: String) {
         if (_task.value?.sessionId == chatId) return
+        // The task covers the chat (and the Agent page): its open ends until it shows again.
+        if (_task.value == null && _agentPage.value == null) _current.value?.endOpen()
         _task.value?.stop()
         _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also {
             if (covered) it.holdReads()
@@ -457,6 +483,12 @@ class Workspace(
     }
 
     fun closeTask() {
+        val open = _task.value != null
+        dropTask()
+        if (open) uncovered()
+    }
+
+    private fun dropTask() {
         _task.value?.stop()
         _task.value = null
     }
@@ -465,9 +497,6 @@ class Workspace(
     fun back() {
         if (_task.value != null) closeTask() else closeAgentPage()
     }
-
-    /** The app is in front: the live socket runs, and the chat on screen is open. */
-    private var inFront = inFront.also { if (!it) live.pause() }
 
     /**
      * The Rome restarted on a new release, after an upgrade from this phone: every store reads again
@@ -487,9 +516,9 @@ class Workspace(
             connections.returned()
             live.resume()
             refreshChats()
-            // Back in front, the chat opens again: what arrived meanwhile is unread.
-            _current.value?.reopen()
-            _task.value?.reopen()
+            // Back in front, the chat on top opens again: what arrived meanwhile is unread. One a
+            // task or the Agent page covers opens when they close.
+            visible()?.reopen()
         } else {
             live.pause()
             // In the background a chat tries no failed read again.
