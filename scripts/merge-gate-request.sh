@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Run from a trusted checkout after opening a PR. GitHub alone performs the merge.
 set -euo pipefail
-[[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || { echo "Usage: $0 PR_NUMBER" >&2; exit 2; }
+[[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || {
+  echo "Usage: $0 PR_NUMBER" >&2
+  exit 2
+}
 
 result=$(gh api graphql -F n="$1" -f query='
 query($n:Int!) {

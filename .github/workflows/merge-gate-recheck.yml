@@ -28,9 +28,8 @@ permissions:
 
 jobs:
   recheck:
-    # Of a pull request's edits only a new base counts, and of its labels only
-    # the gate's two. Nothing else changes what the gate reads, and GitHub caps
-    # a run at 50 re-runs.
+    # A base edit matters immediately. Title checks also finish on body edits,
+    # and each completion counts toward GitHub's limit of 50 re-runs.
     if: >-
       github.event.pull_request.user.login == 'zhangfand' &&
       (github.event_name == 'pull_request_review'
