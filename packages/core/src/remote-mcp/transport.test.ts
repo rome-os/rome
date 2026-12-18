@@ -29,22 +29,14 @@ it("bounds chunked JSON and unterminated SSE before parsing", async () => {
   }
 });
 
-it("bounds each notification even across split CRLF delimiters", async () => {
-  const events = (parts: string[]) =>
-    limitResponse(
-      new Response(
-        new ReadableStream({
-          start(c) {
-            for (const part of parts) c.enqueue(new TextEncoder().encode(part));
-            c.close();
-          },
-        }),
-      ),
-      14,
-      true,
-    ).text();
-  await expect(events(["data: a\r", "\n\r", "\ndata: b\n\n"])).resolves.toContain("data: b");
-  await expect(events(["data: a\r", "\ndata: b\n\n"])).rejects.toThrow("event too large");
+it("bounds cumulative bytes across separate events", async () => {
+  const stream = new ReadableStream({
+    start(c) {
+      for (let i = 0; i < 3; i++) c.enqueue(new TextEncoder().encode("data: a\n\n"));
+      c.close();
+    },
+  });
+  await expect(limitResponse(new Response(stream), 14, true).text()).rejects.toThrow("too large");
 });
 
 it("rejects non-public DNS answers including the full benchmark range", () => {
@@ -103,24 +95,33 @@ it("gives the SDK a single canonical stream type even with misleading parameters
   }
 });
 
-it("allows a quiet notification GET to resume with an event ID", async () => {
-  rs.useFakeTimers();
-  const cancel = rs.fn();
-  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(new ReadableStream({ cancel }), {
-      headers: { "content-type": "text/event-stream" },
-    }),
-  );
+it("declines optional notification and replay GETs without opening sockets", async () => {
+  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   try {
-    const result = await remoteFetch("https://tools.example/mcp", {
-      method: "GET",
-      headers: { accept: "text/event-stream", "last-event-id": "one" },
-    });
-    await rs.advanceTimersByTimeAsync(65000);
-    expect(cancel).not.toHaveBeenCalled();
-    await result.body?.cancel();
+    for (const id of ["", "one"]) {
+      const headers = new Headers({ accept: "text/event-stream" });
+      if (id) headers.set("last-event-id", id);
+      expect(
+        (await remoteFetch("https://tools.example/mcp", { method: "GET", headers })).status,
+      ).toBe(405);
+    }
+    expect(mock).not.toHaveBeenCalled();
   } finally {
     mock.mockRestore();
-    rs.useRealTimers();
+  }
+});
+
+it("checks the actual DNS result at socket creation", async () => {
+  const dns = (await import("node:dns")).default;
+  const lookup = rs.spyOn(dns, "lookup").mockImplementation((...args: unknown[]) => {
+    const done = args[2] as (error: null, address: string, family: number) => void;
+    done(null, "127.0.0.1", 4);
+  });
+  try {
+    await expect(remoteFetch("https://blocked.example/mcp")).rejects.toMatchObject({
+      cause: { message: "Private destination" },
+    });
+  } finally {
+    lookup.mockRestore();
   }
 });

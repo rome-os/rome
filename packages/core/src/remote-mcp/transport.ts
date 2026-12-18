@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withTracingSuppressed } from "../telemetry.js";
-import { lookup } from "node:dns";
+import dns from "node:dns";
 import { isIP } from "node:net";
 import { Agent } from "undici";
 import ipaddr from "ipaddr.js";
@@ -29,7 +29,7 @@ const dispatcher = new Agent({
   autoSelectFamily: false,
   connect: {
     lookup(host, _options, done) {
-      lookup(host, { family: 4 }, (error, address, family) => {
+      dns.lookup(host, { family: 4 }, (error, address, family) => {
         if (error) return done(error, address, family);
         if (!isPublicAddress(address)) {
           return done(new Error("Private destination"), "", 4);
@@ -41,7 +41,10 @@ const dispatcher = new Agent({
 });
 
 // The SDK passes a transport-wide signal to fetch, even for a single page.
-export const operationSignal = new AsyncLocalStorage<AbortSignal>();
+export const operationSignal = new AsyncLocalStorage<{
+  signal: AbortSignal;
+  finish?: () => void;
+}>();
 
 export async function remoteFetch(input: string | URL, init?: RequestInit) {
   if (!publicEndpoint(new URL(input))) throw new Error("Expected a public HTTPS endpoint");
@@ -50,7 +53,9 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
     ?.split(",")
     .some((value) => value.trim().toLowerCase() === "text/event-stream");
   const operation = operationSignal.getStore();
-  const stream = init?.method === "GET" && !operation;
+  // The SDK reconnects even after a size violation. This client discovers
+  // tools on demand and never subscribes to notifications or replays.
+  if (init?.method === "GET" && acceptsEvents) return new Response(null, { status: 405 });
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), 30000);
   timer.unref();
@@ -62,13 +67,11 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
       signal: AbortSignal.any([
         deadline.signal,
         ...(init?.signal ? [init.signal] : []),
-        ...(operation ? [operation] : []),
+        ...(operation ? [operation.signal] : []),
       ]),
     };
     // Even the path can contain a signed credential. Suppress Undici URL attributes.
     const response = await withTracingSuppressed(() => fetch(input, options));
-    // Only the negotiated notification GET can outlive the connection's
-    // request timeout. POST streams have both idle and absolute bounds.
     if (
       response.ok &&
       response.body &&
@@ -79,10 +82,6 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
         deadline.abort();
         void response.body.cancel().catch(() => {});
         throw new Error("Unexpected MCP event stream");
-      }
-      if (stream) {
-        clearTimeout(timer);
-        return limitResponse(response, undefined, true, undefined, options.signal);
       }
       // Keep the initial header deadline, then allow at most one minute
       // of progress on the response even if the caller never cancels.
@@ -112,30 +111,20 @@ export function limitResponse(
 ): Response {
   if (!response.body) return response;
   let remaining = limit;
-  let lineEmpty = true;
-  let previousCR = false;
+
   const idle = new AbortController();
   const timer = idleMs ? setTimeout(() => idle.abort(), idleMs).unref() : undefined;
   const transform = new TransformStream<Uint8Array, Uint8Array>({
+    start(controller) {
+      const operation = operationSignal.getStore();
+      // End the SDK reader normally before cancelling an upstream stream
+      // that stayed open after returning its result.
+      if (events && operation) operation.finish = () => controller.terminate();
+    },
     transform(chunk, controller) {
       timer?.refresh();
-      if (!events) {
-        remaining -= chunk.byteLength;
-        if (remaining < 0) throw new Error("MCP response too large");
-      } else {
-        for (const byte of chunk) {
-          if (--remaining < 0) throw new Error("MCP event too large");
-          if (byte === 10 && previousCR) {
-            previousCR = false;
-            continue;
-          }
-          previousCR = byte === 13;
-          if (previousCR || byte === 10) {
-            if (lineEmpty) remaining = limit;
-            lineEmpty = true;
-          } else lineEmpty = false;
-        }
-      }
+      remaining -= chunk.byteLength;
+      if (remaining < 0) throw new Error("MCP response too large");
       controller.enqueue(chunk);
     },
   });

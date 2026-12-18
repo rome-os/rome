@@ -82,6 +82,33 @@ it("stops the HTTP body when discovery is cancelled through the SDK", async () =
         fetch: remoteFetch,
       }),
     );
+    const errors = rs.fn();
+    client.onerror = errors;
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(
+              new TextEncoder().encode('data: {"jsonrpc":"2.0","id":1,"result":{"tools":[]}}\n\n'),
+            );
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+    );
+    expect(await readCatalog(client, controller.signal)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(errors).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ jsonrpc: "2.0", id: 2, error: { code: -32603, message: "refused" } }),
+    );
+    await expect(readCatalog(client, controller.signal)).rejects.toThrow("refused");
+    expect(
+      fetchMock.mock.calls.some(([, init]) =>
+        String(init?.body).includes("notifications/cancelled"),
+      ),
+    ).toBe(false);
+    fetchMock.mockClear();
     const pending = readCatalog(client, controller.signal);
     await rs.waitFor(() =>
       expect(
