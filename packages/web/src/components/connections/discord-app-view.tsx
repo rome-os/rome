@@ -168,48 +168,53 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
       </div>
     );
   } else {
-    cards = listed.map((server) => {
-      const name = server.serverName || server.serverId;
-      return (
-        <CommunityCard
-          key={server.serverId}
-          name={name}
-          icon={server.serverIcon}
-          action={
-            removing === server.serverId ? (
-              <span className="text-aux text-muted-foreground">
-                {t("channels.discordApp.removing")}
-              </span>
-            ) : (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={removing !== null}
-                onClick={() => setConfirming(server)}
-                aria-label={t("channels.discordApp.removeNamed", { name })}
-              >
-                {t("channels.discordApp.remove")}
-              </Button>
-            )
-          }
-        >
-          {server.installationId && (
-            <CommunityTrustSwitch
-              community="server"
-              installationId={server.installationId}
-              trusted={server.trusted}
-              readAt={reads}
-              disabled={removing === server.serverId}
-              onChanged={load}
-            />
-          )}
-        </CommunityCard>
-      );
-    });
+    // Two cards to a row where the page is wide enough, one where it is not.
+    cards = (
+      <div className="grid w-full max-w-4xl gap-4 @xl:grid-cols-2">
+        {listed.map((server) => {
+          const name = server.serverName || server.serverId;
+          return (
+            <CommunityCard
+              key={server.serverId}
+              name={name}
+              icon={server.serverIcon}
+              action={
+                removing === server.serverId ? (
+                  <span className="text-aux text-muted-foreground">
+                    {t("channels.discordApp.removing")}
+                  </span>
+                ) : (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={removing !== null}
+                    onClick={() => setConfirming(server)}
+                    aria-label={t("channels.discordApp.removeNamed", { name })}
+                  >
+                    {t("channels.discordApp.remove")}
+                  </Button>
+                )
+              }
+            >
+              {server.installationId && (
+                <CommunityTrustSwitch
+                  community="server"
+                  installationId={server.installationId}
+                  trusted={server.trusted}
+                  readAt={reads}
+                  disabled={removing === server.serverId}
+                  onChanged={load}
+                />
+              )}
+            </CommunityCard>
+          );
+        })}
+      </div>
+    );
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex flex-col gap-4">
       {cards}
       {loadFailed}
       {actionError && <p className="text-aux text-destructive-fg">{actionError}</p>}
