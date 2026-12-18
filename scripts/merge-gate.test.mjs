@@ -308,7 +308,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     id: 1,
   };
   const rule = { ...run, workflow_id: 999999999, id: 2 };
-  const invoke = (runs, kind = "ruleset", ordinary = "queued", live = HEAD) =>
+  const invoke = (runs, kind = "ruleset", ordinary = "queued", live = HEAD, active = false) =>
     execFileSync(
       "bash",
       [
@@ -318,6 +318,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     gh() {
       case "$*" in
         *pulls/8) echo '{"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"'"$LIVE"'"},"state":"open"}' ;;
+        *rules/branches/main*) echo "$RULES" ;;
         *--paginate*) [[ -n "$RUNS" ]] || return 1; echo "$RUNS" ;;
         *runs/1/rerun) echo ordinary ;;
         *runs/3/rerun) echo ruleset ;;
@@ -326,7 +327,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
         *) exit 1 ;;
       esac
     }
-    sleep() { exit 5; }
+    sleep() { [[ "$1" == 2 ]] || exit 5; }
     ${script}
     `,
       ],
@@ -341,6 +342,24 @@ test("the recheck finds ruleset runs through the repository run list", () => {
           LIVE: live,
           ORDINARY: ordinary,
           GATE_KIND: kind,
+          RULES: JSON.stringify(
+            active
+              ? [
+                  {
+                    type: "workflows",
+                    parameters: {
+                      workflows: [
+                        {
+                          repository_id: 1343438200,
+                          path: ".github/workflows/merge-gate.yml",
+                          ref: "refs/heads/main",
+                        },
+                      ],
+                    },
+                  },
+                ]
+              : [],
+          ),
           RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
         },
       },
@@ -362,11 +381,16 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   assert.equal(invoke(linked, "ruleset", "queued", "new").trim(), "");
   assert.equal(invoke(linked).trim(), "ruleset");
   for (const suffix of ["@experimental.yml", "@refs/heads/other", "@main.yml"]) {
-    assert.equal(invoke([{ ...rule, id: 3, path: rule.path + suffix }]).trim(), "");
+    assert.match(
+      invoke([{ ...rule, id: 3, path: rule.path + suffix }]),
+      /::warning::No ruleset gate/,
+    );
   }
   for (const suffix of ["@main", "@refs/heads/main"]) {
     assert.equal(invoke([{ ...rule, id: 3, path: rule.path + suffix }]).trim(), "ruleset");
   }
+  assert.match(invoke([run]), /::warning::No ruleset gate for PR #8 at abc123/);
+  assert.throws(() => invoke([run], "ruleset", "queued", HEAD, true));
   assert.equal(invoke([run], "ordinary", "completed").trim(), "ordinary");
   assert.equal(invoke(linked, "ordinary", "completed").trim(), "ordinary");
   assert.match(recheck, /group: >-[^]*?matrix\.gate/);

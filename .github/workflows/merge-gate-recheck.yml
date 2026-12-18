@@ -94,18 +94,35 @@ jobs:
           set -o pipefail
           # The filename endpoint omits runs that organization rules launch.
           # Separate concurrency groups keep a queued ordinary run from blocking the rule.
-          ids=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
-            jq -sr --arg kind "$GATE_KIND" --arg sha "$HEAD_SHA" --argjson number "$PR_NUMBER" '
-              [.[].workflow_runs[] | select(
-                .event == "pull_request" and .head_sha == $sha and
-                .repository.id == 1343438200 and .head_repository.id == 1343438200 and
-                (.path == ".github/workflows/merge-gate.yml" or
-                 .path == ".github/workflows/merge-gate.yml@main" or
-                 .path == ".github/workflows/merge-gate.yml@refs/heads/main") and
-                .display_title == "Merge gate #\($number)" and
-                any(.pull_requests[]; .number == $number))]
-              | map(select((.workflow_id == 457616143) == ($kind == "ordinary")))
-              | group_by(.workflow_id)[] | max_by(.run_number) | .id')
+          for attempt in 1 2 3; do
+            ids=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
+              jq -sr --arg kind "$GATE_KIND" --arg sha "$HEAD_SHA" --argjson number "$PR_NUMBER" '
+                [.[].workflow_runs[] | select(
+                  .event == "pull_request" and .head_sha == $sha and
+                  .repository.id == 1343438200 and .head_repository.id == 1343438200 and
+                  (.path == ".github/workflows/merge-gate.yml" or
+                   .path == ".github/workflows/merge-gate.yml@main" or
+                   .path == ".github/workflows/merge-gate.yml@refs/heads/main") and
+                  .display_title == "Merge gate #\($number)" and
+                  any(.pull_requests[]; .number == $number))]
+                | map(select((.workflow_id == 457616143) == ($kind == "ordinary")))
+                | group_by(.workflow_id)[] | max_by(.run_number) | .id')
+            if [[ -n "$ids" ]]; then break; fi
+            if [[ "$attempt" != 3 ]]; then sleep 2; fi
+          done
+          if [[ -z "$ids" ]]; then
+            message="No $GATE_KIND gate for PR #$PR_NUMBER at $HEAD_SHA"
+            rules=$(gh api "repos/$GH_REPO/rules/branches/main")
+            if [[ "$GATE_KIND" == ordinary ]] || jq -e '
+              any(.[] | select(.type == "workflows") | .parameters.workflows[];
+                .repository_id == 1343438200 and .path == ".github/workflows/merge-gate.yml")
+            ' <<<"$rules" >/dev/null; then
+              echo "::error::$message. Check workflow coverage before merging."
+              exit 1
+            fi
+            echo "::warning::$message. Verify coverage before enforcing the rule."
+            exit 0
+          fi
           rerun_gate() {
             local run_id="$1" status
             # A run already in flight may have missed this event.
