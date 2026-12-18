@@ -46,6 +46,51 @@ describe("HealthCheckDaemon", () => {
     rs.restoreAllMocks();
   });
 
+  it.each([
+    "probe",
+    "retry delay",
+  ])("interrupts a scheduled %s before stopping Rome", async (phase) => {
+    const { HealthCheckDaemon } = await import("./index.js");
+    const { HostFilesystemManager } = await import("./host-filesystem.js");
+    rs.spyOn(HostFilesystemManager.prototype, "restore").mockResolvedValue(undefined);
+    let calls = 0;
+    rs.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (++calls !== 2) return new Response("ok");
+      if (phase === "retry delay") return new Response(null, { status: 503 });
+      return new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(new Response("ok")), 1200);
+        init.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new Error("cancelled"));
+          },
+          { once: true },
+        );
+      });
+    });
+    const daemon = new HealthCheckDaemon({
+      appDir: "/tmp/rome",
+      healthCheckIntervalMs: 10,
+      healthRetryDelayMs: 1200,
+      healthTimeoutMs: 60000,
+      actionHost: "127.0.0.1",
+      actionPort: 0,
+      romePort: 4141,
+    });
+    const child = new MockChildProcess(120);
+    const kill = rs.spyOn(child, "kill");
+    spawnMock.mockImplementationOnce(() => child);
+    await daemon.start();
+    await rs.waitFor(() => expect(calls).toBe(2));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const start = Date.now();
+    await daemon.stop();
+    expect(Date.now() - start).toBeLessThan(700);
+    expect(kill.mock.calls).toEqual([["SIGTERM"]]);
+    expect(calls).toBe(2);
+  });
+
   it("restarts rome and resumes the session after the new process becomes healthy", async () => {
     const fetchMock = rs.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url =
