@@ -7,6 +7,7 @@ import {
   judge,
   judgeAfterChecks,
   passedForHead,
+  pendingForHead,
   MAX_ADDED_LINES,
   riskyPathReasons,
   sameRevision,
@@ -38,7 +39,7 @@ function pr({ labels = [], author = "author", draft = false, changedFiles } = {}
   return {
     user: { login: author },
     draft,
-    head: { sha: HEAD },
+    head: { sha: HEAD, repo: { full_name: "rome-os/rome" } },
     labels: labels.map((name) => ({ name })),
     changed_files: changedFiles,
   };
@@ -253,6 +254,10 @@ test("the gate and recheck follow the PR author throughout the trial", () => {
   assert.equal(inTrial(pr({ author: "ZhangFand" })), true);
   assert.equal(inTrial(pr({ author: "teammate" })), false);
 
+  const fork = pr({ author: "zhangfand" });
+  fork.head.repo.full_name = "zhangfand/rome";
+  assert.equal(inTrial(fork), false);
+
   for (const name of ["merge-gate.yml", "merge-gate-recheck.yml"]) {
     const workflow = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
     assert.match(
@@ -313,6 +318,46 @@ test("CI and title results belong to the latest run for this PR and head", () =>
     const newer = { ...green, run_number: 5, ...change };
     assert.equal(passedForHead([green, newer], pull), false);
     assert.equal(passedForHead([newer, green], pull), false);
+  }
+});
+
+test("a CI rerun during the review refresh holds the PR", async () => {
+  let reads = 0;
+  const result = await judgeAfterChecks(
+    async () => {
+      reads++;
+      return judged({});
+    },
+    async () => (reads > 1 ? ["ci.yml"] : []),
+  );
+  assert.deepEqual(result.pending, ["ci.yml"]);
+});
+
+test("wait for path-filtered workflows only when they ran for this PR", () => {
+  const pull = { number: 2, head: { sha: HEAD } };
+  const run = (name) => ({
+    event: "pull_request",
+    head_sha: HEAD,
+    run_number: 4,
+    pull_requests: [{ number: 2, base: { ref: "main" } }],
+    path: ".github/workflows/" + name,
+    status: "completed",
+    conclusion: "success",
+  });
+  const base = [run("ci.yml"), run("pr-title.yml")];
+  assert.deepEqual(pendingForHead(base, pull), []);
+  for (const name of [
+    "rome-node.yml",
+    "host-helper.yml",
+    "desktop-native.yml",
+    "android-ci.yml",
+    "ios-ci.yml",
+  ]) {
+    const failed = { ...run(name), conclusion: "failure" };
+    assert.deepEqual(pendingForHead([...base, failed], pull), [name]);
+    assert.deepEqual(pendingForHead([...base, { ...failed, status: "in_progress" }], pull), [name]);
+    assert.deepEqual(pendingForHead([...base, { ...failed, head_sha: "old" }], pull), []);
+    assert.deepEqual(pendingForHead([...base, run(name)], pull), []);
   }
 });
 

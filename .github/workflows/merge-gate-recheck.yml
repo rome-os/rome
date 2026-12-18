@@ -13,7 +13,7 @@ name: Merge gate recheck
 on:
   # The default branch handles these events without checking out PR code.
   workflow_run:
-    workflows: [CI, PR title]
+    workflows: [CI, PR title, Rome Node package, Host helper, Desktop native helper, Android CI, iOS CI]
     types: [completed]
   # An approval and a request for changes both arrive as reviews.
   pull_request_review:
@@ -31,7 +31,7 @@ jobs:
     # A base edit matters immediately. Title checks also finish on body edits,
     # and each completion counts toward GitHub's limit of 50 re-runs.
     if: >-
-      github.event.pull_request.user.login == 'zhangfand' &&
+      github.event.pull_request.user.login == 'zhangfand' && github.event.pull_request.head.repo.full_name == 'rome-os/rome' &&
       (github.event_name == 'pull_request_review'
       || github.event.action == 'ready_for_review'
       || github.event.action == 'converted_to_draft'
@@ -63,7 +63,7 @@ jobs:
           # Read the author from the PR before requesting a re-run.
           pr="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
           if ! echo "$pr" | jq -e --arg sha "$HEAD_SHA" '
-            .user.login == "zhangfand" and .state == "open" and .head.sha == $sha
+            .user.login == "zhangfand" and .head.repo.full_name == "rome-os/rome" and .state == "open" and .head.sha == $sha
           ' >/dev/null; then
             exit 0
           fi

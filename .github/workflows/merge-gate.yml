@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   merge-gate:
-    if: github.event.pull_request.user.login == 'zhangfand'
+    if: github.event.pull_request.user.login == 'zhangfand' && github.event.pull_request.head.repo.full_name == 'rome-os/rome'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

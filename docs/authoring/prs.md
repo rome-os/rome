@@ -119,7 +119,7 @@ One-way only for the old email-only records, which a revert does not restore. Th
 
 ## Merging
 
-The `merge-gate` trial covers only PRs opened by `zhangfand`. Other authors can ignore the gate labels on their existing PRs. The rules below describe the trial.
+The `merge-gate` trial covers only PRs opened by `zhangfand` from branches in `rome-os/rome`. Other authors can ignore the gate labels on their existing PRs. The rules below describe the trial.
 
 When an agent opens a non-draft PR as `zhangfand` from `rome-os/rome` into `main`, it runs `scripts/merge-gate-request.sh NUMBER` from a trusted checkout of `main` once the gate appears. The script asks GitHub for native squash auto-merge on that head commit. If GitHub does not require the gate or the request fails, leave the PR open for its owner. Never fall back to a direct merge.
 
@@ -147,7 +147,7 @@ A released PR stays released when its agent pushes again: the owner approved a d
 
 **Whether the head commit passed** is judged afresh for each commit. It passed when a `Code Review` from an account other than the author's approves it, no reviewer's latest verdict is short of APPROVE, no person's request for changes is open, and the PR is not a draft. Only a review from an account with write access counts, and a dismissed review counts for nothing.
 
-**The gate is green when the owner's word is `ordinary` or `released`, and the head commit passed.** The latest CI and PR title runs for this PR and head against `main` must also succeed. Each completion triggers a recheck. If a stacked PR moves to `main` without a CI run, push a commit or close and reopen the PR to start CI. A release does not replace the review: the owner does not read the fixes that follow it, so the bot still approves the last commit.
+**The gate is green when the owner's word is `ordinary` or `released`, and the head commit passed.** The latest CI and PR title runs for this PR and head against `main` must also succeed. The gate also waits for each path-specific PR workflow that ran for this head. Each completion triggers a recheck. If a stacked PR moves to `main` without a CI run, push a commit or close and reopen the PR to start CI. A release does not replace the review: the owner does not read the fixes that follow it, so the bot still approves the last commit.
 
 The gate judges again after every event that can change either state: a push, a review, either label, a new base, and a draft's state. A hold stops a PR that has not merged yet. GitHub merges a PR the moment its checks are green, so to stop one that is about to merge, turn its auto-merge off.
 

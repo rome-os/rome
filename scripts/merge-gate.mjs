@@ -305,34 +305,48 @@ export function validTitle(title) {
 
 // Older workflow runs also load this script from main when they run again.
 export function inTrial(pr) {
-  return pr.user.login.toLowerCase() === "zhangfand";
+  return pr.user.login.toLowerCase() === "zhangfand" && pr.head.repo?.full_name === "rome-os/rome";
 }
 
 // A head can belong to several PRs. Reopening a PR can also give the same
 // head another run. Only the latest run for this PR can satisfy the gate.
+function matchesHead(run, pr) {
+  return (
+    run.event === "pull_request" &&
+    run.head_sha === pr.head.sha &&
+    run.pull_requests.some((link) => link.number === pr.number && link.base.ref === "main")
+  );
+}
+
 export function passedForHead(runs, pr) {
   const latest = runs
-    .filter(
-      (run) =>
-        run.event === "pull_request" &&
-        run.head_sha === pr.head.sha &&
-        run.pull_requests.some((link) => link.number === pr.number && link.base.ref === "main"),
-    )
+    .filter((run) => matchesHead(run, pr))
     .sort((a, b) => b.run_number - a.run_number)[0];
   return latest?.status === "completed" && latest.conclusion === "success";
 }
 
-async function pendingChecks(pr) {
-  const checks = ["ci.yml", "pr-title.yml"];
-  const passed = await Promise.all(
-    checks.map(async (workflow) => {
-      const { workflow_runs } = await github(
-        `/actions/workflows/${workflow}/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100`,
-      );
-      return passedForHead(workflow_runs, pr);
-    }),
+export function pendingForHead(runs, pr) {
+  const checks = new Set(["ci.yml", "pr-title.yml"]);
+  for (const run of runs) {
+    if (!matchesHead(run, pr)) continue;
+    const name = run.path.replace(/^\.github\/workflows\//, "");
+    if (name !== "merge-gate.yml" && name !== "merge-gate-recheck.yml") checks.add(name);
+  }
+  return [...checks].filter(
+    (name) =>
+      !passedForHead(
+        runs.filter((run) => run.path === `.github/workflows/${name}`),
+        pr,
+      ),
   );
-  return checks.filter((_, index) => !passed[index]);
+}
+
+async function pendingChecks(pr) {
+  const { workflow_runs, total_count } = await github(
+    `/actions/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100`,
+  );
+  if (total_count > workflow_runs.length) return ["complete workflow history"];
+  return pendingForHead(workflow_runs, pr);
 }
 
 // CI requests can outlive an approval. Re-read the reviews, label history
@@ -341,7 +355,9 @@ export async function judgeAfterChecks(readVerdict, readPending) {
   const first = await readVerdict();
   if (first.verdict !== "merge") return { ...first, pending: [] };
   const pending = await readPending();
-  return { ...(pending.length ? first : await readVerdict()), pending };
+  if (pending.length) return { ...first, pending };
+  const refreshed = await readVerdict();
+  return { ...refreshed, pending: refreshed.verdict === "merge" ? await readPending() : [] };
 }
 
 async function main() {
