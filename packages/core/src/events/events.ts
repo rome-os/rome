@@ -120,6 +120,7 @@ export class Events {
     private readonly options: { now?: () => number } = {},
   ) {
     this.repo = new EventDeliveriesRepository(db);
+    this.repo.normalizeLegacyMailKeys();
     this.prune();
     this.pruneTimer = setInterval(() => this.prune(), PRUNE_EVERY_MS);
     this.pruneTimer.unref?.();
@@ -212,6 +213,20 @@ export class Events {
         tx.insert(eventDeliveries)
           .values({
             subscription: sub.name,
+            // A key has one head until its last answer. Unkeyed events run independently.
+            isHead:
+              orderingKey === undefined ||
+              !tx
+                .select({ seq: eventDeliveries.seq })
+                .from(eventDeliveries)
+                .where(
+                  and(
+                    eq(eventDeliveries.subscription, sub.name),
+                    eq(eventDeliveries.orderingKey, orderingKey),
+                  ),
+                )
+                .limit(1)
+                .get(),
             seq,
             orderingKey: orderingKey ?? null,
             nextAttemptAt: at,

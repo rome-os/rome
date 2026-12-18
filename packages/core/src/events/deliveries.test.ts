@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
@@ -227,14 +229,49 @@ describe("subscriptions", () => {
   });
 });
 
-it("upgrades owed mail in the old queue order without reusing a deleted seq", async () => {
+const migration = (name: string) =>
+  readFileSync(new URL(`../../drizzle/system/${name}.sql`, import.meta.url), "utf8");
+
+function makeLegacyQueue(db: Database.Database) {
+  db.exec(migration("0174_fixed_boom_boom").split("-- Mail is collected")[0]!);
+  db.exec(migration("0176_events"));
+}
+
+it("reads only eligible heads in due order without sorting the backlog", () => {
+  const db = new Database(":memory:");
+  try {
+    makeLegacyQueue(db);
+    db.exec(migration("0177_subscriptions"));
+    const plans: string[] = [];
+    const repo = new EventDeliveriesRepository(
+      drizzle(db, {
+        logger: {
+          logQuery(query, params) {
+            const steps = db.prepare("EXPLAIN QUERY PLAN " + query).all(...params) as {
+              detail: string;
+            }[];
+            plans.push(...steps.map((s) => s.detail));
+          },
+        },
+      }),
+    );
+    repo.heads("mail", [1], 9);
+    expect(plans.join(" ")).toContain("event_deliveries_heads_idx");
+    expect(plans.join(" ")).not.toMatch(/TEMP B-TREE|SCAN |CORRELATED/);
+  } finally {
+    db.close();
+  }
+});
+
+it.each([
+  "alice",
+  "a".repeat(205) + "@example.com",
+])("upgrades a mailbox in queue order without reusing a deleted seq (%#)", async (mailbox) => {
+  const key = mailbox.length > 200 ? createHash("sha256").update(mailbox).digest("hex") : mailbox;
   rs.useFakeTimers({ now: new Date("2026-12-18T00:00:00Z") });
   const db = new Database(":memory:");
-  const migration = (file: string) =>
-    readFileSync(new URL(`../../drizzle/system/${file}.sql`, import.meta.url), "utf8");
   try {
-    db.exec(migration("0174_fixed_boom_boom").split("-- Mail is collected")[0]!);
-    db.exec(migration("0176_events"));
+    makeLegacyQueue(db);
     db.exec(`INSERT INTO events VALUES(12,'old','id','source',NULL,'{}',1);
       DELETE FROM events;`);
     for (const id of ["b", "a"])
@@ -245,13 +282,14 @@ it("upgrades owed mail in the old queue order without reusing a deleted seq", as
         "connector",
         JSON.stringify({ id }),
         "2026-12-12T00:00:00.123Z",
-        JSON.stringify([topic, "alice"]),
+        JSON.stringify([topic, mailbox]),
         2,
         999,
         "offline",
         123,
       );
     db.transaction(() => db.exec(migration("0177_subscriptions")))();
+    const events = new Events(drizzle(db));
     expect(
       db
         .prepare(
@@ -265,12 +303,11 @@ it("upgrades owed mail in the old queue order without reusing a deleted seq", as
         published_at: Date.parse("2026-12-12T00:00:00.123Z"),
         data: JSON.stringify({ id }),
         subscription: `core:mail:${topic}`,
-        ordering_key: "alice",
+        ordering_key: key,
         attempts: 2,
         next_attempt_at: 999,
       })),
     );
-    const events = new Events(drizzle(db));
     const mail = new MailSubscriptions(events, []);
     const seen: string[] = [];
     mail.register((event) => {
@@ -280,7 +317,7 @@ it("upgrades owed mail in the old queue order without reusing a deleted seq", as
     events.publish(topic, {
       id: "new",
       publisher: "connector",
-      orderingKey: "alice",
+      orderingKey: key,
       data: { id: "new" },
     });
     mail.start();

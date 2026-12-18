@@ -46,6 +46,39 @@ describe("HealthCheckDaemon", () => {
     rs.restoreAllMocks();
   });
 
+  it("lets Rome finish a 30 second event drain before escalating to SIGKILL", async () => {
+    const { HealthCheckDaemon } = await import("./index.js");
+    const { HostFilesystemManager } = await import("./host-filesystem.js");
+    rs.spyOn(HostFilesystemManager.prototype, "restore").mockResolvedValue(undefined);
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async () => new Response("ok")),
+    );
+    const child = new MockChildProcess(120);
+    spawnMock.mockImplementationOnce(() => child);
+    const daemon = new HealthCheckDaemon({
+      appDir: "/tmp/rome",
+      healthCheckIntervalMs: 60000,
+      healthRetryDelayMs: 100,
+      healthTimeoutMs: 1000,
+      actionHost: "127.0.0.1",
+      actionPort: 0,
+      romePort: 4141,
+    });
+    await daemon.start();
+    const clock = rs.spyOn(Date, "now");
+    const start = Date.now();
+    const kill = rs.spyOn(child, "kill").mockImplementation((signal) => {
+      if (signal === "SIGTERM") {
+        setTimeout(() => clock.mockReturnValue(start + 30_001), 10);
+        setTimeout(() => child.emit("exit", 0, null), 150);
+      } else queueMicrotask(() => child.emit("exit", 0, null));
+      return true;
+    });
+    await daemon.stop();
+    expect(kill.mock.calls).toEqual([["SIGTERM"]]);
+  });
+
   it("restarts rome and resumes the session after the new process becomes healthy", async () => {
     const fetchMock = rs.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url =

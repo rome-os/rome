@@ -1,6 +1,7 @@
 CREATE TABLE `__new_event_deliveries` (
 	`subscription` text NOT NULL,
 	`seq` integer NOT NULL,
+	`is_head` integer NOT NULL,
 	`ordering_key` text,
 	`attempts` integer DEFAULT 0 NOT NULL,
 	`next_attempt_at` integer NOT NULL,
@@ -22,12 +23,15 @@ SELECT seq, topic, event_id, source, mailbox, payload,
     coalesce(cast(round(unixepoch(emitted_at, 'subsec') * 1000) AS INTEGER), created_at)
 FROM owed_mail;
 --> statement-breakpoint
-INSERT INTO __new_event_deliveries(subscription, seq, ordering_key, attempts, next_attempt_at, last_error)
-SELECT consumer || ':' || topic, seq, mailbox, attempts, next_attempt_at, last_error FROM owed_mail;
+INSERT INTO __new_event_deliveries(subscription, seq, ordering_key, is_head, attempts, next_attempt_at, last_error)
+SELECT consumer || ':' || topic, seq, mailbox,
+    mailbox IS NULL OR row_number() OVER (PARTITION BY consumer, topic, mailbox ORDER BY seq) = 1,
+    attempts, next_attempt_at, last_error FROM owed_mail;
 --> statement-breakpoint
 DROP TABLE owed_mail;
 --> statement-breakpoint
 DROP TABLE `event_deliveries`;--> statement-breakpoint
 ALTER TABLE `__new_event_deliveries` RENAME TO `event_deliveries`;--> statement-breakpoint
+CREATE INDEX `event_deliveries_heads_idx` ON `event_deliveries` (`subscription`,`is_head`,`next_attempt_at`,`seq`);--> statement-breakpoint
 CREATE INDEX `event_deliveries_key_idx` ON `event_deliveries` (`subscription`,`ordering_key`,`seq`);--> statement-breakpoint
 CREATE INDEX `event_deliveries_seq_idx` ON `event_deliveries` (`seq`);

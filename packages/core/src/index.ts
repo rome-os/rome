@@ -3789,9 +3789,9 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
-    await events.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 
@@ -3808,13 +3808,6 @@ async function main() {
     stopGithubAppWatchRenewal();
     stopGmailWatchRenewal();
     stopOutlookWatchRenewal();
-    try {
-      await connectionRegistry.stopAll();
-      shutdownLog.info("connection registry stopped");
-    } catch (err) {
-      shutdownLog.error("error stopping connection registry", { error: err });
-    }
-
     try {
       await relayDrainer.stop();
       shutdownLog.info("relay drainer stopped");
@@ -3861,6 +3854,15 @@ async function main() {
 
     favorDispatchRunner.stop();
     shutdownLog.info("favor dispatch runner stopped");
+
+    // Mail handlers still need the connection registry and action workers.
+    await eventsStopped;
+    try {
+      await connectionRegistry.stopAll();
+      shutdownLog.info("connection registry stopped");
+    } catch (err) {
+      shutdownLog.error("error stopping connection registry", { error: err });
+    }
 
     const delegatedCancelled = actionWorkerCoordinator.cancelAll();
     shutdownLog.info("delegated action workers cancellation requested", {

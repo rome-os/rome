@@ -305,7 +305,9 @@ class ManagedServiceRunner {
     log.info("stopping service", { service: this.name, reason });
     child.kill("SIGTERM");
 
-    const exited = await this.waitForExit(10_000);
+    // Rome lets in-flight event handlers finish for 30 seconds. Leave the
+    // existing ten seconds for the other services and telemetry to stop.
+    const exited = await this.waitForExit(40_000);
     if (!exited && this.child) {
       log.warn("service did not exit cleanly, sending SIGKILL", { service: this.name });
       this.child.kill("SIGKILL");

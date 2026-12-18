@@ -1948,6 +1948,7 @@ export const eventDeliveries = sqliteTable(
     seq: integer("seq")
       .notNull()
       .references(() => events.seq),
+    isHead: integer("is_head", { mode: "boolean" }).notNull(),
     // Index the key here so finding the head of a mailbox needs no event payload.
     orderingKey: text("ordering_key"),
     attempts: integer("attempts").notNull().default(0),
@@ -1956,6 +1957,7 @@ export const eventDeliveries = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.subscription, t.seq] }),
+    index("event_deliveries_heads_idx").on(t.subscription, t.isHead, t.nextAttemptAt, t.seq),
     index("event_deliveries_key_idx").on(t.subscription, t.orderingKey, t.seq),
     index("event_deliveries_seq_idx").on(t.seq),
   ],
