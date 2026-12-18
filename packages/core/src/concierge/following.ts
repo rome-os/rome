@@ -430,6 +430,16 @@ export interface ConciergeFollowing {
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+/** Whether `rrule` fires once a day at its trigger's time: `FREQ=DAILY`, with at most `INTERVAL=1`. */
+const isPlainDaily = (rrule: string | undefined): boolean => {
+  const fields = (rrule ?? "")
+    .toUpperCase()
+    .replace(/^RRULE:/, "")
+    .split(";")
+    .filter((field) => field !== "INTERVAL=1");
+  return fields.length === 1 && fields[0] === "FREQ=DAILY";
+};
+
 /** Digest times as given, checked: 1 to 6 different `HH:mm`, sorted. Null when they do not fit. */
 function parseDigestTimes(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
@@ -2167,9 +2177,10 @@ export function startConciergeFollowing(
       for (const routine of await deps.routines.listRoutines()) {
         if (!routine.enabled || !routine.key || !ownKey(routine.key)) continue;
         const { trigger } = routine;
-        // Apps call these times daily, so a schedule that is not daily names none.
-        if (trigger.type === "schedule" && trigger.rrule === "FREQ=DAILY" && !trigger.date)
-          digestTimes.add(trigger.localTime);
+        // Apps call these times daily, so a schedule that is not daily names
+        // neither a time nor a next digest.
+        if (trigger.type !== "schedule" || trigger.date || !isPlainDaily(trigger.rrule)) continue;
+        digestTimes.add(trigger.localTime);
         const at = routine.nextRunAt?.getTime();
         if (at !== undefined && (nextAt === null || at < nextAt)) nextAt = at;
       }

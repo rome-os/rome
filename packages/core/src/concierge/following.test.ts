@@ -2645,9 +2645,15 @@ it("names on a follow row only the digest times that still run", async () => {
       r.digestTimes,
       r.nextAt,
     ]);
-  // An owner who kept an older schedule: their digest routines still run.
+  // An owner who kept an older schedule: their digest routines still run, at
+  // the times the routines say. One runs every week, which apps cannot call daily.
   const next = Date.now() + 3_600_000;
-  old.find((row) => row.key === "concierge-digest:18:00")!.nextRunAt = new Date(next);
+  const daily = old.find((row) => row.key === "concierge-digest:18:00")!;
+  daily.trigger = { ...daily.trigger, localTime: "19:30", rrule: "FREQ=DAILY;INTERVAL=1" } as never;
+  daily.nextRunAt = new Date(next);
+  const weekly = old.find((row) => row.key === "concierge-digest:09:00")!;
+  weekly.trigger = { ...weekly.trigger, rrule: "FREQ=WEEKLY;BYDAY=MO" } as never;
+  weekly.nextRunAt = new Date(next - 60_000);
   s.settings.set("conciergeBriefs", {
     version: 1,
     cutoff: Date.now(),
@@ -2659,7 +2665,7 @@ it("names on a follow row only the digest times that still run", async () => {
       },
     },
   });
-  expect(await timing()).toEqual([[["09:00", "18:00"], next]]);
+  expect(await timing()).toEqual([[["19:30"], next]]);
   // The daily brief replaced the digest: its routines are gone, though the rules keep their times.
   for (const row of old) s.routines.delete(row.id);
   s.settings.set("conciergeBriefs", {
