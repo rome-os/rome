@@ -78,11 +78,11 @@ export async function publishPendingEvents(
   runAction: RunAction,
   log: Logger,
   now: () => Date = () => new Date(),
-  startup?: { through: number; signal?: AbortSignal },
+  signal?: AbortSignal,
 ): Promise<void> {
-  while (!startup?.signal?.aborted) {
+  while (!signal?.aborted) {
     const claimedAt = now();
-    const event = await repo.claimNextUnpublished(claimedAt, startup?.through);
+    const event = await repo.claimNextUnpublished(claimedAt);
     if (!event) return;
     const fields = { eventId: event.eventId, topic: event.topic, provider: event.provider };
     if (claimedAt.getTime() - event.receivedAt.getTime() > MAX_EVENT_AGE_MS) {
@@ -230,26 +230,25 @@ export async function processGithubWebhook(
   return { kind: "deduped", event, topic };
 }
 
-/** After a provider moves to Core, there may never be another Connector
- * webhook to wake the outbox. Finish only what was owed at app start. */
+/** A legacy webhook can still arrive after startup, then lose its last
+ * wake-up when the provider switches to Core. While enabled, check for
+ * retries even when the outbox was empty at launch. */
 export async function drainAtStartup(
   repo: EventsRepo,
   run: RunAction,
   log: Logger,
-  signal?: AbortSignal,
+  signal: AbortSignal,
   now = () => new Date(),
   wait: (ms: number) => Promise<void> = (ms) => sleep(ms, undefined, { ref: false }),
 ) {
-  const through = await repo.lastRowId();
-  const deadline = now().getTime() + MAX_EVENT_AGE_MS;
-  do {
-    await publishPendingEvents(repo, run, log, now, { through, signal });
-    if (signal?.aborted) return;
-    const next = await repo.nextPending(through);
-    if (next === undefined) return;
-    const time = now().getTime();
-    // A busy worker can leave other rows immediately due. Avoid a hot loop.
-    // A live publisher can replace its 15-minute lease with a one-minute retry.
-    await wait(Math.min(60000, Math.max(1000, (next?.getTime() ?? time) - time)));
-  } while (!signal?.aborted && now().getTime() <= deadline);
+  while (!signal.aborted) {
+    try {
+      // Leave the database read-only while idle.
+      if (await repo.hasDue(now())) await publishPendingEvents(repo, run, log, now, signal);
+    } catch (error) {
+      log.error("event outbox drain failed", { error: String(error) });
+    }
+    // A publisher may replace a long lease with a one-minute retry.
+    await wait(60000);
+  }
 }

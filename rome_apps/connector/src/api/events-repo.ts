@@ -69,32 +69,21 @@ export class EventsRepo {
     `);
   }
 
-  // received_at has only second precision. A webhook arriving during the
-  // first drain gets a higher SQLite rowid even in the same second.
-  async lastRowId(): Promise<number> {
-    const [row] = await this.db.connection
-      .select({ id: sql<number>`coalesce(max(rowid),0)` })
-      .from(emittedEvents);
-    return row.id;
-  }
-
-  private pending(through?: number) {
+  private due(now: Date) {
     return and(
       isNull(emittedEvents.publishedAt),
       lt(emittedEvents.publishAttempts, MAX_PUBLISH_ATTEMPTS),
-      through === undefined ? undefined : sql`rowid <= ${through}`,
+      or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
     );
   }
 
-  async nextPending(through: number) {
-    const [row] = await this.db.connection
-      .select({ due: emittedEvents.nextAttemptAt })
+  async hasDue(now: Date): Promise<boolean> {
+    const rows = await this.db.connection
+      .select({ id: emittedEvents.eventId })
       .from(emittedEvents)
-      .where(this.pending(through))
-      .orderBy(asc(emittedEvents.nextAttemptAt))
+      .where(this.due(now))
       .limit(1);
-    // SQLite sorts NULL (immediately due) first. No row ends the startup drain.
-    return row?.due;
+    return rows.length > 0;
   }
 
   /**
@@ -103,11 +92,8 @@ export class EventsRepo {
    * concurrent callers never claim the same event, because SQLite runs each
    * UPDATE alone.
    */
-  async claimNextUnpublished(now: Date, through?: number): Promise<ClaimedEvent | null> {
-    const due = and(
-      this.pending(through),
-      or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
-    );
+  async claimNextUnpublished(now: Date): Promise<ClaimedEvent | null> {
+    const due = this.due(now);
     const oldest = this.db.connection
       .select({ eventId: emittedEvents.eventId })
       .from(emittedEvents)
