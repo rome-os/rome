@@ -297,7 +297,7 @@ fun SettledLine(title: String, outcome: Outcome) {
 }
 
 @Composable
-private fun CardFrame(content: @Composable () -> Unit) {
+internal fun CardFrame(content: @Composable () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),

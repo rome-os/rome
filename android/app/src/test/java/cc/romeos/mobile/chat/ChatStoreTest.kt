@@ -457,6 +457,51 @@ class ChatStoreTest {
     private fun inputIdOf(send: RecordedRequest): String =
         Regex("inputId\"[\\s\\S]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})").find(send.body!!.utf8())!!.groupValues[1]
 
+    private val routineCard: RoutineDraftPart = RoutineDraftPart.of(
+        cc.romeos.mobile.net.RomeJson.parseToJsonElement(
+            """{"type":"routine_draft_card","toolUseId":"tu1","routineKey":"chat-routine:1","draft":{"name":"Daily","watchLabel":"Every day","thenSummary":"Say hi","trigger":{"type":"schedule"},"actionName":"concierge:run_prompt","args":{}}}""",
+        ) as JsonObject,
+    )!!
+
+    @Test fun turnItOnMakesTheRoutineInThisChatAndShowsItOn() = runBlocking {
+        answer("/api/routines", json("[]"), json("""{"id":"r1","name":"Daily","key":"chat-routine:1","enabled":true}""", code = 201))
+        val store = store()
+        store.loadRoutines()
+        assertEquals(RoutineStatus.NotOn, store.routineCards.value.status(routineCard))
+        store.turnOn(routineCard)
+        val made = requests.single { it.method == "POST" && it.url.encodedPath == "/api/routines" }
+        val body = cc.romeos.mobile.net.RomeJson.parseToJsonElement(made.body!!.utf8()) as JsonObject
+        assertEquals(JsonPrimitive("c1"), body["chatId"])
+        assertEquals(JsonPrimitive("chat-routine:1"), body["key"])
+        assertEquals(RoutineStatus.On("r1"), store.routineCards.value.status(routineCard))
+        assertTrue(store.routineCards.value.turningOn.isEmpty())
+        // Read a moment ago: a second card shares that read.
+        store.loadRoutines()
+        assertEquals(1, requests.count { it.method == "GET" && it.url.encodedPath == "/api/routines" })
+    }
+
+    @Test fun aRoutineMadeElsewhereIsReadBackAndAFailureSaysWhy() = runBlocking {
+        answer(
+            "/api/routines",
+            json("[]"),
+            json("""{"error":"A routine with this key already exists","id":"r9"}""", code = 409),
+            json("""[{"id":"r9","key":"chat-routine:1","enabled":false}]"""),
+        )
+        val store = store()
+        store.loadRoutines()
+        store.turnOn(routineCard)
+        // Made by another press and paused there: shown as it is, not as on.
+        assertEquals(RoutineStatus.Paused("r9"), store.routineCards.value.status(routineCard))
+        assertNull(store.routineCards.value.failures["tu1"])
+
+        answer("/api/routines", json("[]"), json("""{"error":"Unknown action"}""", code = 400))
+        val other = store()
+        other.loadRoutines()
+        other.turnOn(routineCard)
+        assertEquals(TurnOnFailure.Said("Unknown action"), other.routineCards.value.failures["tu1"])
+        assertEquals(RoutineStatus.NotOn, other.routineCards.value.status(routineCard))
+    }
+
     @Test fun aReportOpensOnTheReplyAndGoesAsFeedback() = runBlocking {
         val store = store()
         store.beginReport("m1", "The reply.")

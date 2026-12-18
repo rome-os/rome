@@ -292,6 +292,12 @@ class InstanceApi(
         call("/approvals/${seg(id)}/${if (approve) "approve" else "reject"}", "POST")
     }
 
+    /** `GET /routines`: the guardian's routines, for routine cards. */
+    suspend fun routines(): List<RoutineRef> = RomeJson.decodeFromString(call("/routines"))
+
+    /** `POST /routines`: makes a routine from a routine card and turns it on. A key already made answers 409. */
+    suspend fun createRoutine(body: JsonObject): RoutineRef = RomeJson.decodeFromString(call("/routines", "POST", body))
+
     /** The Concierge's name, as the guardian named it; null when none is set. */
     suspend fun agentName(): String? =
         (RomeJson.parseToJsonElement(call("/settings")) as? JsonObject)?.get("agentName")

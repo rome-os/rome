@@ -612,6 +612,7 @@ private fun TranscriptRowView(
         is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
         is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
+        is TranscriptRow.RoutineDraft -> Box(card) { RoutineDraftCard(row.part, store, workspace.api) }
         is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
         TranscriptRow.UnreadDivider -> UnreadDividerLine()
     }
