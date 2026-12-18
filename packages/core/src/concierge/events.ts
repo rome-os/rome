@@ -481,13 +481,17 @@ export function startConciergeEvents(
     ended: string,
     status: AgentTurnFinishedEvent["status"],
     handedOn = false,
+    // A chat on a connection settles only the messages the ended turn took:
+    // each message there has a turn of its own, queued behind the running
+    // one, which no other turn carries on.
+    ownOnly = false,
   ): Promise<string[]> => {
     service.messageStatus.turnEnded(chatId, ended);
     // The ended turn's stream may still be draining, so it is left out.
     const running = service.dashboard.chats.activeTurns(chatId).filter((id) => id !== ended);
     // The turn that takes the work over has not started yet when this one
     // ends, so the session says whether a newer input took it over.
-    if (status === "interrupted" && (handedOn || running.length > 0)) return [];
+    if (status === "interrupted" && (handedOn || (!ownOnly && running.length > 0))) return [];
     const silent =
       status === "completed"
         ? await silentOf(chatId, ended).catch((error: unknown) => {
@@ -500,20 +504,21 @@ export function startConciergeEvents(
         : [];
     service.turnSettled(chatId);
     // A newer turn already running keeps its own timers and triggers.
-    if (running.length === 0) service.messageStatus.turnSettled(chatId);
+    // On a connection the next turn takes its message as it starts, and the
+    // ended turn's calls are dropped already: nothing chat-wide is reset.
+    if (running.length === 0 && !ownOnly) service.messageStatus.turnSettled(chatId);
     // A turn cut short with nothing carrying it on was stopped by its owner:
     // the messages it took stay stopped, and the next turn is told so.
-    await tasks.repo
-      .answerTurns(chatId, running, new Date(), {
-        stopped: status === "interrupted",
-        failed: status === "error",
-      })
-      .catch((error: unknown) =>
-        log.warn("failed to settle the messages a turn took", {
-          chatId,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
+    const outcome = { stopped: status === "interrupted", failed: status === "error" };
+    await (ownOnly
+      ? tasks.repo.answerTurn(chatId, ended, new Date(), outcome)
+      : tasks.repo.answerTurns(chatId, running, new Date(), outcome)
+    ).catch((error: unknown) =>
+      log.warn("failed to settle the messages a turn took", {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
     return silent;
   };
 
@@ -947,10 +952,30 @@ export function startConciergeEvents(
     ),
   );
 
+  // A Concierge turn in a chat on a connection that never started answers
+  // nothing: the messages it took fail, which shows ⚠️ on them there. A
+  // message a turn queued behind it took waits for its own turn.
+  const onConnectionTurnFailed = async (turn: AgentTurnFailedBeforeStart["turn"]) => {
+    const chatId = (await webchatRepo.chatOfSession(turn.sessionId))?.id;
+    if (!chatId || !(await service.connectionChat(chatId))) return;
+    await service.connectionTurnFailed(chatId, turn.turnId);
+  };
+
   // A turn that failed before it started fires no turn end, so it is told as a failed turn.
   const onFailedBeforeStart = ({ turn, error }: AgentTurnFailedBeforeStart) => {
     const thread = turn.threadContext;
-    if (turn.parent || thread?.channel !== "webchat" || !thread.threadId) return;
+    if (turn.parent || !thread?.threadId) return;
+    // A Concierge turn in a chat on a connection settles its messages as
+    // failed, as one that failed once started does there.
+    if (thread.channel !== "webchat") {
+      if (isConciergeAgent(turn.agentName)) {
+        void guard(
+          `concierge connection turn failure (${turn.turnId})`,
+          onConnectionTurnFailed(turn),
+        );
+      }
+      return;
+    }
     // A Concierge turn that never started answers nothing: the messages handed
     // on to it settle as a failed turn's, and none is handed on further.
     if (isConciergeAgent(turn.agentName)) {
@@ -995,7 +1020,13 @@ export function startConciergeEvents(
     if (!chatId || !chat) return;
     // The messages the turn took settle as on the dashboard: done, failed or
     // stopped, which their status on the platform follows.
-    const silent = await settleTurnMarks(chatId, event.turn.turnId, event.status, event.handedOn);
+    const silent = await settleTurnMarks(
+      chatId,
+      event.turn.turnId,
+      event.status,
+      event.handedOn,
+      true,
+    );
     if (
       shouldNudge({
         status: event.status,

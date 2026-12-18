@@ -8156,6 +8156,130 @@ describe("AgentRunner", () => {
       expect(openAiSessions[0].config.model).toBe("gpt-5.6-terra");
     });
 
+    it("opens a connected chat's session on its setup's model, with no thread left behind", async () => {
+      const webchatRepo = new ChatsWebChatRepository(testDb.db);
+      const conversation = await webchatRepo.ensureChannelChat({
+        channel: "discord_app",
+        threadId: "setup-900",
+        agentName: "main",
+      });
+      const opened: ModelSessionParams[] = [];
+      const openai: ModelProvider = {
+        id: "openai",
+        builtinTools: new Set<string>(),
+        openSession: async (params) => {
+          opened.push(params);
+          const modelSession = createSessionFromRun(
+            "openai",
+            async function* () {
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+          // Codex names its thread as it opens, before any turn writes it.
+          return { ...modelSession, modelThreadId: `codex-thread-${opened.length}` };
+        },
+      };
+      const runner = createRunner(openai, undefined, {
+        turnOpening: async ({ romeSessionId }) =>
+          romeSessionId === conversation.id
+            ? { opening: null, model: "openai/gpt-5.6-terra" }
+            : null,
+      });
+      const messages = await collectMessages(
+        runner.run({
+          agentName: "test-main",
+          prompt: "who are you",
+          channelThreadKey: "discord_app:setup-900",
+          threadContext: { channel: "discord_app", threadId: "setup-900", threadType: "group" },
+        }),
+      );
+      expect(messages.some((message) => message.type === "error")).toBe(false);
+      expect(opened).toHaveLength(1);
+      // Not the agent's tier model, which it would open on and then leave.
+      expect(opened[0]).toMatchObject({
+        config: { model: "gpt-5.6-terra" },
+        thread: { kind: "new" },
+      });
+    });
+
+    it("starts a new thread for a model picked before any turn ran on the first one", async () => {
+      const opened: ModelSessionParams[] = [];
+      const openai: ModelProvider = {
+        id: "openai",
+        builtinTools: new Set<string>(),
+        openSession: async (params) => {
+          opened.push(params);
+          const thread = `codex-thread-${opened.length}`;
+          let ran = params.thread.kind === "resume";
+          const modelSession = createSessionFromRun(
+            "openai",
+            async function* () {
+              ran = true;
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+          // As Codex names it: only once a turn ran on it, or when resumed.
+          return Object.defineProperty({ ...modelSession }, "modelThreadId", {
+            get: () => (ran ? thread : undefined),
+          });
+        },
+      };
+      const manager = createSessions(managerDeps(createTestModelResolver({ providers: [openai] })));
+      const session = await manager.open(
+        { agentName: "test-main", channelThreadKey: "webchat:picked-early" },
+        { selectionId: "openai/gpt-6.1-sol" },
+      );
+      session.selectModel("openai/gpt-6.3-astra");
+      await collectMessages((await startAfter(session, { prompt: "Hi" })).events());
+      // A thread a turn ran on is continued on the next pick.
+      session.selectModel("openai/gpt-6.1-sol");
+      await collectMessages((await startAfter(session, { prompt: "Again" })).events());
+      expect(opened.map((params) => [params.config.model, params.thread])).toEqual([
+        ["gpt-6.1-sol", { kind: "new" }],
+        ["gpt-6.3-astra", { kind: "new" }],
+        ["gpt-6.1-sol", { kind: "resume", modelThreadId: "codex-thread-2" }],
+      ]);
+      await manager.shutdown();
+    });
+
+    it("runs the selection a later open made while it joined a cold open", async () => {
+      const opened: ModelSessionParams[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const openai: ModelProvider = {
+        id: "openai",
+        builtinTools: new Set<string>(),
+        openSession: async (params) => {
+          opened.push(params);
+          if (opened.length === 1) await gate;
+          return createSessionFromRun(
+            "openai",
+            async function* () {
+              yield { type: "result", content: params.config.model };
+            },
+            params,
+          );
+        },
+      };
+      const manager = createSessions(managerDeps(createTestModelResolver({ providers: [openai] })));
+      const key = { agentName: "test-main", channelThreadKey: "webchat:joined-open" };
+      const first = manager.open(key, { selectionId: "openai/gpt-6.1-sol" });
+      await rs.waitFor(() => expect(opened).toHaveLength(1));
+      const second = manager.open(key, { selectionId: "openai/gpt-5.6-terra" });
+      release();
+      const [a, b] = await Promise.all([first, second]);
+      expect(a).toBe(b);
+      const messages = await collectMessages((await startAfter(b, { prompt: "Hi" })).events());
+      expect(messages.find((message) => message.type === "result")).toMatchObject({
+        content: "gpt-5.6-terra",
+      });
+      await manager.shutdown();
+    });
+
     it("restores the selected model from the session pin on explicit cold resume", async () => {
       const openAiSessions: ModelSessionParams[] = [];
       const openai: ModelProvider = {

@@ -672,6 +672,8 @@ function setup(
     chatId: string;
     error: string;
     agentName?: string;
+    /** Where the turn ran, when not the dashboard chat `chatId`. */
+    threadContext?: { channel: string; threadId: string };
   }) => {
     runningTaskChats.delete(event.chatId);
     for (const listener of failedBeforeStartListeners) {
@@ -680,7 +682,7 @@ function setup(
           sessionId: "runtime-x",
           turnId: event.turnId,
           agentName: event.agentName ?? "core:main",
-          threadContext: { channel: "webchat", threadId: event.chatId },
+          threadContext: event.threadContext ?? { channel: "webchat", threadId: event.chatId },
         },
         error: event.error,
       });
@@ -1283,6 +1285,7 @@ describe("Concierge tools", () => {
       expect(watch).not.toBeNull();
       await new Promise((resolve) => setTimeout(resolve, 20));
       // Two working tool calls show it working, as on the dashboard.
+      watch?.event({ type: "turn_start" });
       watch?.event({ type: "tool_use", tool: "web_search", id: "t1" });
       watch?.event({ type: "tool_use", tool: "web_search", id: "t2" });
       await rs.waitFor(async () =>
@@ -1332,6 +1335,222 @@ describe("Concierge tools", () => {
         threadContext: { channel: "discord_app", threadId: "900" },
       });
       await rs.waitFor(() => expect(reacted).toEqual([["900", "800000000000000002", "✅"]]));
+    });
+
+    it("fails the message a turn there took when the turn could not start", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-unstarted",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000003",
+      });
+      // A turn queued behind it took the next message, and has not started yet.
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-queued",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000004",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.failBeforeStart({
+        turnId: "c-unstarted",
+        chatId,
+        agentName: CONCIERGE_AGENT_ID,
+        error: "no rollout found for thread id t-1",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(async () =>
+        expect(
+          (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000003"])).get(
+            "800000000000000003",
+          ),
+        ).toBe("failed"),
+      );
+      // The queued turn's message waits for its own turn.
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000004"])).get(
+          "800000000000000004",
+        ),
+      ).toBeUndefined();
+      expect(await s.taskRepo.unansweredOf(chatId, "c-queued")).toEqual(["800000000000000004"]);
+    });
+
+    it("leaves a queued turn's message to that turn when the running one ends", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {};
+      for (const [turnId, messageKey] of [
+        ["c-first", "800000000000000007"],
+        ["c-next", "800000000000000008"],
+      ]) {
+        s.service.observeConnectionTurn({
+          agentName: CONCIERGE_AGENT_ID,
+          turnId,
+          channel: "discord_app",
+          chatId,
+          messageKey,
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-first",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        status: "error",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      const statusOf = async (key: string) =>
+        (await s.service.deps.tasks.messageStatusesOf(chatId, [key])).get(key);
+      await rs.waitFor(async () => expect(await statusOf("800000000000000007")).toBe("failed"));
+      // The next message is still its own turn's, which then fails before it starts.
+      expect(await statusOf("800000000000000008")).toBeUndefined();
+      expect(await s.taskRepo.unansweredOf(chatId, "c-next")).toEqual(["800000000000000008"]);
+      await s.failBeforeStart({
+        turnId: "c-next",
+        chatId,
+        agentName: CONCIERGE_AGENT_ID,
+        error: "no rollout found for thread id t-2",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(async () => expect(await statusOf("800000000000000008")).toBe("failed"));
+    });
+
+    it("settles a stopped turn's message while the next message waits for its own turn", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {};
+      for (const [turnId, messageKey] of [
+        ["c-stopped", "800000000000000009"],
+        ["c-waiting", "800000000000000010"],
+      ]) {
+        s.service.observeConnectionTurn({
+          agentName: CONCIERGE_AGENT_ID,
+          turnId,
+          channel: "discord_app",
+          chatId,
+          messageKey,
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-stopped",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        status: "interrupted",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(async () =>
+        expect(await s.taskRepo.unansweredOf(chatId, "c-stopped")).toEqual([]),
+      );
+      expect(await s.taskRepo.unansweredOf(chatId, "c-waiting")).toEqual(["800000000000000010"]);
+    });
+
+    it("shows a queued turn working once it starts, after the turn before it ended", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {};
+      const before = s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-before",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000011",
+      });
+      before?.event({ type: "turn_start" });
+      const next = s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-after",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000012",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const statusOf = async (key: string) =>
+        (await s.service.deps.tasks.messageStatusesOf(chatId, [key])).get(key);
+      // The running turn's work shows on its own message only.
+      before?.event({ type: "tool_use", tool: "web_search", id: "b1" });
+      before?.event({ type: "tool_use", tool: "web_search", id: "b2" });
+      await rs.waitFor(async () => expect(await statusOf("800000000000000011")).toBe("working"));
+      expect(await statusOf("800000000000000012")).toBeUndefined();
+      await s.finish({
+        turnId: "c-before",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        text: "done",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      next?.event({ type: "turn_start" });
+      next?.event({ type: "tool_use", tool: "web_search", id: "t1" });
+      next?.event({ type: "tool_use", tool: "web_search", id: "t2" });
+      await rs.waitFor(async () =>
+        expect(
+          (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000012"])).get(
+            "800000000000000012",
+          ),
+        ).toBe("working"),
+      );
+    });
+
+    it("settles the message of a turn stopped while it waited, as stopped", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const watch = s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-cancelled",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000013",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Stopped before it started: its stream ends, and no turn end is told.
+      watch?.event({ type: "turn_start" });
+      watch?.event({ type: "result" });
+      watch?.event({ type: "turn_end", status: "interrupted" } as never);
+      watch?.end();
+      await rs.waitFor(async () =>
+        expect(await s.taskRepo.unansweredOf(chatId, "c-cancelled")).toEqual([]),
+      );
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000013"])).get(
+          "800000000000000013",
+        ),
+      ).toBeUndefined();
+    });
+
+    it("fails a message whose turn could not open its session", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      await s.service.connectionTurnUnopened({
+        agentName: CONCIERGE_AGENT_ID,
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000005",
+      });
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000005"])).get(
+          "800000000000000005",
+        ),
+      ).toBe("failed");
+      // Not a Concierge turn, or not on a connection: nothing changes.
+      await s.service.connectionTurnUnopened({
+        agentName: "core:main",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000006",
+      });
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000006"])).get(
+          "800000000000000006",
+        ),
+      ).toBeUndefined();
     });
 
     it("lists and reads every member's chats, the dashboard's other chats and every task (#2722 D12)", async () => {

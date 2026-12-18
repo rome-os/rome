@@ -53,6 +53,9 @@ describe("SpeakerMessages", () => {
     heard("other_bot:7", "else");
 
     expect(lines.keyIn(speaker, "7")).toBe("rome_bot:7");
+    // A reply quotes it by that key where the session stands.
+    expect(lines.keyInSession("speaker-1", "7")).toBe("rome_bot:7");
+    expect(lines.keyInSession("nobody", "7")).toBeNull();
     expect(lines.idIn(speaker, "7")).toBe(id);
     expect(lines.idIn(speaker, "8")).toBeNull();
     expect(lines.platformIdIn(speaker, "rome_bot:7")).toBe("7");

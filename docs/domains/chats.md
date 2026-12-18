@@ -175,6 +175,7 @@ How the work on its owner's message in a [Concierge chat](#concierge-chat) stand
 - One badge shows it, the [reaction](#reaction)'s round badge on the bubble's top-left corner: the status while there is one, else the reaction. The same badge changes its content and fades as a reaction does, and the room for it is always kept, so the timeline never moves. It only shows, and pressing it does nothing. The typing dots are apart from it, and both may show at once.
 - A settled message stays as it settled: once its turn answered it and no task follows it, a task's later ending, a failure or a newer message taking a task over changes nothing on it.
 - Each message has its own. A status never pushes to the phone.
+- In a [chat on a connection](#chat-on-a-connection) the account's own reaction shows it. Where the account takes no reaction, or the platform refuses the ⚠️, a failure is said once as a short reply to the message, naming no cause, and working shows nothing ([concierge.md](../architecture/concierge.md)).
 - Rome derives it from the turn that took the message and the status of each [task](#task) made for it, which it reads from the task chat's own facts and its row. The message carries `status`, absent when it has none, beside `reaction`, and a client that watches the chat hears `message_status` `{ sessionId, messageId, status }` when it changes, with `status` null once it has none. A client shows none for a status it does not know.
 - Only a Concierge chat's owner messages have one. Messages from before it have none.
 

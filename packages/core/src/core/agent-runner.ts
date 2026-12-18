@@ -38,7 +38,7 @@ import {
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import type { TurnOpening } from "./turn-opening.js";
+import { modelOpening, readTurnSetup, type TurnOpening, type TurnSetup } from "./turn-opening.js";
 
 const log = createLogger("agent-runner");
 
@@ -234,6 +234,13 @@ export class AgentRunner {
     });
 
     const threadContext = await this.withChatId(params.threadContext);
+    // The chat's setup, read before the session opens so it opens on the
+    // chat's model.
+    const setup = await readTurnSetup(this.turnOpening, {
+      agentName: params.agentName,
+      namedChat: params.romeSessionId,
+      threadContext,
+    });
     const openedKey = explicitSessionId
       ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
       : requestedChannelThreadKey;
@@ -244,6 +251,7 @@ export class AgentRunner {
       threadContext,
       sharedContext: params.sharedContext,
       contextSuffix: params.contextSuffix,
+      ...modelOpening(setup),
     };
     const session = explicitSessionId
       ? await this.agentSessionManager.resume(
@@ -264,7 +272,7 @@ export class AgentRunner {
     // this run lets it go: an early return or an error before the submit.
     const held = { submitted: false };
     try {
-      yield* this.runAcquired(session, params, threadContext, held);
+      yield* this.runAcquired(session, params, threadContext, setup, held);
     } finally {
       if (!held.submitted) session.release();
     }
@@ -276,6 +284,7 @@ export class AgentRunner {
     session: AgentSession,
     params: RunParams,
     threadContext: ThreadContext | undefined,
+    setup: TurnSetup | null,
     held: { submitted: boolean },
   ): AsyncIterable<AgentEvent> {
     await openedInChat(this.webchatRepo, session, params.romeSessionId);
@@ -309,13 +318,6 @@ export class AgentRunner {
     // chat's own work waits in its input queue, which steers messages into
     // it. Its id is allocated by AgentSession and surfaced on the stream's
     // turn_start event.
-    const setup = await this.turnOpening?.({
-      agentName,
-      romeSessionId,
-      channel: threadContext?.channel,
-    });
-    // The chat's model, which its next turn runs.
-    if (setup) session.selectModel(setup.model);
     const opening = setup?.opening;
     if (params.shouldRun && !params.shouldRun()) return;
     const receipt = session.submit(
