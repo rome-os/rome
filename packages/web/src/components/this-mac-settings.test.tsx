@@ -1,4 +1,5 @@
 // @rstest-environment jsdom
+import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeAll, expect, it, rs } from "@rstest/core";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -51,9 +52,11 @@ function installBridge(initial = snapshot) {
 it("offers the tab and resolves its slug only in the Mac dashboard", () => {
   function renderDialog() {
     return render(
-      <MemoryRouter initialEntries={["/settings/this-mac"]}>
-        <SettingsDialog onClose={() => {}}>{null}</SettingsDialog>
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/settings/this-mac"]}>
+          <SettingsDialog onClose={() => {}}>{null}</SettingsDialog>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
   }
 
@@ -122,9 +125,11 @@ const mac = (state: "connected" | "disabled", keepDisplayOn = false): DesktopDev
 
 function renderPage(bridge = desktopMacPermissions()!) {
   return render(
-    <MemoryRouter initialEntries={["/settings/this-mac"]}>
-      <ThisMacSettings bridge={bridge} />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={["/settings/this-mac"]}>
+        <ThisMacSettings bridge={bridge} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

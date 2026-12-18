@@ -1772,6 +1772,7 @@ async function main() {
       systemPrompts,
       modelResolver,
       networkMcpServers: () => capabilityDiscovery.getCdpMcpServers(),
+      sessionCatalog: (key) => remoteMcp.catalog(key),
       sessionToolsRevision: (name) => remoteMcp.revisionFor(name),
       skillCatalog,
       turnLifecycle: inOneHookChain(turnListeners),

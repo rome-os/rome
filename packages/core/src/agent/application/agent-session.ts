@@ -402,6 +402,7 @@ interface ManagerDeps {
   defer: Pick<DeferTool, "schedule">;
   /** Where each session's own tools come from. */
   sessionTools: SessionTools;
+  sessionCatalog?: (key: AgentSessionKey) => Promise<string | undefined>;
   sessionToolsRevision?: (agentName: string) => number;
   /** The MCP servers found on the network, served to an agent whose
    *  definition asks for network discovery. */
@@ -1232,7 +1233,13 @@ function sessionSetupOf(
     deferTool,
     romeTools,
     async fingerprint(key, opening) {
-      if (isSubagent || !policy.freshSessionOnSetupChange) return undefined;
+      if (isSubagent) return undefined;
+      if (!policy.freshSessionOnSetupChange) {
+        // A resumed Codex thread keeps its original dynamic tools. Only track
+        // the changing catalog for agents that otherwise keep their setup.
+        const catalog = await deps.sessionCatalog?.(key);
+        return catalog ? "catalog:" + catalog : undefined;
+      }
       // Facts of no turn: the tools only list their names and schemas here.
       const turn: TurnFacts = {
         agentName: key.agentName,
@@ -1457,7 +1464,7 @@ async function openSession(
   // What the session opens with, and its fingerprint, which a session this
   // open creates records and a later cold open compares.
   const active = await prepareSetup(deps, agent, key, init, !!opts.isSubagent);
-  const setupNow = active.fingerprint;
+  let setupNow = active.fingerprint;
   // The session the working-dir check below writes in place of the stored one.
   let prepared: Session | undefined;
   let resumed: Session | undefined;
@@ -1479,6 +1486,9 @@ async function openSession(
     resumed =
       (await deps.sessionRepository.current(key.channelThreadKey, key.agentName)) ?? undefined;
   }
+
+  // Removing the last tool also needs one fresh thread, even after a restart.
+  if (!setupNow && resumed?.setup?.startsWith("catalog:")) setupNow = "catalog:";
 
   // The provider keeps a transcript per cwd, so a resumed session reopens
   // where it was written unless the caller names a dir. Legacy rows record none.

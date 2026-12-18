@@ -37,15 +37,17 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
     if (c.req.header("accept")?.includes("text/html")) return c.redirect("/settings/mcp", 303);
     return c.json({ ok }, ok ? 200 : 400);
   });
-  app.post("/:name/call", async (c) => {
+  app.post("/:id/call", async (c) => {
     const body = z
       .object({ tool: z.string(), args: z.record(z.string(), z.unknown()) })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "Invalid arguments" }, 400);
-    return c.json(await mcp.call(c.req.param("name"), body.data.tool, body.data.args));
+    if (!mcp.has(c.req.param("id"))) return c.json({ error: "Connection expired" }, 409);
+    return c.json(await mcp.call(c.req.param("id"), body.data.tool, body.data.args));
   });
-  app.delete("/:name", async (c) => {
-    await mcp.remove(c.req.param("name"));
+  app.delete("/:id", async (c) => {
+    if (!mcp.has(c.req.param("id"))) return c.json({ error: "Connection expired" }, 409);
+    await mcp.remove(c.req.param("id"));
     return c.body(null, 204);
   });
   return app;

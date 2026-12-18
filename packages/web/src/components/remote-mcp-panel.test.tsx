@@ -22,6 +22,7 @@ it("sends a bearer credential only on connect and removes the server", async () 
       connected
         ? [
             {
+              id: "connection-id",
               name: "docs",
               host: "tools.example",
               auth: "bearer",

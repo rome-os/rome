@@ -1,9 +1,13 @@
 import { checkAccountGate } from "@rome-os/libs/feature-flags";
 import type { SessionActor } from "../access/session-actor.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import {
+  auth,
+  type OAuthDiscoveryState,
+  type OAuthClientProvider,
+} from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
   OAuthClientInformationMixed,
   OAuthTokens,
@@ -38,6 +42,29 @@ class Grant implements OAuthClientProvider {
   private client?: OAuthClientInformationMixed;
   private token?: OAuthTokens;
   private verifier = "";
+  private discovery?: OAuthDiscoveryState;
+
+  // Require a complete first discovery. The SDK otherwise rediscovers missing
+  // metadata during code exchange or refresh, potentially changing recipients.
+  saveDiscoveryState(state: OAuthDiscoveryState) {
+    const metadata = state.authorizationServerMetadata;
+    if (
+      !metadata ||
+      !publicEndpoint(new URL(metadata.token_endpoint)) ||
+      new URL(metadata.issuer).href !== new URL(state.authorizationServerUrl).href
+    )
+      throw new Error("Invalid OAuth issuer or token endpoint");
+    if (
+      this.discovery &&
+      (state.authorizationServerUrl !== this.discovery.authorizationServerUrl ||
+        metadata.token_endpoint !== this.discovery.authorizationServerMetadata?.token_endpoint)
+    )
+      throw new Error("OAuth destination changed");
+    this.discovery ??= structuredClone(state);
+  }
+  discoveryState() {
+    return this.discovery && structuredClone(this.discovery);
+  }
   readonly nonce = randomUUID();
   readonly expires = Date.now() + 600000;
   authorize?: string;
@@ -83,7 +110,16 @@ class Grant implements OAuthClientProvider {
   }
 }
 
+export function remoteToolName(server: string, tool: string) {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([server, tool]))
+    .digest("hex")
+    .slice(0, 16);
+  return "mcp_" + (server + "_" + tool).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 39) + "_" + digest;
+}
+
 type Connection = {
+  id: string;
   input: Input;
   grant?: Grant;
   client?: Client;
@@ -139,6 +175,7 @@ export class RemoteMcp {
         server.status = "failed";
       return {
         authorize: server.status === "authorizing" ? grant?.authorize : undefined,
+        id: server.id,
         name: input.name,
         host: new URL(input.url).host,
         auth: input.auth.kind,
@@ -151,10 +188,13 @@ export class RemoteMcp {
   }
 
   async add(input: Input, redirectUrl: string) {
-    if (this.servers.has(input.name) || this.servers.size >= 12)
+    if (
+      [...this.servers.values()].some((s) => s.input.name === input.name) ||
+      this.servers.size >= 12
+    )
       throw new Error("Name unavailable");
-    const server: Connection = { input, tools: [], status: "connecting" };
-    this.servers.set(input.name, server);
+    const server: Connection = { id: randomUUID(), input, tools: [], status: "connecting" };
+    this.servers.set(server.id, server);
     try {
       if (input.auth.kind === "oauth") {
         const grant = new Grant(redirectUrl, input.auth.clientId);
@@ -167,7 +207,7 @@ export class RemoteMcp {
       await this.connect(server);
       return {};
     } catch (error) {
-      if (this.servers.get(input.name) === server) this.servers.delete(input.name);
+      if (this.servers.get(server.id) === server) this.servers.delete(server.id);
       throw error;
     }
   }
@@ -209,20 +249,34 @@ export class RemoteMcp {
       await client.connect(transport, { timeout: 15000 });
       const tools: Tool[] = [];
       let cursor: string | undefined;
+      let remaining = 1024 * 1024;
+      const names = new Set(
+        [...this.servers.values()].flatMap((s) =>
+          s.tools.map((t) => remoteToolName(s.input.name, t.name)),
+        ),
+      );
       for (let page = 0; page < 10; page++) {
         const result = await client.listTools({ cursor }, { timeout: 15000 });
+        remaining -= Buffer.byteLength(JSON.stringify(result.tools));
+        if (remaining < 0 || tools.length + result.tools.length > 128)
+          throw new Error("MCP catalog too large");
+        for (const tool of result.tools) {
+          const name = remoteToolName(input.name, tool.name);
+          if (names.has(name)) throw new Error("Duplicate MCP tool");
+          names.add(name);
+        }
         tools.push(...result.tools);
         cursor = result.nextCursor;
         if (!cursor) break;
       }
-      if (cursor || tools.length > 128 || this.servers.get(input.name) !== server)
+      if (cursor || tools.length > 128 || this.servers.get(server.id) !== server)
         throw new Error("Cannot attach tools");
       server.tools = tools;
       server.client = client;
       server.status = "ready";
       this.revision++;
       client.onclose = () => {
-        if (this.servers.get(input.name) === server) this.revision++;
+        if (this.servers.get(server.id) === server) this.revision++;
         server.status = "failed";
       };
     } catch (error) {
@@ -231,19 +285,23 @@ export class RemoteMcp {
     }
   }
 
-  async remove(name: string) {
-    const server = this.servers.get(name);
+  has(id: string) {
+    return this.servers.has(id);
+  }
+
+  async remove(id: string) {
+    const server = this.servers.get(id);
     if (server?.status === "ready") this.revision++;
-    this.servers.delete(name);
+    this.servers.delete(id);
     await server?.client?.close();
   }
 
   async call(
-    name: string,
+    id: string,
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<Awaited<ReturnType<RomeTool["handler"]>>> {
-    const server = this.servers.get(name);
+    const server = this.servers.get(id);
     if (
       !server?.client ||
       server.status !== "ready" ||
@@ -277,6 +335,18 @@ export class RemoteMcp {
     }
   }
 
+  async catalog(key: Pick<SessionToolContext, "agentName" | "channelThreadKey">) {
+    const tools = await this.tools({ ...key, isSubagent: false });
+    if (!tools.length) return undefined;
+    return createHash("sha256")
+      .update(
+        JSON.stringify(
+          tools.map(({ name, description, inputSchema }) => [name, description, inputSchema]),
+        ),
+      )
+      .digest("hex");
+  }
+
   async tools(
     context: Pick<
       SessionToolContext,
@@ -295,26 +365,19 @@ export class RemoteMcp {
       const { input, client } = server;
       if (!client || server.status !== "ready") return [];
       return server.tools.map(
-        (tool, index): RomeTool => ({
-          name: (
-            "mcp_" +
-            input.name +
-            "_" +
-            index +
-            "_" +
-            tool.name.replace(/[^a-zA-Z0-9_-]/g, "_")
-          ).slice(0, 60),
+        (tool): RomeTool => ({
+          name: remoteToolName(input.name, tool.name),
           description: tool.description || tool.name,
           inputSchema: tool.inputSchema,
           handler: async (args) => {
             const actor = context.getTurnActor?.();
             if (
               !(await this.canUse(actor)) ||
-              this.servers.get(input.name) !== server ||
+              this.servers.get(server.id) !== server ||
               server.status !== "ready"
             )
               return { isError: true, content: [{ type: "text", text: "MCP access unavailable" }] };
-            return this.call(input.name, tool.name, args);
+            return this.call(server.id, tool.name, args);
           },
         }),
       );

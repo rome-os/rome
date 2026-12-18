@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 
 const api = "/api/remote-mcp";
 type Server = {
+  id: string;
   name: string;
   host: string;
   auth: "oauth" | "bearer" | "none";
@@ -123,7 +124,7 @@ export function RemoteMcpPanel() {
     <div className="flex min-w-0 flex-col gap-6 text-ui">
       <header>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-title font-semibold">{t("mcp.title")}</h2>
+          <h2 className="text-title">{t("mcp.title")}</h2>
           {!!servers.data?.length && add}
         </div>
         <p className="mt-1 text-ui text-muted-foreground">{t("mcp.hint")}</p>
@@ -142,7 +143,7 @@ export function RemoteMcpPanel() {
       ) : servers.data?.length ? (
         <div className="flex flex-col gap-4">
           {servers.data.map((s) => (
-            <ServerCard key={s.name} server={s} refresh={refresh} />
+            <ServerCard key={s.id} server={s} refresh={refresh} />
           ))}
         </div>
       ) : (
@@ -155,7 +156,7 @@ export function RemoteMcpPanel() {
       )}
       {!!servers.data?.length && (
         <p className="flex items-start gap-2 text-aux text-muted-foreground">
-          <Clock3 className="mt-0.5 size-3.5 shrink-0" />
+          <Clock3 className="mt-1 size-3.5 shrink-0" />
           {t("mcp.note")}
         </p>
       )}
@@ -176,7 +177,7 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
     setPending(true);
     setError(false);
     try {
-      await fetchJson(api + "/" + encodeURIComponent(s.name), {
+      await fetchJson(api + "/" + encodeURIComponent(s.id), {
         method: "DELETE",
         fallback: t("mcp.error"),
       });
@@ -205,11 +206,11 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="break-all text-section font-semibold">{s.name}</h3>
+            <h3 className="break-all text-section">{s.name}</h3>
             <span
               role="status"
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-badge",
+                "inline-flex items-center gap-2 rounded-full px-2 py-1 text-badge",
                 ready
                   ? "bg-success-bg text-success-fg"
                   : s.status === "failed"
@@ -325,13 +326,11 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
                           <Icon className="size-4" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block break-all font-mono text-ui font-medium">
-                            {name}
-                          </span>
+                          <span className="block break-all font-mono text-ui">{name}</span>
                           {description && (
                             <span
                               className={cn(
-                                "mt-0.5 block break-words text-aux text-muted-foreground",
+                                "mt-1 block break-words text-aux text-muted-foreground",
                                 active !== name && "line-clamp-2",
                               )}
                             >
@@ -351,7 +350,7 @@ function ServerCard({ server: s, refresh }: { server: Server; refresh: () => Pro
                       </button>
                       {active === name && (
                         <ToolCall
-                          server={s.name}
+                          server={s.id}
                           tool={name}
                           schema={s.schemas?.[index]}
                           close={() => setActive("")}
@@ -415,7 +414,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
           icon={<ArrowLeft />}
           onClick={back}
         />
-        <h2 className="text-title font-semibold">{t("mcp.add")}</h2>
+        <h2 className="text-title">{t("mcp.add")}</h2>
       </div>
       <label className="flex flex-col gap-2">
         {t("mcp.name")}
@@ -458,7 +457,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
               <label
                 key={kind}
                 className={cn(
-                  "flex min-h-12 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-12 border px-1 py-2 text-aux transition-colors focus-within:ring-2 focus-within:ring-ring sm:flex-row sm:text-ui",
+                  "flex min-h-12 cursor-pointer flex-col items-center justify-center gap-2 rounded-12 border px-1 py-2 text-aux transition-colors focus-within:outline-2 focus-within:outline-ring sm:flex-row sm:text-ui",
                   mode === kind
                     ? "border-primary bg-primary/5 text-primary-text"
                     : "border-border hover:bg-surface-muted",
@@ -520,7 +519,7 @@ function AddServer({ back, done }: { back: () => void; done: () => Promise<void>
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5">
-        <p className="flex items-center gap-1.5 text-aux text-muted-foreground">
+        <p className="flex items-center gap-2 text-aux text-muted-foreground">
           <ShieldCheck className="size-4" />
           {t("mcp.trust")}
         </p>
@@ -627,7 +626,7 @@ function ToolCall({
         <div className="rounded-8 border border-border bg-app-canvas px-3 py-2">
           <div
             className={cn(
-              "flex items-center gap-1.5 text-aux",
+              "flex items-center gap-2 text-aux",
               err ? "text-destructive" : "text-success-fg",
             )}
           >

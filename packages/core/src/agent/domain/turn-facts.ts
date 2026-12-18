@@ -18,6 +18,8 @@ export interface TurnActor {
   readonly accountId?: string;
   /** The guardian's seat. */
   readonly userId?: string;
+  readonly via?: string;
+  readonly cloudLogin?: boolean;
   /** A community account, by its platform's id. */
   readonly account?: { readonly platform: string; readonly id: string };
   /** The installation a community account belongs to. */
@@ -31,6 +33,8 @@ export function sameActor(a: TurnActor | undefined, b: TurnActor | undefined): b
     a.kind === b.kind &&
     a.accountId === b.accountId &&
     a.userId === b.userId &&
+    a.via === b.via &&
+    a.cloudLogin === b.cloudLogin &&
     a.account?.platform === b.account?.platform &&
     a.account?.id === b.account?.id &&
     a.installationId === b.installationId
