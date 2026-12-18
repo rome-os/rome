@@ -120,6 +120,10 @@ data class TraceSummary(
     val turnStatus: String? = null,
     val stoppedByUser: Boolean? = null,
     val terminalError: String? = null,
+    /** What a failed turn's error was, as an error part says it (`code`, `provider`, `reason`). */
+    val terminalErrorCode: String? = null,
+    val terminalErrorProvider: String? = null,
+    val terminalErrorReason: String? = null,
 )
 
 /** `GET /chat/sessions/:id/messages?limit=&before=`: oldest first. */

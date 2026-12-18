@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
@@ -86,9 +87,170 @@ class ChatStoreTest {
 
     private val dir: File = Files.createTempDirectory("drafts").toFile()
 
-    private fun store(drafts: DraftStore? = null): ChatStore {
+    private fun store(drafts: DraftStore? = null, cache: TranscriptCache? = null): ChatStore {
         val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
-        return ChatStore("c1", api, LiveEvents(api, scope), scope, drafts = drafts)
+        return ChatStore("c1", api, LiveEvents(api, scope), scope, drafts = drafts, cache = cache)
+    }
+
+    private fun cache() = TranscriptCache(File(dir, "Transcripts"), "rome", scope)
+
+    private fun kept(vararg ids: String) = ids.map { ChatMessage(it, "c1", "t1", "assistant", "[{\"type\":\"text\",\"content\":\"$it\"}]", "2026-12-17T10:00:00Z") }
+
+    private fun page(vararg ids: String): MockResponse {
+        val text = """[{\"type\":\"text\",\"content\":\"hi\"}]"""
+        return json("""{"messages":[${ids.joinToString(",") { """{"id":"$it","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-17T10:00:00Z"}""" }}],"nextCursor":"older"}""")
+    }
+
+    private fun ids(store: ChatStore) = store.state.value.rows.filterIsInstance<Row.AgentText>().map { it.messageId }
+
+    @Test fun keptMessagesShowBeforeTheFirstReadWhichReplacesThem() = runBlocking {
+        cache().apply { save("c1", kept("k1", "deleted")) }.close()
+        TranscriptCache.settle()
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer("/api/chat/sessions/c1/messages", page("k1", "n2"))
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { store.state.value.loaded }
+        assertEquals(listOf("k1", "deleted"), ids(store))
+        assertFalse(store.state.value.hasOlder)
+        pageHeld.countDown()
+        // The server wins: a kept message it no longer has was deleted; its paging shows.
+        waitFor { ids(store) == listOf("k1", "n2") }
+        waitFor { store.state.value.hasOlder }
+        // What the read brought is kept for next time.
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("k1", "n2"), cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    private fun insert(id: String) = socket!!.send(
+        """{"type":"event","topic":"chat.session:c1","event":"message_insert","data":{"id":"$id","sessionId":"c1","turnId":"t2","role":"assistant","content":"[{\"type\":\"text\",\"content\":\"$id\"}]","createdAt":"2026-12-17T10:01:00Z"}}""",
+    )
+
+    @Test fun aLiveReplyWhileTheFirstReadIsOutStaysWhenAnOlderPageLands() = runBlocking {
+        cache().apply { save("c1", kept("k1", "deleted")) }.close()
+        TranscriptCache.settle()
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        // The server read its page before the reply came.
+        answer("/api/chat/sessions/c1/messages", page("k1"))
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        insert("live")
+        waitFor { ids(store) == listOf("k1", "deleted", "live") }
+        pageHeld.countDown()
+        waitFor { ids(store) == listOf("k1", "live") }
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("k1", "live"), cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    @Test fun keptRowsShowTheChatButOnlyTheServersPageChecksTheUnsentDrafts() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer("/api/chat/sessions/c1/messages", page("k1"))
+        val store = store(cache = cache())
+        store.start()
+        waitFor { store.state.value.loaded }
+        assertFalse(store.state.value.readOnce)
+        pageHeld.countDown()
+        waitFor { store.state.value.readOnce }
+        store.stop()
+    }
+
+    @Test fun aLiveReplyBeforeTheKeptCopyJoinsIt() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        answer("/api/chat/sessions/c1/messages", *Array(5) { json("{}", 503) })
+        val disk = TranscriptCache.holdDisk()
+        val cache = cache()
+        val store = store(cache = cache)
+        store.start()
+        waitFor { subscribed.any { it.contains("chat.session:c1") } }
+        insert("live")
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/messages" } }
+        delay(200)
+        disk.countDown()
+        store.cachedShown()
+        assertEquals(listOf("k1", "live"), ids(store))
+        assertFalse(store.state.value.failed)
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("k1", "live"), cache().messages("c1")!!.map { it.id })
+        store.stop()
+    }
+
+    @Test fun aStoreThatLeftTheScreenKeepsNothingOverTheOneThatReplacedIt() = runBlocking {
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        // A held read takes its answer once let go: the second store's read takes the first one.
+        answer("/api/chat/sessions/c1/messages", page("new"), page("old"))
+        val cache = cache()
+        val first = store(cache = cache)
+        first.start()
+        waitFor { requests.count { it.url.encodedPath == "/api/chat/sessions/c1/messages" } == 1 }
+        first.stop()
+        holdPage = null
+        val second = store(cache = cache)
+        second.start()
+        // The second read answers first, then the first store's.
+        waitFor { requests.count { it.url.encodedPath == "/api/chat/sessions/c1/messages" } == 2 }
+        pageHeld.countDown()
+        waitFor { ids(second) == listOf("new") }
+        delay(300)
+        cache.flush()
+        TranscriptCache.settle()
+        assertEquals(listOf("new"), cache().messages("c1")!!.map { it.id })
+        second.stop()
+    }
+
+    @Test fun aChatTheServerNoLongerHasLosesItsKeptCopy() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        answer("/api/chat/sessions/c1/messages", json("""{"error":"Session not found"}""", 404))
+        val store = store(cache = cache())
+        store.start()
+        waitFor { store.state.value.failed }
+        assertTrue(ids(store).isEmpty())
+        TranscriptCache.settle()
+        assertEquals(null, cache().messages("c1"))
+        store.stop()
+    }
+
+    @Test fun aReadThatLandsBeforeTheKeptCopyWins() = runBlocking {
+        cache().apply { save("c1", kept("old")) }.close()
+        TranscriptCache.settle()
+        answer("/api/chat/sessions/c1/messages", page("new"))
+        val disk = TranscriptCache.holdDisk()
+        val store = store(cache = cache())
+        store.start()
+        waitFor { ids(store) == listOf("new") }
+        disk.countDown()
+        store.cachedShown()
+        assertEquals(listOf("new"), ids(store))
+        store.stop()
+    }
+
+    @Test fun offlineTheKeptMessagesStayWithoutAFailure() = runBlocking {
+        cache().apply { save("c1", kept("k1")) }.close()
+        TranscriptCache.settle()
+        answer("/api/chat/sessions/c1/messages", *Array(5) { json("{}", 503) })
+        val store = store(cache = cache())
+        store.start()
+        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/messages" } }
+        Thread.sleep(300)
+        assertTrue(store.state.value.loaded)
+        assertFalse(store.state.value.failed)
+        assertEquals(listOf("k1"), ids(store))
+        store.stop()
     }
 
     private fun drafts() = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
@@ -144,6 +306,16 @@ class ChatStoreTest {
     @Test fun aCardAnsweredElsewhereIsDone() = runBlocking {
         answer("/api/chat/widgets/m1/events", json("""{"error":"This card was already answered"}""", 400))
         assertTrue(store().cardEvent("m1", "send", null).answered)
+    }
+
+    @Test fun aFailedStopSaysSoAndLetsStopGoAgain() {
+        answer("/api/chat/sessions/c1/turns", json("""[{"turnId":"t1","status":"running"}]"""))
+        answer("/api/chat/turns/t1/interrupt", json("{}", 500))
+        val store = store()
+        store.stopTurn()
+        assertTrue(store.state.value.stopping)
+        waitFor { store.state.value.notice == ChatNotice.StopFailed }
+        assertFalse(store.state.value.stopping)
     }
 
     @Test fun aFailedSendGoesAgainWhole() {

@@ -35,7 +35,11 @@ export const AREA_PATHS = {
   ],
   web: [
     "packages/app-web-sdk/",
-    "rome_apps/system/",
+    // The dashboard's tests read every app: the first-party fixtures check each
+    // app.yaml, and the app token contract walks each app's web bundle and the
+    // app template.
+    "rome_apps/",
+    "packages/app-template/",
     "packages/web/",
     "packages/ui/",
     "packages/web-content/",

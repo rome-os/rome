@@ -38,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +60,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.AgentTab
@@ -89,7 +108,12 @@ import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-/** The Agent page: the mascot and the Concierge's name, over the chat's Tasks and Outputs. */
+/**
+ * The Agent page: the mascot and the Concierge's name, over the chat's Tasks and Outputs. The
+ * mascot's top is level with the close button's, as on iOS; scrolling a tab's list up folds the
+ * mascot and the name into one row beside the close button, and scrolling back to the top opens
+ * them again.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}) {
@@ -97,38 +121,36 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
     val tasks by workspace.tasks.collectAsStateWithLifecycle()
     val outputs by workspace.outputs.collectAsStateWithLifecycle()
     val notices = LocalNotices.current
+    val fold = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    // A tap pokes it: the next reaction, as on iOS. Ten quick ones open the stacking game.
+    var pokes by remember { mutableIntStateOf(0) }
+    val streak = remember { TapStreak() }
+    val shownName = agentDisplayName(name)
+    val currentName by rememberUpdatedState(shownName)
     Scaffold(
         snackbarHost = { SnackbarHost(notices) },
         topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = {
-                    IconButton(onClick = workspace::closeAgentPage) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
+            AgentHeader(
+                state = fold.state,
+                name = shownName,
+                onClose = workspace::closeAgentPage,
+                mascot = { modifier ->
+                    MascotAvatar(
+                        AgentHeaderSize.Disc,
+                        busy = false,
+                        pokes = pokes,
+                        modifier = modifier.pointerInput(Unit) {
+                            detectTapGestures {
+                                pokes += 1
+                                if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
+                            }
+                        },
+                    )
                 },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).readableColumn()) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                // A tap pokes it: the next reaction, as on iOS. Ten quick ones open the stacking game.
-                var pokes by remember { mutableIntStateOf(0) }
-                val streak = remember { TapStreak() }
-                val shownName = agentDisplayName(name)
-                val currentName by rememberUpdatedState(shownName)
-                MascotAvatar(
-                    88.dp,
-                    busy = false,
-                    pokes = pokes,
-                    modifier = Modifier.pointerInput(Unit) {
-                        detectTapGestures {
-                            pokes += 1
-                            if (streak.tap(System.nanoTime() / 1e9)) onGame(currentName)
-                        }
-                    },
-                )
-                Spacer(Modifier.size(12.dp))
-                Text(agentDisplayName(name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            }
             // The tabs swipe sideways as well as answer a tap; the page shown is the Agent page's tab.
             val pager = rememberPagerState(initialPage = tab.ordinal) { AgentTab.entries.size }
             val shown by rememberUpdatedState(tab)
@@ -152,10 +174,12 @@ fun AgentPage(workspace: Workspace, tab: AgentTab, onGame: (String) -> Unit = {}
             }
             HorizontalPager(state = pager, modifier = Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
                 Box(Modifier.fillMaxSize()) {
-                    when (AgentTab.entries[page]) {
+                    CompositionLocalProvider(LocalHeaderFold provides fold.nestedScrollConnection) {
+                        when (AgentTab.entries[page]) {
                         // A new chat's blank page has neither yet.
-                        AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) } ?: Empty(R.string.no_tasks, R.string.no_tasks_hint)
-                        AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) } ?: Empty(R.string.no_outputs, R.string.no_outputs_hint)
+                            AgentTab.Tasks -> tasks?.let { TasksTab(it, onOpenChat = workspace::openTask) } ?: Empty(R.string.no_tasks, R.string.no_tasks_hint)
+                            AgentTab.Outputs -> outputs?.let { OutputsTab(it, workspace) } ?: Empty(R.string.no_outputs, R.string.no_outputs_hint)
+                        }
                     }
                 }
             }
@@ -175,7 +199,7 @@ private fun TasksTab(store: TaskListStore, onOpenChat: (String) -> Unit) {
         state.failed -> Centered { Text(stringResource(R.string.tasks_failed), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         state.groups.isEmpty() -> Empty(R.string.no_tasks, R.string.no_tasks_hint)
         else -> Refreshable(onRefresh = store::read) {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                 for (group in state.groups) {
                     val ended = group.key == "ended"
                     item(key = "head-${group.key}") {
@@ -545,7 +569,7 @@ private fun OutputsTab(store: OutputsStore, workspace: Workspace) {
             val today = LocalDate.now()
             val (recent, earlier) = shown.partition { runCatching { Instant.parse(it.at).atZone(ZoneId.systemDefault()).toLocalDate() == today }.getOrDefault(false) }
             Refreshable(onRefresh = store::read) {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize().nestedScroll(LocalHeaderFold.current)) {
                     if (filtering) {
                         item(key = "filters") {
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -712,14 +736,125 @@ private suspend fun openOutput(context: Context, workspace: Workspace, output: C
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { content() }
+    Still { Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { content() } }
 }
 
 @Composable
 private fun Empty(title: Int, hint: Int) {
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.size(8.dp))
-        Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    Still {
+        Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+/**
+ * A tab's page with nothing to scroll still takes a drag, so a folded header opens again on a
+ * drag down: a tab opened with the header folded may have no list to scroll back to its top.
+ */
+@Composable
+private fun Still(content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val height = maxHeight
+        Box(Modifier.nestedScroll(LocalHeaderFold.current).verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().height(height)) { content() }
+        }
+    }
+}
+
+// Header
+
+/** Where a tab's scrolling goes before its list's: the header, which it folds and opens. */
+private val LocalHeaderFold = staticCompositionLocalOf<NestedScrollConnection> { object : NestedScrollConnection {} }
+
+private object AgentHeaderSize {
+    /** The top bar's height, and the header's when folded. */
+    val Bar = 64.dp
+    /** The mascot's disc, open. */
+    val Disc = 88.dp
+    /** The mascot's disc in the folded row, the chat header's avatar's size. */
+    val SmallDisc = 32.dp
+    /** The close button's top and the disc's, open. */
+    val Top = 8.dp
+    val NameGap = 12.dp
+    val Bottom = 16.dp
+    /** Between the small disc and the name in the folded row. */
+    val RowGap = 8.dp
+    /** Kept clear on each side of the name: the close button's width and its inset. */
+    val Side = 56.dp
+}
+
+/**
+ * The close button, the mascot and the name. Open, the disc stands centred with its top level with
+ * the close button's and the name under it; as [state] folds, the disc shrinks and the name eases
+ * into one centred row with it, the top bar's height. Both are drawn at their open size and scaled,
+ * so the fold only moves and scales them, frame by frame, without composing again.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgentHeader(state: TopAppBarState, name: String, onClose: () -> Unit, mascot: @Composable (Modifier) -> Unit) {
+    val nameStyle = MaterialTheme.typography.headlineSmall
+    // Folded, the name is a top bar's title.
+    val nameScale = MaterialTheme.typography.titleLarge.fontSize.value / nameStyle.fontSize.value
+    val discScale = AgentHeaderSize.SmallDisc / AgentHeaderSize.Disc
+    Layout(
+        content = {
+            IconButton(onClick = onClose) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
+            mascot(
+                Modifier.graphicsLayer {
+                    val scale = lerp(1f, discScale, state.collapsedFraction)
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0f)
+                },
+            )
+            Text(
+                name,
+                style = nameStyle,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .semantics { heading() }
+                    .graphicsLayer {
+                        val scale = lerp(1f, nameScale, state.collapsedFraction)
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    },
+            )
+        },
+        modifier = Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets).clipToBounds(),
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val bar = AgentHeaderSize.Bar.roundToPx()
+        val top = AgentHeaderSize.Top.roundToPx()
+        val close = measurables[0].measure(Constraints())
+        val disc = measurables[1].measure(Constraints())
+        val text = measurables[2].measure(Constraints(maxWidth = (width - 2 * AgentHeaderSize.Side.roundToPx()).coerceAtLeast(0)))
+        val nameTop = top + disc.height + AgentHeaderSize.NameGap.roundToPx()
+        val open = nameTop + text.height + AgentHeaderSize.Bottom.roundToPx()
+        // How far the header folds: from its open height to the bar's.
+        val limit = (bar - open).toFloat()
+        if (state.heightOffsetLimit != limit) state.heightOffsetLimit = limit
+        val fraction = state.collapsedFraction
+        val height = (open + state.heightOffset).roundToInt().coerceIn(bar, open)
+        layout(width, height) {
+            close.place(4.dp.roundToPx(), (bar - close.height) / 2)
+            val small = AgentHeaderSize.SmallDisc.toPx()
+            val textWidth = text.width * nameScale
+            val textHeight = text.height * nameScale
+            val rowStart = (width - (small + AgentHeaderSize.RowGap.toPx() + textWidth)) / 2
+            disc.place(
+                lerp((width - disc.width) / 2f, rowStart, fraction).roundToInt(),
+                lerp(top.toFloat(), (bar - small) / 2, fraction).roundToInt(),
+            )
+            text.place(
+                lerp((width - text.width) / 2f, rowStart + small + AgentHeaderSize.RowGap.toPx(), fraction).roundToInt(),
+                lerp(nameTop.toFloat(), (bar - textHeight) / 2, fraction).roundToInt(),
+            )
+        }
     }
 }

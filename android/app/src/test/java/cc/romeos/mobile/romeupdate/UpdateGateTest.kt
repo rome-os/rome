@@ -13,8 +13,15 @@ class UpdateGateTest {
 
     @Test fun theMinimumsAreTheIosAppsAndInOrder() {
         assertEquals("1.1.247", UpdateGate.BLOCKING_MINIMUM)
-        assertEquals("1.1.270", UpdateGate.MINIMUM)
+        assertEquals("1.1.275", UpdateGate.MINIMUM)
         assertTrue(UpdateGate.isSupported(UpdateGate.MINIMUM, UpdateGate.BLOCKING_MINIMUM))
+    }
+
+    @Test fun theAppsOwnMinimumsSendAnInstanceBelow1_1_275ToTheBackground() {
+        assertEquals(UpdateGate.Tier.Blocking, UpdateGate.tier("1.1.246"))
+        assertEquals(UpdateGate.Tier.Background, UpdateGate.tier("1.1.247"))
+        assertEquals(UpdateGate.Tier.Background, UpdateGate.tier("1.1.274"))
+        assertEquals(UpdateGate.Tier.Supported, UpdateGate.tier("1.1.275"))
     }
 
     @Test fun theTierFollowsBothMinimums() {

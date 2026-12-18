@@ -60,7 +60,10 @@ data class WidgetPart(
 /** The parts of a message this version draws. */
 sealed interface Part {
     data class Text(val text: String) : Part
-    data class Error(val text: String) : Part
+    /** A turn that failed before it ran, as it stored its error. */
+    data class Error(val error: TurnError) : Part
+    /** A quiet line: the chat moving to another model (`quota_switch`). */
+    data class Notice(val switch: ModelSwitch) : Part
     /** A task the Chat started, and the question or approval of it a card shows (`card`, filled by the server on each read). */
     data class TaskChat(val chatId: String, val title: String, val show: String?, val card: JsonObject?) : Part
     data class Approval(val part: ApprovalPart) : Part
@@ -84,7 +87,8 @@ sealed interface Part {
         private fun part(value: JsonObject): Part? = when (value.str("type")) {
             null -> null
             "text" -> Text(value.str("content") ?: value.str("text") ?: "")
-            "error" -> Error(value.str("error") ?: "")
+            "error" -> Error(TurnError(value.str("error").orEmpty(), value.str("code"), value.str("provider"), value.str("reason")))
+            "quota_switch" -> ModelSwitch.of(value)?.let(::Notice) ?: WebOnly
             "task_chat" -> value.str("chatId")?.let { TaskChat(it, value.str("title").orEmpty(), value.str("show"), value.obj("card")) }
             "approval_card" -> value.str("approvalId")?.let { Approval(approval(value, it)) }
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
