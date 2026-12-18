@@ -203,6 +203,42 @@ describe("subscriptions", () => {
     expect(owed()).toHaveLength(0);
   });
 
+  it("persists backoff when a handler throws a value with no string form", async () => {
+    const seen: string[] = [];
+    events.subscribe(topic, "sub").attach((e) => {
+      seen.push(e.id);
+      if (e.id === "broken") throw Object.create(null);
+      return "taken";
+    });
+    publish("broken", "a");
+    await settle();
+    publish("other", "b");
+    await settle();
+    expect(seen).toEqual(["broken", "other"]);
+    expect(owed()[0]?.attempts).toBe(1);
+    expect(owed()[0]?.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it.each([
+    "taken",
+    "not_yet",
+  ] as const)("ignores a late %s before the shutdown timer runs", async (answer) => {
+    const gate = deferred<DeliveryAnswer>();
+    events.subscribe(topic, "sub").attach(() => gate.promise);
+    publish("1");
+    await settle();
+    const clock = rs.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      const done = events.stop();
+      clock.mockReturnValue(30_101);
+      gate.resolve(answer);
+      await done;
+      expect(owed().map((row) => row.attempts)).toEqual([0]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("keeps an in-flight answer during shutdown and leaves the next event owed", async () => {
     const gate = deferred<DeliveryAnswer>();
     events.subscribe(topic, "sub").attach(() => gate.promise);

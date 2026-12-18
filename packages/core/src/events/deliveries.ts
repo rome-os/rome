@@ -6,6 +6,17 @@ import type { Event, EventData } from "./events.js";
 const log = createLogger("event-deliveries");
 const HOUR = 3_600_000;
 const MAX_RUNNING = 10;
+const DRAIN_MS = 30_000;
+
+/** Never throws: a thrown value may have no usable string form. */
+export function messageOf(error: unknown): string {
+  try {
+    return error instanceof Error ? String(error.message) : String(error);
+  } catch {
+    return "(error with no message)";
+  }
+}
+
 export type DeliveryAnswer = "taken" | "rejected" | "not_yet";
 export type Handler = (event: Event) => Promise<DeliveryAnswer> | DeliveryAnswer;
 
@@ -21,7 +32,11 @@ export class Subscription {
   private readonly outside = AsyncLocalStorage.snapshot();
   private timer?: ReturnType<typeof setTimeout>;
   private queued = false;
-  private stopped = false;
+  private stopDeadline = Infinity;
+
+  private get stopped() {
+    return this.stopDeadline !== Infinity;
+  }
   private retries = 0;
 
   constructor(
@@ -112,7 +127,10 @@ export class Subscription {
   }
 
   private failed(error: unknown) {
-    log.error("could not update subscription", { subscription: this.name, error: String(error) });
+    log.error("could not update subscription", {
+      subscription: this.name,
+      error: messageOf(error),
+    });
     if (!this.stopped) this.later(30_000);
   }
 
@@ -133,12 +151,13 @@ export class Subscription {
     try {
       answer = await token.handle(event);
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      error = messageOf(cause);
       log.warn("event handler failed", { ...fields, error });
     } finally {
       clearTimeout(slow);
     }
-    if (this.attached !== token) return;
+    // A handler can resume before an overdue timer on a busy event loop.
+    if (this.attached !== token || performance.now() >= this.stopDeadline) return;
     if (answer === "taken" || answer === "rejected") {
       if (answer === "rejected") log.warn("event rejected", fields);
       this.repo.finish(this.name, seq);
@@ -150,14 +169,14 @@ export class Subscription {
   }
 
   async stop() {
-    this.stopped = true;
+    this.stopDeadline = Math.min(this.stopDeadline, performance.now() + DRAIN_MS);
     clearTimeout(this.timer);
     if (this.running.size) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         Promise.all(this.running.values()),
         new Promise<void>((resolve) => {
-          timeout = setTimeout(resolve, 30_000);
+          timeout = setTimeout(resolve, Math.max(0, this.stopDeadline - performance.now()));
         }),
       ]);
       clearTimeout(timeout);

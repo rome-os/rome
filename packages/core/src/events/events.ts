@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, eq, gt, inArray, lt, notExists } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";
-import { Subscription } from "./deliveries.js";
+import { Subscription, messageOf } from "./deliveries.js";
 import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createLogger } from "../logger.js";
@@ -57,15 +57,6 @@ const REPEAT_WINDOW_MS = 8 * 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
 /** Seqs read per query when checking which publishes were committed. */
 const COMMITTED_CHUNK = 500;
-
-/** Never throws: a thrown value may have no usable string form. */
-function messageOf(error: unknown): string {
-  try {
-    return error instanceof Error ? String(error.message) : String(error);
-  } catch {
-    return "(error with no message)";
-  }
-}
 
 function checkName(name: string, what: string): void {
   if (!NAME.test(name)) throw new EventsError("invalid_name", `invalid ${what} name: ${name}`);
