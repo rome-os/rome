@@ -15,7 +15,7 @@ export async function readCatalog(client: Client, signal: AbortSignal) {
     // SDK 1.29 keeps abort listeners after success. Forward cancellation
     // only while this page is pending, including during the first request.
     const pageAbort = new AbortController();
-    const cancel = () => pageAbort.abort(signal.reason);
+    const cancel = () => pageAbort.abort();
     signal.addEventListener("abort", cancel);
     const network = new AbortController();
     let raw: unknown;
@@ -30,6 +30,7 @@ export async function readCatalog(client: Client, signal: AbortSignal) {
       // A rejected send can leave a handler installed in SDK 1.29.
       network.abort();
       if (!pageAbort.signal.aborted) pageAbort.abort();
+      signal.throwIfAborted();
       throw error;
     } finally {
       network.abort();

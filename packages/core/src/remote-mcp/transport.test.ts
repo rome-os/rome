@@ -84,3 +84,43 @@ it("rejects unsolicited SSE from JSON-only OAuth endpoints", async () => {
     mock.mockRestore();
   }
 });
+
+it("gives the SDK a single canonical stream type even with misleading parameters", async () => {
+  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response("data: x\n\n", {
+      headers: { "content-type": 'Text/Event-Stream; x="application/json"' },
+    }),
+  );
+  try {
+    const result = await remoteFetch("https://tools.example/mcp", {
+      method: "POST",
+      headers: { accept: "application/json, text/event-stream" },
+    });
+    expect(result.headers.get("content-type")).toBe("text/event-stream");
+    await result.body?.cancel();
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+it("allows a quiet notification GET to resume with an event ID", async () => {
+  rs.useFakeTimers();
+  const cancel = rs.fn();
+  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(new ReadableStream({ cancel }), {
+      headers: { "content-type": "text/event-stream" },
+    }),
+  );
+  try {
+    const result = await remoteFetch("https://tools.example/mcp", {
+      method: "GET",
+      headers: { accept: "text/event-stream", "last-event-id": "one" },
+    });
+    await rs.advanceTimersByTimeAsync(65000);
+    expect(cancel).not.toHaveBeenCalled();
+    await result.body?.cancel();
+  } finally {
+    mock.mockRestore();
+    rs.useRealTimers();
+  }
+});

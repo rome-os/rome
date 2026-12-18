@@ -88,8 +88,11 @@ it("stops the HTTP body when discovery is cancelled through the SDK", async () =
         fetchMock.mock.calls.some(([, init]) => String(init?.body).includes("tools/list")),
       ).toBe(true),
     );
-    controller.abort();
-    await expect(pending).rejects.toThrow();
+    controller.abort(new Error("private reason"));
+    await expect(pending).rejects.toThrow("private reason");
+    expect(
+      fetchMock.mock.calls.some(([, init]) => String(init?.body).includes("private reason")),
+    ).toBe(false);
     await rs.waitFor(() => expect(cancelled).toHaveBeenCalled());
   } finally {
     await client.close();

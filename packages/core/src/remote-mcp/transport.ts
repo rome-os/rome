@@ -49,9 +49,8 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
     .get("accept")
     ?.split(",")
     .some((value) => value.trim().toLowerCase() === "text/event-stream");
-  const stream =
-    init?.method === "GET" && acceptsEvents && !new Headers(init.headers).has("last-event-id");
   const operation = operationSignal.getStore();
+  const stream = init?.method === "GET" && !operation;
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), 30000);
   timer.unref();
@@ -147,9 +146,12 @@ export function limitResponse(
     })
     .finally(() => clearTimeout(timer))
     .catch(() => {});
+  const headers = new Headers(response.headers);
+  // The SDK selects its parser by substring, including media type parameters.
+  if (events) headers.set("content-type", "text/event-stream");
   return new Response(transform.readable, {
     status: response.status,
     statusText: response.statusText,
-    headers: response.headers,
+    headers,
   });
 }
