@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { remoteClient, remoteTransport } from "../../remote-mcp/guard.js";
@@ -110,6 +111,7 @@ export class RemoteMcpTools {
           if (!token || !/^[!-~]{1,8192}$/.test(token)) throw new Error("Invalid credential");
           headers.set("Authorization", "Bearer " + token);
         }
+        if (sending) await setImmediate();
         deadline.throwIfAborted();
         if (
           server.url !== url ||
@@ -120,6 +122,7 @@ export class RemoteMcpTools {
         return this.request(input, { ...init, headers, signal: deadline });
       },
     });
+    transport.onclose = () => lifetime.abort();
     const guard = transport.onmessage;
     transport.onmessage = (m) => {
       guard?.(m);
@@ -131,7 +134,9 @@ export class RemoteMcpTools {
       signal.throwIfAborted();
       if (server.url !== url) throw new Error("MCP endpoint changed");
       signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(30000)]);
-      return await use(tools, client, signal);
+      const outcome = await use(tools, client, signal);
+      signal.throwIfAborted();
+      return outcome;
     } finally {
       lifetime.abort();
       await transport.terminateSession().catch(() => {});

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "@rstest/core";
 import { type McpEndpoint, RemoteMcpTools } from "./tools.js";
 
@@ -10,9 +11,8 @@ function fixture() {
     extra: [] as object[],
     output: undefined as object | undefined,
     reject: 0,
+    fault: "",
     paged: false,
-    interrupt: false,
-    loseReply: false,
     renew: false,
     replace: false,
     early: "",
@@ -52,12 +52,10 @@ function fixture() {
     if (id === undefined) return new Response(null, { status: 202 });
     const reply = (result: unknown) =>
       Response.json({ jsonrpc: "2.0", id, result }, { headers: { "mcp-session-id": "session" } });
+    const serverInfo = { name: "notes", version: "1" };
+    const protocolVersion = params?.protocolVersion;
     if (method === "initialize")
-      return reply({
-        protocolVersion: params.protocolVersion,
-        capabilities: { tools: {} },
-        serverInfo: { name: "notes", version: "1" },
-      });
+      return reply({ protocolVersion, capabilities: { tools: {} }, serverInfo });
     if (method === "tools/list" && remote.early) {
       const stream = new ReadableStream({
         start(c) {
@@ -66,19 +64,20 @@ function fixture() {
           send({ id, result: { tools: [{ name: "create", inputSchema }] } });
           duringAuth = async () => {
             duringAuth = undefined;
-            if (remote.early === "combined") send({ method: "ping", id: 100 });
-            if (remote.early === "ping") {
+            if (["combined", "changed"].includes(remote.early)) send({ method: "ping", id: 100 });
+            if (remote.early === "changed") send({ method: "notifications/tools/list_changed" });
+            else if (remote.early === "ping") {
               send({ method: "ping", id: 100 });
-              await new Promise((resolve) => setTimeout(resolve, 5));
+              await delay(5);
               send({ method: "notifications/tools/list_changed" });
             } else send({ id: id + 1, result: { content: [] } });
             c.close();
-            if (remote.early === "fast" || remote.early === "combined") return;
+            if (["fast", "combined", "changed"].includes(remote.early)) return;
             if (remote.early === "tick") {
               await Promise.resolve();
               return;
             }
-            await new Promise((resolve) => setTimeout(resolve, 15));
+            await delay(15);
           };
         },
       });
@@ -93,15 +92,15 @@ function fixture() {
         tools: [{ name: "create", inputSchema, ...remote.fields }, ...remote.extra],
       });
     if (method === "tools/call") {
-      if (remote.reject)
-        return Response.json({
-          jsonrpc: "2.0",
-          id,
-          error: { code: remote.reject, message: "secret" },
-        });
+      const error = { code: remote.reject, message: "secret" };
+      if (remote.reject) return Response.json({ jsonrpc: "2.0", id, error });
       writes.push(new URL(url).hostname + " " + params.arguments.text);
-      if (remote.interrupt) disconnect(server.name);
-      if (remote.loseReply) throw new Error("reply lost");
+      if (remote.fault === "interrupt") disconnect(server.name);
+      if (remote.fault === "loseReply") throw new Error("reply lost");
+      if (remote.fault === "conflict") {
+        const ok = { id, jsonrpc: "2.0", result: { content: [] } };
+        return Response.json([ok, { ...ok, id: String(id) }]);
+      }
       return reply(remote.output ?? { content: [{ type: "text", text: "created" }] });
     }
     throw new Error("unexpected method");
@@ -138,17 +137,17 @@ it("rejects changes and re-added servers before dispatch", async () => {
   expect(writes).toHaveLength(0);
 });
 
-for (const mode of ["loseReply", "interrupt"] as const) {
+for (const mode of ["loseReply", "interrupt", "conflict"] as const) {
   it("reports uncertainty without replay on " + mode, async () => {
     const { tools, closed, remote, writes } = fixture();
     const selection = (await tools.list()).tools[0]!;
-    remote[mode] = true;
+    remote.fault = mode;
     expect(await tools.run(selection, { text: "one" })).toMatchObject({
       error: expect.stringContaining("may have run"),
     });
     expect(writes).toEqual(["notes.example one"]);
     expect(closed).toEqual(["session", "session"]);
-    if (remote.interrupt) expect((await tools.list()).tools).toEqual([]);
+    if (remote.fault === "interrupt") expect((await tools.list()).tools).toEqual([]);
   });
 }
 
@@ -232,18 +231,15 @@ it("uses the credential renewed during discovery for dispatch", async () => {
   expect(writes).toEqual(["notes.example one"]);
 });
 
-for (const early of ["ping", "reply", "replace", "fast", "tick", "combined"]) {
+for (const early of ["ping", "reply", "replace", "fast", "tick", "combined", "changed"]) {
   it("refuses a stale or premature write during authorization: " + early, async () => {
     const { tools, remote, writes } = fixture();
     const selection = (await tools.list()).tools[0]!;
     if (early === "replace") remote.replace = true;
     else remote.early = early;
-    remote.loseReply = true;
+    remote.fault = "loseReply";
     const result = await tools.run(selection, {});
-    if (early === "combined") return expect(result).toHaveProperty("error");
-    expect(result).toMatchObject({
-      error: expect.stringContaining("unavailable"),
-    });
+    expect(result).toMatchObject({ error: expect.stringContaining("unavailable") });
     expect(writes).toHaveLength(0);
   });
 }
