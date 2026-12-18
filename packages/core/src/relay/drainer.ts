@@ -225,6 +225,7 @@ export class RelayDrainer {
   private readonly connections: DrainConnection[] = [];
   private stopped = false;
   private disconnecting?: Promise<void>;
+  private reloadVersion = 0;
 
   constructor(
     private drains: RelayDrain[],
@@ -256,8 +257,10 @@ export class RelayDrainer {
    */
   async reload(drains: RelayDrain[]): Promise<void> {
     if (this.stopped) return;
+    // Overlapping reloads share the disconnect. Only the newest may reconnect.
+    const version = ++this.reloadVersion;
     await this.disconnect();
-    if (this.stopped) return;
+    if (this.stopped || version !== this.reloadVersion) return;
     this.drains = drains;
     this.start();
   }
