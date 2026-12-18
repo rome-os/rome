@@ -5,7 +5,9 @@ import { dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import type { AppDbContext } from "@rome-os/app-runtime";
+import { context, ROOT_CONTEXT } from "@opentelemetry/api";
+import { createHook } from "../hooks/app-started/index.js";
+import type { AppStartedHookDeps, AppDbContext } from "@rome-os/app-runtime";
 import type { Logger } from "@rome-os/app-runtime";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
@@ -16,7 +18,7 @@ import {
   publishRetryDelayMs,
 } from "./events-repo.js";
 import {
-  drainAtStartup,
+  pollOutbox,
   processGithubWebhook,
   processVerifiedWebhook,
   MAX_EVENT_AGE_MS,
@@ -262,12 +264,35 @@ describe("publishPendingEvents", () => {
     );
   }
 
+  it("finishes the startup span and starts the retry loop outside its trace", async () => {
+    const controller = new AbortController();
+    const hook = createHook({
+      appContext: { db: harness.ctx, log: silentLog() },
+    } as unknown as AppStartedHookDeps);
+    const event = {
+      type: "app-started",
+      version: 1,
+      appId: "connector",
+      appVersion: "0.13.1",
+    } as const;
+    const withContext = rs.spyOn(context, "with");
+    try {
+      expect(hook.onAppStarted(event)).toBeUndefined();
+      expect(withContext).not.toHaveBeenCalled();
+      expect(hook.onAppStarted(event, controller.signal)).toBeUndefined();
+      expect(withContext).toHaveBeenCalledWith(ROOT_CONTEXT, expect.any(Function));
+    } finally {
+      controller.abort();
+      withContext.mockRestore();
+    }
+  });
+
   it("retries a late legacy GitHub deposit after an empty startup and no further webhooks", async () => {
     const stop = new AbortController();
     const { run, calls } = recordingRunAction();
     let clock = receivedAt;
     let ticks = 0;
-    await drainAtStartup(
+    await pollOutbox(
       harness.repo,
       run,
       silentLog(),
@@ -299,7 +324,7 @@ describe("publishPendingEvents", () => {
     await harness.repo.claimNextUnpublished(receivedAt);
     const { run, calls } = recordingRunAction();
     let clock = receivedAt;
-    await drainAtStartup(
+    await pollOutbox(
       harness.repo,
       run,
       silentLog(),
@@ -312,7 +337,7 @@ describe("publishPendingEvents", () => {
     );
     expect(calls).toHaveLength(0);
     const fresh = new AbortController();
-    await drainAtStartup(
+    await pollOutbox(
       harness.repo,
       run,
       silentLog(),
@@ -323,13 +348,33 @@ describe("publishPendingEvents", () => {
     expect(calls.map((c) => c.args.id)).toEqual(["held"]);
   });
 
+  it("wakes when a lease ends just before expiry", async () => {
+    const stop = new AbortController();
+    const { run, calls } = recordingRunAction();
+    await store("expiring", at(-MAX_EVENT_AGE_MS + 40000));
+    await harness.repo.claimNextUnpublished(at(-PUBLISH_CLAIM_LEASE_MS + 10000));
+    let clock = receivedAt;
+    await pollOutbox(
+      harness.repo,
+      run,
+      silentLog(),
+      stop.signal,
+      () => clock,
+      async (ms) => {
+        if (clock !== receivedAt) stop.abort();
+        clock = new Date(clock.getTime() + ms);
+      },
+    );
+    expect(calls.map((c) => c.args.id)).toEqual(["expiring"]);
+  });
+
   it("notices a live publisher replacing a lease with a shorter retry", async () => {
     const stop = new AbortController();
     let clock = receivedAt;
     await store("leased", at(-MAX_EVENT_AGE_MS + 10 * 60000));
     await harness.repo.claimNextUnpublished(clock);
     const { run, calls } = recordingRunAction();
-    await drainAtStartup(
+    await pollOutbox(
       harness.repo,
       run,
       silentLog(),
@@ -364,7 +409,7 @@ describe("publishPendingEvents", () => {
       if (sleeps.length > 16) throw new Error("unexpected wake");
       clock = new Date(clock.getTime() + ms);
     };
-    await drainAtStartup(
+    await pollOutbox(
       harness.repo,
       async (name, args) => {
         await run(name, args);
@@ -381,7 +426,7 @@ describe("publishPendingEvents", () => {
     );
     expect(calls.map((c) => c.args.id)).toEqual(["delivery-1", "delivery-1"]);
     const fresh = new AbortController();
-    await drainAtStartup(
+    await pollOutbox(
       harness.repo,
       run,
       silentLog(),

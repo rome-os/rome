@@ -233,7 +233,7 @@ export async function processGithubWebhook(
 /** A legacy webhook can still arrive after startup, then lose its last
  * wake-up when the provider switches to Core. While enabled, check for
  * retries even when the outbox was empty at launch. */
-export async function drainAtStartup(
+export async function pollOutbox(
   repo: EventsRepo,
   run: RunAction,
   log: Logger,
@@ -242,13 +242,22 @@ export async function drainAtStartup(
   wait: (ms: number) => Promise<void> = (ms) => sleep(ms, undefined, { ref: false }),
 ) {
   while (!signal.aborted) {
+    // A live publisher can replace a long lease with a one-minute retry.
+    let delay = 60000;
     try {
-      // Leave the database read-only while idle.
-      if (await repo.hasDue(now())) await publishPendingEvents(repo, run, log, now, signal);
+      let next = await repo.nextPending();
+      if (next === null || (next && next <= now())) {
+        await publishPendingEvents(repo, run, log, now, signal);
+        if (signal.aborted) return;
+        next = await repo.nextPending();
+      }
+      // Wake before a lease near the expiry cutoff costs the last attempt.
+      // Back off briefly if a busy worker left more rows immediately due.
+      if (next !== undefined)
+        delay = Math.min(delay, Math.max(1000, (next?.getTime() ?? 0) - now().getTime()));
     } catch (error) {
       log.error("event outbox drain failed", { error: String(error) });
     }
-    // A publisher may replace a long lease with a one-minute retry.
-    await wait(60000);
+    await wait(delay);
   }
 }

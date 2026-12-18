@@ -69,21 +69,22 @@ export class EventsRepo {
     `);
   }
 
-  private due(now: Date) {
+  private pending() {
     return and(
       isNull(emittedEvents.publishedAt),
       lt(emittedEvents.publishAttempts, MAX_PUBLISH_ATTEMPTS),
-      or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
     );
   }
 
-  async hasDue(now: Date): Promise<boolean> {
-    const rows = await this.db.connection
-      .select({ id: emittedEvents.eventId })
+  async nextPending() {
+    const [row] = await this.db.connection
+      .select({ due: emittedEvents.nextAttemptAt })
       .from(emittedEvents)
-      .where(this.due(now))
+      .where(this.pending())
+      .orderBy(asc(emittedEvents.nextAttemptAt))
       .limit(1);
-    return rows.length > 0;
+    // SQLite sorts NULL (ready now) first. No row means the outbox is idle.
+    return row?.due;
   }
 
   /**
@@ -93,7 +94,10 @@ export class EventsRepo {
    * UPDATE alone.
    */
   async claimNextUnpublished(now: Date): Promise<ClaimedEvent | null> {
-    const due = this.due(now);
+    const due = and(
+      this.pending(),
+      or(isNull(emittedEvents.nextAttemptAt), lte(emittedEvents.nextAttemptAt, now)),
+    );
     const oldest = this.db.connection
       .select({ eventId: emittedEvents.eventId })
       .from(emittedEvents)
