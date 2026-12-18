@@ -450,6 +450,13 @@ export async function buildConciergeTools(
   // differs. `say` sends to the platform, a task started there reports to that
   // chat, and a tool that needs a card answers that this chat shows none.
   const onConnection = isConciergeOnConnection(context.agentName, context.getThreadContext());
+  // Whether this session's chat takes a reaction: every dashboard chat does,
+  // and a chat on a connection does unless its account offers none as the
+  // session opens. A live session keeps the tools it opened with.
+  const reacts =
+    !onConnection ||
+    (service.deps.reactInChat !== undefined &&
+      (service.deps.takesReaction?.(context.getThreadContext()?.channel ?? "") ?? true));
   // The connection chat this session is in, for a turn whose thread does not
   // name it, as a task's report does.
   let sessionChatId: string | null = null;
@@ -507,7 +514,14 @@ export async function buildConciergeTools(
     if (!target) throw new Error("No message in this turn to react to.");
     if (!service.deps.reactInChat) throw new Error("This chat takes no reaction.");
     if (await tasks.repo.taskFollows(chatId, target)) return TASK_WORKS_ON_IT;
-    await service.deps.reactInChat(chat, target, emoji as string);
+    try {
+      await service.deps.reactInChat(chat, target, emoji as string);
+    } catch (error) {
+      // A reaction the platform refused leaves the message without a sign.
+      throw new Error(
+        `Not reacted: ${error instanceof Error ? error.message : String(error)} Answer it in one short line with say instead.`,
+      );
+    }
     // The reaction is how the turn handles the message: it takes the place of
     // any 👀 it showed, and it shows working no more.
     await service.messageStatus.reactedTo(chatId, target);
@@ -2662,5 +2676,7 @@ export async function buildConciergeTools(
         }),
     },
   ];
-  return tools;
+  // An account that takes no reaction gets no `react`: the Concierge answers
+  // such a message in one short line instead (docs/domains/chats.md#reaction).
+  return reacts ? tools : tools.filter((tool) => tool.name !== "react");
 }
