@@ -173,14 +173,10 @@ async function workspacePackages() {
   return byName;
 }
 
-/** Packages a shard's pnpm script runs, read off the script itself. */
+/** Packages the shard runs, including those behind another root script. */
 async function shardFilters(shard) {
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const root = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
-  const script = root.scripts[`test:unit:${shard}`];
-  assert.ok(script, `no test:unit:${shard} script to derive coverage from`);
-  return [...script.matchAll(/--filter\s+(\S+)/g)].map((m) => m[1]);
+  const scripts = await shardScriptChain(shard);
+  return scripts.flatMap((script) => [...script.matchAll(/--filter\s+(\S+)/g)].map((m) => m[1]));
 }
 
 test("each shard's prefixes cover the workspace dependency closure of the packages it runs", async () => {
@@ -236,8 +232,7 @@ test("the rest shard's prefixes cover every tree the padding-family gates walk",
   }
 });
 
-// The workflow consumes the mapping through three near-identical jobs whose
-// only difference is which output key guards their steps. A mistyped key runs
+// The workflow guards each suite with its own output key. A mistyped key runs
 // or skips the wrong suite and still reports green, so the wiring is asserted
 // here rather than by reading it. Parsed by line, not with a YAML library, so
 // this file keeps running on a bare runner before any install.
@@ -277,8 +272,8 @@ test("each shard job guards its steps on its own detection output", async () => 
     }
 
     // A missing guard runs setup or tests on a shard meant to stay idle.
-    // Core also installs rg and checks the local worker configuration.
-    const expectedGuards = shard === "core" ? 6 : 4;
+    // Core also installs rg and checks worker isolation. Web runs the shared suites once.
+    const expectedGuards = { core: 6, web: 5, rest: 4 }[shard];
     assert.equal(
       runGuards.length,
       expectedGuards,
@@ -472,15 +467,23 @@ async function shardScriptChain(shard) {
 
   while (queue.length > 0) {
     const name = queue.shift();
-    if (seen.has(name) || !scripts[name]) continue;
+    if (seen.has(name)) continue;
+    assert.ok(scripts[name], `missing root script ${name} in test:unit:${shard}`);
     seen.add(name);
     bodies.push(scripts[name]);
 
-    for (const [, next] of scripts[name].matchAll(/pnpm\s+(test:[\w:]+)/g)) queue.push(next);
+    for (const [, next] of scripts[name].matchAll(/pnpm\s+(test:[\w:-]+)/g)) queue.push(next);
   }
 
   return bodies;
 }
+
+test("the web matrix runs every suite in the local web command", async () => {
+  const [local] = await shardScriptChain("web");
+  const web = (await shardJobBlocks()).get("web");
+  const commands = web.flatMap((line) => line.match(/^ +run: (pnpm test:[\w:-]+)/)?.[1] ?? []);
+  assert.deepEqual(commands, local.split(" && "));
+});
 
 test("each shard covers every repo path its script chain names", async () => {
   let checked = 0;

@@ -130,25 +130,15 @@ jobs:
   # ──────────────────────────────────────────
   # Job 2: Unit tests, sharded
   #
-  # A hosted runner gives vitest one worker, so the shards buy their speedup by
-  # running on three runners rather than from any extra parallelism within one.
-  # Each shard also skips its own suite when the diff touches nothing it reads.
-  #
-  # Detection runs inside each shard rather than in one job the shards depend
-  # on. GitHub reports a job skipped by `if:` as a success, so a shared detector
-  # that failed would skip all three shards and report three green checks over a
-  # suite that never ran. Deciding in-job means every shard reports a verdict it
-  # computed itself, and each is required on `main` in its own right.
-  #
-  # The mapping and its fail-open rules live in scripts/ci-changed-areas.mjs.
-  #
-  # Job 2a: packages/core. The suite collects tests out of rome_apps, scripts,
-  # lint, and infra as well as core itself, and is the longest shard at ~5m05s. Every
-  # cap below clears its shard's runtime with room: a cut mid-suite reports as a
-  # job failure with no failing test, which reads as a broken test rather than
-  # an exhausted budget.
+  # Each runner checks scripts/ci-changed-areas.mjs for itself. A failed
+  # detector must fail the check, since GitHub treats skipped jobs as green.
+  # The summary jobs keep a single check name for each matrix.
   # ──────────────────────────────────────────
   unit-tests-core:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -194,18 +184,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
       - if: steps.areas.outputs.core == 'true'
-        run: pnpm test:unit:core
-      - if: steps.areas.outputs.core == 'true'
+        run: pnpm test:unit:core --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: steps.areas.outputs.core == 'true' && matrix.shard == 1
         name: Verify local Core worker isolation
         # Run the local config so both files share a worker.
         run: >
           env -u CI pnpm test:unit:core --pool.maxWorkers=1
           --silent passed-only src/test/worker-isolation
 
-  # ──────────────────────────────────────────
-  # Job 2b: the dashboard and the kit (~2m40s, of which ~40s is jsdom setup).
-  # ──────────────────────────────────────────
+  core-result:
+    name: unit-tests-core
+    needs: unit-tests-core
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.unit-tests-core.result }}" = success
+
   unit-tests-web:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -245,7 +244,18 @@ jobs:
       - if: steps.areas.outputs.web == 'true'
         run: pnpm install --frozen-lockfile
       - if: steps.areas.outputs.web == 'true'
-        run: pnpm test:unit:web
+        run: pnpm test:web --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # The second half has fewer files that start jsdom.
+      - if: steps.areas.outputs.web == 'true' && matrix.shard == 2
+        run: pnpm test:unit:web:shared
+
+  web-result:
+    name: unit-tests-web
+    needs: unit-tests-web
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.unit-tests-web.result }}" = success
 
   # ──────────────────────────────────────────
   # Job 2c: everything else (~1m) — libs, the Discord CLI, the Electron shell,
@@ -321,10 +331,10 @@ jobs:
   # ──────────────────────────────────────────
   layout-shard:
     strategy:
-      # Let both runners finish so a failure on one preserves the other's report.
+      # Each runner can report a failure even if another shard fails first.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     # Playwright's own image, which preships Chromium and the apt-level shared
     # libraries it links against. Downloading the browser and apt-installing its
@@ -450,9 +460,9 @@ jobs:
           fi
       - run: pnpm --filter rome-web test:layout --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - if: matrix.shard == 1
-        run: pnpm --filter rome-web test:storybook
-      - if: matrix.shard == 2
         run: pnpm --filter rome-web test:desktop-vnc
+      - if: matrix.shard == 2
+        run: pnpm --filter rome-web test:storybook
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
