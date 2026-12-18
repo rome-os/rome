@@ -319,7 +319,12 @@ jobs:
   # centering, proportional insets, sibling uniformity) — never pixel values,
   # so a restyle doesn't need a re-baseline the way a screenshot suite would.
   # ──────────────────────────────────────────
-  layout-invariants:
+  layout-shard:
+    strategy:
+      # Let both runners finish so a failure on one preserves the other's report.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     # Playwright's own image, which preships Chromium and the apt-level shared
     # libraries it links against. Downloading the browser and apt-installing its
@@ -353,9 +358,6 @@ jobs:
       # revisit the number, or checkout and install fail on the workspace mount
       # with permission errors that name none of this.
       options: --user 1001
-    # Three Playwright suites run back to back. On a typical runner the job
-    # takes about 8.5 minutes, and some GitHub-hosted runners run the same
-    # tests about 1.6 times slower, which pushes the job to 10 minutes or more.
     timeout-minutes: 15
     # A container job runs `run:` steps under `sh -e`, not the `bash -e` the
     # host runner gives every other job in this file. The image ships bash, so
@@ -384,7 +386,7 @@ jobs:
       # Scoped to rome-web and its workspace dependencies rather than the whole
       # monorepo, because the Playwright image ships no C toolchain: core's
       # native deps hit `not found: make` and fail the install. This job never
-      # loads them — it runs one Playwright suite over the web package. The dev
+      # loads them — it runs Playwright over the web package. The dev
       # stack already installs filtered, and `verifyDepsBeforeRun` is off
       # (pnpm-workspace.yaml), so the partial tree does not trigger a re-install
       # when the suite starts its web server.
@@ -446,21 +448,32 @@ jobs:
             echo "Print it with: docker buildx imagetools inspect mcr.microsoft.com/playwright:v$version-noble" >&2
             exit 1
           fi
-      - run: pnpm --filter rome-web test:layout
-      - run: pnpm --filter rome-web test:storybook
-      - run: pnpm --filter rome-web test:desktop-vnc
+      - run: pnpm --filter rome-web test:layout --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: matrix.shard == 1
+        run: pnpm --filter rome-web test:storybook
+      - if: matrix.shard == 2
+        run: pnpm --filter rome-web test:desktop-vnc
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: layout-invariants-report
+          name: layout-invariants-report-${{ matrix.shard }}
           path: packages/web/test-results/
           retention-days: 7
 
+  # Keep one check named layout-invariants. A failed shard must fail the check
+  # even though GitHub normally skips jobs whose dependencies fail.
+  layout-invariants:
+    needs: layout-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.layout-shard.result }}" = success
+
   # ──────────────────────────────────────────
-  # Job 4: E2E Tests (depends on unit + integration passing)
+  # Job 4: E2E tests share no build output with unit tests.
   # ──────────────────────────────────────────
   e2e-tests:
-    needs: [unit-tests-core, unit-tests-web, unit-tests-rest, integration-tests]
+    needs: integration-tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
