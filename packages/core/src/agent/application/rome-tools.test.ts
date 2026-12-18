@@ -320,7 +320,9 @@ describe("defer", () => {
         .listTools("ask_user")
         .find((tool) => tool.name === "defer")?.description ?? "";
     const checks = description(true);
-    expect(checks).not.toContain("search_event_catalog");
+    // Every agent with `defer` looks an event's name up in the catalog first.
+    expect(checks).toContain("search_event_catalog");
+    expect(checks).toContain("anything to do or look at later");
     expect(checks).not.toContain("whole conversation still in context");
     expect(checks).not.toContain("no limit on re-defers");
     expect(checks).toContain("a newer session may be the one that wakes");

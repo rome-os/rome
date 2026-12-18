@@ -45,6 +45,14 @@ describe("buildPromptPrefix", () => {
     expect(buildPromptPrefix(agent, material)).not.toContain("# Asking The Guardian For Input");
   });
 
+  it("leaves the asking guidance out for an agent that delegates its work, `*` grant or not", () => {
+    const prefix = buildPromptPrefix(
+      { ...agent, name: "concierge", actions: ["*"], policy: { delegatesWork: true } },
+      material,
+    );
+    expect(prefix).not.toContain("# Asking The Guardian For Input");
+  });
+
   it("orders a core agent's sections with a divider between them", () => {
     const headings = buildPromptPrefix(agent, material)
       .split("\n\n---\n\n")

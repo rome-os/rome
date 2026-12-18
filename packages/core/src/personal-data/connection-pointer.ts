@@ -57,7 +57,7 @@ export function withNextStep(
       ...pointer,
       next:
         `${fresh}, which is under an hour behind. Read live only when the guardian asks about the ` +
-        "last minutes, and schedule no later check.",
+        "last minutes, and schedule no later check to fill this gap.",
     };
   }
   // Working with a wider gap: the device reads it now, and is often in front

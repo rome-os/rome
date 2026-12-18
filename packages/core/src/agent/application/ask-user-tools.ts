@@ -23,13 +23,12 @@ export interface DeferTool {
 }
 
 const DEFER_DESCRIPTION =
-  "Schedule a wake-up later in this same conversation — use it when you're " +
-  "watching something that isn't ready yet (a CI run, a build, a reply) instead of ending the turn empty. " +
+  "Schedule a wake-up later in this same conversation — use it for anything to do or look at later, " +
+  "such as something that isn't ready yet (a CI run, a build, a reply), instead of ending the turn or asking to be reminded. " +
   "Give a short `name` for what you're watching (it becomes the routine's name) and exactly one of " +
   "`afterMinutes`, `at`, or `event`. Prefer `event` when something announces completion (CI finished, a PR " +
   "merged, a reply): it wakes as soon as a matching event-bus event is published, once, on the first match. ";
 
-/** Only an agent that can read the event catalog is sent to it. */
 const DEFER_EVENT_CATALOG =
   "Look up the event name and payload fields with the system:search_event_catalog action first. ";
 
@@ -60,7 +59,7 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
     name: "defer",
     description:
       DEFER_DESCRIPTION +
-      (defer.taskChecks ? "" : DEFER_EVENT_CATALOG) +
+      DEFER_EVENT_CATALOG +
       DEFER_EVENTS +
       (defer.taskChecks ? DEFER_WAKE_TASK_CHECK : DEFER_WAKE) +
       (defer.taskChecks
