@@ -142,7 +142,8 @@ fi
 
 if [[ -n "$(docker ps -aq --filter "name=^/${container_name}$")" ]]; then
   echo "quickstart-docker: replacing existing container ${container_name} (data volumes are kept)"
-  docker rm -f "$container_name" >/dev/null
+  docker stop -t 60 "$container_name" >/dev/null
+  docker rm "$container_name" >/dev/null
 fi
 
 case "$bind_address" in
@@ -156,6 +157,7 @@ echo "quickstart-docker: starting ${container_name} at http://localhost:${host_p
 docker_run_args=(
   -d
   --name "$container_name"
+  --stop-timeout 60
   # NODE_ENV=production also keeps telemetry export off: without it the
   # backend assumes a dev container and targets the dev-stack collector.
   -e NODE_ENV=production
