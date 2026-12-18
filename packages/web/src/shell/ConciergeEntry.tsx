@@ -6,9 +6,9 @@ import {
   ChevronDown,
   AppWindow,
   ChevronRight,
-  House,
   Ellipsis,
   Hash,
+  MessageCircle,
   MessagesSquare,
   Pin,
   PinOff,
@@ -113,7 +113,7 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
         }
       >
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          <House className="size-4 shrink-0" aria-hidden />
+          <MessageCircle className="size-4 shrink-0" aria-hidden />
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
         </span>
         <span className="flex-1 truncate">{t("recentChats.mainChat")}</span>
