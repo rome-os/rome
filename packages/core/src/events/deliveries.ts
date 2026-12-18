@@ -135,7 +135,7 @@ export class Subscription {
 
   private async deliver(token: { handle: Handler }, event: Event, seq: number, attempts: number) {
     const generation = this.retries;
-    const fields = { subscription: this.name, topic: this.topic, eventId: event.id, seq };
+    const fields = { subscription: this.name, topic: this.topic, seq };
     if (this.now() - event.publishedAt.getTime() >= 24 * HOUR && !this.warned.has(seq)) {
       this.warned.add(seq);
       log.warn("event owed for over a day", fields);
