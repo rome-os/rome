@@ -17,8 +17,8 @@ const STATUS_REACTIONS: Readonly<Record<ConciergeMessageStatus, string>> = {
   failed: "⚠️",
 };
 
-/** What says a failure where the account takes no reaction. It names no cause. */
-export const FAILED_NOTICE = "⚠️ Sorry, I couldn't answer this message. Please try again.";
+/** What says a failure where the account takes no reaction: its turn's, or a task's made for it. It names no cause. */
+export const FAILED_NOTICE = "⚠️ Something went wrong with this request.";
 
 /** A chat on a connection. */
 export interface ConnectionStatusChat {

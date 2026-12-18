@@ -1379,6 +1379,47 @@ describe("Concierge tools", () => {
       expect(await s.taskRepo.unansweredOf(chatId, "c-queued")).toEqual(["800000000000000004"]);
     });
 
+    it("leaves a queued turn's message to that turn when the running one ends", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {};
+      for (const [turnId, messageKey] of [
+        ["c-first", "800000000000000007"],
+        ["c-next", "800000000000000008"],
+      ]) {
+        s.service.observeConnectionTurn({
+          agentName: CONCIERGE_AGENT_ID,
+          turnId,
+          channel: "discord_app",
+          chatId,
+          messageKey,
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-first",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        status: "error",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      const statusOf = async (key: string) =>
+        (await s.service.deps.tasks.messageStatusesOf(chatId, [key])).get(key);
+      await rs.waitFor(async () => expect(await statusOf("800000000000000007")).toBe("failed"));
+      // The next message is still its own turn's, which then fails before it starts.
+      expect(await statusOf("800000000000000008")).toBeUndefined();
+      expect(await s.taskRepo.unansweredOf(chatId, "c-next")).toEqual(["800000000000000008"]);
+      await s.failBeforeStart({
+        turnId: "c-next",
+        chatId,
+        agentName: CONCIERGE_AGENT_ID,
+        error: "no rollout found for thread id t-2",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(async () => expect(await statusOf("800000000000000008")).toBe("failed"));
+    });
+
     it("fails a message whose turn could not open its session", async () => {
       const s = setup();
       const chatId = await connectionChat(s);

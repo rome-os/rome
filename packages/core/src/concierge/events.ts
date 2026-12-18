@@ -483,8 +483,16 @@ export function startConciergeEvents(
     handedOn = false,
   ): Promise<string[]> => {
     service.messageStatus.turnEnded(chatId, ended);
-    // The ended turn's stream may still be draining, so it is left out.
-    const running = service.dashboard.chats.activeTurns(chatId).filter((id) => id !== ended);
+    service.connectionTurnEnded(chatId, ended);
+    // The ended turn's stream may still be draining, so it is left out. A
+    // turn on a connection queued behind it took its message already, and
+    // that message waits for its own turn.
+    const running = [
+      ...new Set([
+        ...service.dashboard.chats.activeTurns(chatId),
+        ...service.connectionTurnsTaking(chatId),
+      ]),
+    ].filter((id) => id !== ended);
     // The turn that takes the work over has not started yet when this one
     // ends, so the session says whether a newer input took it over.
     if (status === "interrupted" && (handedOn || running.length > 0)) return [];
