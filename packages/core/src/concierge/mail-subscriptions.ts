@@ -9,7 +9,7 @@ const builtin = new Set([
 // Built-in readers require an address. Custom topics may identify a mailbox by ID alone.
 function mailbox(event: Event): string {
   const address = event.data.emailAddress;
-  for (const value of builtin.has(event.topic) ? [address] : [address, event.data.mailboxId]) {
+  for (const value of builtin.has(event.topic) ? [address] : [event.data.mailboxId, address]) {
     if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
   }
   return "";

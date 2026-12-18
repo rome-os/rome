@@ -403,24 +403,30 @@ describe("subscriptions", () => {
   });
 
   it("bounds parked metadata and drains overflow without blocking another mailbox", async () => {
-    const sub = events.subscribe(topic, "bounded");
-    const gate = deferred<DeliveryAnswer>();
-    const seen = new Set<string>();
-    sub.attach(
-      (e) => {
-        seen.add(e.id);
-        return e.id === "0" ? gate.promise : "taken";
-      },
-      (e) => String(e.data.emailAddress),
-    );
-    for (let i = 0; i < 300; i++) publish(String(i), "a");
-    publish("other", "b");
-    await rs.advanceTimersByTimeAsync(30);
-    expect([...seen]).toEqual(["0", "other"]);
-    expect(sub["parked"].get("a")?.size).toBeLessThanOrEqual(256);
-    gate.resolve("taken");
-    await rs.advanceTimersByTimeAsync(500);
-    expect(seen.size).toBe(301);
+    const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
+    try {
+      const sub = events.subscribe(topic, "bounded");
+      const gate = deferred<DeliveryAnswer>();
+      const seen = new Set<string>();
+      sub.attach(
+        (e) => {
+          seen.add(e.id);
+          return e.id === "0" ? gate.promise : "taken";
+        },
+        (e) => String(e.data.emailAddress),
+      );
+      for (let i = 0; i < 800; i++) publish(String(i), "a");
+      publish("other", "b");
+      await rs.advanceTimersByTimeAsync(30);
+      expect([...seen]).toEqual(["0", "other"]);
+      expect(sub["parked"].get("a")?.size).toBeLessThanOrEqual(256);
+      gate.resolve("taken");
+      await rs.advanceTimersByTimeAsync(1500);
+      expect(seen.size).toBe(801);
+      expect(lookup.mock.calls.length).toBeLessThanOrEqual(1602);
+    } finally {
+      lookup.mockRestore();
+    }
     expect(owed()).toEqual([]);
   });
 
@@ -479,6 +485,26 @@ describe("subscriptions", () => {
     gate.resolve("taken");
     await settle();
     expect(handle).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares a custom mailbox pause across payloads with and without addresses", async () => {
+    const custom = "provider:event:custom.new_mail";
+    const mail = new MailSubscriptions(events, [custom]);
+    const seen: string[] = [];
+    mail.register((e) => {
+      seen.push(e.id);
+      return "not_yet";
+    });
+    mail.start();
+    events.publish(custom, {
+      id: "1",
+      publisher: "custom",
+      data: { mailboxId: "box", emailAddress: "a@example.org" },
+    });
+    events.publish(custom, { id: "2", publisher: "custom", data: { mailboxId: "box" } });
+    await settle();
+    expect(seen).toEqual(["1"]);
+    expect(owed()).toHaveLength(2);
   });
 
   it("shares an Outlook read and disconnect pause across old and new payloads", async () => {

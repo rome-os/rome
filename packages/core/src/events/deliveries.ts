@@ -31,7 +31,8 @@ export class Subscription {
   // Everything due through this cursor is running, finished or parked by group.
   // SQLite remains authoritative across a retry reset, reattach or restart.
   private cursor?: { at: Date; seq: number };
-  private readonly overflow = new Set<string>();
+  private readonly overflow = new Map<string, number>();
+  private nextBucket = 0;
   private readonly parked = new Map<string, Map<number, number>>();
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
@@ -67,6 +68,7 @@ export class Subscription {
     this.cursor = undefined;
     this.parked.clear();
     this.overflow.clear();
+    this.nextBucket = 0;
   }
 
   retryNow() {
@@ -101,6 +103,16 @@ export class Subscription {
     const ready: { seq: number; attempts: number; at: null; group: string }[] = [];
     for (const [group, queue] of this.parked) {
       if (this.active.has(group)) continue;
+      const bucket = this.overflow.get(group);
+      if (!queue.size && bucket !== undefined) {
+        const rows = this.repo.refill(this.name, bucket, MAX_PARKED_PER_GROUP);
+        for (const row of rows) queue.set(row.seq, row.attempts);
+        if (rows.length < MAX_PARKED_PER_GROUP) this.overflow.delete(group);
+        if (!queue.size) {
+          this.parked.delete(group);
+          continue;
+        }
+      }
       const first = queue.entries().next().value;
       if (!first) continue;
       ready.push({ group, seq: first[0], attempts: first[1], at: null });
@@ -151,7 +163,10 @@ export class Subscription {
             // Keep scanning for other groups. Excess rows stay solely in SQLite
             // until this group's buffered work has run.
             if (queue.size >= MAX_PARKED_PER_GROUP || this.overflow.has(group)) {
-              this.overflow.add(group);
+              if (!this.nextBucket) this.repo.beginOverflow(this.name);
+              const bucket = this.overflow.get(group) ?? ++this.nextBucket;
+              this.overflow.set(group, bucket);
+              this.repo.spill(this.name, bucket, seq, attempts);
             } else {
               queue.set(seq, attempts);
               this.parked.set(group, queue);
@@ -159,7 +174,8 @@ export class Subscription {
             continue;
           }
           const queue = this.parked.get(group);
-          if (queue?.delete(seq) && queue.size === 0) this.parked.delete(group);
+          if (queue?.delete(seq) && queue.size === 0 && !this.overflow.has(group))
+            this.parked.delete(group);
           this.active.add(group);
         }
         const work = Promise.resolve()
@@ -182,10 +198,6 @@ export class Subscription {
             },
           );
         this.running.set(seq, work);
-        if (group !== undefined && !this.parked.has(group) && this.overflow.has(group)) {
-          this.rewind();
-          return this.wake();
-        }
         if (this.running.size >= MAX_RUNNING) return;
       }
       if (token.group && pending.length === limit) this.wake();

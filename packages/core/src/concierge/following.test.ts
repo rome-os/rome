@@ -2862,6 +2862,9 @@ describe("always-on mail collector", () => {
       delete event.data.emailAddress;
       expect(await mailConsumer(s)(event)).toBe("not_yet");
       expect(s.calls.some(([name]) => name === "connector_watch_normalize")).toBe(false);
+      source.status = "error";
+      await s.following().reconcile();
+      expect(await mailConsumer(s)(event)).toBe("not_yet");
       source.status = "ready";
       source.account = account;
       await s.following().reconcile();

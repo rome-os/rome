@@ -2255,7 +2255,7 @@ export function startConciergeFollowing(
     // connection change asks again (reconcile's kick).
     if (source.status === "not_connected") return "not_yet";
     const account = source.account ?? mailboxOf(event);
-    if (!account) return "rejected";
+    if (!account) return source.status === "ready" ? "rejected" : "not_yet";
     // A read that fails throws out of the connection's action, or answers an error.
     const outcome = await run(
       source.provider,

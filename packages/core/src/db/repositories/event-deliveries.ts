@@ -45,6 +45,28 @@ export class EventDeliveriesRepository {
       .all();
   }
 
+  // Only an accelerator for a large backlog. The durable rows remain in
+  // event_deliveries and are discovered again on restart.
+  beginOverflow(name: string) {
+    this.db.run(sql`CREATE TEMP TABLE IF NOT EXISTS event_overflow (
+      subscription TEXT NOT NULL, bucket INTEGER NOT NULL, seq INTEGER NOT NULL, attempts INTEGER NOT NULL,
+      PRIMARY KEY(subscription,bucket,seq)
+    ) WITHOUT ROWID`);
+    this.db.run(sql`DELETE FROM temp.event_overflow WHERE subscription=${name}`);
+  }
+
+  spill(name: string, bucket: number, seq: number, attempts: number) {
+    this.db.run(sql`INSERT INTO temp.event_overflow VALUES(${name},${bucket},${seq},${attempts})`);
+  }
+
+  refill(name: string, bucket: number, limit: number) {
+    return this.db.all<{ seq: number; attempts: number }>(sql`
+      DELETE FROM temp.event_overflow WHERE subscription=${name} AND bucket=${bucket} AND seq IN (
+        SELECT seq FROM temp.event_overflow WHERE subscription=${name} AND bucket=${bucket}
+        ORDER BY seq LIMIT ${limit}
+      ) RETURNING seq,attempts`);
+  }
+
   event(seq: number) {
     return this.db.select().from(events).where(eq(events.seq, seq)).get();
   }
