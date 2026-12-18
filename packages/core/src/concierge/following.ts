@@ -2267,7 +2267,7 @@ export function startConciergeFollowing(
         account,
         kinds: source.kinds.map((k) => k.kind),
       },
-      // Delivered outside any action, one mail of a mailbox at a time, so it may wait for a worker.
+      // Delivered outside any action, one message per topic at a time, so it may wait for a worker.
       { omitFromRecord: ["payload"], whenWorkersBusy: "queue" },
     ).catch((error: unknown): ActionOutcome => ({ status: "error", error: messageOf(error) }));
     if (outcome.status !== "ok") {

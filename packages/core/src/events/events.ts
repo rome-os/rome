@@ -202,7 +202,7 @@ export class Events {
       return seq;
     });
     if (result === "repeat") return result;
-    for (const sub of subscribers) sub.wake(at);
+    for (const sub of subscribers) sub.wake();
     // Only listeners there at publish time get the event.
     const listeners = [...(this.listeners.get(topic) ?? [])];
     this.pending.push(

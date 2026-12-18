@@ -47,6 +47,12 @@ describe("subscriptions", () => {
       publisher: "connector",
       data: { subject: id, ...(emailAddress ? { emailAddress } : {}) },
     });
+  const publishOutlook = (id: string) =>
+    events.publish("provider:event:microsoft.outlook_new_message", {
+      id,
+      publisher: "connector",
+      data: { mailboxId: "box", emailAddress: "b", messageId: id },
+    });
   const owed = () => test.db.select().from(eventDeliveries).all();
   const kept = () => test.db.select().from(eventsTable).all();
 
@@ -286,7 +292,7 @@ describe("subscriptions", () => {
     expect(retryDelayMs(20, () => 1)).toBe(3600000);
   });
 
-  it("limits active reads per mailbox but lets urgent mail pass a failed read", async () => {
+  it("lets Outlook run while Gmail is busy and urgent Gmail pass a failed read", async () => {
     const mail = new MailSubscriptions(events, []);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
@@ -301,7 +307,7 @@ describe("subscriptions", () => {
     mail.start();
     publish("old", "A");
     publish("urgent", "a");
-    publish("other", "b");
+    publishOutlook("other");
     await settle();
     expect(seen).toEqual(["old", "other"]);
     gate.resolve("taken");
@@ -310,7 +316,7 @@ describe("subscriptions", () => {
     expect(owed().map((row) => row.seq)).toEqual([1]);
   });
 
-  it("keeps scanning for another mailbox through continuous publishes", async () => {
+  it("keeps Outlook independent through continuous Gmail publishes", async () => {
     const mail = new MailSubscriptions(events, []);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
@@ -320,7 +326,7 @@ describe("subscriptions", () => {
     });
     mail.start();
     for (let i = 0; i < 129; i++) publish(String(i), "a");
-    publish("other", "b");
+    publishOutlook("other");
     for (let i = 0; i < 24; i++) {
       publish("new-" + i, "a");
       await rs.advanceTimersByTimeAsync(1);
@@ -331,7 +337,7 @@ describe("subscriptions", () => {
     await done;
   });
 
-  it("returns to a freed mailbox even when arrivals outpace the scan", async () => {
+  it("takes the next due row when a serial reader frees up during a burst", async () => {
     const mail = new MailSubscriptions(events, []);
     const seen: string[] = [];
     mail.register((event) => {
@@ -346,7 +352,7 @@ describe("subscriptions", () => {
     expect(seen).toContain("1");
   });
 
-  it("decodes each skipped message at most once before its read", async () => {
+  it("fetches each pending message once for a slow serial reader", async () => {
     const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
     const pages = rs.spyOn(EventDeliveriesRepository.prototype, "pending");
     try {
@@ -357,15 +363,15 @@ describe("subscriptions", () => {
       });
       mail.start();
       for (let i = 0; i < 70; i++) publish(String(i), "a");
-      publish("other", "b");
+      publishOutlook("other");
       await rs.advanceTimersByTimeAsync(1000);
       expect(owed()).toEqual([]);
-      expect(lookup.mock.calls.length).toBeLessThanOrEqual(142);
+      expect(lookup.mock.calls.length).toBe(71);
       const fetched = pages.mock.results.reduce(
         (sum, result) => sum + (result.type === "return" ? result.value.length : 0),
         0,
       );
-      expect(fetched).toBeLessThanOrEqual(142);
+      expect(fetched).toBe(71);
     } finally {
       pages.mockRestore();
       lookup.mockRestore();
@@ -402,35 +408,33 @@ describe("subscriptions", () => {
     expect(publish("late")).toBe("kept");
   });
 
-  it("bounds parked metadata and drains overflow without blocking another mailbox", async () => {
+  it("reads only one payload per available provider even with a large backlog", async () => {
     const lookup = rs.spyOn(EventDeliveriesRepository.prototype, "event");
     try {
-      const sub = events.subscribe(topic, "bounded");
+      const mail = new MailSubscriptions(events, []);
       const gate = deferred<DeliveryAnswer>();
       const seen = new Set<string>();
-      sub.attach(
-        (e) => {
-          seen.add(e.id);
-          return e.id === "0" ? gate.promise : "taken";
-        },
-        (e) => String(e.data.emailAddress),
-      );
-      for (let i = 0; i < 800; i++) publish(String(i), "a");
-      publish("other", "b");
+      mail.register((e) => {
+        seen.add(e.id);
+        return e.id === "0" ? gate.promise : "taken";
+      });
+      mail.start();
+      for (let i = 0; i < 800; i++) publish(String(i), i % 2 ? "old-address" : "new-address");
+      publishOutlook("other");
       await rs.advanceTimersByTimeAsync(30);
       expect([...seen]).toEqual(["0", "other"]);
-      expect(sub["parked"].get("a")?.size).toBeLessThanOrEqual(256);
+      expect(lookup).toHaveBeenCalledTimes(2);
       gate.resolve("taken");
       await rs.advanceTimersByTimeAsync(1500);
       expect(seen.size).toBe(801);
-      expect(lookup.mock.calls.length).toBeLessThanOrEqual(1602);
+      expect(lookup).toHaveBeenCalledTimes(801);
+      expect(owed()).toEqual([]);
     } finally {
       lookup.mockRestore();
     }
-    expect(owed()).toEqual([]);
   });
 
-  it("scans past a full batch for a different mailbox", async () => {
+  it("leaves the entire waiting Gmail backlog untouched when shutdown starts", async () => {
     const mail = new MailSubscriptions(events, []);
     const gate = deferred<DeliveryAnswer>();
     const seen: string[] = [];
@@ -440,7 +444,7 @@ describe("subscriptions", () => {
     });
     mail.start();
     for (let i = 0; i < 65; i++) publish(String(i), "a");
-    publish("other", "b");
+    publishOutlook("other");
     await settle();
     expect(seen).toEqual(["0", "other"]);
     const untouched = owed().slice(1, 65);
@@ -450,7 +454,7 @@ describe("subscriptions", () => {
     expect(owed()).toEqual(untouched);
   });
 
-  it("retries only the row whose group could not be determined", async () => {
+  it("isolates an unreadable payload to that row and retries it", async () => {
     const seen: string[] = [];
     const sub = events.subscribe(topic, "sub");
     sub.attach(
@@ -458,17 +462,20 @@ describe("subscriptions", () => {
         seen.push(e.id);
         return "taken";
       },
-      (e) => {
-        if (e.id === "bad") throw new Error("missing group");
-        return "ok";
-      },
+      { serial: true },
     );
     publish("bad");
     publish("good");
+    test.db.run(sql`UPDATE events SET data='{' WHERE seq=1`);
     await settle();
     expect(seen).toEqual(["good"]);
-    expect(owed()).toMatchObject([{ seq: 1, attempts: 1, lastError: "missing group" }]);
+    expect(owed()).toMatchObject([{ seq: 1, attempts: 1, lastError: expect.any(String) }]);
     expect(owed()[0].nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+    test.db.run(sql`UPDATE events SET data='{}' WHERE seq=1`);
+    sub.retryNow();
+    await settle();
+    expect(seen).toEqual(["good", "bad"]);
+    expect(owed()).toEqual([]);
   });
 
   it("serializes custom mail without an explicit mailbox", async () => {
@@ -540,7 +547,22 @@ describe("subscriptions", () => {
     expect(owed()).toHaveLength(2);
   });
 
-  it("pauses a disconnected mailbox until a connection change", async () => {
+  it("ignores a disconnect answer from before a reconnect", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const gate = deferred<DeliveryAnswer>();
+    let calls = 0;
+    mail.register(() => (++calls === 1 ? gate.promise : "taken"));
+    mail.start();
+    publish("first", "a");
+    await settle();
+    mail.retryNow();
+    gate.resolve("not_yet");
+    await settle();
+    expect(calls).toBe(2);
+    expect(owed()).toEqual([]);
+  });
+
+  it("pauses a disconnected provider until a connection change", async () => {
     const mail = new MailSubscriptions(events, []);
     let offline = true;
     const seen: string[] = [];
@@ -551,7 +573,7 @@ describe("subscriptions", () => {
     mail.start();
     publish("1", "a");
     publish("2", "a");
-    publish("3", "b");
+    publishOutlook("3");
     await settle();
     expect(seen).toEqual(["1", "3"]);
     expect(owed()).toHaveLength(2);
@@ -579,30 +601,27 @@ describe("subscriptions", () => {
     expect(owed()).toHaveLength(0);
   });
 
-  it("revisits a detached read skipped by the replacement handler's cursor", async () => {
+  it("keeps the serial slot until a detached read finishes", async () => {
     const sub = events.subscribe(topic, "sub");
     const gate = deferred<DeliveryAnswer>();
-    const detach = sub.attach(
-      () => gate.promise,
-      () => "a",
-    );
+    const detach = sub.attach(() => gate.promise, { serial: true });
     publish("first");
     await settle();
     detach();
     const seen: string[] = [];
     sub.attach(
-      (event) => {
-        seen.push(event.id);
+      (e) => {
+        seen.push(e.id);
         return "taken";
       },
-      (event) => event.id,
+      { serial: true },
     );
     publish("second");
     await settle();
-    expect(seen).toEqual(["second"]);
+    expect(seen).toEqual([]);
     gate.resolve("taken");
     await settle();
-    expect(seen).toEqual(["second", "first"]);
+    expect(seen).toEqual(["first", "second"]);
     expect(owed()).toEqual([]);
   });
 

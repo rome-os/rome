@@ -1,24 +1,16 @@
 import type { Handler, Subscription } from "../events/deliveries.js";
-import type { Event, Events } from "../events/events.js";
+import type { Events } from "../events/events.js";
 
 const builtin = new Set([
   "provider:event:google.gmail_new_message",
   "provider:event:microsoft.outlook_new_message",
 ]);
 
-// Built-in readers require an address. Custom topics may identify a mailbox by ID alone.
-function mailbox(event: Event): string {
-  const address = event.data.emailAddress;
-  for (const value of builtin.has(event.topic) ? [address] : [event.data.mailboxId, address]) {
-    if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
-  }
-  return "";
-}
-
+// Each provider reads from one connected account. A slow read on one topic
+// must not occupy a slot on another, and a failed message retries independently.
 export class MailSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>();
-  private readonly paused = new Map<string, ReturnType<typeof setTimeout>>();
-  private generation = 0;
+  private pausedUntil = new Map<string, number>();
   private handler?: Handler;
   private started = false;
 
@@ -34,23 +26,19 @@ export class MailSubscriptions {
     if (this.subscriptions.has(topic)) return;
     const sub = this.events.subscribe(topic, `core:mail:${topic}`);
     this.subscriptions.set(topic, sub);
-    if (this.started && this.handler) sub.attach(this.handler, mailbox);
+    if (this.started && this.handler) sub.attach(this.handler, { serial: true });
   }
 
   register(handler: Handler) {
     this.handler = async (event) => {
-      const account = mailbox(event);
-      if (!account) return builtin.has(event.topic) ? "rejected" : handler(event);
-      const key = JSON.stringify([event.topic, account]);
-      if (this.paused.has(key)) return "not_yet";
-      const generation = this.generation;
+      const address = event.data.emailAddress;
+      if (builtin.has(event.topic) && (typeof address !== "string" || !address.trim()))
+        return "rejected";
+      // A reconnect replaces the map so a late answer cannot pause the new account.
+      const paused = this.pausedUntil;
+      if ((paused.get(event.topic) ?? 0) > Date.now()) return "not_yet";
       const answer = await handler(event);
-      // Coalesce disconnected reads until reconnect or just before the first retry.
-      if (answer === "not_yet" && generation === this.generation) {
-        const timer = setTimeout(() => this.paused.delete(key), 20_000);
-        timer.unref?.();
-        this.paused.set(key, timer);
-      }
+      if (answer === "not_yet") paused.set(event.topic, Date.now() + 20_000);
       return answer;
     };
   }
@@ -58,13 +46,11 @@ export class MailSubscriptions {
   start() {
     if (this.started || !this.handler) return;
     this.started = true;
-    for (const sub of this.subscriptions.values()) sub.attach(this.handler, mailbox);
+    for (const sub of this.subscriptions.values()) sub.attach(this.handler, { serial: true });
   }
 
   retryNow() {
-    this.generation++;
-    for (const timer of this.paused.values()) clearTimeout(timer);
-    this.paused.clear();
+    this.pausedUntil = new Map();
     for (const sub of this.subscriptions.values()) sub.retryNow();
   }
 }

@@ -12,12 +12,12 @@ The watch catalog declares collection capability, so Following does not branch o
 
 The collector uses a durable `core:mail:<topic>` [subscription](../design/events.md) for each mail topic.
 Publishing stores the event and its pending deliveries together. The collector answers `taken` once it stores the metadata, then hands the mail to Following.
-It reads one message at a time per mailbox and waits for a free action worker.
+It reads one message at a time per topic and waits for a free action worker.
 After a failure, the retry delay starts at 30 seconds and doubles with up to 20% jitter, capped at one hour.
-The stored retry time survives a restart. Other mailboxes can continue while one waits.
+The stored retry time survives a restart. Gmail and Outlook run independently.
 A disconnected mailbox returns `not_yet` without logging a failure or reading mail.
 It follows the same retry schedule. Following calls `retryNow()` when it reconciles after startup, periodically, or after a connection change. This makes pending mail eligible immediately.
-A handler that is slow to answer is logged, and its mailbox's next mail waits for it.
+A handler that is slow to answer is logged, and the next message on that topic waits for it.
 Mail the connection drops, such as spam, drafts and another mailbox's, is answered rejected, and so is mail published before the current connection was made: its records went when the earlier connection was disconnected.
 The mail event types read from the sources are kept (`mailCollectionTopics`), so mail published after a restart, before the sources are read again, is still taken.
 

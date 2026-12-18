@@ -12,7 +12,7 @@ Events carries word that something happened from the part of Rome that saw it to
 
 **How does a part of Rome say that something happened?** It **publishes** an **event** on a **topic**, such as `provider:event:google.gmail_new_message`. The event carries its **data**, a JSON object, and the name of its **publisher**. When the publisher may publish one happening more than once, as when Gmail delivers one mail twice, it gives the event an **event id**. A second publish with the same id on the same topic within eight days is a **repeat**, and reaches nobody.
 
-**Can a failed event delay another?** Each event retries independently. Mail reads one message at a time per mailbox, so another message can run as soon as the failed read returns.
+**Can a failed event delay another?** Each event retries independently. Each mail topic has one active read. When a read fails, the next due message can run while the failed one waits to retry.
 
 **How does a part get every event, even across restarts?** It makes a **subscription** on one topic, under a **subscription name** that is unique in Rome. From then on each event of the topic is **owed** to the subscription. The part **attaches** a **handler**, which gets each owed event and gives an **answer**: **taken** (done with it), **rejected** (it can never be taken), or **not yet** (give it again later). An owed event waits while no handler is attached, also while Rome is stopped.
 
@@ -62,7 +62,7 @@ Events carries word that something happened from the part of Rome that saw it to
 3. **Attaching a handler gives it the subscription's owed events, from then on.**
    - Not yet, or a thrown error, gives the event again after 30 seconds, doubling each time up to an hour. Each wait varies by a fifth either way, and is never above an hour, so events that failed together are not all tried again at once. A thrown error is logged; not yet is not.
    - A rejected event is logged and owed no more.
-   - At most ten events of one subscription are with its handler at once.
+   - By default a subscription runs up to ten calls at once. A handler attached with `{ serial: true }` runs one call at a time. Either way, Events reads only as many due rows as it can start.
    - A second handler while one is attached is refused.
    - A handler still running after 15 minutes is logged once. An event owed for over a day is logged once per run, when it is next tried. Partly checked: no test covers either log.
    - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept. The event id names the happening, not the publish: a handler that has done the work for an id may skip it again, even when the id comes back after eight days as a new event.
@@ -116,7 +116,7 @@ It uses no other part of Rome.
 
 - **A handler may get one event twice**, when Rome stops after the handler finished and before its answer was kept.
 - **A listener misses events published while Rome restarts or while it is not listening.**
-- **Mail reads share a limit within a mailbox.** After a disconnected read, the collector pauses that mailbox for 20 seconds or until a connection change. A failed message can retry while later messages make progress.
+- **Mail serializes reads per topic.** Gmail and Outlook each connect one account at a time and have separate topics. A slow Gmail read lets Outlook run. Two addresses on one topic share the same slot, including during an account change. A disconnected read pauses collection on that topic for 20 seconds or until a connection change.
 - **Any app can publish on any topic under any publisher name**, as before Events. So an app that publishes a real mail's event id first keeps the real mail from every subscription for eight days. Accepted until Watch moves into core (#3552): then only core publishes `provider:event:*` topics, and apps are refused on them.
 - **A topic with no subscription and an event with no id still cost an event row each, for eight days.**
 - **Mail on a topic that core does not know at boot is lost until the topic is learned.** Core subscribes at boot to the Connector's mail topics and to those it saw before; a new mail topic from another app is subscribed when the mail reader learns it, as before Events.

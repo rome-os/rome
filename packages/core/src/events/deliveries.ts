@@ -5,7 +5,6 @@ import type { Event, EventData } from "./events.js";
 const log = createLogger("event-deliveries");
 const HOUR = 3_600_000;
 const MAX_RUNNING = 10;
-const MAX_PARKED_PER_GROUP = 256;
 const DRAIN_MS = 30_000;
 
 /** Never throws: a thrown value may have no usable string form. */
@@ -26,14 +25,7 @@ export function retryDelayMs(attempts: number, random = Math.random): number {
 }
 
 export class Subscription {
-  private attached?: { handle: Handler; group?: (event: Event) => string };
-  private readonly active = new Set<string>();
-  // Everything due through this cursor is running, finished or parked by group.
-  // SQLite remains authoritative across a retry reset, reattach or restart.
-  private cursor?: { at: Date; seq: number };
-  private readonly overflow = new Map<string, number>();
-  private nextBucket = 0;
-  private readonly parked = new Map<string, Map<number, number>>();
+  private attached?: { handle: Handler; limit: number };
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -53,10 +45,9 @@ export class Subscription {
     private readonly outside: (run: () => void) => void,
   ) {}
 
-  attach(handle: Handler, group?: (event: Event) => string) {
+  attach(handle: Handler, { serial = false } = {}) {
     if (this.attached || this.stopped) throw new Error(`Cannot attach to ${this.name}`);
-    const token = { handle, group };
-    this.rewind();
+    const token = { handle, limit: serial ? 1 : MAX_RUNNING };
     this.attached = token;
     this.wake();
     return () => {
@@ -64,25 +55,15 @@ export class Subscription {
     };
   }
 
-  private rewind() {
-    this.cursor = undefined;
-    this.parked.clear();
-    this.overflow.clear();
-    this.nextBucket = 0;
-  }
-
   retryNow() {
     if (this.stopped) return;
     this.repo.dueNow(this.name, new Date(this.now()));
-    this.rewind();
     this.retries++;
     this.wake();
   }
 
   /** Read committed rows on the next turn, outside the publisher's transaction. */
-  wake(publishedAt?: Date) {
-    // The wall clock can move backwards between publishes.
-    if (publishedAt && this.cursor && publishedAt < this.cursor.at) this.rewind();
+  wake() {
     if (!this.attached || this.stopped || this.queued) return;
     this.queued = true;
     this.outside(() =>
@@ -99,115 +80,34 @@ export class Subscription {
     this.timer.unref?.();
   }
 
-  private ready(limit: number) {
-    const ready: { seq: number; attempts: number; at: null; group: string }[] = [];
-    for (const [group, queue] of this.parked) {
-      if (this.active.has(group)) continue;
-      const bucket = this.overflow.get(group);
-      if (!queue.size && bucket !== undefined) {
-        const rows = this.repo.refill(this.name, bucket, MAX_PARKED_PER_GROUP);
-        for (const row of rows) queue.set(row.seq, row.attempts);
-        if (rows.length < MAX_PARKED_PER_GROUP) this.overflow.delete(group);
-        if (!queue.size) {
-          this.parked.delete(group);
-          continue;
-        }
-      }
-      const first = queue.entries().next().value;
-      if (!first) continue;
-      ready.push({ group, seq: first[0], attempts: first[1], at: null });
-      if (ready.length === limit) break;
-    }
-    return ready;
-  }
-
+  // SQLite owns the backlog. Read only what can start in this turn.
   private pump() {
     clearTimeout(this.timer);
     const token = this.attached;
-    if (!token || this.stopped || this.running.size >= MAX_RUNNING) return;
+    if (!token || this.stopped || this.running.size >= token.limit) return;
     try {
-      const slots = MAX_RUNNING - this.running.size;
-      const ready = this.ready(slots);
-      const limit = token.group ? 32 : slots;
-      const pending =
-        ready.length === slots
-          ? []
-          : this.repo.pending(this.name, [...this.running.keys()], limit, this.cursor);
-      for (const item of [...ready, ...pending]) {
-        if (this.attached !== token || this.stopped) return;
-        const { seq, attempts, at } = item;
-        if (at && at.getTime() > this.now()) return this.later(at.getTime() - this.now());
-        const row = this.repo.event(seq);
-        if (!row) throw new Error(`Missing event ${seq}`);
-        const event: Event = {
-          topic: row.topic,
-          id: row.eventId,
-          publisher: row.publisher,
-          publishedAt: row.publishedAt,
-          data: row.data as EventData,
-        };
-        let handle = token.handle;
-        let group: string | undefined;
-        try {
-          group = item.at === null ? item.group : token.group?.(event);
-        } catch (error) {
-          // Grouping is subscriber code. Persist its failure like a handler failure.
-          handle = () => {
-            throw error;
-          };
-        }
-        if (token.group && item.at !== null) this.cursor = { seq, at: item.at };
-        if (group !== undefined) {
-          if (this.active.has(group)) {
-            const queue = this.parked.get(group) ?? new Map<number, number>();
-            // Keep scanning for other groups. Excess rows stay solely in SQLite
-            // until this group's buffered work has run.
-            if (queue.size >= MAX_PARKED_PER_GROUP || this.overflow.has(group)) {
-              if (!this.nextBucket) this.repo.beginOverflow(this.name);
-              const bucket = this.overflow.get(group) ?? ++this.nextBucket;
-              this.overflow.set(group, bucket);
-              this.repo.spill(this.name, bucket, seq, attempts);
-            } else {
-              queue.set(seq, attempts);
-              this.parked.set(group, queue);
-            }
-            continue;
-          }
-          const queue = this.parked.get(group);
-          if (queue?.delete(seq) && queue.size === 0 && !this.overflow.has(group))
-            this.parked.delete(group);
-          this.active.add(group);
-        }
+      const slots = token.limit - this.running.size;
+      const pending = this.repo.pending(this.name, [...this.running.keys()], slots);
+      for (const { seq, at, attempts } of pending) {
+        const delay = at.getTime() - this.now();
+        if (delay > 0) return this.later(delay);
         const work = Promise.resolve()
-          .then(async () => {
-            if (this.attached === token && !this.stopped)
-              await this.deliver(token, handle, event, seq, attempts);
+          .then(() => {
+            if (this.attached === token && !this.stopped) return this.deliver(token, seq, attempts);
           })
-          .finally(() => {
-            // A replacement scan excluded this running sequence before the old answer was discarded.
-            if (this.attached !== token) this.rewind();
-            if (group !== undefined) this.active.delete(group);
-            this.running.delete(seq);
-          })
+          .finally(() => this.running.delete(seq))
           .then(
-            () => {
-              this.wake();
-            },
-            (error) => {
-              this.failed(error);
-            },
+            () => this.wake(),
+            (error) => this.failed(error),
           );
         this.running.set(seq, work);
-        if (this.running.size >= MAX_RUNNING) return;
       }
-      if (token.group && pending.length === limit) this.wake();
     } catch (error) {
       this.failed(error);
     }
   }
 
   private failed(error: unknown) {
-    this.rewind();
     log.error("could not update subscription", {
       subscription: this.name,
       error: messageOf(error),
@@ -215,19 +115,9 @@ export class Subscription {
     if (!this.stopped) this.later(30_000);
   }
 
-  private async deliver(
-    token: { handle: Handler },
-    handle: Handler,
-    event: Event,
-    seq: number,
-    attempts: number,
-  ) {
+  private async deliver(token: { handle: Handler }, seq: number, attempts: number) {
     const generation = this.retries;
     const fields = { subscription: this.name, topic: this.topic, seq };
-    if (this.now() - event.publishedAt.getTime() >= 24 * HOUR && !this.warned.has(seq)) {
-      this.warned.add(seq);
-      log.warn("event owed for over a day", fields);
-    }
     const slow = setTimeout(
       () => log.warn("handler still running after 15 minutes", fields),
       15 * 60_000,
@@ -236,7 +126,20 @@ export class Subscription {
     let answer: DeliveryAnswer = "not_yet";
     let error: string | null = null;
     try {
-      answer = await handle(event);
+      const row = this.repo.event(seq);
+      if (!row) throw new Error(`Missing event ${seq}`);
+      const event: Event = {
+        topic: row.topic,
+        id: row.eventId,
+        publisher: row.publisher,
+        publishedAt: row.publishedAt,
+        data: row.data as EventData,
+      };
+      if (this.now() - event.publishedAt.getTime() >= 24 * HOUR && !this.warned.has(seq)) {
+        this.warned.add(seq);
+        log.warn("event owed for over a day", fields);
+      }
+      answer = await token.handle(event);
     } catch (cause) {
       error = messageOf(cause);
       log.warn("event handler failed", { ...fields, error });
@@ -256,7 +159,6 @@ export class Subscription {
         if (retryAt) {
           const at = generation === this.retries ? retryAt : new Date(this.now());
           this.repo.retry(this.name, seq, attempts + 1, at, error, this.stopDeadline);
-          if (this.cursor && at <= this.cursor.at) this.rewind();
         } else {
           this.repo.finish(this.name, seq, this.stopDeadline);
           this.warned.delete(seq);
