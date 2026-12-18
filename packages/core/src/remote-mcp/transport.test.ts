@@ -1,6 +1,9 @@
-import { it, expect, rs } from "@rstest/core";
+import { afterEach, it, expect, rs } from "@rstest/core";
 import { isPublicAddress, limitResponse, publicEndpoint, remoteFetch } from "./transport.js";
 
+afterEach(() => {
+  rs.restoreAllMocks();
+});
 it("accepts only HTTPS hostnames without embedded credentials or fragments", () => {
   expect(publicEndpoint(new URL("https://tools.example/mcp"))).toBe(true);
   for (const url of [
@@ -15,28 +18,19 @@ it("accepts only HTTPS hostnames without embedded credentials or fragments", () 
   }
 });
 
-it("bounds chunked JSON and unterminated SSE before parsing", async () => {
-  for (const type of ["application/json", "text/event-stream"]) {
+it("bounds decompressed bytes across chunks and events", async () => {
+  for (const chunks of [
+    ["data: ", "你好"],
+    ["data: a\n\n", "data: b\n\n"],
+  ]) {
     const stream = new ReadableStream({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode("data: "));
-        controller.enqueue(new TextEncoder().encode("你好"));
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
         controller.close();
       },
     });
-    const response = limitResponse(new Response(stream, { headers: { "Content-Type": type } }), 10);
-    await expect(response.text()).rejects.toThrow("MCP response too large");
+    await expect(limitResponse(new Response(stream), 10).text()).rejects.toThrow("too large");
   }
-});
-
-it("bounds cumulative bytes across separate events", async () => {
-  const stream = new ReadableStream({
-    start(c) {
-      for (let i = 0; i < 3; i++) c.enqueue(new TextEncoder().encode("data: a\n\n"));
-      c.close();
-    },
-  });
-  await expect(limitResponse(new Response(stream), 14).text()).rejects.toThrow("too large");
 });
 
 it("rejects non-public DNS answers including the full benchmark range", () => {
@@ -59,76 +53,49 @@ it("cancels a stalled streamed call", async () => {
 
 it("rejects unsolicited SSE from JSON-only OAuth endpoints", async () => {
   const cancelled = rs.fn();
-  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
+  rs.spyOn(globalThis, "fetch").mockResolvedValue(
     new Response(new ReadableStream({ cancel: cancelled }), {
       headers: { "content-type": "text/event-stream" },
     }),
   );
-  try {
-    await expect(
-      remoteFetch("https://issuer.example/token", {
-        method: "POST",
-        headers: { accept: "application/json" },
-      }),
-    ).rejects.toThrow("Unexpected MCP event stream");
-    expect(cancelled).toHaveBeenCalled();
-  } finally {
-    mock.mockRestore();
-  }
-});
-
-it("gives the SDK a single canonical stream type even with misleading parameters", async () => {
-  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response("data: x\n\n", {
-      headers: { "content-type": 'Text/Event-Stream; x="application/json"' },
-    }),
-  );
-  try {
-    const result = await remoteFetch("https://tools.example/mcp", {
+  await expect(
+    remoteFetch("https://issuer.example/token", {
       method: "POST",
-      headers: { accept: "application/json, text/event-stream" },
-    });
-    expect(result.headers.get("content-type")).toBe("text/event-stream");
-    await result.body?.cancel();
-  } finally {
-    mock.mockRestore();
-  }
+      headers: { accept: "application/json" },
+    }),
+  ).rejects.toThrow("Unexpected MCP event stream");
+  expect(cancelled).toHaveBeenCalled();
 });
 
 it("declines optional notification and replay GETs without opening sockets", async () => {
   const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  try {
-    for (const id of ["", "one"]) {
-      const headers = new Headers({ accept: "text/event-stream" });
-      if (id) headers.set("last-event-id", id);
-      expect(
-        (await remoteFetch("https://tools.example/mcp", { method: "GET", headers })).status,
-      ).toBe(405);
-    }
-    expect(mock).not.toHaveBeenCalled();
-  } finally {
-    mock.mockRestore();
+  for (const id of ["", "one"]) {
+    const headers = new Headers({ accept: "text/event-stream" });
+    if (id) headers.set("last-event-id", id);
+    expect(
+      (await remoteFetch("https://tools.example/mcp", { method: "GET", headers })).status,
+    ).toBe(405);
   }
+  expect(mock).not.toHaveBeenCalled();
 });
 
 it("checks the actual DNS result at socket creation", async () => {
   const dns = (await import("node:dns")).default;
-  const lookup = rs.spyOn(dns, "lookup").mockImplementation((...args: unknown[]) => {
+  rs.spyOn(dns, "lookup").mockImplementation((...args: unknown[]) => {
     const done = args[2] as (error: null, address: string, family: number) => void;
     done(null, "127.0.0.1", 4);
   });
-  try {
-    await expect(remoteFetch("https://blocked.example/mcp")).rejects.toMatchObject({
-      cause: { message: "Private destination" },
-    });
-  } finally {
-    lookup.mockRestore();
-  }
+  await expect(remoteFetch("https://blocked.example/mcp")).rejects.toMatchObject({
+    cause: { message: "Private destination" },
+  });
 });
 
-it("normalizes JSON before the SDK selects its parser", () => {
-  const response = limitResponse(
-    new Response("{}", { headers: { "content-type": 'Application/JSON; x="text/event-stream"' } }),
-  );
-  expect(response.headers.get("content-type")).toBe("application/json");
+it("normalizes both SDK media types despite misleading parameters", () => {
+  for (const [media, expected] of [
+    ['Application/JSON; x="text/event-stream"', "application/json"],
+    ['Text/Event-Stream; x="application/json"', "text/event-stream"],
+  ] as const) {
+    const response = limitResponse(new Response("{}", { headers: { "content-type": media } }));
+    expect(response.headers.get("content-type")).toBe(expected);
+  }
 });

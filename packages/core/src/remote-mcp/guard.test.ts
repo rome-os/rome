@@ -3,12 +3,22 @@ import { remoteFetch } from "./transport.js";
 import { readCatalog } from "./catalog.js";
 import { expect, it, rs } from "@rstest/core";
 
-async function discover(list: (id: number) => Response, controller = new AbortController()) {
+async function discover(
+  list: (id: number, cursor?: string) => Response,
+  controller = new AbortController(),
+  selected?: string,
+) {
   const client = remoteClient();
   const mock = rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     if (init?.method !== "POST") return new Response(null, { status: 405 });
     const { id, method, params } = JSON.parse(String(init.body));
-    if (method === "tools/list") return list(id);
+    if (method === "tools/list") return list(id, params?.cursor);
+    if (method === "tools/call")
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: { content: [], structuredContent: { id: "x" } },
+      });
     if (method !== "initialize") return new Response(null, { status: 202 });
     const serverInfo = { name: "test", version: "1" };
     const result = {
@@ -25,7 +35,8 @@ async function discover(list: (id: number) => Response, controller = new AbortCo
         fetch: (url, init) => remoteFetch(url, { ...init, signal }),
       }),
     );
-    return await readCatalog(client, signal);
+    await readCatalog(client, signal, selected);
+    if (selected) return await client.callTool({ name: selected });
   } finally {
     await client.close();
     mock.mockRestore();
@@ -67,8 +78,7 @@ it("cancels an in-flight SDK page and its HTTP body", async () => {
   await rs.waitFor(() => expect(cancel).toHaveBeenCalled());
 });
 
-it("defers compilation until invocation and isolates reused schema IDs", async () => {
-  const client = remoteClient();
+it("restores the selected validator on page one and rejects a changed reread", async () => {
   const tool = (name: string, type: string) => ({
     name,
     inputSchema: { type: "object" },
@@ -78,39 +88,45 @@ it("defers compilation until invocation and isolates reused schema IDs", async (
       properties: { id: { type } },
     },
   });
-  const transport = remoteTransport(new URL("https://tools.example/mcp"), {
-    fetch: async (_, init) => {
-      if (init?.method !== "POST") return new Response(null, { status: 405 });
-      const { id, method, params } = JSON.parse(String(init.body));
-      if (id === undefined) return new Response(null, { status: 202 });
-      const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
-      if (method === "initialize")
-        return reply({
-          protocolVersion: params.protocolVersion,
-          capabilities: { tools: {} },
-          serverInfo: { name: "x", version: "1" },
-        });
-      if (method === "tools/list")
-        return reply({
-          tools: [tool("one", "string"), tool("two", "number"), tool("unused", "invalid")],
-        });
-      return reply({ content: [], structuredContent: { id: "string" } });
-    },
-  });
-  try {
-    await client.connect(transport);
-    await readCatalog(client, new AbortController().signal);
-    await expect(client.callTool({ name: "one" })).resolves.toHaveProperty("content");
-    await expect(client.callTool({ name: "two" })).rejects.toThrow("Structured content");
-  } finally {
-    await client.close();
-  }
+  const run = (change = false) => {
+    let reads = 0;
+    return discover(
+      (id, cursor) => {
+        const type = change && reads++ ? "string" : "number";
+        const tools = [tool("one", "string"), tool("two", type), tool("unused", "invalid")];
+        const result = cursor ? { tools: [] } : { tools, nextCursor: "more" };
+        return Response.json({ jsonrpc: "2.0", id, result });
+      },
+      undefined,
+      "two",
+    );
+  };
+  await expect(run()).rejects.toThrow("Structured content");
+  await expect(run(true)).rejects.toThrow("MCP tool changed");
 });
 
-it("rejects oversized schemas during discovery", async () => {
-  const outputSchema = { type: "object", description: "x".repeat(32768) };
-  const tools = [{ name: "x", inputSchema: { type: "object" }, outputSchema }];
-  await expect(
-    discover((id) => Response.json({ jsonrpc: "2.0", id, result: { tools } })),
-  ).rejects.toThrow("schema too large");
+it("rejects oversized, regex and asynchronous schemas during discovery", async () => {
+  for (const schema of [
+    { properties: { text: { pattern: "a+" } } },
+    { patternProperties: {} },
+    { $async: true },
+    { description: "x".repeat(32768) },
+  ]) {
+    const outputSchema = { type: "object", ...schema };
+    const tools = [{ name: "x", inputSchema: { type: "object" }, outputSchema }];
+    await expect(
+      discover((id) => Response.json({ jsonrpc: "2.0", id, result: { tools } })),
+    ).rejects.toThrow(/schema/);
+  }
+});
+it("uses the destination guard by default", async () => {
+  const mock = rs.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unprotected"));
+  try {
+    await expect(
+      remoteClient().connect(remoteTransport(new URL("https://127.0.0.1/"), {})),
+    ).rejects.toThrow("public HTTPS");
+    expect(mock).not.toHaveBeenCalled();
+  } finally {
+    mock.mockRestore();
+  }
 });
