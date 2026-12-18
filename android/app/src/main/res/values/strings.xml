@@ -113,6 +113,10 @@
     <string name="turned_down_no_answer">Turned down: no answer within a day</string>
     <string name="turned_down_task_stopped">Turned down: task stopped</string>
     <string name="approve_on_web">This needs your vault PIN. Approve it on the web.</string>
+    <string name="approval_open_web">Approve on the web</string>
+    <string name="approval_failed">Couldn\'t send your decision. Try again.</string>
+    <string name="approval_forbidden">You don\'t have permission to decide this.</string>
+    <string name="approval_answered">Already answered</string>
     <string name="field_channel">Channel</string>
     <string name="field_app">App</string>
     <string name="field_connection">Connection</string>

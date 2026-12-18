@@ -52,6 +52,20 @@ class TranscriptTest {
         assertEquals(Row.Error("a1:4", TurnError("boom")), rows[5])
     }
 
+    @Test fun liveApprovalUpdatesChangeTheRowEvenWhenTheIdAndPreviewStayTheSame() {
+        fun row(status: String): Row.Approval {
+            val card = """[{"type":"approval_card","approvalId":"ap","actionName":"mail:send","status":"$status"}]"""
+            return Transcript.rows(listOf(msg("card", "assistant", card)), emptyList(), concierge = true)
+                .filterIsInstance<Row.Approval>().single()
+        }
+        val waiting = row("pending")
+        val running = row("executing")
+        val done = row("executed")
+        assertEquals(waiting.key, done.key)
+        assertTrue(waiting != running)
+        assertTrue(running != done)
+    }
+
     @Test fun anApprovalWithoutATitleIsNamedByItsAction() {
         val part = Part.approval(kotlinx.serialization.json.Json.parseToJsonElement("""{"actionName":"core:send_message"}""") as kotlinx.serialization.json.JsonObject, "y")
         assertEquals("send message", part.title)

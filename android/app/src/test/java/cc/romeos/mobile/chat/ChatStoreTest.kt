@@ -185,6 +185,27 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun approvingElsewhereUpdatesTheSameCardWithoutANewArrival() = runBlocking {
+        fun message(status: String, rewritten: Boolean): String {
+            val content = JsonPrimitive("""[{"type":"approval_card","approvalId":"ap","actionName":"mail:send","status":"$status"}]""")
+            return """{"id":"card","sessionId":"c1","role":"assistant","content":$content,"createdAt":"2026-12-17T10:00:00Z","rewritten":$rewritten}"""
+        }
+        answer(MESSAGES, json("""{"messages":[${message("pending", false)}]}"""))
+        val store = store()
+        fun card() = store.state.value.rows.filterIsInstance<Row.Approval>().single()
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        val key = card().key
+        assertNull(card().part.status)
+        for ((wire, expected) in listOf("executing" to ApprovalStatus.Running, "executed" to ApprovalStatus.Executed)) {
+            socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"message_insert","data":${message(wire, true)}}""")
+            waitFor { card().part.status == expected }
+            assertEquals(key, card().key)
+            assertEquals(0, store.state.value.arrivals)
+        }
+        store.stop()
+    }
+
     @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
         answer(MESSAGES, json("""{"messages":[
             {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}

@@ -111,6 +111,10 @@
     <string name="turned_down_no_answer">已自动拒绝：一天内没有回应</string>
     <string name="turned_down_task_stopped">已自动拒绝：任务已停止</string>
     <string name="approve_on_web">这需要你的保险库 PIN，请在网页上批准。</string>
+    <string name="approval_open_web">在网页上批准</string>
+    <string name="approval_failed">未能提交审批结果，请重试。</string>
+    <string name="approval_forbidden">你没有权限处理这项审批。</string>
+    <string name="approval_answered">这项审批已处理</string>
     <string name="field_channel">渠道</string>
     <string name="field_app">应用</string>
     <string name="field_connection">连接</string>
