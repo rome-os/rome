@@ -111,7 +111,6 @@
     <string name="turned_down_no_answer">已自动拒绝：一天内没有回应</string>
     <string name="turned_down_task_stopped">已自动拒绝：任务已停止</string>
     <string name="approve_on_web">这需要你的保险库 PIN，请在网页上批准。</string>
-    <string name="vault_enter">输入 PIN</string>
     <string name="vault_access">授权使用保险库密钥</string>
     <string name="vault_scope">授权在所有聊天中生效，有效期为 %1$d 分钟。</string>
     <string name="vault_pin">保险库 PIN</string>

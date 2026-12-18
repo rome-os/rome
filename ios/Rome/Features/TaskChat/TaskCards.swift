@@ -200,7 +200,6 @@ struct ApprovalCardView: View {
     var chatId: String? = nil
     var onGrant: ((VaultGrant, String) async throws -> Void)? = nil
     let onResolve: (Bool) -> Void
-    @State private var enteringPIN = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.openInstancePage) private var openInstancePage
@@ -223,7 +222,13 @@ struct ApprovalCardView: View {
                 .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
                 .hairline(radius: Metrics.groupRadius)
             case .pending:
-                pendingCard
+                if canResolve, let request = part.vault, let onGrant {
+                    VaultPINCard(request: request, reason: part.summary, submitting: submitting, error: error,
+                                 grant: onGrant, reject: { onResolve(false) })
+                        .id(request)
+                } else {
+                    pendingCard
+                }
             case .approved, .executing, .executed:
                 resolvedLine(success: true, label: status == .executed ? "Approved" : "Approved · Running")
             case .rejected:
@@ -337,7 +342,7 @@ struct ApprovalCardView: View {
             }
             if settled {
                 EmptyView()
-            } else if canResolve, part.needsPIN && (part.vault == nil || onGrant == nil) {
+            } else if canResolve, part.needsPIN {
                 pinOnTheWeb
             } else if canResolve {
                 // Sized to their words at the card's foot: Approve the one
@@ -359,14 +364,12 @@ struct ApprovalCardView: View {
                         .contentShape(Capsule())
                     }
                     .opacity(submitting == true ? 0.45 : 1)
-                    Button {
-                        if part.needsPIN { enteringPIN = true } else { onResolve(true) }
-                    } label: {
+                    Button { onResolve(true) } label: {
                         Group {
                             if submitting == true {
                                 Spinner(size: 16, lineWidth: 2.2, color: .white, trackOpacity: 0.35)
                             } else {
-                                if part.needsPIN { Text("Enter PIN") } else { Text("Approve") }
+                                Text("Approve")
                             }
                         }
                         .romeFont(CardScale.actionFont, .medium)
@@ -391,15 +394,6 @@ struct ApprovalCardView: View {
         .cardPadding()
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.bigCardRadius, style: .continuous))
         .hairline(radius: Metrics.bigCardRadius)
-        .sheet(isPresented: $enteringPIN) {
-            if let request = part.vault, let onGrant {
-                VaultPINSheet(request: request, reason: part.summary, grant: onGrant)
-                    .id(request)
-                    .presentationDetents([.height(430), .large])
-                    .presentationBackground(Palette.sheet)
-                    .presentationDragIndicator(.visible)
-            }
-        }
         .padding(.top, 4)
     }
 

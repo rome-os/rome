@@ -113,7 +113,6 @@
     <string name="turned_down_no_answer">Turned down: no answer within a day</string>
     <string name="turned_down_task_stopped">Turned down: task stopped</string>
     <string name="approve_on_web">This needs your vault PIN. Approve it on the web.</string>
-    <string name="vault_enter">Enter PIN</string>
     <string name="vault_access">Vault access</string>
     <string name="vault_scope">Access applies to all chats for %1$d min.</string>
     <string name="vault_pin">Vault PIN</string>

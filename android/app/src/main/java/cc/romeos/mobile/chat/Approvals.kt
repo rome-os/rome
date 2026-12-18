@@ -117,10 +117,6 @@ internal class Approval(
 
     fun resolve(approve: Boolean) = submit(approve, vault = false) { send(approve) }
 
-    fun clearVaultFailure() {
-        current.value = current.value.copy(vaultFailure = null)
-    }
-
     /** The grant itself answers the approval. Never follow it with a separate approve request. */
     fun grant(action: suspend () -> Unit) = submit(approve = true, vault = true, action)
 

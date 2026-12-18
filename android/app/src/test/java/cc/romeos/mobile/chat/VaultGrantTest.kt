@@ -63,6 +63,24 @@ class VaultGrantTest {
         assertEquals(ApprovalView(ApprovalStatus.Running), approval.view.value)
     }
 
+    @Test fun aVaultCardCanStillRejectAfterThePinLocks() = runTest {
+        val decisions = mutableListOf<Boolean>()
+        var record = ApprovalRecord("ap", "pending")
+        val approval = Approval(this, MutableStateFlow(0), { record }, { approve ->
+            decisions.add(approve)
+            record = ApprovalRecord("ap", "rejected")
+        }) {}
+        backgroundScope.launch { approval.watch(null) }
+        runCurrent()
+        approval.grant { throw ApiException(423, """{"error":"locked"}""") }
+        runCurrent()
+        assertEquals(VaultFailure.Locked(null), approval.view.value.vaultFailure)
+        approval.resolve(false)
+        runCurrent()
+        assertEquals(listOf(false), decisions)
+        assertEquals(ApprovalView(ApprovalStatus.Rejected), approval.view.value)
+    }
+
     @Test fun staleRefreshesButMissingPinDoesNotResolve() = runTest {
         var refreshed = 0
         val approval = Approval(this, MutableStateFlow(0), { ApprovalRecord("ap", "rejected") }, {}) { refreshed++ }

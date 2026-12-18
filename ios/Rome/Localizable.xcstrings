@@ -1,16 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Enter PIN" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "输入 PIN"
-          }
-        }
-      }
-    },
     "Vault access" : {
       "localizations" : {
         "zh-Hans" : {

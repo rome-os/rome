@@ -2,7 +2,7 @@ import XCTest
 
 final class VaultPINTests: XCTestCase {
     @MainActor
-    func testGrantFromChat() {
+    private func openCard() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication.forUITests()
         app.launchEnvironment["ROME_DEMO"] = "1"
@@ -20,27 +20,41 @@ final class VaultPINTests: XCTestCase {
         for _ in 0..<4 where !topic.exists || !topic.isHittable { app.swipeUp() }
         XCTAssertTrue(topic.exists)
         topic.tap()
-        let enter = app.buttons["Enter PIN"].firstMatch
-        XCTAssertTrue(enter.waitForExistence(timeout: 10))
-        enter.tap()
+        XCTAssertTrue(app.secureTextFields["vault-pin"].firstMatch.waitForExistence(timeout: 10))
+        return app
+    }
+
+    @MainActor
+    func testGrantFromChat() {
+        let app = openCard()
         let field = app.secureTextFields["vault-pin"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
         let allow = app.buttons["Allow for 15 min"].firstMatch
-        XCTAssertFalse(allow.isEnabled)
         XCTAssertTrue(app.staticTexts["PUBLISHER_LOGIN"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Reject"].firstMatch.isEnabled)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(allow.isEnabled)
+        field.tap()
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
         field.typeText("01234")
         XCTAssertFalse(allow.isEnabled)
-        app.buttons["Cancel"].firstMatch.tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
-        enter.tap()
+        XCUIDevice.shared.press(.home)
+        app.activate()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
         field.typeText("0")
         XCTAssertFalse(allow.isEnabled)
         field.typeText("12345")
         XCTAssertTrue(allow.isEnabled)
         allow.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 6))
-        XCTAssertFalse(enter.exists)
+        XCTAssertFalse(allow.exists)
+    }
+
+    @MainActor
+    func testRejectWithoutEnteringAPIN() {
+        let app = openCard()
+        app.buttons["Reject"].firstMatch.tap()
+        XCTAssertTrue(app.secureTextFields["vault-pin"].firstMatch.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
     }
 }

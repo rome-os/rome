@@ -1,71 +1,77 @@
 import SwiftUI
 
-struct VaultPINSheet: View {
+struct VaultPINCard: View {
     let request: VaultGrant
     let reason: String?
+    let submitting: Bool?
+    let error: String?
     let grant: (VaultGrant, String) async throws -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
+    let reject: () -> Void
+
     @FocusState private var focused: Bool
     @State private var pin = ""
-    @State private var busy = false
+    @State private var granting = false
     @State private var failure: VaultFailure?
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Label("Vault access", systemImage: "lock.fill")
-                        .romeFont(20, .semibold)
-                    if let reason, !reason.isEmpty {
-                        Text(reason).romeFont(16).fixedSize(horizontal: false, vertical: true)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(request.names, id: \.self) { name in
-                            Text(verbatim: name).romeFont(15, .semibold).monospaced()
-                        }
-                        Text("Access applies to all chats for \(request.ttlMinutes) min.")
-                            .romeFont(14).foregroundStyle(Palette.sub)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 16))
+    private var busy: Bool { granting || submitting != nil }
 
-                    Text("Vault PIN").romeFont(15, .medium)
-                    pinField
-                    if let failure {
-                        Text(failure.message).romeFont(14).foregroundStyle(Palette.destructive)
-                    }
-                    Button(action: submit) {
-                        Group {
-                            if busy { ProgressView().tint(.white) }
-                            else { Text("Allow for \(request.ttlMinutes) min").romeFont(16, .semibold) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 48)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Vault access", systemImage: "lock.fill")
+                .romeFont(CardScale.caption, .medium)
+                .foregroundStyle(Palette.primary)
+            Text(verbatim: request.names.joined(separator: "\n"))
+                .romeFont(CardScale.title, .semibold).monospaced()
+                .fixedSize(horizontal: false, vertical: true)
+            if let reason, !reason.isEmpty {
+                Text(reason).romeFont(CardScale.body).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Access applies to all chats for \(request.ttlMinutes) min.")
+                .romeFont(CardScale.caption).foregroundStyle(Palette.sub)
+            Text("Vault PIN").romeFont(CardScale.caption, .medium)
+            pinField
+            if let message = failure?.message ?? error {
+                Text(message).romeFont(CardScale.caption).foregroundStyle(Palette.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button {
+                    pin = ""
+                    failure = nil
+                    focused = false
+                    reject()
+                } label: {
+                    Text("Reject")
+                        .foregroundStyle(Palette.sub)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: CardScale.actionHeight)
+                        .contentShape(Capsule())
+                }
+                .disabled(busy)
+                Button(action: submit) {
+                    Text("Allow for \(request.ttlMinutes) min")
                         .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(canSubmit ? 1 : 0.55)
-                    .disabled(!canSubmit)
                 }
-                .padding(.horizontal, 22)
-                .padding(.bottom, 16)
-                .frame(maxWidth: 500)
-                .frame(maxWidth: .infinity)
+                .opacity(canSubmit ? 1 : 0.5)
+                .disabled(!canSubmit)
             }
-            .background(Palette.sheet)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(busy)
-                }
-            }
+            .romeFont(CardScale.actionFont, .medium)
+            .buttonStyle(PressScaleStyle(scale: 0.97))
         }
-        .interactiveDismissDisabled(busy)
-        .onAppear { focused = true }
+        .fillsBubbleWidth()
+        .cardPadding()
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.bigCardRadius, style: .continuous))
+        .hairline(radius: Metrics.bigCardRadius)
+        .padding(.top, 4)
         .onDisappear { pin = "" }
-        .onChange(of: phase) { _, next in if next != .active { pin = "" } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            pin = ""
+        }
+        .onChange(of: submitting) { _, decision in if decision != nil { pin = "" } }
         .task(id: failure) {
             if case .locked(let until?) = failure {
                 try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
@@ -86,23 +92,23 @@ struct VaultPINSheet: View {
             .onChange(of: pin) { old, value in
                 if value.utf8.count > 6 || !value.utf8.allSatisfy({ (48...57).contains($0) }) { pin = old }
             }
-            .frame(height: 54)
+            .frame(height: 46)
             .overlay {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     ForEach(0..<6, id: \.self) { index in
                         let active = focused && pin.count == index
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(Palette.elevated)
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Palette.fill)
                             .overlay {
                                 if index < pin.count { Circle().frame(width: 10, height: 10) }
                             }
                             .overlay {
-                                RoundedRectangle(cornerRadius: 12)
+                                RoundedRectangle(cornerRadius: 10)
                                     .stroke(active ? Palette.primary : Palette.hair, lineWidth: active ? 2 : 1)
                             }
                     }
                 }
-                .background(Palette.sheet)
+                .background(Palette.elevated)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
@@ -112,15 +118,15 @@ struct VaultPINSheet: View {
 
     private func submit() {
         guard canSubmit else { return }
-        busy = true
+        granting = true
         failure = nil
         Task { [pin] in
+            defer { granting = false }
             do {
                 try await grant(request, pin)
-                dismiss()
+                focused = false
             } catch {
                 failure = error as? VaultFailure ?? .unavailable
-                busy = false
                 focused = failure?.blocksEntry != true
             }
         }
@@ -131,7 +137,7 @@ struct VaultPINSheet: View {
 private extension VaultFailure {
     var blocksEntry: Bool {
         switch self {
-        case .locked, .stale, .notSet, .forbidden: true
+        case .locked, .stale, .forbidden: true
         default: false
         }
     }
