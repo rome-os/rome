@@ -124,12 +124,19 @@ export class RemoteMcpTools {
         return this.request(input, { ...init, headers, signal: deadline });
       },
     });
+    let waiting = false;
+    const guard = transport.onmessage;
+    transport.onmessage = (m) => {
+      guard?.(m);
+      if (waiting && !call?.sent && !("method" in m)) lifetime.abort();
+    };
     try {
       await client.connect(transport, { timeout: 10000 });
       const tools = await readCatalog(client, signal, call?.selection.tool);
       signal.throwIfAborted();
       if (server.url !== url) throw new Error("MCP endpoint changed");
       signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(30000)]);
+      waiting = true;
       return await use(tools, client, signal);
     } finally {
       lifetime.abort();
@@ -190,13 +197,8 @@ export class RemoteMcpTools {
           const { isError = false, content, structuredContent } = result;
           return { isError, content, structuredContent };
         } catch (error) {
-          // The SDK also uses InvalidParams and InvalidRequest for output validation after dispatch.
-          const rejected = [ErrorCode.MethodNotFound];
-          if (!tool.outputSchema) rejected.push(ErrorCode.InvalidRequest, ErrorCode.InvalidParams);
-          if (error instanceof McpError && rejected.includes(error.code))
-            return {
-              error: "The server rejected the request. Check the tool name and arguments.",
-            } as const;
+          if (error instanceof McpError && error.code === ErrorCode.MethodNotFound)
+            return { error: "The server rejected the unknown tool." } as const;
           throw error;
         }
       },

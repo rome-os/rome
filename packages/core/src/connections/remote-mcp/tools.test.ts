@@ -9,7 +9,7 @@ function fixture() {
     fields: {} as object,
     extra: [] as object[],
     output: undefined as object | undefined,
-    reject: false,
+    reject: 0,
     paged: false,
     interrupt: false,
     loseReply: false,
@@ -72,6 +72,11 @@ function fixture() {
               send({ method: "notifications/tools/list_changed" });
             } else send({ id: id + 1, result: { content: [] } });
             c.close();
+            if (remote.early === "fast") return;
+            if (remote.early === "tick") {
+              await Promise.resolve();
+              return;
+            }
             await new Promise((resolve) => setTimeout(resolve, 15));
           };
         },
@@ -88,7 +93,11 @@ function fixture() {
       });
     if (method === "tools/call") {
       if (remote.reject)
-        return Response.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "secret" } });
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: remote.reject, message: "secret" },
+        });
       writes.push(new URL(url).hostname + " " + params.arguments.text);
       if (remote.interrupt) disconnect(server.name);
       if (remote.loseReply) throw new Error("reply lost");
@@ -168,24 +177,12 @@ it("distinguishes unsupported tasks, incomplete results and rejected calls", asy
   remote.fields = { outputSchema: { type: "object" } };
   expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
   remote.fields = {};
-  remote.reject = true;
+  remote.reject = -32602;
+  expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
+  remote.reject = -32601;
   expect(await run()).toMatchObject({ error: expect.stringContaining("rejected") });
 });
 
-it("expires selections when replacing an endpoint with the same grant", async () => {
-  const { tools, servers, writes } = fixture();
-  const first = (await tools.list()).tools[0]!;
-  const original = servers.get("notes")!;
-  Object.assign(original, { url: "https://changed.example/mcp" });
-  expect(await tools.run(first, {})).toHaveProperty("error");
-  servers.set("notes", {
-    ...original,
-    signal: new AbortController().signal,
-    url: "https://notes.example/mcp?key=private",
-  });
-  expect(await tools.run(first, {})).toHaveProperty("error");
-  expect(writes).toHaveLength(0);
-});
 it("uses SDK validation for malformed content and structured receipts on an earlier page", async () => {
   const { tools, remote } = fixture();
   const run = async () => tools.run((await tools.list()).tools[0]!, {});
@@ -209,21 +206,22 @@ it("uses SDK validation for malformed content and structured receipts on an earl
   expect(await run()).toMatchObject({ isError: false });
 });
 
-it("does not transfer anonymous selections when a server is re-added", async () => {
-  const { tools, servers, writes, server } = fixture();
-  const add = () =>
-    servers.set("notes", {
-      auth: "anonymous",
-      url: server.url,
-      signal: new AbortController().signal,
-    });
-  add();
-  const first = (await tools.list()).tools[0]!;
-  expect(await tools.inspect(first)).toHaveProperty("inputSchema");
-  add();
-  expect(await tools.run(first, {})).toHaveProperty("error");
-  expect(writes).toHaveLength(0);
-});
+for (const auth of ["anonymous", "bearer"] as const) {
+  it("expires " + auth + " selections after address change or replacement", async () => {
+    const { tools, servers, writes, server } = fixture();
+    const original = servers.get("notes")!;
+    const endpoint =
+      auth === "anonymous" ? { auth, url: server.url, signal: original.signal } : original;
+    servers.set("notes", endpoint);
+    const first = (await tools.list()).tools[0]!;
+    expect(await tools.inspect(first)).toHaveProperty("inputSchema");
+    Object.assign(endpoint, { url: "https://changed.example/mcp" });
+    expect(await tools.run(first, {})).toHaveProperty("error");
+    servers.set("notes", { ...endpoint, url: server.url, signal: new AbortController().signal });
+    expect(await tools.run(first, {})).toHaveProperty("error");
+    expect(writes).toHaveLength(0);
+  });
+}
 
 it("uses the credential renewed during discovery for dispatch", async () => {
   const { tools, remote, writes } = fixture();
@@ -233,12 +231,13 @@ it("uses the credential renewed during discovery for dispatch", async () => {
   expect(writes).toEqual(["notes.example one"]);
 });
 
-for (const early of ["ping", "reply", "replace"]) {
+for (const early of ["ping", "reply", "replace", "fast", "tick"]) {
   it("refuses a stale or premature write during authorization: " + early, async () => {
     const { tools, remote, writes } = fixture();
     const selection = (await tools.list()).tools[0]!;
     if (early === "replace") remote.replace = true;
     else remote.early = early;
+    remote.loseReply = true;
     expect(await tools.run(selection, {})).toMatchObject({
       error: expect.stringContaining("unavailable"),
     });
