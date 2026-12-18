@@ -374,7 +374,7 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
-import { EventDeliveries } from "./events/deliveries.js";
+import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
@@ -1448,21 +1448,20 @@ async function main() {
         ),
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
   });
-  // Events core consumers must answer, stored as they are published and
-  // delivered until answered. Delivery starts once connections are loaded.
-  const eventDeliveries = new EventDeliveries(new EventDeliveriesRepository(db));
-  const eventService = new EventService(
-    events,
-    eventCatalog,
-    {
-      sources: eventSources,
-      run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
-    },
-    {
-      accept: (event) => eventDeliveries.accept(event),
-      inTransaction: (fn) => db.transaction(() => fn()),
-    },
-  );
+  const savedTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
+  const mailTopics = Array.isArray(savedTopics)
+    ? savedTopics.filter(
+        (topic): topic is string => typeof topic === "string" && /^[^\x00-\x1f\x7f]+$/.test(topic),
+      )
+    : [];
+  const mailSubscriptions = new MailSubscriptions(events, [
+    ...mailTopics,
+    ...new EventDeliveriesRepository(db).mailTopics(),
+  ]);
+  const eventService = new EventService(events, eventCatalog, {
+    sources: eventSources,
+    run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
+  });
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
     connections: connectionRegistry,
@@ -2296,14 +2295,11 @@ async function main() {
     stoppedChats: () => providerFailures.cards(),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
-  const mailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
   startConciergeFollowing(concierge, {
     collectMail: (source, account, event, publishedAt) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
-    deliveries: eventDeliveries,
-    mailTopics: Array.isArray(mailTopics)
-      ? mailTopics.filter((topic): topic is string => typeof topic === "string")
-      : [],
+    deliveries: mailSubscriptions,
+    mailTopics,
     onCollectorReady: (reconcile) => {
       mailCollectionChanged = reconcile;
     },
@@ -3502,7 +3498,7 @@ async function main() {
   });
 
   await routineEngine.start();
-  eventDeliveries.start();
+  mailSubscriptions.start();
 
   favorDispatchRunner.start();
 
@@ -3795,8 +3791,7 @@ async function main() {
     shutdownLog.info("shutting down", { signal });
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
-    eventDeliveries.stop();
-    events.stop();
+    await events.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 

@@ -41,12 +41,9 @@ import type { RoutineEngine } from "../routines/engine.js";
 // Digest keys are `concierge-digest:<HH:mm>`; follow keys are
 // `concierge-follow:<source>:<target>:<eventName>`.
 import { DIGEST_KEY_PREFIX, FOLLOW_KEY_PREFIX } from "../routines/synced-routine-key.js";
-import {
-  payloadEventId,
-  type BusEvent,
-  type DeliveryAnswer,
-  type EventDeliveries,
-} from "../events/deliveries.js";
+import type { DeliveryAnswer } from "../events/deliveries.js";
+import type { Event } from "../events/events.js";
+import type { MailSubscriptions } from "./mail-subscriptions.js";
 import { resolveGuardianTimezone } from "../instance/timezone.js";
 import { createLogger } from "../logger.js";
 import {
@@ -105,8 +102,6 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
 } as const;
 /** The guardian setting that holds the rules and the follows. */
 export const CONCIERGE_FOLLOWING_SETTING_KEY = "conciergeFollowing";
-/** The consumer that collects mail: it answers each mail event once it is stored. */
-export const MAIL_CONSUMER = "core:mail";
 /**
  * The mail event types read from the sources so far, kept so that mail
  * published after a restart, before the sources are read again, is taken.
@@ -278,8 +273,8 @@ export interface ConciergeFollowingDeps {
     event: Record<string, unknown>,
     publishedAt?: Date,
   ): string | null;
-  /** Where mail is taken from the bus: each mail event is owed to {@link MAIL_CONSUMER} until stored. */
-  deliveries?: Pick<EventDeliveries, "register" | "kick">;
+  /** Where mail is taken from the bus: each mail event is owed to the mail subscription until stored. */
+  deliveries?: Pick<MailSubscriptions, "register" | "add" | "retryNow">;
   /** The mail event types kept under {@link MAIL_TOPICS_SETTING_KEY} before this boot. */
   mailTopics?: readonly string[];
 
@@ -658,7 +653,10 @@ export function startConciergeFollowing(
     const before = mailTopics.size;
     for (const source of watch.filter(mailSource)) {
       for (const kind of source.kinds) {
-        for (const trigger of kind.triggers) mailTopics.add(trigger.eventName);
+        for (const trigger of kind.triggers) {
+          deps.deliveries?.add(trigger.eventName);
+          mailTopics.add(trigger.eventName);
+        }
       }
     }
     if (mailTopics.size === before) return;
@@ -1368,7 +1366,7 @@ export function startConciergeFollowing(
   };
 
   /**
-   * Mail follows have no routines: {@link MAIL_CONSUMER} collects each mail
+   * Mail follows have no routines: the mail subscription collects each mail
    * and hands it to them. Removes the ones made before it did.
    */
   const removeMailFollowRoutines = async (source: WatchSource) => {
@@ -2090,7 +2088,7 @@ export function startConciergeFollowing(
       const read = await readProviders(true);
       const sources = read.watch;
       // Mail owed while a connection was broken is asked for again now.
-      if (deps.deliveries) deps.deliveries.kick(MAIL_CONSUMER);
+      if (deps.deliveries) deps.deliveries.retryNow();
       for (const source of sources.filter(mailSource)) {
         if (source.status !== "ready" || !source.account) continue;
         try {
@@ -2223,8 +2221,8 @@ export function startConciergeFollowing(
   };
 
   /** The mailbox a mail event names, in lower case. */
-  const mailboxOf = (event: BusEvent) =>
-    typeof event.payload.emailAddress === "string" ? event.payload.emailAddress.toLowerCase() : "";
+  const mailboxOf = (event: Event) =>
+    typeof event.data.emailAddress === "string" ? event.data.emailAddress.toLowerCase() : "";
   /** A mailbox that must be connected or reconnected, in the words core's mail reads use. */
   const NEEDS_CONNECTION = /\b[a-z_]+_(not_connected|connection_broken):/;
 
@@ -2233,13 +2231,13 @@ export function startConciergeFollowing(
    * then each follow of the mailbox gets it. Taken only once stored; a failure
    * throws, and the event is delivered again later.
    */
-  const collectMailEvent = async (event: BusEvent): Promise<DeliveryAnswer> => {
+  const collectMailEvent = async (event: Event): Promise<DeliveryAnswer> => {
     const readsIt = (s: WatchSource) =>
-      mailSource(s) && s.kinds.some((k) => k.triggers.some((t) => t.eventName === event.name));
+      mailSource(s) && s.kinds.some((k) => k.triggers.some((t) => t.eventName === event.topic));
     const read = async (fresh: boolean) => (await readProviders(fresh, true)).watch.find(readsIt);
     const source = (await read(false)) ?? (await read(true));
     // Also when the provider did not answer: the event waits for it.
-    if (!source) throw new Error(`No mail source reads ${event.name} now`);
+    if (!source) throw new Error(`No mail source reads ${event.topic} now`);
     const account = source.account ?? mailboxOf(event);
     if (!account) return "rejected";
     // Not connected: the mail waits without reading anything, and a
@@ -2251,8 +2249,8 @@ export function startConciergeFollowing(
       "normalize",
       {
         source: source.source,
-        eventName: event.name,
-        payload: event.payload,
+        eventName: event.topic,
+        payload: event.data,
         account,
         kinds: source.kinds.map((k) => k.kind),
       },
@@ -2283,7 +2281,7 @@ export function startConciergeFollowing(
       source.source,
       account,
       normalized.event,
-      new Date(event.emittedAt),
+      event.publishedAt,
     );
     if (recordKey === null) {
       log.info("mail of an earlier connection not collected", { source: source.source });
@@ -2300,16 +2298,7 @@ export function startConciergeFollowing(
     return "taken";
   };
   if (deps.deliveries && deps.collectMail) {
-    deps.deliveries.register({
-      name: MAIL_CONSUMER,
-      takes: (event) => mailTopics.has(event.name),
-      keyOf: (event) => JSON.stringify([event.name, mailboxOf(event)]),
-      idOf: (event) =>
-        typeof event.payload.messageId === "string"
-          ? JSON.stringify([event.name, mailboxOf(event), event.payload.messageId])
-          : payloadEventId(event),
-      handle: collectMailEvent,
-    });
+    deps.deliveries.register(collectMailEvent);
   }
 
   deps.actions.register({

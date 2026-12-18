@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, notExists } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";
-import { events as eventsTable } from "../db/schema.js";
+import { Subscription } from "./deliveries.js";
+import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
+import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("events");
@@ -78,6 +80,23 @@ function checkName(name: string, what: string): void {
  * one that took its seq relies on every publish going through this instance.
  */
 export class Events {
+  private readonly subscriptions = new Map<string, Subscription>();
+  private readonly repo: EventDeliveriesRepository;
+
+  subscribe(topic: string, name: string): Subscription {
+    checkName(topic, "topic");
+    checkName(name, "subscription");
+    if (this.stopped) throw new Error("Events stopped");
+    const current = this.subscriptions.get(name);
+    const previous = current?.topic ?? this.repo.topic(name);
+    if (previous !== undefined && previous !== topic)
+      throw new Error(`Subscription ${name} belongs to ${previous}`);
+    if (current) return current;
+    const subscription = new Subscription(name, topic, this.repo, () => this.now());
+    this.subscriptions.set(name, subscription);
+    return subscription;
+  }
+
   private readonly listeners = new Map<string, Set<Listener>>();
   /**
    * Publishes since the last flush, in publish order. One with no listeners
@@ -100,6 +119,7 @@ export class Events {
     private readonly db: DrizzleDb,
     private readonly options: { now?: () => number } = {},
   ) {
+    this.repo = new EventDeliveriesRepository(db);
     this.prune();
     this.pruneTimer = setInterval(() => this.prune(), PRUNE_EVERY_MS);
     this.pruneTimer.unref?.();
@@ -153,6 +173,7 @@ export class Events {
     }
     const id = event.id ?? randomUUID();
     const at = new Date(this.now());
+    const subscribers = [...this.subscriptions.values()].filter((s) => s.topic === topic);
     const result = this.db.transaction((tx) => {
       const first = tx
         .select({ seq: eventsTable.seq })
@@ -167,22 +188,40 @@ export class Events {
         .limit(1)
         .get();
       if (first) return "repeat" as const;
-      return tx
+      if (subscribers.length && Buffer.byteLength(JSON.stringify(data)) > 256 * 1024) {
+        log.warn("event too large for subscriptions", {
+          topic,
+          id,
+          subscriptions: subscribers.map((s) => s.name),
+        });
+        subscribers.length = 0;
+      }
+      const seq = tx
         .insert(eventsTable)
         .values({
           topic,
           eventId: id,
           publisher,
           orderingKey: orderingKey ?? null,
-          // Data is kept only while a subscription owes the event, and none
-          // does yet. Listeners get it from memory.
-          data: {},
+          data: subscribers.length ? data : {},
           publishedAt: at,
         })
         .returning({ seq: eventsTable.seq })
         .get().seq;
+      for (const sub of subscribers) {
+        tx.insert(eventDeliveries)
+          .values({
+            subscription: sub.name,
+            seq,
+            orderingKey: orderingKey ?? null,
+            nextAttemptAt: at,
+          })
+          .run();
+      }
+      return seq;
     });
     if (result === "repeat") return result;
+    for (const sub of subscribers) sub.wake();
     // Only listeners there at publish time get the event.
     const listeners = [...(this.listeners.get(topic) ?? [])];
     this.pending.push(
@@ -307,9 +346,10 @@ export class Events {
   }
 
   /** Stops handing events on, also those already published. */
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.pruneTimer);
+    await Promise.all([...this.subscriptions.values()].map((s) => s.stop()));
   }
 
   /**
@@ -320,7 +360,17 @@ export class Events {
     try {
       this.db
         .delete(eventsTable)
-        .where(lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)))
+        .where(
+          and(
+            lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)),
+            notExists(
+              this.db
+                .select({ seq: eventDeliveries.seq })
+                .from(eventDeliveries)
+                .where(eq(eventDeliveries.seq, eventsTable.seq)),
+            ),
+          ),
+        )
         .run();
     } catch (error) {
       log.warn("events prune failed", { error: messageOf(error) });

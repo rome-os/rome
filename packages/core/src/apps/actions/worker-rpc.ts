@@ -96,6 +96,7 @@ const EventsPublishParams = z.object({
   name: z.string().min(1),
   source: z.string().min(1),
   payload: z.record(z.string(), z.unknown()).default({}),
+  orderingKey: z.string().min(1).max(200).optional(),
   id: z.string().min(1).max(200).optional(),
 });
 

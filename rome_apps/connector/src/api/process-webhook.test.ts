@@ -261,6 +261,29 @@ describe("publishPendingEvents", () => {
     );
   }
 
+  it("publishes mail by mailbox and message, bounding long Outlook ids", async () => {
+    const { calls, run } = recordingRunAction();
+    for (const [provider, eventType, messageId] of [
+      ["google", "gmail_new_message", "m"],
+      ["microsoft", "outlook_new_message", "x".repeat(260)],
+      ["google", "gmail_new_message", ""],
+    ] as const) {
+      await harness.repo.insertEventIfAbsent({
+        eventId: "delivery-" + calls.length,
+        provider,
+        eventType,
+        topic: `provider:event:${provider}.${eventType}`,
+        receivedAt,
+        payloadJson: JSON.stringify({ emailAddress: "Alice@Example.com", messageId }),
+      });
+      await publishPendingEvents(harness.repo, run, silentLog());
+    }
+    expect(calls.map((call) => call.args.orderingKey)).toEqual(Array(3).fill("alice@example.com"));
+    expect(calls[0]?.args.id).toBe(JSON.stringify(["alice@example.com", "m"]));
+    expect(calls[1]?.args.id).toMatch(/^[a-f0-9]{64}$/);
+    expect(calls[2]?.args.id).toBe("delivery-2");
+  });
+
   it("publishes a stored event under its topic once", async () => {
     await store("evt-pub", receivedAt, { number: 42 });
     const { calls, run } = recordingRunAction();

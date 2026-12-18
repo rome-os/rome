@@ -233,6 +233,7 @@ export class EventBusProxy implements EventPublisher {
     source: string;
     payload?: Record<string, unknown>;
     id?: string;
+    orderingKey?: string;
   }): Promise<{ accepted: true }> {
     // No `?? {}` here: the `events.publish` Zod schema defaults a missing
     // payload to `{}` at the (validated) wire boundary, so defaulting again on
@@ -241,6 +242,7 @@ export class EventBusProxy implements EventPublisher {
       name: event.name,
       source: event.source,
       payload: event.payload,
+      ...(event.orderingKey !== undefined ? { orderingKey: event.orderingKey } : {}),
       ...(event.id !== undefined ? { id: event.id } : {}),
     });
   }

@@ -36,9 +36,9 @@ Events carries word that something happened from the part of Rome that saw it to
 
 ## Constraints
 
-- **Events never drops an owed event.** It is owed until a handler takes or rejects it, however long that takes. Case: mail owed while a Gmail connection is broken for a week is still owed when it is reconnected. Not yet true: W16c makes it true for mail.
+- **Events never drops an owed event.** It is owed until a handler takes or rejects it, however long that takes. Case: mail owed while a Gmail connection is broken for a week is still owed when it is reconnected.
 - **One happening is one event, for eight days.** A publish with the id of an event published on the topic less than eight days before keeps nothing new and reaches nobody. Eight days after that event was published, the same id is a new event.
-- **Events of one ordering key reach a subscription one at a time, in the order published.** A later event of the key waits while an earlier one is owed, and while a detached handler is still working on one. Not yet true: W16c makes it true for mail.
+- **Events of one ordering key reach a subscription one at a time, in the order published.** A later event of the key waits while an earlier one is owed, and while a detached handler is still working on one.
 - **A publish that is rolled back reaches nobody.** Nothing of it is kept, and no handler or listener sees it.
 - **A listener gets an event at most once, and only if it was listening when the event was published.**
 
@@ -50,17 +50,17 @@ Events carries word that something happened from the part of Rome that saw it to
    - Data over 256 KB reaches listeners but is owed to no subscription, as the mail store skipped large mail before; a warning names the topic, the event id and each subscription skipped.
    - A publish is all or nothing. If a write fails partway, `publish` throws and keeps nothing: no event, nothing owed, no listener called. Inside a caller's transaction only the publish's own part is undone, so a caller that catches the error and commits keeps nothing of it, and trying again is not taken for a repeat.
    - Inside the caller's transaction, the event is kept exactly when the transaction commits, and nothing reaches a handler or a listener before then. A refusal aborts the transaction unless the caller catches it.
-   - An app publishes through the app SDK's `EventPublisher`, which takes the same optional event id and ordering key. An app that leaves them out publishes events that are each new and in no order. The Connector app, which ships with Rome, sets them on mail: the event id is the mailbox and message id, hashed when that is over 200 characters, as some Outlook ids are; mail with no mailbox or no message id uses the id the Connector gave that webhook delivery. The ordering key is the mailbox. Not yet true: W16c makes it true.
+   - An app publishes through the app SDK's `EventPublisher`, which takes the same optional event id and ordering key. An app that leaves them out publishes events that are each new and in no order. The Connector app, which ships with Rome, sets them on mail: the event id is the mailbox and message id, hashed when that is over 200 characters, as some Outlook ids are; mail with no mailbox or no message id uses the id the Connector gave that webhook delivery. The ordering key is the mailbox.
    - A repeat keeps nothing new and reaches nobody: no subscription and no listener.
    - The same event id published more than eight days after the first is a new event. Listeners get it and every subscription owes it, also one that still owes the first: each keeps its own data and its own place in line.
 
-2. **`subscribe` makes the named subscription on a topic, or finds it again.** Not yet true: W16c makes it true for mail.
+2. **`subscribe` makes the named subscription on a topic, or finds it again.**
    - It owes each event published after its first call in this run, and whatever it was still owed when Rome last stopped. An event published in this run before that first call is not owed to it. Calling it again changes nothing it owes.
    - To miss nothing, a part makes its subscription when Rome boots, before anything publishes.
    - The same name on the same topic gives the same subscription. A name already used on another topic in this run is refused, whether or not it owes anything.
    - Case: a part whose handler can only run once Rome's connections are loaded makes its subscription when Rome boots, and so misses no event published in between.
 
-3. **Attaching a handler gives it the subscription's owed events, from then on.** Not yet true: W16c makes it true for mail.
+3. **Attaching a handler gives it the subscription's owed events, from then on.**
    - Not yet, or a thrown error, gives the event again after 30 seconds, doubling each time up to an hour. Each wait varies by a fifth either way, and is never above an hour, so events that failed together are not all tried again at once. A thrown error is logged; not yet is not.
    - A rejected event is logged and owed no more.
    - At most ten events of one subscription are with its handler at once.
@@ -69,9 +69,9 @@ Events carries word that something happened from the part of Rome that saw it to
    - Each time an event is given again, after a restart too, it carries the same event id, so a handler can tell a redelivery by it. An event published without one is given an id by Events when it is kept. The event id names the happening, not the publish: a handler that has done the work for an id may skip it again, even when the id comes back after eight days as a new event.
    - Requires: the handler is safe to run twice for one event, since Rome may stop after the handler finished and before its answer was kept.
 
-4. **`retryNow` gives the subscription's owed events again at once, without waiting out the delay.** It works with no handler attached too: the events go as soon as one is. An event whose handler is running when it is called, and that answers not yet, is given again at once. Case: mail owed while a Gmail connection was broken goes again as soon as the connection is fixed, not up to an hour later. Not yet true: W16c makes it true for mail.
+4. **`retryNow` gives the subscription's owed events again at once, without waiting out the delay.** It works with no handler attached too: the events go as soon as one is. An event whose handler is running when it is called, and that answers not yet, is given again at once. Case: mail owed while a Gmail connection was broken goes again as soon as the connection is fixed, not up to an hour later.
 
-5. **Detaching a handler stops giving it events and keeps what the subscription owes.** An answer the handler gives afterwards changes nothing. Its ordering key stays blocked until that call ends, so a handler attached meanwhile gets the event only then, before any later event of the key. Not yet true: W16c makes it true for mail.
+5. **Detaching a handler stops giving it events and keeps what the subscription owes.** An answer the handler gives afterwards changes nothing. Its ordering key stays blocked until that call ends, so a handler attached meanwhile gets the event only then, before any later event of the key.
 
 6. **`listen` calls a listener with each event of one topic, until the listener is removed.**
    - The listener is called after the event is committed, in the order events were published. Events does not wait for one call to end before the next.
@@ -79,7 +79,7 @@ Events carries word that something happened from the part of Rome that saw it to
    - A listener that fails is logged, and harms neither the publisher nor any other listener.
    - A listener may be called before any subscription has taken the event. Case: a routine on a received mail cannot count on the mail being stored yet.
 
-7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`. Partly checked: no test covers the 30 seconds. Not yet true for handlers: W16c makes it true.
+7. **`stop` stops handing events on, and ends once every running handler has answered and its answer is kept, or after 30 seconds.** An answer that comes later is not kept, so that event is given again after a restart. No listener is called after `stop`.
 
 ## What it uses
 

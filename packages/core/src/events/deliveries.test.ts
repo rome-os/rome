@@ -1,260 +1,298 @@
+import { readFileSync } from "node:fs";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createTestDb, type TestDb } from "../test/db.js";
-import { EventCatalog } from "../event-catalog.js";
-import { eventsHandedOn, testEvents } from "../test/events.js";
-import { EventService } from "./event-service.js";
-import {
-  EventDeliveries,
-  MAX_DELIVERY_PAYLOAD_BYTES,
-  NOT_YET_RETRY_MS,
-  type BusEvent,
-  type DeliveryAnswer,
-  type DeliveryConsumer,
-} from "./deliveries.js";
+import { Events } from "./events.js";
+import { retryDelayMs, type DeliveryAnswer } from "./deliveries.js";
+import { MailSubscriptions } from "../concierge/mail-subscriptions.js";
 
-const MAIL = "provider:event:mail.new_message";
-
-const mail = (mailbox: string, id: string, extra: Record<string, unknown> = {}): BusEvent => ({
-  name: MAIL,
-  source: "connector",
-  payload: { mailbox, id, ...extra },
-  emittedAt: "2026-12-17T00:00:00.000Z",
-});
-
-/** A consumer of mail events, keyed by mailbox, whose answers a test decides. */
-function consumer(
-  answer: (event: BusEvent) => Promise<DeliveryAnswer> | DeliveryAnswer,
-  name = "test:mail",
-): DeliveryConsumer & { seen: string[] } {
-  const seen: string[] = [];
-  return {
-    name,
-    seen,
-    takes: (event) => event.name === MAIL,
-    keyOf: (event) => String(event.payload.mailbox),
-    idOf: (event) => `${String(event.payload.mailbox)}:${String(event.payload.id)}`,
-    handle: async (event) => {
-      seen.push(String(event.payload.id));
-      return answer(event);
-    },
-  };
+function deferred<T>() {
+  let resolve!: (answer: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
 }
 
-describe("EventDeliveries", () => {
-  let testDb: TestDb;
-  let repo: EventDeliveriesRepository;
-  let deliveries: EventDeliveries;
+const topic = "provider:event:google.gmail_new_message";
+const day = 86400000;
+const settle = () => rs.advanceTimersByTimeAsync(10);
 
+describe("subscriptions", () => {
+  let test: TestDb;
+  let events: Events;
   beforeEach(() => {
-    rs.useFakeTimers({ now: new Date("2026-12-17T00:00:00Z") });
-    testDb = createTestDb();
-    repo = new EventDeliveriesRepository(testDb.db);
-    deliveries = new EventDeliveries(repo, { random: () => 0.5 });
+    rs.useFakeTimers({ now: new Date("2026-12-18T00:00:00Z") });
+    test = createTestDb();
+    events = new Events(test.db);
   });
-  afterEach(() => {
-    deliveries.stop();
-    testDb.close();
+  afterEach(async () => {
+    const done = events.stop();
+    await rs.advanceTimersByTimeAsync(30_001);
+    await done;
+    test.close();
     rs.useRealTimers();
   });
+  const publish = (id: string, orderingKey?: string) =>
+    events.publish(topic, { id, publisher: "connector", orderingKey, data: { subject: id } });
+  const owed = () => test.db.select().from(eventDeliveries).all();
+  const kept = () => test.db.select().from(eventsTable).all();
 
-  const rows = () => testDb.db.select().from(eventDeliveries).all();
-  const settle = () => rs.advanceTimersByTimeAsync(0);
-
-  it("stores an event for each consumer that takes it, once however often it is published", () => {
-    deliveries.register(consumer(() => "taken"));
-    deliveries.register({ ...consumer(() => "taken", "test:other"), takes: () => false });
-    deliveries.accept(mail("a", "1"));
-    deliveries.accept(mail("a", "1"));
-    deliveries.accept({ ...mail("a", "2"), name: "something.else" });
-    expect(rows().map((r) => [r.consumer, r.eventId, r.deliveryKey])).toEqual([
-      ["test:mail", "a:1", "a"],
-    ]);
-  });
-
-  it("keeps no payload over the limit, and still publishes", () => {
-    deliveries.register(consumer(() => "taken"));
-    deliveries.accept(mail("a", "1", { body: "x".repeat(MAX_DELIVERY_PAYLOAD_BYTES) }));
-    expect(rows()).toEqual([]);
-  });
-
-  it("delivers nothing before it starts, then what it owes, and deletes what is taken or rejected", async () => {
-    const taker = consumer((event) => (event.payload.id === "2" ? "rejected" : "taken"));
-    deliveries.register(taker);
-    deliveries.accept(mail("a", "1"));
-    deliveries.accept(mail("a", "2"));
+  it("keeps one payload until the last answer and never replays older events", async () => {
+    publish("before");
+    const a = events.subscribe(topic, "a");
+    const b = events.subscribe(topic, "b");
+    expect(events.subscribe(topic, "a")).toBe(a);
+    expect(() => events.subscribe("other", "a")).toThrow();
+    publish("1");
+    expect(publish("1")).toBe("repeat");
+    expect(owed().map((row) => row.seq)).toEqual([2, 2]);
+    a.attach(() => "taken");
+    expect(() => a.attach(() => "taken")).toThrow();
     await settle();
-    expect(taker.seen).toEqual([]);
-    deliveries.start();
+    expect(owed()).toHaveLength(1);
+    expect(kept()[1]?.data).toEqual({ subject: "1" });
+    b.attach(() => "rejected");
     await settle();
-    expect(taker.seen).toEqual(["1", "2"]);
-    expect(rows()).toEqual([]);
+    expect(owed()).toHaveLength(0);
+    expect(kept()[1]?.data).toEqual({});
+    expect(publish("1")).toBe("repeat");
   });
 
-  it("delivers one event of a key at a time, and keys side by side", async () => {
-    const release = new Map<string, () => void>();
-    let running = 0;
-    let most = 0;
-    const perKey = new Map<string, number>();
-    const slow = consumer(
-      (event) =>
-        new Promise<DeliveryAnswer>((resolve) => {
-          const key = String(event.payload.mailbox);
-          perKey.set(key, (perKey.get(key) ?? 0) + 1);
-          running++;
-          most = Math.max(most, running);
-          release.set(`${key}:${String(event.payload.id)}`, () => {
-            running--;
-            perKey.set(key, (perKey.get(key) ?? 0) - 1);
-            resolve("taken");
-          });
-        }),
+  it("rolls back all writes when one subscription fails, even inside a caller that commits", async () => {
+    events.subscribe(topic, "a");
+    events.subscribe(topic, "b");
+    const seen: string[] = [];
+    events.listen(topic, (e) => {
+      seen.push(e.id);
+    });
+    test.db.run(
+      sql.raw(
+        "CREATE TRIGGER fail BEFORE INSERT ON event_deliveries WHEN NEW.subscription='b' BEGIN SELECT RAISE(ABORT,'failed'); END",
+      ),
     );
-    deliveries.register(slow);
-    deliveries.start();
-    deliveries.accept(mail("a", "1"));
-    deliveries.accept(mail("a", "2"));
-    deliveries.accept(mail("b", "1"));
+    test.db.transaction(() => {
+      expect(() => publish("mail")).toThrow();
+    });
+    expect(kept()).toHaveLength(0);
+    expect(owed()).toHaveLength(0);
+    test.db.run(sql.raw("DROP TRIGGER fail"));
+    expect(publish("mail")).toBe("kept");
     await settle();
-    expect(slow.seen).toEqual(["1", "1"]);
-    expect(most).toBe(2);
-    expect([...perKey.values()].every((n) => n <= 1)).toBe(true);
-    release.get("a:1")!();
-    await settle();
-    expect(slow.seen).toEqual(["1", "1", "2"]);
-    release.get("a:2")!();
-    release.get("b:1")!();
-    await settle();
-    expect(rows()).toEqual([]);
+    expect(seen).toEqual(["mail"]);
   });
 
-  it("tries a failed event again after a growing wait, until it is taken", async () => {
-    let failures = 2;
-    const flaky = consumer(() => {
-      if (failures-- > 0) throw new Error("Gmail answered 503");
+  it("never delivers a rolled-back publish, even when its seq is reused", async () => {
+    const seen: string[] = [];
+    events.subscribe(topic, "sub").attach((e) => {
+      seen.push(e.id);
       return "taken";
     });
-    deliveries.register(flaky);
-    deliveries.start();
-    deliveries.accept(mail("a", "1"));
+    expect(() =>
+      test.db.transaction(() => {
+        publish("lost");
+        throw new Error("cancel");
+      }),
+    ).toThrow();
+    publish("kept");
+    expect(seen).toEqual([]);
     await settle();
-    expect(rows()[0]).toMatchObject({ attempts: 1, lastError: "Gmail answered 503" });
-    expect(rows()[0]!.nextAttemptAt.getTime() - Date.now()).toBe(30_000);
-    await rs.advanceTimersByTimeAsync(30_000);
-    expect(rows()[0]).toMatchObject({ attempts: 2 });
-    expect(rows()[0]!.nextAttemptAt.getTime() - Date.now()).toBe(60_000);
-    await rs.advanceTimersByTimeAsync(60_000);
-    expect(flaky.seen).toEqual(["1", "1", "1"]);
-    expect(rows()).toEqual([]);
+    expect(seen).toEqual(["kept"]);
   });
 
-  it("holds a key's events on not yet without counting a failure, until kicked", async () => {
-    let ready = false;
-    const waiting = consumer(() => (ready ? "taken" : "not_yet"));
-    deliveries.register(waiting);
-    deliveries.start();
-    deliveries.accept(mail("a", "1"));
-    deliveries.accept(mail("a", "2"));
+  it("hands oversized data only to listeners", async () => {
+    events.subscribe(topic, "sub");
+    const listener = rs.fn();
+    events.listen(topic, listener);
+    events.publish(topic, { publisher: "app", data: { s: "a".repeat(256 * 1024) } });
     await settle();
-    // The second event of the key is not asked while the first waits.
-    expect(waiting.seen).toEqual(["1"]);
-    expect(rows().map((r) => [r.attempts, r.nextAttemptAt.getTime() - Date.now()])).toEqual([
-      [0, NOT_YET_RETRY_MS],
-      [0, NOT_YET_RETRY_MS],
-    ]);
-    ready = true;
-    deliveries.kick("test:mail");
-    await settle();
-    expect(waiting.seen).toEqual(["1", "1", "2"]);
-    expect(rows()).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(owed()).toHaveLength(0);
+    expect(kept()[0]?.data).toEqual({});
   });
 
-  it("keeps a key's next event waiting while a slow handler has not answered", async () => {
-    let finish: (answer: DeliveryAnswer) => void = () => {};
-    const slow = consumer((event) =>
-      event.payload.id === "1"
-        ? new Promise<DeliveryAnswer>((resolve) => {
-            finish = resolve;
-          })
-        : "taken",
-    );
-    deliveries.register(slow);
-    deliveries.start();
-    deliveries.accept(mail("a", "1"));
-    deliveries.accept(mail("a", "2"));
-    await rs.advanceTimersByTimeAsync(2 * 60 * 60_000);
-    expect(slow.seen).toEqual(["1"]);
-    finish("taken");
+  it("holds only the failed mailbox and retries it before its next mail", async () => {
+    const sub = events.subscribe(topic, "sub");
+    const seen: string[] = [];
+    sub.attach((e) => {
+      seen.push(e.id);
+      if (seen.length === 1) throw new Error("offline");
+      return "taken";
+    });
+    publish("1", "a");
+    publish("2", "a");
+    publish("3", "b");
     await settle();
-    expect(slow.seen).toEqual(["1", "2"]);
-    expect(rows()).toEqual([]);
+    expect(seen).toEqual(["1", "3"]);
+    expect(owed()[0]?.attempts).toBe(1);
+    await rs.advanceTimersByTimeAsync(37_000);
+    expect(seen).toEqual(["1", "3", "1", "2"]);
+    expect(retryDelayMs(2, () => 0.5)).toBe(60_000);
+    expect(retryDelayMs(20, () => 1)).toBe(3600000);
   });
 
-  it("delivers after a restart what the last run left owed", async () => {
-    deliveries.register(consumer(() => new Promise<DeliveryAnswer>(() => {})));
-    deliveries.start();
-    deliveries.accept(mail("a", "1"));
+  it("limits unkeyed work to ten concurrent calls", async () => {
+    let calls = 0;
+    const gate = deferred<void>();
+    events.subscribe(topic, "sub").attach(async () => {
+      calls++;
+      await gate.promise;
+      return "taken" as const;
+    });
+    for (let i = 0; i < 12; i++) publish(String(i));
     await settle();
-    deliveries.stop();
+    expect(calls).toBe(10);
+    gate.resolve();
+    await settle();
+    expect(calls).toBe(12);
+    expect(owed()).toHaveLength(0);
+  });
 
-    const next = new EventDeliveries(repo);
-    const taker = consumer(() => "taken");
-    next.register(taker);
+  it("honors retryNow during a call and ignores a detached answer without freeing its key early", async () => {
+    const sub = events.subscribe(topic, "sub");
+    const gate = deferred<DeliveryAnswer>();
+    const detach = sub.attach(() => gate.promise);
+    publish("1", "a");
+    publish("2", "a");
+    await settle();
+    detach();
+    const seen: string[] = [];
+    sub.attach((e) => {
+      seen.push(e.id);
+      if (seen.length === 1) {
+        sub.retryNow();
+        return "not_yet";
+      }
+      return "taken";
+    });
+    await settle();
+    expect(seen).toEqual([]);
+    gate.resolve("taken");
+    await settle();
+    expect(seen).toEqual(["1", "1", "2"]);
+  });
+
+  it("resumes old mail across restart and expiry even after its id was reused", async () => {
+    const mail = new MailSubscriptions(events, []);
+    publish("same", "a");
+    mail.register(() => "not_yet");
+    mail.start();
+    await settle();
+    expect(owed()[0]?.attempts).toBe(1);
+    await events.stop();
+    rs.setSystemTime(Date.now() + 9 * day);
+    events = new Events(test.db);
+    expect(() => events.subscribe("other", `core:mail:${topic}`)).toThrow();
+    const next = new MailSubscriptions(events, []);
+    expect(publish("same", "a")).toBe("kept");
+    expect(kept()).toHaveLength(2);
+    const seen: string[] = [];
+    next.register((e) => {
+      seen.push(e.id);
+      return "taken";
+    });
+    next.retryNow();
     next.start();
     await settle();
-    expect(taker.seen).toEqual(["1"]);
-    expect(rows()).toEqual([]);
-    next.stop();
+    expect(seen).toEqual(["same", "same"]);
+    expect(owed()).toHaveLength(0);
+  });
+
+  it("keeps an in-flight answer during shutdown and leaves the next event owed", async () => {
+    const gate = deferred<DeliveryAnswer>();
+    events.subscribe(topic, "sub").attach(() => gate.promise);
+    publish("1", "a");
+    publish("2", "a");
+    await settle();
+    const done = events.stop();
+    gate.resolve("taken");
+    await done;
+    expect(owed().map((row) => row.seq)).toEqual([2]);
+  });
+
+  it("waits for a final answer but discards one after thirty seconds", async () => {
+    const gate = deferred<DeliveryAnswer>();
+    events.subscribe(topic, "sub").attach(() => gate.promise);
+    publish("1");
+    await settle();
+    const done = events.stop();
+    await rs.advanceTimersByTimeAsync(30001);
+    await done;
+    gate.resolve("taken");
+    await settle();
+    expect(owed()).toHaveLength(1);
   });
 });
 
-describe("EventService.publish with deliveries", () => {
-  const withDeliveries = (accept: (event: BusEvent) => void) => {
-    const db = createTestDb().db;
-    const { events } = testEvents(db);
-    const service = new EventService(events, new EventCatalog(), undefined, {
-      accept,
-      inTransaction: (fn) => db.transaction(() => fn()),
-    });
-    return { db, events, service };
-  };
-
-  it("fails, and Events keeps nothing, when the event cannot be stored", async () => {
-    const { db, events, service } = withDeliveries(() => {
-      throw new Error("database is locked");
-    });
-    const heard: string[] = [];
-    events.listen(MAIL, (event) => void heard.push(event.topic));
-    await expect(service.publish({ name: MAIL, source: "connector" })).rejects.toThrow(
-      "database is locked",
+it("upgrades owed mail in the old queue order without reusing a deleted seq", async () => {
+  rs.useFakeTimers({ now: new Date("2026-12-18T00:00:00Z") });
+  const db = new Database(":memory:");
+  const migration = (file: string) =>
+    readFileSync(new URL(`../../drizzle/system/${file}.sql`, import.meta.url), "utf8");
+  try {
+    db.exec(migration("0174_fixed_boom_boom").split("-- Mail is collected")[0]!);
+    db.exec(migration("0176_events"));
+    db.exec(`INSERT INTO events VALUES(12,'old','id','source',NULL,'{}',1);
+      DELETE FROM events;`);
+    for (const id of ["b", "a"])
+      db.prepare("INSERT INTO event_deliveries VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(
+        "core:mail",
+        id,
+        topic,
+        "connector",
+        JSON.stringify({ id }),
+        "2026-12-12T00:00:00.123Z",
+        JSON.stringify([topic, "alice"]),
+        2,
+        999,
+        "offline",
+        123,
+      );
+    db.transaction(() => db.exec(migration("0177_subscriptions")))();
+    expect(
+      db
+        .prepare(
+          "SELECT seq,event_id,published_at,data,subscription,events.ordering_key,attempts,next_attempt_at FROM events JOIN event_deliveries USING(seq) ORDER BY seq",
+        )
+        .all(),
+    ).toEqual(
+      ["a", "b"].map((id, i) => ({
+        seq: 13 + i,
+        event_id: id,
+        published_at: Date.parse("2026-12-12T00:00:00.123Z"),
+        data: JSON.stringify({ id }),
+        subscription: `core:mail:${topic}`,
+        ordering_key: "alice",
+        attempts: 2,
+        next_attempt_at: 999,
+      })),
     );
-    await eventsHandedOn();
-    expect(heard).toEqual([]);
-    expect(db.select().from(eventsTable).all()).toEqual([]);
-  });
-
-  it("stores the event before Events hands it on", async () => {
-    const order: string[] = [];
-    const { events, service } = withDeliveries(() => void order.push("stored"));
-    events.listen(MAIL, () => void order.push("events"));
-    await service.publish({ name: MAIL, source: "connector" });
-    await eventsHandedOn();
-    expect(order).toEqual(["stored", "events"]);
-  });
-
-  it("stores a repeat for no consumer, also after the first was answered", async () => {
-    const stored: string[] = [];
-    const { service } = withDeliveries((event) => void stored.push(event.name));
-    await service.publish({ name: MAIL, source: "connector", id: "m1" });
-    await service.publish({ name: MAIL, source: "connector", id: "m1" });
-    expect(stored).toEqual([MAIL]);
-  });
-
-  it("stores a publish Events refuses for no consumer", async () => {
-    const stored: string[] = [];
-    const { service } = withDeliveries((event) => void stored.push(event.name));
-    await expect(service.publish({ name: MAIL, source: "x".repeat(201) })).rejects.toThrow();
-    expect(stored).toEqual([]);
-  });
+    const events = new Events(drizzle(db));
+    const mail = new MailSubscriptions(events, []);
+    const seen: string[] = [];
+    mail.register((event) => {
+      seen.push(event.id);
+      return seen.length === 1 ? "not_yet" : "taken";
+    });
+    events.publish(topic, {
+      id: "new",
+      publisher: "connector",
+      orderingKey: "alice",
+      data: { id: "new" },
+    });
+    mail.start();
+    await settle();
+    expect(seen).toEqual(["a"]);
+    mail.retryNow();
+    await settle();
+    expect(seen).toEqual(["a", "a", "b", "new"]);
+    expect(db.prepare("SELECT seq FROM event_deliveries").all()).toEqual([]);
+    await events.stop();
+  } finally {
+    rs.useRealTimers();
+    db.close();
+  }
 });
