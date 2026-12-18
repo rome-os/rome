@@ -8,8 +8,6 @@
 // harmless: the next one reads what the lost one would have.
 // https://learn.microsoft.com/en-us/graph/delta-query-messages
 
-import { outlookMessage } from "../../../api/mail-events.js";
-import type { z } from "@rome-os/app-runtime";
 import { randomBytes } from "node:crypto";
 import type { RomeAppContext } from "@rome-os/app-runtime";
 import { EventsRepo } from "../../../api/events-repo.js";
@@ -241,7 +239,7 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
           mailboxId: key,
           emailAddress: cursor.emailAddress,
           messageId: message.id,
-        } satisfies z.input<typeof outlookMessage>),
+        }),
       });
       if (inserted) stored++;
     }

@@ -1,4 +1,4 @@
-import { mailIdentity } from "./mail-events.js";
+import { createHash } from "node:crypto";
 import type { Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -8,7 +8,13 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import { buildTopic, GOOGLE_PROVIDER, MICROSOFT_PROVIDER } from "./topic.js";
+import {
+  buildTopic,
+  GOOGLE_PROVIDER,
+  MICROSOFT_PROVIDER,
+  GMAIL_NEW_MESSAGE_EVENT,
+  OUTLOOK_NEW_MESSAGE_EVENT,
+} from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -92,17 +98,15 @@ export async function publishPendingEvents(
     }
     try {
       const payload = busPayload(event);
-      const identity = mailIdentity(event.topic, payload);
-      if (!identity) {
-        await repo.abandon(event.eventId);
-        log.error("gave up publishing event to bus", { ...fields, reason: "invalid mail payload" });
-        continue;
-      }
+      // The adapters already key the outbox by mailbox and exact message id.
+      // Graph ids can exceed the event bus limit of 200 characters.
+      const mail =
+        event.topic === GMAIL_NEW_MESSAGE_EVENT || event.topic === OUTLOOK_NEW_MESSAGE_EVENT;
       await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
-        ...identity,
+        ...(mail ? { id: createHash("sha256").update(event.eventId).digest("hex") } : {}),
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;

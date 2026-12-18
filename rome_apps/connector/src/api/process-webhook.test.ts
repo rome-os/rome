@@ -261,54 +261,39 @@ describe("publishPendingEvents", () => {
     );
   }
 
-  it("abandons malformed mail and publishes the next event in the same pass", async () => {
+  it("reuses the bounded mail id when a publish has to be retried", async () => {
     const { calls, run } = recordingRunAction();
-    await harness.repo.insertEventIfAbsent({
-      eventId: "missing-mailbox",
-      provider: "microsoft",
-      eventType: "outlook_new_message",
-      topic: "provider:event:microsoft.outlook_new_message",
-      receivedAt,
-      payloadJson: JSON.stringify({ emailAddress: "a@example.org", messageId: "m" }),
-    });
-    await store("good", at(1));
-    const log = silentLog();
-    await publishPendingEvents(harness.repo, run, log, () => at(2));
-    expect(log.error).toHaveBeenCalledWith(
-      "gave up publishing event to bus",
-      expect.objectContaining({ reason: "invalid mail payload" }),
-    );
-    expect(calls.map((c) => c.args.name)).toEqual(["provider:event:gmail.gmail_new_gmail_message"]);
-    expect(await harness.repo.claimNextUnpublished(at(3600000))).toBeNull();
-  });
-
-  it("identifies mail by a stable mailbox and the exact message id", async () => {
-    const { calls, run } = recordingRunAction();
-    const emit = async (emailAddress: string, messageId: string, mailboxId?: string) => {
-      const [provider, eventType] = mailboxId
-        ? ["microsoft", "outlook_new_message"]
-        : ["google", "gmail_new_message"];
+    for (const [provider, eventType] of [
+      ["google", "gmail_new_message"],
+      ["microsoft", "outlook_new_message"],
+    ]) {
+      const topic = `provider:event:${provider}.${eventType}`;
+      const messageId = "x".repeat(260);
+      const eventId = `${provider}:box:${messageId}`;
       await harness.repo.insertEventIfAbsent({
-        eventId: "delivery-" + calls.length,
+        eventId,
         provider,
         eventType,
-        topic: `provider:event:${provider}.${eventType}`,
+        topic,
         receivedAt,
-        payloadJson: JSON.stringify({ emailAddress, messageId, mailboxId }),
+        payloadJson: JSON.stringify({ emailAddress: "box", mailboxId: "box", messageId }),
       });
-      await publishPendingEvents(harness.repo, run, silentLog());
-      return calls.at(-1)?.args.id;
-    };
-    const first = await emit("Alice@example.com", "m");
-    expect(first).toMatch(/^[a-f0-9]{64}$/);
-    expect(await emit("alice@example.com", "m")).toBe(first);
-    expect(await emit("alice@example.com", "M")).not.toBe(first);
-    const long = "x".repeat(260);
-    const previous = await emit("before@example.com", long, "box");
-    expect(previous).toMatch(/^[a-f0-9]{64}$/);
-    expect(await emit("after@example.com", long, "box")).toBe(previous);
-    expect(await emit("after@example.com", long, "other")).not.toBe(previous);
-    expect(calls.every((c) => !("orderingKey" in c.args))).toBe(true);
+      await publishPendingEvents(
+        harness.repo,
+        async (name, args) => {
+          await run(name, args);
+          throw new Error("lost response");
+        },
+        silentLog(),
+        () => receivedAt,
+      );
+      await publishPendingEvents(harness.repo, run, silentLog(), () => at(600000));
+      const ids = calls.filter((c) => c.args.name === topic).map((c) => c.args.id);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).toMatch(/^[a-f0-9]{64}$/);
+      expect(ids[1]).toBe(ids[0]);
+    }
+    expect(calls[0].args.id).not.toBe(calls[2].args.id);
   });
 
   it("publishes a stored event under its topic once", async () => {
