@@ -508,10 +508,9 @@ export function startConciergeEvents(
     // A turn cut short with nothing carrying it on was stopped by its owner:
     // the messages it took stay stopped, and the next turn is told so.
     const outcome = { stopped: status === "interrupted", failed: status === "error" };
-    await (
-      ownOnly
-        ? tasks.repo.answerTurn(chatId, ended, new Date(), outcome)
-        : tasks.repo.answerTurns(chatId, running, new Date(), outcome)
+    await (ownOnly
+      ? tasks.repo.answerTurn(chatId, ended, new Date(), outcome)
+      : tasks.repo.answerTurns(chatId, running, new Date(), outcome)
     ).catch((error: unknown) =>
       log.warn("failed to settle the messages a turn took", {
         chatId,
