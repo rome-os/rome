@@ -147,6 +147,11 @@ export interface WatchEnv {
   composio: ComposioEnv;
 }
 
+/** A wait needs only an event name and a way to subscribe. */
+export type WaitAdapter = Pick<WatchAdapter, "source" | "events" | "ensureEvent"> & {
+  catalog: Pick<Watchable, "label">;
+};
+
 /** One source's watching: its catalog, its account, its subscriptions and its normalizer. */
 export interface WatchAdapter {
   source: string;

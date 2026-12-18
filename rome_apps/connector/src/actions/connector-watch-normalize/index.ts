@@ -6,7 +6,7 @@ import {
   type AppActionRuntimeDeps,
 } from "@rome-os/app-runtime";
 import { liveWatchEnv } from "../../watch/env.js";
-import { adapterOf, isRetired } from "../../watch/registry.js";
+import { followedAdapterOf, isRetired } from "../../watch/registry.js";
 
 const inputSchema = z.object({
   source: z.string(),
@@ -23,7 +23,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     execute: async ({ source, eventName, payload, account, kinds }) => {
       // A retired source's events reach no follow, whatever routine still fires.
       if (isRetired(source)) return { status: "ok", data: { keep: false, reason: "not followed" } };
-      const adapter = adapterOf(source);
+      const adapter = followedAdapterOf(source);
       // A read the event needed may fail. It throws on, so the routine that
       // runs the follower retries the event; an answer of error is final.
       const data = await adapter?.normalize(liveWatchEnv(deps), {

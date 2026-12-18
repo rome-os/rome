@@ -4,6 +4,7 @@ import { describe, expect, it } from "@rstest/core";
 import { parse as parseYaml } from "yaml";
 import {
   ADAPTERS,
+  EVENT_ADAPTERS,
   adapterForEvent,
   adapterOf,
   followedAdapterOf,
@@ -111,7 +112,7 @@ describe("the watch catalog", () => {
   });
 
   it("names each source once", () => {
-    const sources = ADAPTERS.map((a) => a.source);
+    const sources = EVENT_ADAPTERS.map((a) => a.source);
     expect(new Set(sources).size).toBe(sources.length);
   });
 });
@@ -129,6 +130,8 @@ describe("retired sources", () => {
       { source: "stripe", label: "Stripe" },
     ]);
     expect(followedAdapterOf("github")).toBeUndefined();
+    expect(adapterOf("github")).not.toHaveProperty("normalize");
+    expect(adapterOf("github")).not.toHaveProperty("ensure");
     expect(followedAdapterOf("google")?.source).toBe("google");
     expect(isRetired("nowhere")).toBe(false);
   });
@@ -165,7 +168,9 @@ describe("dispatch through the registry", () => {
         .filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line))
         .filter((line) => !/^import /.test(line))
         .join("\n");
-      const named = ADAPTERS.map((a) => a.source).filter((source) => code.includes(`"${source}"`));
+      const named = EVENT_ADAPTERS.map((a) => a.source).filter((source) =>
+        code.includes(`"${source}"`),
+      );
       expect({ file, named }).toEqual({ file, named: [] });
     }
   });
