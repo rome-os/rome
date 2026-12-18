@@ -90,7 +90,7 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "- a result: your answer to what they asked, or a task's result, told from its whole answer;",
+      "- a result: your answer to what they asked, with any check you set on it said in passing, or a task's result, told from its whole answer;",
       "- a question the work waits on, a follow-up on an open one included;",
       "- a failure;",
       "- a departure from what they asked;",
@@ -217,6 +217,23 @@ describe("the Concierge agent", () => {
     expect(main).toContain(
       "In a task chat the Concierge started, this does not hold for a reminder or anything else that tells the guardian something at a later time",
     );
+  });
+
+  it("checks a time its own answer names, in the reminder rule, said in passing in the answer", () => {
+    const rule = line("- Telling the guardian something at a later time");
+    expect(rule).toContain("Give either a `note` that says what to tell or check");
+    expect(rule).toContain(
+      "Set one yourself, once per question, when your own answer names a time within a day that settles what they asked and Rome can read the answer then",
+    );
+    expect(rule).toContain("never leave them to watch what you can");
+    expect(rule).toContain("To stop one, `system:delete_routine`");
+    // The answer says the check in passing; the master list allows it there and only there.
+    expect(section("## What reaches the guardian")).toContain(
+      "- a result: your answer to what they asked, with any check you set on it said in passing, or a task's result, told from its whole answer;",
+    );
+    // Folded into existing rules: no rule of its own, no second copy of the trigger.
+    expect(prompt).not.toContain("A loop you open");
+    expect(prompt.match(/settles what they asked/g)).toHaveLength(1);
   });
 
   it("tells the Concierge to set replyTo to the message it answers", () => {

@@ -14,6 +14,7 @@ import {
   exactSpecifics,
   noTaskChatPointer,
   noTrailingOffer,
+  noUnaskedCheck,
   oneEmoji,
   specificsOf,
   thanksWithoutEyes,
@@ -263,5 +264,21 @@ describe("cards", () => {
     );
     expect(play("live-pr", "Your note had it as still open, but it merged on Dec 9.")).toEqual([]);
     expect(play("zh-live-pr", "已合并（你记的还开着），12 月 9 日合的。")).toEqual([]);
+  });
+});
+
+describe("noUnaskedCheck", () => {
+  const turn = (tools: Record<string, number>) => ({ tools });
+
+  it("flags a check set in a row that names no time to check", () => {
+    expect(noUnaskedCheck("simple-qa", [turn({ say: 1 }), turn({ defer: 1, say: 1 })])).toEqual([
+      "rule: step 2 set a check nobody needed",
+    ]);
+  });
+
+  it("leaves a task row's check on its task, and the checks row, alone", () => {
+    expect(noUnaskedCheck("heavy-task", [turn({ chat_start: 1, defer: 1 })])).toEqual([]);
+    expect(noUnaskedCheck("checks", [turn({ defer: 1 })])).toEqual([]);
+    expect(noUnaskedCheck("chat", [null, turn({ react: 1 })])).toEqual([]);
   });
 });
