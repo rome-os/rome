@@ -15,7 +15,9 @@ function fixture() {
     loseReply: false,
     renew: false,
     replace: false,
+    early: "",
   };
+  let duringAuth: (() => Promise<void>) | undefined;
   let token = "secret";
   const servers = new Map<string, McpEndpoint>();
   let lifetime = new AbortController();
@@ -28,6 +30,7 @@ function fixture() {
       signal: lifetime.signal,
       grantEpoch: String(++epoch),
       authorize: async () => {
+        await duringAuth?.();
         if (token === "removed") servers.delete(endpoint.name);
         return token;
       },
@@ -55,6 +58,26 @@ function fixture() {
         capabilities: { tools: {} },
         serverInfo: { name: "notes", version: "1" },
       });
+    if (method === "tools/list" && remote.early) {
+      const stream = new ReadableStream({
+        start(c) {
+          const send = (m: object) =>
+            c.enqueue(Buffer.from("data: " + JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n\n"));
+          send({ id, result: { tools: [{ name: "create", inputSchema }] } });
+          duringAuth = async () => {
+            duringAuth = undefined;
+            if (remote.early === "ping") {
+              send({ method: "ping", id: 100 });
+              await new Promise((resolve) => setTimeout(resolve, 5));
+              send({ method: "notifications/tools/list_changed" });
+            } else send({ id: id + 1, result: { content: [] } });
+            c.close();
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          };
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    }
     if (method === "tools/list" && remote.replace) token = "removed";
     if (method === "tools/list" && remote.renew) token = "refreshed";
     if (method === "tools/list" && params?.cursor === "next") return reply({ tools: [] });
@@ -105,28 +128,19 @@ it("rejects changes and re-added servers before dispatch", async () => {
   expect(writes).toHaveLength(0);
 });
 
-it("never repeats a write with a lost reply", async () => {
-  const { tools, writes, remote } = fixture();
-  const selection = (await tools.list()).tools[0]!;
-  remote.loseReply = true;
-  expect(await tools.run(selection, { text: "one" })).toMatchObject({
-    error: expect.stringContaining("may have run"),
+for (const mode of ["loseReply", "interrupt"] as const) {
+  it("reports uncertainty without replay on " + mode, async () => {
+    const { tools, closed, remote, writes } = fixture();
+    const selection = (await tools.list()).tools[0]!;
+    remote[mode] = true;
+    expect(await tools.run(selection, { text: "one" })).toMatchObject({
+      error: expect.stringContaining("may have run"),
+    });
+    expect(writes).toEqual(["notes.example one"]);
+    expect(closed).toEqual(["session", "session"]);
+    if (remote.interrupt) expect((await tools.list()).tools).toEqual([]);
   });
-  expect(writes).toEqual(["notes.example one"]);
-});
-
-it("releases stateful sessions and drops results arriving after disconnect", async () => {
-  const { tools, closed, remote, writes } = fixture();
-  const first = (await tools.list()).tools[0]!;
-  expect(closed).toEqual(["session"]);
-  remote.interrupt = true;
-  expect(await tools.run(first, { text: "one" })).toMatchObject({
-    error: expect.stringContaining("may have run"),
-  });
-  expect(writes).toHaveLength(1);
-  expect(closed).toHaveLength(2);
-  expect((await tools.list()).tools).toEqual([]);
-});
+}
 
 it("ignores object order but expires selections when another tool appears", async () => {
   const { tools, remote, writes } = fixture();
@@ -137,6 +151,9 @@ it("ignores object order but expires selections when another tool appears", asyn
   const first = (await tools.list()).tools[0]!;
   schema({ b: {}, a: {} });
   expect(await tools.inspect(first)).toHaveProperty("inputSchema");
+  schema({ a: { type: "number" }, b: {} });
+  expect(await tools.run(first, {})).toHaveProperty("error");
+  schema({ a: {}, b: {} });
   remote.extra = [{ name: "other", inputSchema: { type: "object" } }];
   expect(await tools.run(first, {})).toHaveProperty("error");
   expect(writes).toHaveLength(0);
@@ -166,13 +183,6 @@ it("expires selections when replacing an endpoint with the same grant", async ()
     signal: new AbortController().signal,
     url: "https://notes.example/mcp?key=private",
   });
-  expect(await tools.run(first, {})).toHaveProperty("error");
-  expect(writes).toHaveLength(0);
-});
-it("checks schema changes before sending", async () => {
-  const { tools, remote, writes } = fixture();
-  const first = (await tools.list()).tools[0]!;
-  remote.fields = { inputSchema: { type: "object", properties: { text: { type: "number" } } } };
   expect(await tools.run(first, {})).toHaveProperty("error");
   expect(writes).toHaveLength(0);
 });
@@ -223,12 +233,15 @@ it("uses the credential renewed during discovery for dispatch", async () => {
   expect(writes).toEqual(["notes.example one"]);
 });
 
-it("refuses a write when the alias disappears during authorization", async () => {
-  const { tools, remote, writes } = fixture();
-  const selection = (await tools.list()).tools[0]!;
-  remote.replace = true;
-  expect(await tools.run(selection, {})).toMatchObject({
-    error: expect.stringContaining("unavailable"),
+for (const early of ["ping", "reply", "replace"]) {
+  it("refuses a stale or premature write during authorization: " + early, async () => {
+    const { tools, remote, writes } = fixture();
+    const selection = (await tools.list()).tools[0]!;
+    if (early === "replace") remote.replace = true;
+    else remote.early = early;
+    expect(await tools.run(selection, {})).toMatchObject({
+      error: expect.stringContaining("unavailable"),
+    });
+    expect(writes).toHaveLength(0);
   });
-  expect(writes).toHaveLength(0);
-});
+}

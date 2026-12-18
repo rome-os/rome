@@ -4,6 +4,7 @@ import { remoteClient, remoteTransport } from "../../remote-mcp/guard.js";
 import {
   ToolListChangedNotificationSchema,
   CallToolResultSchema,
+  CallToolRequestSchema,
   ErrorCode,
   McpError,
   type Tool,
@@ -43,15 +44,9 @@ export type Selection = { server: string; tool: string; revision: string };
 
 function revisions(name: string, connection: McpEndpoint, tools: Tool[]) {
   const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const epoch = connection.auth === "anonymous" ? null : connection.grantEpoch;
   const canonical = JSON.stringify(
-    [
-      name,
-      generation(connection),
-      connection.url,
-      connection.auth,
-      connection.auth === "anonymous" ? null : connection.grantEpoch,
-      sorted,
-    ],
+    [name, generation(connection), connection.url, connection.auth, epoch, sorted],
     (_, value) =>
       value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(
@@ -96,13 +91,16 @@ export class RemoteMcpTools {
     let signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(45000)]);
     const url = server.url;
     const client = remoteClient();
-    let invoking = false;
+    let token: string | undefined;
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
       if (!call?.sent) lifetime.abort();
     });
     const transport = remoteTransport(new URL(url), {
       fetch: async (input, init) => {
-        const sending = invoking && init?.method === "POST";
+        const sending =
+          call &&
+          typeof init?.body === "string" &&
+          CallToolRequestSchema.safeParse(JSON.parse(init.body)).success;
         const deadline =
           init?.method === "DELETE"
             ? AbortSignal.timeout(2000)
@@ -112,8 +110,8 @@ export class RemoteMcpTools {
         deadline.throwIfAborted();
         const headers = new Headers(init?.headers);
         if (server.auth !== "anonymous") {
-          const token = await authorize(server, deadline);
-          if (!/^[!-~]{1,8192}$/.test(token)) throw new Error("Invalid credential");
+          if (init?.method !== "DELETE") token = await authorize(server, deadline);
+          if (!token || !/^[!-~]{1,8192}$/.test(token)) throw new Error("Invalid credential");
           headers.set("Authorization", "Bearer " + token);
         }
         deadline.throwIfAborted();
@@ -130,7 +128,6 @@ export class RemoteMcpTools {
       await client.connect(transport, { timeout: 10000 });
       const tools = await readCatalog(client, signal, call?.selection.tool);
       signal.throwIfAborted();
-      invoking = true;
       if (server.url !== url) throw new Error("MCP endpoint changed");
       signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(30000)]);
       return await use(tools, client, signal);
@@ -190,20 +187,13 @@ export class RemoteMcpTools {
             { signal },
           );
           signal.throwIfAborted();
-          return {
-            isError: result.isError === true,
-            content: result.content,
-            structuredContent: result.structuredContent,
-          };
+          const { isError = false, content, structuredContent } = result;
+          return { isError, content, structuredContent };
         } catch (error) {
           // The SDK also uses InvalidParams and InvalidRequest for output validation after dispatch.
-          if (
-            error instanceof McpError &&
-            (error.code === ErrorCode.MethodNotFound ||
-              (!tool.outputSchema &&
-                (error.code === ErrorCode.InvalidParams ||
-                  error.code === ErrorCode.InvalidRequest)))
-          )
+          const rejected = [ErrorCode.MethodNotFound];
+          if (!tool.outputSchema) rejected.push(ErrorCode.InvalidRequest, ErrorCode.InvalidParams);
+          if (error instanceof McpError && rejected.includes(error.code))
             return {
               error: "The server rejected the request. Check the tool name and arguments.",
             } as const;
@@ -235,7 +225,8 @@ export class RemoteMcpTools {
             return stale;
           if (invoke && tool.execution?.taskSupport === "required")
             return { error: "This tool requires MCP tasks, which Rome does not support." } as const;
-          return use(tool, client, signal);
+          const outcome = await use(tool, client, signal);
+          return call && !call.sent ? stale : outcome;
         },
         call,
       );
