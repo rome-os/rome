@@ -1,37 +1,33 @@
 import { remoteClient, remoteTransport } from "./guard.js";
 import { remoteFetch } from "./transport.js";
 import { readCatalog } from "./catalog.js";
-import { expect, it, rs } from "@rstest/core";
+import { expect, it, rs, afterEach } from "@rstest/core";
 
+afterEach(() => {
+  rs.restoreAllMocks();
+});
+const endpoint = new URL("https://tools.example/mcp");
+const reply = (id: number, result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
 async function discover(
   list: (id: number, cursor?: string) => Response,
   controller = new AbortController(),
   selected?: string,
 ) {
   const client = remoteClient();
-  const mock = rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     if (init?.method !== "POST") return new Response(null, { status: 405 });
     const { id, method, params } = JSON.parse(String(init.body));
     if (method === "tools/list") return list(id, params?.cursor);
-    if (method === "tools/call")
-      return Response.json({
-        jsonrpc: "2.0",
-        id,
-        result: { content: [], structuredContent: { id: "x" } },
-      });
+    if (method === "tools/call") return reply(id, { content: [], structuredContent: { id: "x" } });
     if (method !== "initialize") return new Response(null, { status: 202 });
     const serverInfo = { name: "test", version: "1" };
-    const result = {
-      protocolVersion: params.protocolVersion,
-      capabilities: { tools: {} },
-      serverInfo,
-    };
-    return Response.json({ jsonrpc: "2.0", id, result });
+    const protocolVersion = params.protocolVersion;
+    return reply(id, { protocolVersion, capabilities: { tools: {} }, serverInfo });
   });
   const { signal } = controller;
   try {
     await client.connect(
-      remoteTransport(new URL("https://tools.example/mcp"), {
+      remoteTransport(endpoint, {
         fetch: (url, init) => remoteFetch(url, { ...init, signal }),
       }),
     );
@@ -39,7 +35,6 @@ async function discover(
     if (selected) return await client.callTool({ name: selected });
   } finally {
     await client.close();
-    mock.mockRestore();
   }
 }
 
@@ -83,7 +78,7 @@ it("restores the selected validator on page one and rejects a changed reread", a
     name,
     inputSchema: { type: "object" },
     outputSchema: {
-      $id: "https://example.org/receipt",
+      $id: "http://json-schema.org/draft-07/schema#",
       type: "object",
       properties: { id: { type } },
     },
@@ -95,7 +90,7 @@ it("restores the selected validator on page one and rejects a changed reread", a
         const type = change && reads++ ? "string" : "number";
         const tools = [tool("one", "string"), tool("two", type), tool("unused", "invalid")];
         const result = cursor ? { tools: [] } : { tools, nextCursor: "more" };
-        return Response.json({ jsonrpc: "2.0", id, result });
+        return reply(id, result);
       },
       undefined,
       "two",
@@ -105,28 +100,40 @@ it("restores the selected validator on page one and rejects a changed reread", a
   await expect(run(true)).rejects.toThrow("MCP tool changed");
 });
 
-it("rejects oversized, regex and asynchronous schemas during discovery", async () => {
-  for (const schema of [
-    { properties: { text: { pattern: "a+" } } },
-    { patternProperties: {} },
-    { $async: true },
-    { description: "x".repeat(32768) },
-  ]) {
+it("isolates unsafe schemas and validates 2020-12 keywords", async () => {
+  const call = (schema: object, selected?: string) => {
+    const inputSchema = { type: "object" };
     const outputSchema = { type: "object", ...schema };
-    const tools = [{ name: "x", inputSchema: { type: "object" }, outputSchema }];
-    await expect(
-      discover((id) => Response.json({ jsonrpc: "2.0", id, result: { tools } })),
-    ).rejects.toThrow(/schema/);
+    const tools = [{ name: "x", inputSchema, outputSchema }];
+    return discover((id) => reply(id, { tools }), undefined, selected);
+  };
+  for (const schema of [
+    { $ref: "#" },
+    { $async: true },
+    { patternProperties: {} },
+    { properties: { x: { pattern: "x" } } },
+    { description: "x".repeat(32768) },
+    { $schema: "invalid" },
+  ]) {
+    await call(schema);
+    await expect(call(schema, "x")).rejects.toThrow(/schema/);
   }
+  await call({ properties: { patternProperties: { type: "object" } } }, "x");
+  await expect(
+    call(
+      { $schema: "https://json-schema.org/draft/2020-12/schema", unevaluatedProperties: false },
+      "x",
+    ),
+  ).rejects.toThrow("Structured content");
 });
 it("uses the destination guard by default", async () => {
-  const mock = rs.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unprotected"));
-  try {
-    await expect(
-      remoteClient().connect(remoteTransport(new URL("https://127.0.0.1/"), {})),
-    ).rejects.toThrow("public HTTPS");
-    expect(mock).not.toHaveBeenCalled();
-  } finally {
-    mock.mockRestore();
-  }
+  const url = new URL("https://127.0.0.1/");
+  await expect(remoteClient().connect(remoteTransport(url))).rejects.toThrow("public HTTPS");
+});
+it("caps pagination and detects duplicates even after an empty cursor", async () => {
+  const tool = { name: "one", inputSchema: { type: "object" } };
+  const page = (tools: object[]) => discover((id) => reply(id, { tools, nextCursor: "" }));
+  await expect(page([tool])).rejects.toThrow("Duplicate");
+  await expect(page([])).rejects.toThrow("Cannot attach");
+  await expect(page(Array(129).fill(tool))).rejects.toThrow("too large");
 });

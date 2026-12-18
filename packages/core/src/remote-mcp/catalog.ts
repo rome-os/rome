@@ -1,3 +1,4 @@
+import { prepare } from "./guard.js";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { isDeepStrictEqual } from "node:util";
@@ -31,6 +32,8 @@ export async function readCatalog(client: Client, signal: AbortSignal, selected?
         const page = await list(earlier.cursor);
         if (!isDeepStrictEqual(page.tools, earlier.tools)) throw new Error("MCP tool changed");
       }
+      const output = tools.find((t) => t.name === selected)?.outputSchema;
+      if (output) prepare(output);
       return tools;
     }
   }
