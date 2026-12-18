@@ -126,7 +126,7 @@ describe("subscribeGithubWebhook", () => {
     expect(client.calls[1].input?.config.url).toBe(RELAY_URL);
   });
 
-  it("reuses one relay hook and deletes duplicate relay and legacy hooks", async () => {
+  it("migrates the direct hook without overlapping an existing relay subscription", async () => {
     const client = makeClient([
       hook(1, RELAY_URL, ["push"]),
       hook(2, RELAY_URL, ["issues"]),
@@ -137,18 +137,156 @@ describe("subscribeGithubWebhook", () => {
       client,
       relayDepositUrl: RELAY_URL,
       legacyInstanceUrl: LEGACY_URL,
-      requestedEvents: ["pull_request"],
+      requestedEvents: ["release", "issues"],
       secret: "secret",
     });
 
     expect(result).toMatchObject({
       hookId: 1,
       migrated: true,
-      deletedDuplicates: 2,
-      events: ["push", "pull_request"],
+      deletedDuplicates: 1,
+      events: ["push", "issues", "pull_request", "release"],
     });
-    expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete", "delete"]);
-    expect(client.calls.slice(2).map((c) => c.hookId)).toEqual([2, 3]);
+    expect(client.calls[1].input?.events).toEqual(["push", "pull_request", "release"]);
+    expect(client.calls[2]).toMatchObject({
+      op: "update",
+      hookId: 2,
+      input: { events: ["issues"], config: { content_type: "json", secret: "secret" } },
+    });
+    expect(client.calls.slice(3)).toEqual([{ op: "delete", hookId: 3 }]);
+  });
+
+  it("keeps a wildcard during direct hook migration without adopting unrelated hooks", async () => {
+    const client = makeClient([
+      hook(1, RELAY_URL),
+      hook(2, LEGACY_URL, ["*"]),
+      hook(3, "https://other.example/hook"),
+    ]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: LEGACY_URL,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["*"]);
+    expect(client.calls[1].input?.events).toEqual(["*"]);
+    expect(client.calls.slice(2)).toEqual([{ op: "delete", hookId: 2 }]);
+  });
+
+  it("leaves inactive duplicates and foreign hooks out of the active event set", async () => {
+    const client = makeClient([
+      hook(1, RELAY_URL),
+      { ...hook(2, LEGACY_URL, ["*"]), active: false },
+      hook(3, "https://other.example/hook", ["issues"]),
+    ]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: LEGACY_URL,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["push", "release"]);
+  });
+
+  it("keeps the subscriptions of the relay it reactivates", async () => {
+    const client = makeClient([{ ...hook(1, RELAY_URL, ["issues"]), active: false }]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: null,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["issues", "release"]);
+  });
+
+  it("adds only the missing event when existing relays have disjoint events", async () => {
+    const client = makeClient([hook(1, RELAY_URL), hook(2, RELAY_URL, ["issues"])]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: null,
+      requestedEvents: ["issues", "release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["push", "issues", "release"]);
+    expect((await client.listHooks()).map((h) => h.events)).toEqual([
+      ["push", "release"],
+      ["issues"],
+    ]);
+  });
+
+  it("keeps the first relay's events when a second relay covers everything", async () => {
+    const client = makeClient([hook(1, RELAY_URL), hook(2, RELAY_URL, ["*"])]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: null,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["*"]);
+    expect(client.calls.slice(1).map((c) => c.input?.events)).toEqual([["push"], ["*"]]);
+  });
+
+  it("keeps the direct hook if a secondary relay cannot be signed", async () => {
+    const client = makeClient([
+      hook(1, RELAY_URL),
+      hook(2, RELAY_URL, ["issues"]),
+      hook(3, LEGACY_URL, ["issues"]),
+    ]);
+    const update = client.updateHook;
+    client.updateHook = async (id, input) => {
+      if (id === 2) throw new Error("cannot sign");
+      return update(id, input);
+    };
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        relayDepositUrl: RELAY_URL,
+        legacyInstanceUrl: LEGACY_URL,
+        requestedEvents: ["release"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow("cannot sign");
+    expect((await client.listHooks()).map((h) => h.id)).toEqual([1, 2, 3]);
+  });
+
+  it("leaves both relays intact when GitHub rejects overlapping events", async () => {
+    const original = [hook(1, RELAY_URL), hook(2, RELAY_URL, ["issues"])];
+    const client = makeClient(original);
+    client.updateHook = async () => {
+      throw Object.assign(new Error("Invalid event"), { status: 422 });
+    };
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        relayDepositUrl: RELAY_URL,
+        legacyInstanceUrl: null,
+        requestedEvents: ["release"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow(/Invalid event.*Webhooks/);
+    expect(await client.listHooks()).toEqual(original);
+  });
+
+  it("keeps both routes if GitHub rejects a mixed migration", async () => {
+    const client = makeClient([hook(1, RELAY_URL), hook(2, LEGACY_URL, ["issues"])]);
+    client.updateHook = async () => {
+      throw Object.assign(new Error("refused"), { status: 422 });
+    };
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        relayDepositUrl: RELAY_URL,
+        legacyInstanceUrl: LEGACY_URL,
+        requestedEvents: ["release"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow("refused");
+    expect(client.calls).toEqual([{ op: "list" }]);
   });
 
   it("falls back to delete-then-create for non-retryable legacy update failures", async () => {

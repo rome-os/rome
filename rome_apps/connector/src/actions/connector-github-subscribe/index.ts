@@ -24,7 +24,6 @@ import {
 } from "../github-hook-client.js";
 import { ensureGithubAppWatch } from "../../watch/adapters/github/app-watch.js";
 import { isNonRetryableUpdateFailure, unionGithubEvents } from "./github-webhook-helpers.js";
-import { hasLegacyWebhook, migrateLegacyWebhook } from "./legacy-webhook-migration.js";
 
 export { unionGithubEvents } from "./github-webhook-helpers.js";
 
@@ -89,27 +88,17 @@ export async function subscribeGithubWebhook(
     },
   });
 
-  if (hasLegacyWebhook({ hooks, legacyInstanceUrl: input.legacyInstanceUrl })) {
-    const migrated = await migrateLegacyWebhook({
-      client: input.client,
-      hooks,
-      legacyInstanceUrl: input.legacyInstanceUrl,
-      relayDepositUrl: input.relayDepositUrl,
-      requestedEvents: input.requestedEvents,
-      secret: input.secret,
-    });
-    return {
-      hookId: migrated.hookId,
-      events: migrated.events,
-      created: migrated.created,
-      migrated: true,
-      deletedDuplicates: migrated.deletedDuplicates,
-    };
-  }
-
+  // Prefer the relay and migrate only direct hooks. GitHub requires
+  // separate hooks with the same configuration to have disjoint events.
   const relayHooks = hooks.filter((hook) => hook.config?.url === input.relayDepositUrl);
-
-  if (relayHooks.length === 0) {
+  const legacyHooks = hooks.filter(
+    (hook) =>
+      input.legacyInstanceUrl &&
+      input.legacyInstanceUrl !== input.relayDepositUrl &&
+      hook.config?.url === input.legacyInstanceUrl,
+  );
+  const [canonical, ...duplicates] = [...relayHooks, ...legacyHooks];
+  if (!canonical) {
     const created = await input.client.createHook(mutation(input.requestedEvents));
     return {
       hookId: created.id,
@@ -120,15 +109,37 @@ export async function subscribeGithubWebhook(
     };
   }
 
-  const canonical = relayHooks[0];
-  const nextEvents = unionGithubEvents(canonical.events, input.requestedEvents);
+  const migrated = legacyHooks.length > 0;
+  const existing = [canonical, ...duplicates].flatMap((hook) =>
+    hook !== canonical && hook.active === false ? [] : (hook.events ?? []),
+  );
+  const nextEvents = unionGithubEvents(existing, input.requestedEvents);
+  const secondary = relayHooks.slice(1).filter((h) => h.active !== false && h.events?.length);
+  const covered = new Set(secondary.flatMap((h) => h.events!));
+  const onCanonical = unionGithubEvents(
+    canonical.events,
+    covered.has("*") ? [] : nextEvents.filter((event) => !covered.has(event)),
+  );
+  const obsolete = legacyHooks.filter((h) => h.id !== canonical.id);
   let hookId = canonical.id;
   let created = false;
   try {
-    const updated = await input.client.updateHook(canonical.id, mutation(nextEvents));
+    const updated = await input.client.updateHook(canonical.id, mutation(onCanonical));
     hookId = updated.id;
+    // A matching URL alone does not mean the secondary signs its deliveries.
+    // Refresh it before retiring any direct hook that covers the same events.
+    for (const hook of secondary) await input.client.updateHook(hook.id, mutation(hook.events!));
   } catch (err) {
-    if (!isNonRetryableUpdateFailure(err)) throw err;
+    // GitHub can reject overlapping events on identical relay URLs. Deleting
+    // one hook and retrying the same union risks losing its subscriptions.
+    if (relayHooks.length > 1 && (err as { status?: unknown } | null)?.status === 422) {
+      const reason = err instanceof Error ? err.message : "Validation failed";
+      throw new Error(
+        `GitHub refused the subscription. ${reason}. Check event names and overlapping relay events in Settings → Webhooks. No hook was deleted.`,
+        { cause: err },
+      );
+    }
+    if (duplicates.length > 0 || !isNonRetryableUpdateFailure(err)) throw err;
     await input.client.deleteHook(canonical.id);
     try {
       const replacement = await input.client.createHook(mutation(nextEvents));
@@ -136,26 +147,18 @@ export async function subscribeGithubWebhook(
       created = true;
     } catch (createErr) {
       const message = createErr instanceof Error ? createErr.message : String(createErr);
+      if (migrated)
+        throw new Error(
+          `GitHub webhook migration deleted legacy hook ${canonical.id} but failed to create the relay hook: ${message}`,
+        );
       throw new Error(
         `GitHub webhook update deleted relay hook ${canonical.id} but failed to create the replacement relay hook: ${message}`,
       );
     }
   }
 
-  let deletedDuplicates = 0;
-  for (const hook of relayHooks) {
-    if (hook.id === canonical.id) continue;
-    await input.client.deleteHook(hook.id);
-    deletedDuplicates += 1;
-  }
-
-  return {
-    hookId,
-    events: nextEvents,
-    created,
-    migrated: false,
-    deletedDuplicates,
-  };
+  for (const hook of obsolete) await input.client.deleteHook(hook.id);
+  return { hookId, events: nextEvents, created, migrated, deletedDuplicates: obsolete.length };
 }
 
 /** What every GitHub hook call needs: the guardian's token and where Rome's
