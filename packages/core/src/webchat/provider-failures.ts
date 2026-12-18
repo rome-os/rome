@@ -991,9 +991,9 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
 
   /**
    * A usage limit that has reset ends its incident: the notice reads as one
-   * line, and the next limit opens a notice of its own. It has reset once the
-   * provider reads available again after the latest reset time its notice or
-   * its tasks' cards hold. A limit with no known reset time, such as one on a
+   * line, and the next limit opens a notice of its own. It has reset once a
+   * usage read shows the provider available after the latest reset time its
+   * notice or its tasks' cards hold. A limit with no known reset time, such as one on a
    * key billed per use, ends only when every task's card settles. A task's
    * card stays open until a turn of its chat runs.
    */
@@ -1046,9 +1046,12 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     if (provider !== "anthropic" && provider !== "openai") return;
     const report = deps.accounts.read()[provider];
     if (report?.state === "available") {
-      void endLimits(provider).catch((error: unknown) =>
-        log.warn("provider outages could not end", { error: String(error) }),
-      );
+      // Only a usage read says a limit is over: a lookup that failed reads available too.
+      if (report.usage && !report.usage.error) {
+        void endLimits(provider).catch((error: unknown) =>
+          log.warn("provider outages could not end", { error: String(error) }),
+        );
+      }
       return;
     }
     const until = report?.state === "usage_limit_reached" ? report.usageLimitUntil : undefined;

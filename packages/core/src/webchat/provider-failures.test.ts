@@ -1183,6 +1183,11 @@ describe("unattended chats", () => {
   });
 
   const past = () => new Date(Date.now() - 60_000).toISOString();
+  /** Available, as a usage read that worked shows it. */
+  const readAvailable = (error?: string) => ({
+    ...reportOf("available"),
+    usage: { checkedAt: new Date().toISOString(), source: "test", ...(error ? { error } : {}) },
+  });
   const tasks = () => ({
     a: { triggerKind: "concierge" },
     b: { triggerKind: "concierge" },
@@ -1196,7 +1201,7 @@ describe("unattended chats", () => {
     };
     const h = harness(tasks(), reports);
     await h.fail("a", quota);
-    reports.anthropic = reportOf("available");
+    reports.anthropic = readAvailable();
     await h.accountChanged("anthropic");
     expect(h.notice()?.resolved).toMatchObject({ by: "recovered", continued: false });
     expect(h.notice()?.chatIds).toEqual(["a"]);
@@ -1223,7 +1228,7 @@ describe("unattended chats", () => {
     const h = harness(tasks(), reports);
     await h.fail("a", quota);
     // A read that started before the refusal, or one that could not read the usage.
-    reports.anthropic = reportOf("available");
+    reports.anthropic = readAvailable();
     await h.accountChanged("anthropic");
     await h.fail("b", quota);
     expect(h.notice()?.resolved).toBeUndefined();
@@ -1240,7 +1245,7 @@ describe("unattended chats", () => {
     await h.fail("a", quota);
     // The same task then stops on ChatGPT, whose limit resets later.
     await h.fail("a", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
-    reports.anthropic = reportOf("available");
+    reports.anthropic = readAvailable();
     await h.accountChanged("anthropic");
     const notices = [...h.messages.values()]
       .filter((message) => message.chatId === "main")
@@ -1249,6 +1254,21 @@ describe("unattended chats", () => {
       ["anthropic", "recovered"],
       ["openai", undefined],
     ]);
+  });
+
+  it("keeps a notice past its estimated reset while the usage cannot be read", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached", {}, past()),
+      openai: reportOf("available"),
+    };
+    const h = harness(tasks(), reports);
+    await h.fail("a", quota);
+    reports.anthropic = readAvailable("usage lookup timed out");
+    await h.accountChanged("anthropic");
+    expect(h.notice()?.resolved).toBeUndefined();
+    reports.anthropic = readAvailable();
+    await h.accountChanged("anthropic");
+    expect(h.notice()?.resolved).toMatchObject({ by: "recovered" });
   });
 
   it("keeps a limit with no known reset time until its cards settle, as on a key billed per use", async () => {
@@ -1272,7 +1292,7 @@ describe("unattended chats", () => {
     const h = harness(tasks(), reports, { rewriteThrows: () => throws });
     throws = false;
     await h.fail("a", quota);
-    reports.anthropic = reportOf("available");
+    reports.anthropic = readAvailable();
     throws = true;
     await h.accountChanged("anthropic");
     expect(h.notice()?.resolved).toBeUndefined();
@@ -1290,7 +1310,7 @@ describe("unattended chats", () => {
     };
     const before = harness(tasks(), reports);
     await before.fail("a", quota);
-    reports.anthropic = reportOf("available");
+    reports.anthropic = readAvailable();
     const after = harness(tasks(), reports, { settings: before.settings });
     await flush();
     expect(after.settings.get(PROVIDER_OUTAGES_SETTING_KEY)).toHaveLength(1);
