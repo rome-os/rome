@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { link, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isMap, isNode, isScalar, parseDocument } from "yaml";
 import { createLogger } from "../logger.js";
@@ -36,27 +37,30 @@ being sent.
 ## Never
 `;
 
-/** Whether the front matter opts in. Missing, invalid or any other value is off. */
-function sendOn(lines: string[]): boolean {
-  if (lines[0] !== "---") return false;
+/** Whether the front matter opts in, or undefined when it is missing or invalid. */
+function frontMatterSend(lines: string[]): boolean | undefined {
+  if (lines[0] !== "---") return undefined;
   const end = lines.indexOf("---", 1);
   if (end === -1) {
     log.warn("malformed voice terms; continuing without terms");
-    return false;
+    return undefined;
   }
   try {
     const document = parseDocument(lines.slice(1, end).join("\n"));
     if (document.errors.length || document.warnings.length || !isMap(document.contents)) {
       log.warn("malformed voice terms; continuing without terms");
-      return false;
+      return undefined;
     }
     const send = document.get("send");
     return send === true || (typeof send === "string" && /^(on|true|yes)$/i.test(send));
   } catch {
     log.warn("malformed voice terms; continuing without terms");
-    return false;
+    return undefined;
   }
 }
+
+/** Missing, invalid or any other value is off. */
+const sendOn = (lines: string[]) => frontMatterSend(lines) === true;
 
 /** Returns only opted-in, filtered terms, with Mine before Learned. Invalid files yield no terms. */
 export function parseVoiceTerms(markdown: string): string[] {
@@ -146,29 +150,69 @@ export function withVoiceTermsSend(markdown: string | null, send: boolean): stri
   return markdown.slice(0, from + range[0]) + text + ending + markdown.slice(from + range[1]);
 }
 
+const readIfPresent = (file: string) =>
+  readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+
 /** Whether the guardian has turned the terms on, and whether the file exists yet. */
 export async function readVoiceTermsSend(
   file = voiceTermsFile(),
 ): Promise<{ send: boolean; exists: boolean }> {
-  const markdown = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  const markdown = await readIfPresent(file);
   if (markdown === null) return { send: false, exists: false };
   return { send: sendOn(markdown.replace(/\r\n/g, "\n").split("\n")), exists: true };
 }
 
+// Saves run one at a time, so none reads a file another is replacing.
+let saving: Promise<unknown> = Promise.resolve();
+function queued<T>(task: () => Promise<T>): Promise<T> {
+  const run = saving.then(task);
+  saving = run.catch(() => {});
+  return run;
+}
+
 /**
- * Sets the `send` line, creating the file from the template when there is none.
- * False when the front matter is invalid, leaving the file unchanged.
+ * Writes `text` beside `file`, then puts it in place whole, so a reader never
+ * sees a half-written list. `link` puts it only where there is no file yet.
  */
-export async function saveVoiceTermsSend(send: boolean, file = voiceTermsFile()): Promise<boolean> {
-  const markdown = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
+async function writeWhole(file: string, text: string, put: typeof rename | typeof link) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, text);
+    await put(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+/**
+ * Sets the `send` value, creating the file from the template when there is
+ * none. False, leaving the file unchanged, when the front matter is invalid,
+ * the file is empty (another writer may be partway through it), or the result
+ * would not read back as `send`.
+ */
+export function saveVoiceTermsSend(send: boolean, file = voiceTermsFile()): Promise<boolean> {
+  return queued(async () => {
+    const markdown = await readIfPresent(file);
+    if (markdown === "") return false;
+    const next = withVoiceTermsSend(markdown, send);
+    // Valid front matter that reads back as asked, or nothing is written.
+    if (next === null || frontMatterSend(next.replace(/\r\n/g, "\n").split("\n")) !== send)
+      return false;
+    if (next !== markdown) await writeWhole(file, next, rename);
+    return true;
   });
-  const next = withVoiceTermsSend(markdown, send);
-  if (next === null) return false;
-  if (next !== markdown) await writeFile(file, next);
-  return true;
+}
+
+/** Creates the file from the template, with the list off, unless it exists. */
+export function createVoiceTermsFile(file = voiceTermsFile()): Promise<void> {
+  return queued(async () => {
+    try {
+      await writeWhole(file, VOICE_TERMS_TEMPLATE, link);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  });
 }

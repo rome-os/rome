@@ -57,11 +57,13 @@ export function VoiceTermsRow() {
     onSuccess: (setting) => patchQueries<VoiceTermsSetting>(client, termsKey, () => setting),
   });
 
-  const send = mutation.isPending ? mutation.variables.send : query.data?.send;
-  // The file must exist before Memory can open it, so Edit creates it with the list off.
+  const pending = mutation.isPending ? mutation.variables : undefined;
+  const send = pending && "send" in pending ? pending.send : query.data?.send;
+  // The file must exist before Memory can open it, so Edit creates it with the
+  // list off. One another tab made meanwhile keeps its setting.
   const edit = () => {
     if (query.data?.exists) navigate(TERMS_FILE_ROUTE);
-    else mutation.mutate({ send: false }, { onSuccess: () => navigate(TERMS_FILE_ROUTE) });
+    else mutation.mutate({ create: true }, { onSuccess: () => navigate(TERMS_FILE_ROUTE) });
   };
   const error = mutation.error ?? query.error;
 

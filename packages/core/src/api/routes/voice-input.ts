@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { type VoiceTermsSetting, voiceTermsSettingUpdateSchema } from "@rome/api-types/voice-input";
 import type { ApiDeps } from "../deps.js";
 import { NO_VOICE_INPUT } from "../../voice-input/index.js";
-import { readVoiceTermsSend, saveVoiceTermsSend } from "../../voice-input/voice-terms.js";
+import {
+  createVoiceTermsFile,
+  readVoiceTermsSend,
+  saveVoiceTermsSend,
+} from "../../voice-input/voice-terms.js";
 
 export function voiceInputRoutes(
   deps: Pick<ApiDeps, "voiceInput">,
@@ -19,10 +23,15 @@ export function voiceInputRoutes(
 
   app.put("/voice-input/terms", async (c) => {
     const parsed = voiceTermsSettingUpdateSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: "Send true or false" }, 400);
-    if (!(await saveVoiceTermsSend(parsed.data.send, termsFile))) {
+    if (!parsed.success) return c.json({ error: "Send true or false, or create: true" }, 400);
+    // Edit only needs a file to open: one made meanwhile keeps its setting.
+    if ("create" in parsed.data) await createVoiceTermsFile(termsFile);
+    else if (!(await saveVoiceTermsSend(parsed.data.send, termsFile))) {
       return c.json(
-        { error: "voice-terms.md has invalid front matter. Fix it in Memory, then try again." },
+        {
+          error:
+            "Couldn't change voice-terms.md. Check its front matter in Memory, then try again.",
+        },
         409,
       );
     }

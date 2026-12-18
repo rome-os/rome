@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import {
+  createVoiceTermsFile,
   MAX_VOICE_TERMS,
   MAX_VOICE_TERM_CHARS,
   MAX_VOICE_TERMS_CHARS,
@@ -243,6 +244,68 @@ describe("voice terms switch", () => {
       expect(await readVoiceTermsSend(file)).toEqual({ send: false, exists: true });
       expect(await saveVoiceTermsSend(false, file)).toBe(false);
       expect(await readFile(file, "utf8")).toBe(broken);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a result that would not read back as asked, and an empty file", async () => {
+    expect(withVoiceTermsSend("---\n{title: mine}\n---\n", true)).not.toBeNull();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    try {
+      for (const kept of ["---\n{title: mine}\n---\n## Mine\n- Soniox\n", ""]) {
+        for (const send of [true, false]) {
+          await writeFile(file, kept);
+          expect(await saveVoiceTermsSend(send, file)).toBe(false);
+          expect(await readFile(file, "utf8")).toBe(kept);
+        }
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the list whole through overlapping saves", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    const body = "# Voice terms\n## Mine\n- Soniox\n## Learned\n- Paraformer\n";
+    try {
+      await writeFile(file, `---\nsend: off\n---\n${body}`);
+      const saves = Array.from({ length: 40 }, (_, i) => saveVoiceTermsSend(i % 2 === 0, file));
+      expect(await Promise.all(saves)).toEqual(saves.map(() => true));
+      expect(await readFile(file, "utf8")).toBe(`---\nsend: off\n---\n${body}`);
+      expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("goes on saving after a failed save, leaving no temporary file", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    try {
+      await mkdir(file);
+      await expect(saveVoiceTermsSend(true, file)).rejects.toThrow();
+      await rm(file, { recursive: true });
+      expect(await saveVoiceTermsSend(true, file)).toBe(true);
+      expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("creates the file off only when there is none", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    try {
+      await createVoiceTermsFile(file);
+      expect(await readFile(file, "utf8")).toBe(VOICE_TERMS_TEMPLATE);
+      const on = "---\nsend: on\n---\n## Mine\n- Soniox\n";
+      await writeFile(file, on);
+      await createVoiceTermsFile(file);
+      expect(await readFile(file, "utf8")).toBe(on);
+      expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -36,7 +36,8 @@ function serve(initial: { send: boolean; exists: boolean }, saveStatus = 200) {
     if (method === "PUT") {
       if (saveStatus !== 200)
         return Response.json({ error: "voice-terms.md is broken" }, { status: saveStatus });
-      setting = { send: body.send, exists: true };
+      // Edit's create keeps a file that is already there.
+      setting = "create" in body ? { ...setting, exists: true } : { send: body.send, exists: true };
     }
     return Response.json(setting);
   }) as typeof fetch);
@@ -76,7 +77,25 @@ describe("the voice terms row in Settings", () => {
     await waitFor(() =>
       expect(screen.getByTestId("where").textContent).toBe("/memory/voice-terms.md"),
     );
-    expect(calls).toContainEqual({ method: "PUT", body: { send: false } });
+    expect(calls).toContainEqual({ method: "PUT", body: { create: true } });
+  });
+
+  it("keeps the list on when another tab made the file before Edit", async () => {
+    const calls = serve({ send: false, exists: false });
+    const user = userEvent.setup();
+    const edit = screen.getByRole("button", { name: "Edit voice terms" });
+    await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
+    // Another tab turns the list on, which creates the file.
+    await fetch("/api/voice-input/terms", { method: "PUT", body: JSON.stringify({ send: true }) });
+    await user.click(edit);
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe("/memory/voice-terms.md"),
+    );
+    expect(calls.filter((call) => call.method === "PUT")).toEqual([
+      { method: "PUT", body: { send: true } },
+      { method: "PUT", body: { create: true } },
+    ]);
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 
   it("opens an existing file without saving anything", async () => {
