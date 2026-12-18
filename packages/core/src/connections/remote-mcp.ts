@@ -3,10 +3,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
-async function* pages(client: Client) {
+const operationMs = 60_000;
+
+function requestOptions(expiresAt: number) {
+  // Aborting fetch alone leaves the SDK waiting for a streamed reply.
+  const timeout = Math.ceil(expiresAt - performance.now());
+  if (timeout <= 0) throw new Error("MCP operation timed out");
+  return { timeout };
+}
+
+async function* pages(client: Client, expiresAt: number) {
   let cursor: string | undefined;
   for (let page = 0; page < 100; page++) {
-    const { tools, nextCursor } = await client.listTools({ cursor });
+    const { tools, nextCursor } = await client.listTools({ cursor }, requestOptions(expiresAt));
     yield tools;
     if (nextCursor === undefined) return;
     cursor = nextCursor;
@@ -22,21 +31,28 @@ export function remoteMcp(endpoint: string, bearer?: string) {
   }
   if (bearer !== undefined && !bearer.trim()) throw new Error("Empty MCP bearer token");
 
-  async function session<T>(use: (client: Client) => Promise<T>) {
+  async function session<T>(use: (client: Client, expiresAt: number) => Promise<T>) {
     const client = new Client({ name: "rome", version: "1" });
-    const deadline = AbortSignal.timeout(60_000);
+    const expiresAt = performance.now() + operationMs;
+    const deadline = AbortSignal.timeout(operationMs);
     const transport = new StreamableHTTPClientTransport(url, {
       requestInit: { headers: bearer ? { Authorization: `Bearer ${bearer}` } : undefined },
       fetch: (input, init) =>
         fetch(input, {
           ...init,
           redirect: "error",
-          signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline,
+          // Either signal can already be aborted when the SDK sends DELETE.
+          signal:
+            init?.method === "DELETE"
+              ? AbortSignal.timeout(2_000)
+              : init?.signal
+                ? AbortSignal.any([init.signal, deadline])
+                : deadline,
         }),
     });
     try {
-      await client.connect(transport);
-      return await use(client);
+      await client.connect(transport, requestOptions(expiresAt));
+      return await use(client, expiresAt);
     } finally {
       // Cleanup failure says nothing about the outcome of a write.
       await transport.terminateSession().catch(() => {});
@@ -46,9 +62,9 @@ export function remoteMcp(endpoint: string, bearer?: string) {
 
   return {
     listTools: () =>
-      session(async (client) => {
+      session(async (client, expiresAt) => {
         const catalog: Tool[] = [];
-        for await (const tools of pages(client)) catalog.push(...tools);
+        for await (const tools of pages(client, expiresAt)) catalog.push(...tools);
         return catalog;
       }),
     async callTool(name: string, args: Record<string, unknown>) {
@@ -56,10 +72,11 @@ export function remoteMcp(endpoint: string, bearer?: string) {
       if (!isDeepStrictEqual(args, snapshot))
         throw new Error("MCP arguments must round-trip through JSON");
       const params = { name, arguments: snapshot };
-      return session(async (client) => {
-        for await (const tools of pages(client)) {
+      return session(async (client, expiresAt) => {
+        for await (const tools of pages(client, expiresAt)) {
           // The SDK keeps output validators only for the last page it listed.
-          if (tools.some((tool) => tool.name === name)) return client.callTool(params);
+          if (tools.some((tool) => tool.name === name))
+            return client.callTool(params, undefined, requestOptions(expiresAt));
         }
         throw new Error("Tool missing from MCP catalog");
       });
