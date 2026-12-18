@@ -152,6 +152,12 @@ const PAIRINGS: Pairing[] = [
   { fg: "primary-text", bg: "background", min: AA_TEXT, why: "link ink on the canvas" },
   { fg: "primary-text", bg: "surface", min: AA_TEXT, why: "markdown links in messages" },
   { fg: "primary-text", bg: "surface-elevated", min: AA_TEXT, why: "link ink in popovers" },
+  {
+    fg: "primary-text",
+    bg: "surface-muted",
+    min: AA_TEXT,
+    why: "markdown links in a received bubble",
+  },
 
   // `brand` carrying text rather than a fill. `text-brand` paints the project
   // dashboard's retry action and search matches, the file pane's folder icons,
@@ -249,6 +255,7 @@ const PAIRING_IDS = [
   "primary-text/background",
   "primary-text/surface",
   "primary-text/surface-elevated",
+  "primary-text/surface-muted",
   "brand/background",
   "brand/surface",
   "primary-foreground/primary",
@@ -299,6 +306,11 @@ const KNOWN_FAILURE_ISSUE = "https://github.com/amantru/rome-internal/issues/216
 type KnownFailure = { pair: string; why: string; measured: Record<string, number> };
 
 const KNOWN_FAILURES: KnownFailure[] = [
+  {
+    pair: "primary-text/surface-muted",
+    why: "First measured when links in a received bubble joined the roster. Ember and Ash moved their link to Ember Ink to clear it; the pastel themes' link is their accent's 550 step, and moving it to 600 changes how each accent reads as text.",
+    measured: { "sky/light": 4.36, "mint/light": 4.44 },
+  },
   {
     pair: "muted-foreground/surface-muted",
     why: "Muted ink clears AA on the canvas and on cards but not on the muted fill, which sits a step darker. Fixing it moves either the ink (darkening the whole tier) or the fill (collapsing it toward the canvas).",

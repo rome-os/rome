@@ -426,7 +426,7 @@ private struct DrawerItem<Icon: View>: View {
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Palette.elevated)
+                        .fill(Palette.drawerSelected)
                         .softElevation(radius: 14)
                 }
             }
@@ -507,7 +507,7 @@ private struct TopicItem: View {
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Palette.elevated)
+                        .fill(Palette.drawerSelected)
                         .softElevation(radius: 14)
                 } else {
                     // In the drawer's own color: a row moving past another hides it.
@@ -616,7 +616,7 @@ private struct PinCorner: View {
             .romeFont(7, .semibold)
             .foregroundStyle(Palette.sub)
             .frame(width: 12, height: 12)
-            .background(selected ? Palette.elevated : Palette.drawer, in: Circle())
+            .background(selected ? Palette.drawerSelected : Palette.drawer, in: Circle())
             .accessibilityHidden(true)
     }
 }

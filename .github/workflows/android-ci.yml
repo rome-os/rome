@@ -10,11 +10,13 @@ on:
   pull_request:
     paths:
       - "android/**"
+      - "packages/design-tokens/**"
       - ".github/workflows/android-ci.yml"
   push:
     branches: [main]
     paths:
       - "android/**"
+      - "packages/design-tokens/**"
       - ".github/workflows/android-ci.yml"
   workflow_dispatch:
 

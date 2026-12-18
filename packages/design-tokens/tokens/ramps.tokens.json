@@ -1,0 +1,192 @@
+{
+  "ramp": {
+    "$description": "The hue ramps every theme carries. A theme with no opinion about a hue still carries it: the scale is the same set of names under every theme, so any semantic token can be re-pointed without adding a primitive. A theme picks a variant with `$extends`.",
+    "$type": "color",
+    "red": {
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.04, 27] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.94, 0.06, 27] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.86, 0.08, 27] } },
+      "250": { "$value": { "colorSpace": "oklch", "components": [0.85, 0.13, 27] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.7, 0.2, 27] } },
+      "400": { "$value": { "colorSpace": "oklch", "components": [0.58, 0.245, 27] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.18, 27] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.4, 0.12, 27] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.32, 0.09, 27] } },
+      "800": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.07, 27] } }
+    },
+    "amber": {
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.05, 80] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.94, 0.07, 80] } },
+      "150": { "$value": { "colorSpace": "oklch", "components": [0.88, 0.12, 80] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.86, 0.09, 80] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.82, 0.14, 80] } },
+      "400": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.15, 80] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.11, 80] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.36, 0.09, 80] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.3, 0.07, 80] } }
+    },
+    "blue": {
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.04, 250] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.86, 0.08, 250] } },
+      "150": { "$value": { "colorSpace": "oklch", "components": [0.85, 0.13, 250] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.7, 0.17, 250] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.62, 0.18, 250] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.16, 250] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.42, 0.11, 250] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.28, 0.06, 250] } }
+    },
+    "blue-indigo": {
+      "$description": "Blue rotated toward indigo (hue 270): Sky's, so the informational blue stays apart from the sky-blue brand. Same lightness and chroma steps.",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.04, 270] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.86, 0.08, 270] } },
+      "150": { "$value": { "colorSpace": "oklch", "components": [0.85, 0.13, 270] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.7, 0.17, 270] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.62, 0.18, 270] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.16, 270] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.42, 0.11, 270] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.28, 0.06, 270] } }
+    },
+    "green-cool": {
+      "$description": "A cool green at hue 150: Slate's, and the deep end of Ember's and Ash's.",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.05, 150] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.86, 0.09, 150] } },
+      "150": { "$value": { "colorSpace": "oklch", "components": [0.85, 0.13, 150] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.72, 0.16, 150] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.65, 0.17, 150] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.13, 150] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.4, 0.1, 150] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.06, 150] } }
+    },
+    "green-warm": {
+      "$description": "Ember's and Ash's green. The pale end is warm, so a confirmation on a warm canvas does not read as a cool foreign chip; the deep end stays at hue 150, which is why the light and dark mappings pick from opposite halves. Steps 100 and 150 sit .02 apart in lightness and swap places against the cool ramp.",
+      "50": {
+        "$value": { "colorSpace": "srgb", "components": [0.8941, 0.9176, 0.8353], "hex": "#e4ead5" }
+      },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.85, 0.13, 150] } },
+      "150": {
+        "$value": { "colorSpace": "srgb", "components": [0.7725, 0.8235, 0.7098], "hex": "#c5d2b5" }
+      },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.72, 0.16, 150] } },
+      "300": {
+        "$value": { "colorSpace": "srgb", "components": [0.3569, 0.4784, 0.2902], "hex": "#5b7a4a" }
+      },
+      "500": {
+        "$value": { "colorSpace": "srgb", "components": [0.2667, 0.3765, 0.2275], "hex": "#44603a" }
+      },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.4, 0.1, 150] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.06, 150] } }
+    },
+    "green-fresh": {
+      "$description": "The pastel themes' green: the cool green with step 300 a hair deeper, so the sidebar's upgrade disc holds the 3:1 non-text bar on a hue-tinted card.",
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.63, 0.17, 150] } },
+      "$extends": "{ramp.green-cool}"
+    },
+    "green-grass": {
+      "$description": "The cool green rotated to a yellow-leaning hue 135: Mint's, so a confirmation does not read as the mint brand beside it.",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.97, 0.05, 135] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.86, 0.09, 135] } },
+      "150": { "$value": { "colorSpace": "oklch", "components": [0.85, 0.13, 135] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.72, 0.16, 135] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.63, 0.17, 135] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.13, 135] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.4, 0.1, 135] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.06, 135] } }
+    },
+    "orange": {
+      "$description": "The ember family. Steps 500 to 600 span .04 lightness and differ mainly in chroma: the deeper variants Ash needs to clear AA against its lighter surfaces. Steps 650 and 850 are browner and carry the light `primary` and its hover.",
+      "50": {
+        "$value": { "colorSpace": "srgb", "components": [1, 0.9176, 0.851], "hex": "#ffead9" }
+      },
+      "100": {
+        "$value": { "colorSpace": "srgb", "components": [0.9843, 0.8039, 0.651], "hex": "#fbcda6" }
+      },
+      "200": {
+        "$value": { "colorSpace": "srgb", "components": [0.9569, 0.6353, 0.4078], "hex": "#f4a268" }
+      },
+      "300": {
+        "$value": { "colorSpace": "srgb", "components": [0.8471, 0.4353, 0.298], "hex": "#d86f4c" }
+      },
+      "400": {
+        "$value": { "colorSpace": "srgb", "components": [0.898, 0.3529, 0.1333], "hex": "#e55a22" }
+      },
+      "500": {
+        "$value": { "colorSpace": "srgb", "components": [0.8196, 0.2863, 0.0588], "hex": "#d1490f" }
+      },
+      "550": {
+        "$value": { "colorSpace": "srgb", "components": [0.7529, 0.3294, 0.2], "hex": "#c05433" }
+      },
+      "600": {
+        "$value": { "colorSpace": "srgb", "components": [0.7608, 0.2549, 0.0471], "hex": "#c2410c" }
+      },
+      "650": {
+        "$value": { "colorSpace": "srgb", "components": [0.6784, 0.3373, 0.1333], "hex": "#ad5622" }
+      },
+      "700": {
+        "$value": { "colorSpace": "srgb", "components": [0.6902, 0.2588, 0.102], "hex": "#b0421a" }
+      },
+      "800": {
+        "$value": { "colorSpace": "srgb", "components": [0.651, 0.2275, 0.0314], "hex": "#a63a08" }
+      },
+      "850": {
+        "$value": { "colorSpace": "srgb", "components": [0.5529, 0.2824, 0.102], "hex": "#8d481a" }
+      },
+      "900": { "$value": { "colorSpace": "oklch", "components": [0.27, 0.05, 45] } }
+    },
+    "sky": {
+      "$description": "Sky blue, hue 242: cooler and softer than `blue`, which stays the informational blue. The four accent ramps share one lightness ladder: 50 and 100 are pale fills, 300 the dark-mode brand tone, 550 the white-label step, 600 the light-mode brand text, 800 the deep ring.",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.975, 0.006, 242] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.948, 0.016, 242] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.875, 0.066, 242] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.085, 242] } },
+      "400": { "$value": { "colorSpace": "oklch", "components": [0.68, 0.08, 242] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.57, 0.096, 242] } },
+      "550": { "$value": { "colorSpace": "oklch", "components": [0.55, 0.084, 242] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.08, 242] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.076, 242] } },
+      "800": { "$value": { "colorSpace": "oklch", "components": [0.26, 0.052, 242] } },
+      "900": { "$value": { "colorSpace": "oklch", "components": [0.2, 0.032, 242] } }
+    },
+    "teal": {
+      "$description": "Teal, hue 174: a seafoam-sage at low chroma. Step 550 sits .01 lower than the other accents, because a green-teal clears AA for a white label at lower lightness.",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.975, 0.006, 174] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.948, 0.016, 174] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.875, 0.075, 174] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.075, 174] } },
+      "400": { "$value": { "colorSpace": "oklch", "components": [0.68, 0.064, 174] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.57, 0.0768, 174] } },
+      "550": { "$value": { "colorSpace": "oklch", "components": [0.54, 0.0672, 174] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.064, 174] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.0608, 174] } },
+      "800": { "$value": { "colorSpace": "oklch", "components": [0.26, 0.0416, 174] } },
+      "900": { "$value": { "colorSpace": "oklch", "components": [0.2, 0.0256, 174] } }
+    },
+    "violet": {
+      "$description": "Violet, hue 286: a quiet blue-violet.",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.975, 0.006, 286] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.948, 0.016, 286] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.895, 0.052, 286] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.1, 286] } },
+      "400": { "$value": { "colorSpace": "oklch", "components": [0.68, 0.095, 286] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.59, 0.114, 286] } },
+      "550": { "$value": { "colorSpace": "oklch", "components": [0.55, 0.0997, 286] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.095, 286] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.0902, 286] } },
+      "800": { "$value": { "colorSpace": "oklch", "components": [0.26, 0.0617, 286] } },
+      "900": { "$value": { "colorSpace": "oklch", "components": [0.2, 0.038, 286] } }
+    },
+    "pink": {
+      "$description": "Pink, hue 352: a dusty mauve-rose that leans blue, well away from `red` (hue 27).",
+      "50": { "$value": { "colorSpace": "oklch", "components": [0.975, 0.006, 352] } },
+      "100": { "$value": { "colorSpace": "oklch", "components": [0.948, 0.016, 352] } },
+      "200": { "$value": { "colorSpace": "oklch", "components": [0.895, 0.062, 352] } },
+      "300": { "$value": { "colorSpace": "oklch", "components": [0.78, 0.09, 352] } },
+      "400": { "$value": { "colorSpace": "oklch", "components": [0.68, 0.082, 352] } },
+      "500": { "$value": { "colorSpace": "oklch", "components": [0.59, 0.0984, 352] } },
+      "550": { "$value": { "colorSpace": "oklch", "components": [0.55, 0.0861, 352] } },
+      "600": { "$value": { "colorSpace": "oklch", "components": [0.5, 0.082, 352] } },
+      "700": { "$value": { "colorSpace": "oklch", "components": [0.45, 0.0779, 352] } },
+      "800": { "$value": { "colorSpace": "oklch", "components": [0.26, 0.0533, 352] } },
+      "900": { "$value": { "colorSpace": "oklch", "components": [0.2, 0.0328, 352] } }
+    }
+  }
+}

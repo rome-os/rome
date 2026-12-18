@@ -8,11 +8,13 @@ on:
   pull_request:
     paths:
       - "ios/**"
+      - "packages/design-tokens/**"
       - ".github/workflows/ios-ci.yml"
   push:
     branches: [main]
     paths:
       - "ios/**"
+      - "packages/design-tokens/**"
       - ".github/workflows/ios-ci.yml"
   # Nightly, every voice input UI test, including the ones too long for each PR,
   # and the photo test that goes through the system picker.

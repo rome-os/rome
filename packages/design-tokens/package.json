@@ -1,0 +1,18 @@
+{
+  "name": "@rome/design-tokens",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rome's color tokens, one source for the web dashboard, the iOS app and the Android app",
+  "type": "module",
+  "scripts": {
+    "generate": "tsx src/generate.ts",
+    "check": "tsx src/generate.ts --check",
+    "test": "../../scripts/test-env.sh node --import tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "@types/node": "^25.2.3"
+  }
+}

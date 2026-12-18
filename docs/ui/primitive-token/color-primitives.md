@@ -2,7 +2,7 @@
 
 A primitive token doc for the color dimension. [ui-primitive-tokens.md](../../authoring/ui-primitive-tokens.md) is the rulebook.
 
-The scale is a set of names, and a theme supplies the values, one literal per name. The palettes live in `packages/web/src/lib/themes.ts`. The theme mappings in that file are the only reader. `[mech]`
+The scale is a set of names, and a theme supplies the values, one literal per name. The palettes live in `packages/design-tokens/tokens/`, one DTCG file per theme plus the shared hue ramps, and `pnpm tokens` generates them into `packages/web/src/lib/palettes.generated.ts`. The readers are the theme mappings in `packages/web/src/lib/themes.ts` and the apps' semantic names in `packages/design-tokens/tokens/native.tokens.json`, which alias Ember's steps. `[mech]`
 
 ## Tokens
 
@@ -92,6 +92,7 @@ Each ratio holds against the named step in the same palette. Moving the value br
 | every theme | `--orange-850` | White label clears AA on the hover fill | 6.8:1 on white |
 | every theme | `--orange-700` | Info text clears AA standalone on a card | 5.7:1 on Ash's `--neutral-25` |
 | every theme | `--orange-700` | Info text clears AA on the info fill | 5.0:1 on `--orange-50` |
+| every theme | `--orange-700` | Link text clears AA in a received bubble | 4.8:1 on Ember's `--neutral-100`, 4.6:1 on `--neutral-150` |
 | every theme | `--sky-550`, `--teal-550`, `--violet-550`, `--pink-550` | White label clears AA | 4.8:1 to 5.1:1 on white |
 | every theme | `--sky-800`, `--teal-800`, `--violet-800`, `--pink-800` | Deep step clears the 3:1 non-text bar against its own 550 | 3.1:1 to 3.2:1 on `--*-550` |
 | Ash | `--neutral-550` | Muted text clears AA on a card | 5.2:1 on `--neutral-25` |

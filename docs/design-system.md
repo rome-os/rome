@@ -68,8 +68,9 @@ Changing a primitive's value changes it for one theme only, which is what makes 
 
 ### Adding a theme
 
-1. Append a `ThemeDefinition` to `BUILTIN_THEMES` in `src/lib/themes.ts`, carrying an `id`, a `label`, a `palette`, and a `light` plus `dark` mapping. Copy an existing theme, retune the palette values, and adjust the mapping only where the new palette wants a different step.
-2. Stop there. No CSS edits, no type changes, no component changes.
+1. Add the theme's palette as `packages/design-tokens/tokens/themes/<id>.tokens.json`, list its id in `THEME_IDS` in `packages/design-tokens/src/tokens.ts`, and run `pnpm tokens`. Copy an existing theme's file and retune its values.
+2. Append a `ThemeDefinition` to `BUILTIN_THEMES` in `src/lib/themes.ts`, carrying an `id`, a `label`, the generated `PALETTES.<id>`, and a `light` plus `dark` mapping. Adjust the mapping only where the new palette wants a different step.
+3. Stop there. No CSS edits, no type changes, no component changes.
 
 The picker, the runtime CSS injection, and the no-flash bootstrap are all data-driven off `getThemeDefinitions()`. App shadow roots inherit the host's active theme through the same inherited custom properties.
 
@@ -82,6 +83,10 @@ Use semantic tokens in components: `bg-chat-canvas`, `bg-app-canvas`, `text-fore
 **`brand` is a near-legacy alias for `primary`.** shadcn has no `--brand` token, and ours predates the strong-color discipline. New code uses `primary`. In Ember and Slate the two resolve to the same color, so existing `bg-brand` and `text-brand` call sites are visually correct and only need migrating.
 
 Ash is the exception. Its `primary` deepened to clear AA on lighter surfaces while `brand` kept Ember's original coral, so the mark stays on-brand across themes. Migrating a `brand` call site there is a visible change, so check whether the site paints a logo or an affordance first. Add no new `bg-brand`, `text-brand`, or `border-brand` references. The four pastel themes split the two in light mode as well: `brand` reads the accent's step 600, one step deeper than `primary`, so that `text-brand` clears AA on a canvas, a card and a 15% tint of itself. In dark mode their `brand` is the soft step 300.
+
+## Platforms
+
+The palettes and the iOS and Android apps' colors have one source: the DTCG token files in [`packages/design-tokens`](../packages/design-tokens/README.md). `pnpm tokens` generates `packages/web/src/lib/palettes.generated.ts`, the iOS app's `Palette` colors (`ios/Rome/Design/PaletteTokens.generated.swift`) and the Android app's `RomeColors` (`android/app/src/main/java/cc/romeos/mobile/ui/RomeColors.kt`). The generated files are committed, so Xcode and Gradle build with no step of their own, and the package's suite fails when one differs from the source. The web's semantic mapping stays in `themes.ts`; the apps' semantic names are in [`ui/semantic-token/app-surfaces.md`](ui/semantic-token/app-surfaces.md). Platform materials, such as iOS's system glass and Android's backdrop blur, stay native and read the shared colors.
 
 Never reference a primitive directly in a component, such as `bg-[var(--neutral-‹step›)]`. Never reference a raw color either, whether `oklch(…)`, hex, or `bg-[#‹hex›]`. Theming and dark mode both rely on the semantic indirection. Primitives are referenced in exactly one place: the theme mappings in `src/lib/themes.ts`.
 

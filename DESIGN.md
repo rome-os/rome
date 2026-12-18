@@ -298,7 +298,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 
 ### Primary
 - **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary-text` token in dark mode, where links and highlighted labels read at 6.0:1 on the canvas. A white label on it reads at 3.3:1, so it never fills a control.
-- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash, and the link color in light mode. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.1:1, and reads as link text at 4.6:1 on the light canvas. On the dark canvas it reads at only 3.9:1, so dark mode's `primary-text` stays coral. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
+- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, the selected filter chip and the guardian's message bubble, with a white label at 5.1:1. As link text it reads at only 4.2:1 in a received bubble, so light mode's `primary-text` is Ember Ink, and on the dark canvas at 3.9:1, so dark mode's `primary-text` stays coral. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -320,7 +320,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 - **Signal Red** (`oklch(0.58 0.245 27)`) with Red Tint, Red Ink, and Red Edge: The `destructive` family. Also the `unread` fill, in every theme and mode. The destructive button is a red tint at 10% with red text, not a solid red fill.
 - **Moss** (`#5b7a4a`) with Moss Tint, Moss Ink, and Moss Edge: The `success` family. Ember and Ash use a warm moss whose pale end sits comfortably on linen. Slate uses a cool green at hue 150.
 - **Amber** (`oklch(0.78 0.15 80)`) with Amber Tint, Amber Ink, and Amber Edge: The `warning` family and the "waiting for approval" state.
-- **Ember Tint** (`#ffead9`), **Ember Ink** (`#b0421a`), **Ember Edge** (`#fbcda6`): The `info` family under Ember and Ash, which have no blue in play. Slate maps `info` to blue at hue 250.
+- **Ember Tint** (`#ffead9`), **Ember Ink** (`#b0421a`), **Ember Edge** (`#fbcda6`): The `info` family under Ember and Ash, which have no blue in play. Slate maps `info` to blue at hue 250. Ember Ink is also the light `primary-text` under Ember and Ash, the link color, at 4.8:1 in a received bubble and 5.2:1 on the canvas.
 
 ### Named Rules
 **The One Ember Rule.** A screen at rest carries one chromatic accent, `primary`, and it marks what waits on the guardian or what the guardian can press. Status hues live inside tinted chips and alerts. The canvas, the cards, and the type stay neutral.
@@ -400,6 +400,8 @@ Dark mode deepens the ink (alpha 0.4 to 0.7) and widens the blur, because a 10% 
 **The State Shadow Rule.** A surface at rest has a border and a tone, never a shadow. A shadow says hover, checked, or floating.
 
 **The Achromatic Ink Rule.** Every shadow is black at an alpha. A tinted shadow would fork per theme.
+
+**The Nothing Below the Page Rule.** In dark mode no surface sits below the page it rests on, on any platform. A raised layer, a floating control, a menu and a drawer each lighten a step, and a floating one carries a hairline, because a shadow does not show on a near-black page. The apps' ladder is in [`docs/ui/semantic-token/app-surfaces.md`](docs/ui/semantic-token/app-surfaces.md).
 
 ## Shapes
 

@@ -69,6 +69,9 @@ export const AREA_PATHS = {
     // packages' stylesheets into the design system they check.
     "packages/web-content/",
     "packages/rome-node-ui/",
+    // The token package's suite regenerates the web palettes and the apps'
+    // color files, and fails when a committed one differs.
+    "packages/design-tokens/",
     "rome_apps/",
     "scripts/",
     "infra/",

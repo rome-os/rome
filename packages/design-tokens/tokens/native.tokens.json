@@ -1,0 +1,571 @@
+{
+  "native": {
+    "$description": "The iOS and Android apps' colors, one set per appearance. Names follow the iOS `Palette`. Each aliases a step of the Ember palette unless it carries `offScale`.",
+    "$type": "color",
+    "light": {
+      "bg": {
+        "$value": "{ember.neutral.50}",
+        "$description": "The page: Chat, Apps, the Agent page. The lowest surface; nothing in dark mode sits below it."
+      },
+      "sheet": {
+        "$value": "{ember.neutral.50}",
+        "$description": "A half-height sheet over a page."
+      },
+      "elevated": {
+        "$value": "{ember.neutral.0}",
+        "$description": "A raised layer on the page: the header's avatar disc, a card in a chat, the drawer's selected row."
+      },
+      "mark-fill": {
+        "$value": "{ember.neutral.0}",
+        "$description": "The status mark's badge: lighter than the page in dark mode, so the emoji reads."
+      },
+      "bubble": {
+        "$value": "{ember.neutral.150}",
+        "$description": "The Agent's message bubble, a step off the page."
+      },
+      "fill": {
+        "$value": "{ember.neutral.100}",
+        "$description": "A recessed fill on the page or a bubble: a track, a chip, a code block."
+      },
+      "task-chip": {
+        "$value": "{ember.neutral.900}",
+        "$description": "Behind a task link's name: the text color, faint, so it reads on any bubble, as the web's chip does.",
+        "$extensions": { "cc.romeos": { "alpha": 0.09 } }
+      },
+      "fill-strong": {
+        "$value": "{ember.neutral.250}",
+        "$description": "A fill a step stronger than `fill`."
+      },
+      "pressed": {
+        "$value": "{ember.neutral.100}",
+        "$description": "A row while it is pressed."
+      },
+      "drawer": {
+        "$value": "{ember.neutral.150}",
+        "$description": "The drawer's board: a step below the page in light, a step above it in dark, so the open drawer and the page stay apart."
+      },
+      "drawer-selected": {
+        "$value": "{ember.neutral.0}",
+        "$description": "The drawer's selected row: a step above the board."
+      },
+      "drawer-field": {
+        "$value": "{ember.neutral.250}",
+        "$description": "A field or disc on the drawer's board: the search field, the account row's gear."
+      },
+      "drawer-page": {
+        "$value": "{ember.neutral.250}",
+        "$description": "The page pushed aside by the open drawer: a step above the page, below the Agent's bubble in dark."
+      },
+      "secondary-page": {
+        "$value": "{ember.neutral.200}",
+        "$description": "A second-level page (Settings, an app): grey in light, so white cards stand out; a step above the page in dark."
+      },
+      "secondary-card": {
+        "$value": "{ember.neutral.0}",
+        "$description": "A card on a second-level page: a step above `secondary-page`."
+      },
+      "secondary-fill": {
+        "$value": "{ember.neutral.100}",
+        "$description": "An icon tile or a track inside a `secondary-card`."
+      },
+      "segment-thumb": {
+        "$value": "{ember.neutral.0}",
+        "$description": "The picked segment raised out of a `secondary-fill` track."
+      },
+      "fg": { "$value": "{ember.neutral.900}", "$description": "Text." },
+      "sub": {
+        "$value": "{ember.neutral.600}",
+        "$description": "Secondary text. Clears AA on every fill it lands on, the darkest being `secondary-page`."
+      },
+      "faint": {
+        "$value": "{ember.neutral.450}",
+        "$description": "A step fainter than `sub`: a recessive note, such as a pinned chat's hint. Below AA by design; never carries a fact the reader needs."
+      },
+      "hair": {
+        "$value": "{ember.neutral.900}",
+        "$description": "A hairline: the text color, or white, faint, so it reads on any fill.",
+        "$extensions": { "cc.romeos": { "alpha": 0.09 } }
+      },
+      "glass": {
+        "$value": "{ember.neutral.0}",
+        "$description": "A control floating over the page (header buttons, composer, status capsule): lighter than the page in both modes. iOS draws system glass instead.",
+        "$extensions": { "cc.romeos": { "alpha": 0.88, "platforms": ["android"] } }
+      },
+      "glass-edge": {
+        "$value": "{ember.neutral.250}",
+        "$description": "The hairline around a floating control or a menu: a shadow does not show on a dark page.",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+      },
+      "menu": {
+        "$value": "{ember.neutral.100}",
+        "$description": "A menu's groups, a step above a glass control. iOS draws system menus.",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+      },
+      "grabber": {
+        "$value": "{ember.neutral.900}",
+        "$description": "A sheet's grabber.",
+        "$extensions": { "cc.romeos": { "alpha": 0.18 } }
+      },
+      "scrim": {
+        "$value": "{ember.neutral.900}",
+        "$description": "The dim behind the drawer and full sheets.",
+        "$extensions": { "cc.romeos": { "alpha": 0.25 } }
+      },
+      "sheet-scrim": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$description": "The dim behind a half-height sheet: the page stays faintly there around it.",
+        "$extensions": { "cc.romeos": { "alpha": 0.2 } }
+      },
+      "card-shadow": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$description": "A card's shadow: black at an alpha, as every shadow is (DESIGN.md).",
+        "$extensions": { "cc.romeos": { "alpha": 0.16 } }
+      },
+      "soft-shadow": {
+        "$value": "{ember.neutral.900}",
+        "$description": "The soft shadow under a raised row or a glass control.",
+        "$extensions": { "cc.romeos": { "alpha": 0.06 } }
+      },
+      "avatar-shadow": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$description": "Under the chat header's avatar, name tag and status capsule.",
+        "$extensions": { "cc.romeos": { "alpha": 0.18 } }
+      },
+      "primary": {
+        "$value": "{ember.orange.650}",
+        "$description": "The action fill: the guardian's bubble, the send button, a primary button. A white label reads at 5.1:1 (web `primary`)."
+      },
+      "brand": {
+        "$value": "{ember.orange.300}",
+        "$description": "The brand coral, for marks, dots and badges. A white label on it misses AA, so it never fills a control (web `brand`)."
+      },
+      "on-primary": {
+        "$value": "{ember.neutral.0}",
+        "$description": "Text and glyphs on `primary`."
+      },
+      "primary-icon": {
+        "$value": "{ember.orange.300}",
+        "$description": "A glyph in the accent: the brand coral."
+      },
+      "primary-soft": {
+        "$value": "{ember.orange.300}",
+        "$description": "The accent, faint, behind an accent glyph.",
+        "$extensions": { "cc.romeos": { "alpha": 0.14 } }
+      },
+      "primary-text": {
+        "$value": "{ember.orange.700}",
+        "$description": "A link in a message (web `primary-text`): 4.6:1 in a light bubble."
+      },
+      "primary-container": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9647, 0.8706, 0.8275],
+          "hex": "#f6ded3"
+        },
+        "$description": "Material's primary container: a tonal fill of the accent.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Android's Material role, with no iOS or web counterpart.",
+            "platforms": ["android"]
+          }
+        }
+      },
+      "on-primary-container": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.3529, 0.1412, 0.0627],
+          "hex": "#5a2410"
+        },
+        "$description": "Text on `primary-container`.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Android's Material role, with no iOS or web counterpart.",
+            "platforms": ["android"]
+          }
+        }
+      },
+      "destructive": {
+        "$value": "{ember.red.400}",
+        "$description": "A destructive action or an error (web `destructive`)."
+      },
+      "unread": {
+        "$value": "{ember.red.400}",
+        "$description": "The drawer's unread counts: the web sidebar's one red, the same in light and dark, with white numerals."
+      },
+      "danger-soft": {
+        "$value": "{ember.red.400}",
+        "$description": "The destructive hue, faint, behind a destructive glyph.",
+        "$extensions": { "cc.romeos": { "alpha": 0.09 } }
+      },
+      "warning": {
+        "$value": "{ember.amber.400}",
+        "$description": "Waiting for the guardian."
+      },
+      "warning-text": {
+        "$value": "{ember.amber.500}",
+        "$description": "The warning hue deep enough to read as text (web `warning-fg`)."
+      },
+      "warn-soft": {
+        "$value": "{ember.amber.400}",
+        "$description": "The warning hue, faint, behind a waiting card.",
+        "$extensions": { "cc.romeos": { "alpha": 0.17 } }
+      },
+      "warn-ring": {
+        "$value": "{ember.amber.400}",
+        "$description": "The ring around a card that waits for the guardian.",
+        "$extensions": { "cc.romeos": { "alpha": 0.55 } }
+      },
+      "running": { "$value": "{ember.blue.300}", "$description": "Something running." },
+      "running-text": {
+        "$value": "{ember.blue.500}",
+        "$description": "The running hue deep enough to read as text."
+      },
+      "running-soft": {
+        "$value": "{ember.blue.300}",
+        "$description": "The running hue, faint.",
+        "$extensions": { "cc.romeos": { "alpha": 0.1 } }
+      },
+      "success": { "$value": "{ember.green.300}", "$description": "Done." },
+      "success-soft": {
+        "$value": "{ember.green.300}",
+        "$description": "The success hue, faint.",
+        "$extensions": { "cc.romeos": { "alpha": 0.12 } }
+      },
+      "chart-bar": {
+        "$value": "{ember.neutral.300}",
+        "$description": "A chart's plain bars, beside the highlighted ones."
+      },
+      "viewer-button": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1412, 0.1412, 0.1412],
+          "hex": "#242424"
+        },
+        "$description": "Under the picture viewer's round buttons. The viewer is dark in both appearances, and achromatic over any picture.",
+        "$extensions": {
+          "cc.romeos": { "offScale": "Picture viewer: achromatic by design." }
+        }
+      },
+      "viewer-pill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1804, 0.1804, 0.1804],
+          "hex": "#2e2e2e"
+        },
+        "$description": "Under the picture viewer's pills (View original, Try again).",
+        "$extensions": {
+          "cc.romeos": { "offScale": "Picture viewer: achromatic by design." }
+        }
+      },
+      "health-pink": {
+        "$value": { "colorSpace": "srgb", "components": [1, 0.1765, 0.3333], "hex": "#ff2d55" },
+        "$description": "Apple's Health pink: only the heart on the Apple Health page wears it.",
+        "$extensions": {
+          "cc.romeos": { "offScale": "Apple's system pink.", "platforms": ["ios"] }
+        }
+      },
+      "stack-action": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.8863, 0.7804, 0.6118],
+          "hex": "#e2c79c"
+        },
+        "$description": "The stacking game's lightest block tier.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-skill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7255, 0.4706, 0.3098],
+          "hex": "#b9784f"
+        },
+        "$description": "The stacking game's middle block tier.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-app": {
+        "$value": "{ember.orange.300}",
+        "$description": "The stacking game's deepest block tier: the accent."
+      },
+      "stack-stone": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7961, 0.7608, 0.7059],
+          "hex": "#cbc2b4"
+        },
+        "$description": "The stacking game's base stone.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-ground": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9059, 0.8824, 0.8431],
+          "hex": "#e7e1d7"
+        },
+        "$description": "The ground under the stacking game's base.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-dusk": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9412, 0.8627, 0.7961],
+          "hex": "#f0dccb"
+        },
+        "$description": "The dusk the stacking game's page shifts to as the tower rises.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-wordmark": {
+        "$value": { "colorSpace": "srgb", "components": [0.851, 0.8196, 0.7686], "hex": "#d9d1c4" },
+        "$description": "The giant \"Rome\" on the stacking game's ground.",
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-horizon": {
+        "$value": "{ember.neutral.900}",
+        "$description": "The Colosseum on the stacking game's horizon: a few steps off the sky.",
+        "$extensions": { "cc.romeos": { "alpha": 0.06 } }
+      }
+    },
+    "dark": {
+      "bg": { "$value": "{ember.neutral.950}" },
+      "sheet": { "$value": "{ember.neutral.925}" },
+      "elevated": { "$value": "{ember.neutral.900}" },
+      "mark-fill": { "$value": "{ember.neutral.650}" },
+      "bubble": { "$value": "{ember.neutral.850}" },
+      "fill": { "$value": "{ember.neutral.800}" },
+      "task-chip": {
+        "$value": "{ember.neutral.0}",
+        "$extensions": { "cc.romeos": { "alpha": 0.12 } }
+      },
+      "fill-strong": { "$value": "{ember.neutral.750}" },
+      "pressed": { "$value": "{ember.neutral.800}" },
+      "drawer": { "$value": "{ember.neutral.900}" },
+      "drawer-selected": { "$value": "{ember.neutral.750}" },
+      "drawer-field": { "$value": "{ember.neutral.750}" },
+      "drawer-page": { "$value": "{ember.neutral.925}" },
+      "secondary-page": { "$value": "{ember.neutral.850}" },
+      "secondary-card": { "$value": "{ember.neutral.750}" },
+      "secondary-fill": { "$value": "{ember.neutral.700}" },
+      "segment-thumb": { "$value": "{ember.neutral.650}" },
+      "fg": { "$value": "{ember.neutral.50}" },
+      "sub": { "$value": "{ember.neutral.450}" },
+      "faint": { "$value": "{ember.neutral.500}" },
+      "hair": {
+        "$value": "{ember.neutral.0}",
+        "$extensions": { "cc.romeos": { "alpha": 0.08 } }
+      },
+      "glass": {
+        "$value": "{ember.neutral.750}",
+        "$extensions": { "cc.romeos": { "alpha": 0.88, "platforms": ["android"] } }
+      },
+      "glass-edge": {
+        "$value": "{ember.neutral.0}",
+        "$extensions": { "cc.romeos": { "alpha": 0.1, "platforms": ["android"] } }
+      },
+      "menu": {
+        "$value": "{ember.neutral.700}",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+      },
+      "grabber": {
+        "$value": "{ember.neutral.0}",
+        "$extensions": { "cc.romeos": { "alpha": 0.22 } }
+      },
+      "scrim": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$extensions": {
+          "cc.romeos": {
+            "alpha": 0.55,
+            "offScale": "C6: web's overlay is neutral-900 at 45% / black at 60%."
+          }
+        }
+      },
+      "sheet-scrim": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$extensions": { "cc.romeos": { "alpha": 0.45 } }
+      },
+      "card-shadow": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$extensions": { "cc.romeos": { "alpha": 0.5 } }
+      },
+      "soft-shadow": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$extensions": { "cc.romeos": { "alpha": 0.3 } }
+      },
+      "avatar-shadow": {
+        "$value": { "colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000" },
+        "$extensions": { "cc.romeos": { "alpha": 0.35 } }
+      },
+      "primary": { "$value": "{ember.orange.650}" },
+      "brand": { "$value": "{ember.orange.300}" },
+      "on-primary": { "$value": "{ember.neutral.0}" },
+      "primary-icon": { "$value": "{ember.orange.300}" },
+      "primary-soft": {
+        "$value": "{ember.orange.300}",
+        "$extensions": { "cc.romeos": { "alpha": 0.2 } }
+      },
+      "primary-text": { "$value": "{ember.orange.300}" },
+      "primary-container": {
+        "$value": { "colorSpace": "srgb", "components": [0.2902, 0.149, 0.0941], "hex": "#4a2618" },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Android's Material role, with no iOS or web counterpart.",
+            "platforms": ["android"]
+          }
+        }
+      },
+      "on-primary-container": {
+        "$value": "{ember.orange.200}",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+      },
+      "destructive": { "$value": "{ember.red.300}" },
+      "unread": { "$value": "{ember.red.400}" },
+      "danger-soft": {
+        "$value": "{ember.red.300}",
+        "$extensions": { "cc.romeos": { "alpha": 0.14 } }
+      },
+      "warning": { "$value": "{ember.amber.300}" },
+      "warning-text": { "$value": "{ember.amber.150}" },
+      "warn-soft": {
+        "$value": "{ember.amber.300}",
+        "$extensions": { "cc.romeos": { "alpha": 0.14 } }
+      },
+      "warn-ring": {
+        "$value": "{ember.amber.300}",
+        "$extensions": { "cc.romeos": { "alpha": 0.45 } }
+      },
+      "running": { "$value": "{ember.blue.200}" },
+      "running-text": { "$value": "{ember.blue.200}" },
+      "running-soft": {
+        "$value": "{ember.blue.200}",
+        "$extensions": { "cc.romeos": { "alpha": 0.16 } }
+      },
+      "success": { "$value": "{ember.green.200}" },
+      "success-soft": {
+        "$value": "{ember.green.200}",
+        "$extensions": { "cc.romeos": { "alpha": 0.14 } }
+      },
+      "chart-bar": { "$value": "{ember.neutral.650}" },
+      "viewer-button": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1412, 0.1412, 0.1412],
+          "hex": "#242424"
+        },
+        "$extensions": {
+          "cc.romeos": { "offScale": "Picture viewer: achromatic by design." }
+        }
+      },
+      "viewer-pill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1804, 0.1804, 0.1804],
+          "hex": "#2e2e2e"
+        },
+        "$extensions": {
+          "cc.romeos": { "offScale": "Picture viewer: achromatic by design." }
+        }
+      },
+      "health-pink": {
+        "$value": { "colorSpace": "srgb", "components": [1, 0.2157, 0.3725], "hex": "#ff375f" },
+        "$extensions": {
+          "cc.romeos": { "offScale": "Apple's system pink.", "platforms": ["ios"] }
+        }
+      },
+      "stack-action": {
+        "$value": { "colorSpace": "srgb", "components": [0.702, 0.5804, 0.4], "hex": "#b39466" },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-skill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5843, 0.3451, 0.2275],
+          "hex": "#95583a"
+        },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-app": { "$value": "{ember.orange.300}" },
+      "stack-stone": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.2314, 0.2039, 0.1804],
+          "hex": "#3b342e"
+        },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-ground": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0863, 0.0706, 0.0588],
+          "hex": "#16120f"
+        },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-dusk": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1098, 0.0667, 0.0784],
+          "hex": "#1c1114"
+        },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-wordmark": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1569, 0.1333, 0.1176],
+          "hex": "#28221e"
+        },
+        "$extensions": {
+          "cc.romeos": {
+            "offScale": "Illustration color for the stacking game, outside the UI ramps."
+          }
+        }
+      },
+      "stack-horizon": {
+        "$value": "{ember.neutral.50}",
+        "$extensions": { "cc.romeos": { "alpha": 0.055 } }
+      }
+    }
+  }
+}
