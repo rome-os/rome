@@ -180,8 +180,10 @@ object Transcript {
                         quoted = true
                         rows += if (message.isUser) {
                             val (text, uploads) = Upload.split(part.text)
-                            val state = if (message.turnId in cardedTurns) SendState.Sent else sendState(message.inputState)
-                            Row.UserText(key, message.id, text, uploads, state, if (concierge) mark(message) else null, shows)
+                            // A provider failure card says why its turn did not run: no failed send, no ⚠️.
+                            val carded = message.turnId in cardedTurns
+                            val state = if (carded) SendState.Sent else sendState(message.inputState)
+                            Row.UserText(key, message.id, text, uploads, state, if (concierge) mark(message, carded) else null, shows)
                         } else {
                             Row.AgentText(key, message.id, part.text, shows, Position.Single)
                         }
@@ -314,9 +316,10 @@ object Transcript {
     }
 
     /** The Concierge's mark on a guardian message: a known status wins over its reaction. */
-    fun mark(message: ChatMessage): String? = when (message.status) {
-        "working" -> "👀"
-        "failed" -> "⚠️"
+    fun mark(message: ChatMessage, carded: Boolean = false): String? = when {
+        message.status == "working" -> "👀"
+        // A failure card of its turn says what went wrong: the ⚠️ would say it twice.
+        message.status == "failed" && !carded -> "⚠️"
         else -> message.reaction?.takeIf { it.isNotBlank() }
     }
 

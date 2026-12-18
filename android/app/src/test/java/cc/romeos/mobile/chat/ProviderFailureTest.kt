@@ -133,6 +133,27 @@ class ProviderFailureTest {
         assertTrue(rows.none { it is Row.Error })
     }
 
+    @Test fun aCardedTurnsMessageShowsNoFailureButKeepsItsReaction() {
+        val card = """[{"type":"provider_failure","provider":"anthropic","reason":"login"}]"""
+        fun user(id: String, turn: String, inputState: String? = null, status: String? = null, reaction: String? = null) =
+            ChatMessage(id = id, sessionId = "c1", turnId = turn, role = "user", content = """[{"type":"text","content":"hi"}]""", createdAt = "2026-12-15T10:00:00Z", inputState = inputState, status = status, reaction = reaction)
+        val rows = rows(
+            listOf(
+                // A carded turn: neither the failed send nor the ⚠️ status shows; a reaction stays.
+                user("u1", "t1", inputState = "failed"),
+                msg("a1", "assistant", card, turn = "t1"),
+                user("u2", "t2", status = "failed"),
+                msg("a2", "assistant", card, turn = "t2"),
+                user("u3", "t3", status = "failed", reaction = "👍"),
+                msg("a3", "assistant", card, turn = "t3"),
+                // A turn without a card keeps both.
+                user("u4", "t4", inputState = "failed", status = "failed"),
+            ),
+        ).filterIsInstance<Row.UserText>()
+        assertEquals(listOf(SendState.Sent, SendState.Sent, SendState.Sent, SendState.Failed), rows.map { it.state })
+        assertEquals(listOf(null, null, "👍", "⚠️"), rows.map { it.mark })
+    }
+
     @Test fun aSettledCardIsALineAndAQuietOneIsNothing() {
         val settled = """[{"type":"provider_failure","provider":"anthropic","reason":"quota","resolved":{"by":"switched","provider":"openai","continued":true}}]"""
         val quiet = """[{"type":"provider_failure","provider":"anthropic","reason":"temporary","retrying":true}]"""

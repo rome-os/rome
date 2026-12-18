@@ -747,6 +747,15 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aChatReadThatFailsAtTheOpenIsTriedAgainForTheHint() {
+        answer("/api/chat/sessions/c1", json("{}", 500), json("""{"id":"c1","followsDefault":false,"pinnedModel":{"by":"owner","providerId":"anthropic","model":"claude-haiku-5-5"}}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        assertEquals(2, requests.count { it.method == "GET" && it.url.encodedPath == "/api/chat/sessions/c1" })
+        store.stop()
+    }
+
     @Test fun aFailureCardsButtonGoesToTheServerByItsMessage() {
         answer("/api/ai-tools/provider-failures/m1/continue", json("{}", 409))
         answer("/api/ai-tools/provider-failures/m1/switch", json("""{"ok":true}"""))

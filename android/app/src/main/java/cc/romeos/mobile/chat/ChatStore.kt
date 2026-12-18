@@ -310,6 +310,8 @@ class ChatStore(
             // The one read of the chat at an open: its read mark, and whether it follows the default.
             val chat = withTimeoutOrNull(readMarkWait) { runCatching { api.chatSession(sessionId) }.getOrNull() }
             if (chat != null) publish { it.copy(chat = chat) }
+            // Too slow, or failed: whether the chat follows the default is read once more, so its hint still comes.
+            if (chat == null && _state.value.chat == null) readChat()
             openMark = chat?.lastSeenActivityAt?.let(UnreadAtOpen::second)
             settleUnread()
         }
