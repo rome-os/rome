@@ -306,8 +306,8 @@ class Workspace(
 
     /**
      * The chat the guardian sees, or null: the app is in front, the Rome open (a preview's session
-     * has opened) and uncovered, and the chat on top of [Screen.stack]. A full-screen sheet over it
-     * (Settings) does not count. A chat is open while it is this one, and only then marks what it
+     * has opened) and uncovered, and the chat on top of [Screen.stack]. Settings over it, the app's
+     * or the chat's own, do not count. A chat is open while it is this one, and only then marks what it
      * shows read and tries a failed read again by itself.
      */
     private val seen: Flow<ChatStore?> =
@@ -468,9 +468,17 @@ class Workspace(
         _task.value = null
     }
 
-    /** Back from the screen on top of the stack ([Screen.stack]): a task chat, else the Agent page. */
+    /**
+     * Back from the screen on top of the stack ([Screen.stack]): a page of Settings, else a
+     * chat's Settings, else a task chat, else the Agent page.
+     */
     fun back() {
-        if (_task.value != null) closeTask() else closeAgentPage()
+        when {
+            _settings.value.isNotEmpty() -> settingsBack()
+            _chatSettings.value != null -> closeChatSettings()
+            _task.value != null -> closeTask()
+            else -> closeAgentPage()
+        }
     }
 
     /**

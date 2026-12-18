@@ -3,6 +3,7 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
+import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
@@ -28,6 +29,35 @@ class ScreenTest {
         assertEquals(listOf(Screen.Chat(chat), Screen.Agent), Screen.stack(chat, agentPage = true, task = null))
         assertEquals(listOf(Screen.Chat(chat), Screen.Task(task)), Screen.stack(chat, agentPage = false, task = task))
         assertEquals(listOf(Screen.Chat(chat), Screen.Agent, Screen.Task(task)), Screen.stack(chat, agentPage = true, task = task))
+    }
+
+    @Test fun settingsAreScreensOnTheSameStack() {
+        val chat = store("c1")
+        val task = store("t1", concierge = false)
+        val session = ChatSettingsSession(ChatSettingsRequest("c1"), api, scope) {}
+        assertEquals(
+            listOf(Screen.Chat(chat), Screen.Task(task), Screen.ChatSettings(session), Screen.Settings(SettingsPage.Main), Screen.Settings(SettingsPage.Team)),
+            Screen.stack(chat, agentPage = false, task = task, chatSettings = session, settings = listOf(SettingsPage.Main, SettingsPage.Team)),
+        )
+    }
+
+    @Test fun backLeavesTheScreenOnTop() {
+        val workspace = Workspace("Rome", api, scope)
+        workspace.openTask("t1")
+        workspace.openChatSettings(ChatSettingsRequest("c1"))
+        workspace.openSettings()
+        workspace.openSettingsPage(SettingsPage.Team)
+        workspace.back()
+        assertEquals(listOf<SettingsPage>(SettingsPage.Main), workspace.settings.value)
+        workspace.back()
+        assertEquals(emptyList<SettingsPage>(), workspace.settings.value)
+        assertNotEquals(null, workspace.chatSettings.value)
+        workspace.back()
+        assertEquals(null, workspace.chatSettings.value)
+        assertNotEquals(null, workspace.task.value)
+        workspace.back()
+        assertEquals(null, workspace.task.value)
+        workspace.close()
     }
 
     @Test fun aScreenIsItsOwnStore() {

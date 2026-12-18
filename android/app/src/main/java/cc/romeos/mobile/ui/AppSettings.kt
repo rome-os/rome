@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,7 +66,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,9 +78,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation3.runtime.NavEntry
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.ui.NavDisplay
 import cc.romeos.mobile.AppModel
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.R
@@ -96,15 +94,11 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * The app's Settings, as iOS's `SettingsScreen`: the account, which switches the Rome; General
- * (Appearance, Language); Data & privacy; About; then Sign out and Delete account. It rises over
- * the chat in a window of its own, and the pages it opens come in on its own back stack, which
- * the workspace keeps ([Workspace.settings]), so turning the phone or a new appearance keeps
- * them. › opens a page here; ↗ leaves the app.
+ * While the app's Settings are open, a connect's sign-in (Connections) opens in a Custom Tab over
+ * the app, which the app takes back once the account is in.
  */
 @Composable
-fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
-    // A connect's sign-in opens in a Custom Tab over the app, which the app takes back once the account is in.
+fun ConnectBrowserHost(workspace: Workspace) {
     val activity = LocalActivity.current
     DisposableEffect(workspace, activity) {
         workspace.connections.browser = activity?.let { host ->
@@ -118,40 +112,32 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
         }
         onDispose { workspace.connections.browser = null }
     }
-    FullScreenDialog(onDismiss = workspace::closeSettings) {
-        CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
-            SettingsPages(workspace, app, pages)
-        }
-    }
 }
 
+/**
+ * A page of the app's Settings. Settings itself is iOS's `SettingsScreen`: the account, which
+ * switches the Rome; General (Appearance, Language); Data & privacy; About; then Sign out and
+ * Delete account. Each page is a screen of the shell's back stack
+ * ([cc.romeos.mobile.chat.Screen.Settings]), which the workspace keeps ([Workspace.settings]), so
+ * turning the phone or a new appearance keeps them. › opens a page here; ↗ leaves the app.
+ */
 @Composable
-private fun SettingsPages(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) {
-    val density = LocalDensity.current
-    val motion = remember(density) { ScreenMotion.task(density) }
-    NavDisplay(
-        backStack = pages,
-        onBack = workspace::settingsBack,
-        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        // Every page comes in the same way; one entry for them all, whatever the page's class.
-        entryProvider = { page ->
-            NavEntry(page, metadata = motion) {
-                when (page) {
-                    SettingsPage.Main -> SettingsMain(workspace, app)
-                    SettingsPage.Instances -> InstancesPage(workspace, app)
-                    SettingsPage.Feedback -> FeedbackPage(workspace)
-                    SettingsPage.AiTools -> AiToolsPage(workspace)
-                    SettingsPage.ChatGptLogin -> ChatGptLoginPage(workspace)
-                    SettingsPage.Connections -> ConnectionsPage(workspace)
-                    is SettingsPage.Service -> ServicePage(workspace, page.key)
-                    SettingsPage.Team -> TeamPage(workspace)
-                    SettingsPage.AiData -> AiDataPage(workspace)
-                    SettingsPage.ClaudeLogin -> ClaudeLoginPage(workspace)
-                    SettingsPage.SharedLinks -> SharedLinksPage(workspace)
-                }
-            }
-        },
-    )
+fun AppSettingsPage(workspace: Workspace, app: AppModel, page: SettingsPage) {
+    CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
+        when (page) {
+            SettingsPage.Main -> SettingsMain(workspace, app)
+            SettingsPage.Instances -> InstancesPage(workspace, app)
+            SettingsPage.Feedback -> FeedbackPage(workspace)
+            SettingsPage.AiTools -> AiToolsPage(workspace)
+            SettingsPage.ChatGptLogin -> ChatGptLoginPage(workspace)
+            SettingsPage.Connections -> ConnectionsPage(workspace)
+            is SettingsPage.Service -> ServicePage(workspace, page.key)
+            SettingsPage.Team -> TeamPage(workspace)
+            SettingsPage.AiData -> AiDataPage(workspace)
+            SettingsPage.ClaudeLogin -> ClaudeLoginPage(workspace)
+            SettingsPage.SharedLinks -> SharedLinksPage(workspace)
+        }
+    }
 }
 
 @Composable
@@ -247,6 +233,7 @@ internal fun SettingsPageScaffold(
 ) {
     Scaffold(
         containerColor = settingsColors().page,
+        contentWindowInsets = sheetInsets(),
         topBar = {
             TopAppBar(
                 title = { Text(title) },
@@ -257,6 +244,7 @@ internal fun SettingsPageScaffold(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = settingsColors().page),
+                windowInsets = sheetInsets().only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
             )
         },
     ) { padding ->

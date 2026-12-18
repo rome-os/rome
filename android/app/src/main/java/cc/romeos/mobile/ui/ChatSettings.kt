@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -49,7 +51,8 @@ import java.time.format.DateTimeFormatter
  * Save, which sends only what changed; when the folders or the notes changed elsewhere
  * meanwhile, they are read again and the guardian is told. The instructions are read-only when
  * the instance says the caller may not change them, which an older instance says to anyone but
- * the chat's own person. What it shows and the edits live in [session],
+ * the chat's own person. It is a screen of the shell's back stack
+ * ([cc.romeos.mobile.chat.Screen.ChatSettings]). What it shows and the edits live in [session],
  * which the workspace keeps, so turning the phone keeps them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,9 +78,10 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
     }
     val save = session::save
 
-    FullScreenDialog(onDismiss = onClose) {
+    Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = sheetInsets(),
             topBar = {
                 TopAppBar(
                     title = { Text(stringResource(R.string.settings)) },
@@ -92,6 +96,7 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    windowInsets = sheetInsets().only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
                 )
             },
         ) { padding ->
