@@ -332,7 +332,10 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.kept()).toEqual([]);
   });
 
-  it("follows a reused name as requested instead of substituting a prior alias", async () => {
+  it.each([
+    "org/a",
+    "org/c",
+  ])("retires a reused name even when the new owner redirects to %s", async (canonical) => {
     const s = setup();
     s.fetchImpl.mockImplementationOnce(async () =>
       Response.json({ repo: "org/b", repositoryId: 1 }),
@@ -340,7 +343,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     await s.run({ repo: "org/a" });
     s.fetchImpl.mockClear();
     s.fetchImpl.mockImplementationOnce(async () =>
-      Response.json({ repo: "org/a", repositoryId: 2 }),
+      Response.json({ repo: canonical, repositoryId: 2 }),
     );
     await s.run({ repo: "org/a" });
     expect(sent(s.fetchImpl).body.repo).toBe("org/a");

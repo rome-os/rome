@@ -55,16 +55,13 @@ export class GithubAppWatches implements GithubAppWatchStore {
         )
         .run();
       // A repeated stop after name reuse must never fall back to the previous owner.
-      const name = keyOf(watch.repo);
-      const stale = tx
-        .select()
-        .from(watchState)
-        .where(and(github, hasAlias(name)))
-        .all();
-      for (const row of stale) {
+      // GitHub may redirect the requested name to another canonical name.
+      const names = new Set([keyOf(watch.repo), ...(watch.aliases ?? [])]);
+      for (const row of tx.select().from(watchState).where(github).all()) {
         if (row.key === key) continue;
         const { aliases, ...other } = row.value as GithubAppWatch;
-        const keep = aliases?.filter((alias) => alias !== name);
+        const keep = aliases?.filter((alias) => !names.has(alias));
+        if (keep?.length === aliases?.length) continue;
         tx.update(watchState)
           .set({ value: keep?.length ? { ...other, aliases: keep } : other })
           .where(byRepo(row.key))
