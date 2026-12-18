@@ -1545,10 +1545,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       });
     });
     // A message rewritten in place, as a provider failure card that settled:
-    // the client replaces the one it holds with the same id.
+    // the client replaces the one it holds with the same id. `rewritten` tells
+    // it apart from a new message, so one the client does not hold stays out.
     const unsubscribeUpdates = deps.webchatRepo.onMessageUpdated((message) => {
       if (message.sessionId !== sessionId) return;
-      inserting = inserting.then(() => emit("message_insert", message));
+      inserting = inserting.then(() => emit("message_insert", { ...message, rewritten: true }));
     });
     // A card a task card shows settled: the client patches it in place.
     const unsubscribeCards = deps.concierge?.onCardSettled((event) => {

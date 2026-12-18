@@ -1,4 +1,4 @@
-import { TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
+import { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 import { automatedSource, speaksForGuardian } from "./automated-source.js";
 // The dashboard's repository over Chats' tables. Vocabulary:
 // docs/domains/chats.md and docs/domains/participation.md.
@@ -549,6 +549,28 @@ export class ChatsWebChatRepository extends WebChatRepository {
         AND m.sender_agent IS NULL AND m.sender_account_id IS NOT NULL
     `)
       .map((row) => row.sender);
+  }
+
+  /**
+   * Whether `turn` answered a request: one of the messages that started it
+   * names a sender, as `getTurnPromptSenders` reads them, or the Concierge
+   * wrote it, passing its owner's request on to a task chat. A turn Rome
+   * started on its own, such as a wake-up, answers none.
+   */
+  turnAnswersRequest(turn: Pick<InterruptedTurn, "sessionId" | "turnId">): boolean {
+    return (
+      this.db.get<{ found: number }>(sql`
+      SELECT 1 AS found
+      FROM agent_turn_messages l
+      JOIN ${romeSessions} s ON s.id = l.session_id
+      JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
+        AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
+      WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
+        AND m.sender_account_id IS NOT NULL
+        AND (m.sender_agent IS NULL OR m.sender_agent = ${CONCIERGE_AGENT_ID})
+      LIMIT 1
+    `) !== undefined
+    );
   }
 
   /**

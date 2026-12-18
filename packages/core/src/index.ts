@@ -2115,13 +2115,13 @@ async function main() {
       const thread = event.turn.threadContext;
       if (event.turn.parent || thread?.channel !== "webchat" || !thread.threadId) return;
       if (event.status === "completed") {
-        // Only a turn that answered a person, not a system or backend turn,
-        // supersedes a recovery still waiting to run.
-        const answers =
-          webchatRepo.getTurnPromptSenders({
-            sessionId: thread.threadId,
-            turnId: event.turn.turnId,
-          }).length > 0;
+        // Only a turn that answered a request, not a system or backend turn,
+        // supersedes a recovery still waiting to run. In a task chat the
+        // request is the Concierge's.
+        const answers = webchatRepo.turnAnswersRequest({
+          sessionId: thread.threadId,
+          turnId: event.turn.turnId,
+        });
         void providerFailures.succeeded(thread.threadId, answers).catch(() => undefined);
         return;
       }
