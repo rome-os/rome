@@ -672,8 +672,6 @@ export class ConciergeService {
   /** What each Concierge turn said, by its parts, task and answered messages: a repeat is the same message. */
   private readonly saidByKey = new Map<string, Map<string, string>>();
   private failedBeforeStart: ((event: AgentTurnFailedBeforeStart) => void) | null = null;
-  /** The turns of each chat on a connection that took a message and have not ended. */
-  private readonly connectionTurns = new Map<string, Set<string>>();
   private attachedFollowing: ConciergeFollowing | null = null;
   private readonly push: ConciergePush | null;
   private readonly badge: ConciergeBadge | null;
@@ -2456,9 +2454,6 @@ export class ConciergeService {
       return null;
     }
     this.messageStatus.taken(chatId, messageKey, turnId);
-    const taking = this.connectionTurns.get(chatId) ?? new Set<string>();
-    taking.add(turnId);
-    this.connectionTurns.set(chatId, taking);
     void this.deps.tasks.repo.takeMessage(turnId, { chatId, messageKey }).catch((error: unknown) =>
       log.warn("failed to record the message a turn took", {
         chatId,
@@ -2478,29 +2473,12 @@ export class ConciergeService {
   }
 
   /**
-   * The turns of chat on a connection `chatId` that took a message and have
-   * not ended, queued ones included: a turn there waits behind the running
-   * one with its message taken.
-   */
-  connectionTurnsTaking(chatId: string): readonly string[] {
-    return [...(this.connectionTurns.get(chatId) ?? [])];
-  }
-
-  /** Turn `turnId` of chat `chatId` ended, or never will start. */
-  connectionTurnEnded(chatId: string, turnId: string): void {
-    const taking = this.connectionTurns.get(chatId);
-    taking?.delete(turnId);
-    if (taking?.size === 0) this.connectionTurns.delete(chatId);
-  }
-
-  /**
    * Concierge turn `turnId` in chat on a connection `chatId` failed before it
    * started: the messages it took and left open fail, and no other.
    */
   async connectionTurnFailed(chatId: string, turnId: string): Promise<void> {
     this.messageStatus.turnEnded(chatId, turnId);
-    this.connectionTurnEnded(chatId, turnId);
-    await this.deps.tasks.repo.failUnstartedTurn(chatId, turnId);
+    await this.deps.tasks.repo.answerTurn(chatId, turnId, new Date(), { failed: true });
   }
 
   /**

@@ -1420,6 +1420,37 @@ describe("Concierge tools", () => {
       await rs.waitFor(async () => expect(await statusOf("800000000000000008")).toBe("failed"));
     });
 
+    it("settles a stopped turn's message while the next message waits for its own turn", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {};
+      for (const [turnId, messageKey] of [
+        ["c-stopped", "800000000000000009"],
+        ["c-waiting", "800000000000000010"],
+      ]) {
+        s.service.observeConnectionTurn({
+          agentName: CONCIERGE_AGENT_ID,
+          turnId,
+          channel: "discord_app",
+          chatId,
+          messageKey,
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-stopped",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        status: "interrupted",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      await rs.waitFor(async () =>
+        expect(await s.taskRepo.unansweredOf(chatId, "c-stopped")).toEqual([]),
+      );
+      expect(await s.taskRepo.unansweredOf(chatId, "c-waiting")).toEqual(["800000000000000010"]);
+    });
+
     it("fails a message whose turn could not open its session", async () => {
       const s = setup();
       const chatId = await connectionChat(s);

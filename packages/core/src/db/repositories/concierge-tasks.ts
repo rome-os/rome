@@ -930,15 +930,24 @@ export class ConciergeTasksRepository {
   }
 
   /**
-   * Turn `turnId` of Concierge chat `chatId` failed before it started: the
-   * messages it took and left open are answered as failed, unless it reacted
-   * to them. No other message of the chat changes, such as one a turn queued
-   * behind it took. Answers how many changed.
+   * Turn `turnId` of Concierge chat `chatId` ended: the messages it took and
+   * left open are answered, as `answerTurns` answers them. No other message
+   * of the chat changes, such as one a turn queued behind it took. Answers
+   * how many changed.
    */
-  async failUnstartedTurn(chatId: string, turnId: string, now = new Date()): Promise<number> {
+  async answerTurn(
+    chatId: string,
+    turnId: string,
+    now = new Date(),
+    options: { stopped?: boolean; failed?: boolean } = {},
+  ): Promise<number> {
     const changed = await this.db
       .update(conciergeMessageTurns)
-      .set({ answeredAt: now, turnFailed: sql`NOT ${conciergeMessageTurns.reacted}` })
+      .set({
+        answeredAt: now,
+        turnFailed: options.failed === true ? sql`NOT ${conciergeMessageTurns.reacted}` : false,
+        ...(options.stopped ? { stoppedUntold: true } : {}),
+      })
       .where(
         and(
           eq(conciergeMessageTurns.chatId, chatId),
