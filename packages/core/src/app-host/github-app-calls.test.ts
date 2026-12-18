@@ -68,7 +68,13 @@ it("runs core:github_app_watch from a worker in main, where the GitHub connectio
       endpoint: async () => null,
       secret: () => "unused",
       claimMailbox: () => () => {},
-      watches: { keys: () => [], get: () => undefined, put: () => {}, remove: () => {} },
+      watches: {
+        keys: () => [],
+        resolve: () => undefined,
+        get: () => undefined,
+        put: () => {},
+        remove: () => {},
+      },
     },
   );
   const worker = peers(
