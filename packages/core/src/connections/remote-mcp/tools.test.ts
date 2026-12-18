@@ -66,13 +66,14 @@ function fixture() {
           send({ id, result: { tools: [{ name: "create", inputSchema }] } });
           duringAuth = async () => {
             duringAuth = undefined;
+            if (remote.early === "combined") send({ method: "ping", id: 100 });
             if (remote.early === "ping") {
               send({ method: "ping", id: 100 });
               await new Promise((resolve) => setTimeout(resolve, 5));
               send({ method: "notifications/tools/list_changed" });
             } else send({ id: id + 1, result: { content: [] } });
             c.close();
-            if (remote.early === "fast") return;
+            if (remote.early === "fast" || remote.early === "combined") return;
             if (remote.early === "tick") {
               await Promise.resolve();
               return;
@@ -231,16 +232,25 @@ it("uses the credential renewed during discovery for dispatch", async () => {
   expect(writes).toEqual(["notes.example one"]);
 });
 
-for (const early of ["ping", "reply", "replace", "fast", "tick"]) {
+for (const early of ["ping", "reply", "replace", "fast", "tick", "combined"]) {
   it("refuses a stale or premature write during authorization: " + early, async () => {
     const { tools, remote, writes } = fixture();
     const selection = (await tools.list()).tools[0]!;
     if (early === "replace") remote.replace = true;
     else remote.early = early;
     remote.loseReply = true;
-    expect(await tools.run(selection, {})).toMatchObject({
+    const result = await tools.run(selection, {});
+    if (early === "combined") return expect(result).toHaveProperty("error");
+    expect(result).toMatchObject({
       error: expect.stringContaining("unavailable"),
     });
     expect(writes).toHaveLength(0);
   });
 }
+it("rejects malformed arguments before the write", async () => {
+  const { tools, writes } = fixture();
+  await expect(
+    tools.run((await tools.list()).tools[0]!, { toJSON: () => [] }),
+  ).resolves.toHaveProperty("error");
+  expect(writes).toHaveLength(0);
+});

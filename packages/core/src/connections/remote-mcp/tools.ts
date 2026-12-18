@@ -92,15 +92,11 @@ export class RemoteMcpTools {
     const url = server.url;
     const client = remoteClient();
     let token: string | undefined;
-    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-      if (!call?.sent) lifetime.abort();
-    });
     const transport = remoteTransport(new URL(url), {
       fetch: async (input, init) => {
-        const sending =
-          call &&
-          typeof init?.body === "string" &&
-          CallToolRequestSchema.safeParse(JSON.parse(init.body)).success;
+        const msg = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        const sending = msg?.method === "tools/call";
+        if (sending) CallToolRequestSchema.parse(msg);
         const deadline =
           init?.method === "DELETE"
             ? AbortSignal.timeout(2000)
@@ -124,11 +120,10 @@ export class RemoteMcpTools {
         return this.request(input, { ...init, headers, signal: deadline });
       },
     });
-    let waiting = false;
     const guard = transport.onmessage;
     transport.onmessage = (m) => {
       guard?.(m);
-      if (waiting && !call?.sent && !("method" in m)) lifetime.abort();
+      if (!call?.sent && ToolListChangedNotificationSchema.safeParse(m).success) lifetime.abort();
     };
     try {
       await client.connect(transport, { timeout: 10000 });
@@ -136,7 +131,6 @@ export class RemoteMcpTools {
       signal.throwIfAborted();
       if (server.url !== url) throw new Error("MCP endpoint changed");
       signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(30000)]);
-      waiting = true;
       return await use(tools, client, signal);
     } finally {
       lifetime.abort();
