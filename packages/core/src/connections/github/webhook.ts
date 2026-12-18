@@ -32,9 +32,17 @@ function payloadOf(body: Uint8Array): Record<string, unknown> {
 export function githubWebhook(
   db: DrizzleDb,
   events: Pick<EventService, "keep" | "observe">,
-  ready: () => boolean,
+  enabled: () => boolean,
 ) {
-  return (request: RomeAppApiRequest): Response | undefined => {
+  let ready = false;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  function receive(
+    request: RomeAppApiRequest,
+    fromRelay = false,
+  ): Response | Promise<Response> | undefined {
     if (!forGithub(request)) return;
     const { headers, body } = request;
     const key = db.get<{ value: string }>(
@@ -50,7 +58,15 @@ export function githubWebhook(
     if (type === "ping") return Response.json({ ok: true, ping: true });
     const id = headerOf(headers, "x-github-delivery");
     if (!id || !type) return new Response(null, { status: 400 });
-    if (!ready()) return new Response(null, { status: 503 });
+    if (!ready) {
+      // The relay keeps an untaken request. A direct GitHub POST has no
+      // automatic retry, so wait for listeners after checking the signature.
+      if (fromRelay) return new Response(null, { status: 503 });
+      return started.then(() => {
+        if (!ready || !enabled()) return new Response(null, { status: 503 });
+        return receive(request) ?? new Response(null, { status: 400 });
+      });
+    }
     const eventType = type.toLowerCase();
     const name = "provider:event:github." + eventType;
     const payload = payloadOf(body);
@@ -77,5 +93,16 @@ export function githubWebhook(
       if (error instanceof EventsError) return new Response(null, { status: 400 });
       throw error;
     }
+  }
+  return {
+    receive,
+    start() {
+      ready = true;
+      release();
+    },
+    stop() {
+      ready = false;
+      release();
+    },
   };
 }

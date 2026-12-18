@@ -2589,10 +2589,11 @@ async function main() {
   const resolveDrains = (): Promise<RelayDrain[]> =>
     resolveRelayDrains(settingsRepo, appCatalog, mailboxClaims);
   const relayDrains = await resolveDrains();
-  let routinesReady = false;
-  const connectorWebhook = githubWebhook(db, eventService, () => routinesReady);
+  const githubHooks = githubWebhook(db, eventService, () =>
+    isResolvedApp(appCatalog.get("connector")),
+  );
   const relayDispatcher = new AppApiDispatcher(appCatalog, {
-    connectorWebhook,
+    connectorWebhook: githubHooks.receive,
     db,
     actionEngine,
     routinesRepo,
@@ -3493,7 +3494,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
-      connectorWebhook,
+      connectorWebhook: githubHooks.receive,
       githubAppInstall: readGithubAppInstall,
       linkPreviews: createLinkPreviews({ readGithubToken: readGithubAccessTokenFile }),
       composio: new ComposioConnections({
@@ -3523,7 +3524,7 @@ async function main() {
   });
 
   await routineEngine.start();
-  routinesReady = true;
+  githubHooks.start();
 
   // Snapshot only after the listeners exist. An earlier publish consumes the
   // delivery ID even if its routine hasn't started yet.
@@ -3831,7 +3832,7 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
-    routinesReady = false;
+    githubHooks.stop();
     stopGithubRecovery();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();

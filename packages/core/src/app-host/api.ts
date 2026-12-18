@@ -1,3 +1,4 @@
+import { RELAY_DRAINED_HEADER } from "../relay/protocol.js";
 import { createAppLogger } from "../logger.js";
 import { importModuleWithCacheBuster } from "../apps/actions/module-loader.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
@@ -37,7 +38,10 @@ interface RomeAppApiModule {
   createApiHandler?: (ctx: RomeAppContext) => RomeAppApiHandler;
 }
 
-export type ConnectorWebhook = (request: RomeAppApiRequest) => Response | undefined;
+export type ConnectorWebhook = (
+  request: RomeAppApiRequest,
+  fromRelay: boolean,
+) => Response | Promise<Response> | undefined;
 
 export class AppApiDispatcher {
   constructor(
@@ -66,7 +70,10 @@ export class AppApiDispatcher {
       throw new Error(`App "${appId}" has no API entrypoint`);
     }
     if (appId === "connector") {
-      const response = this.services.connectorWebhook?.(request);
+      const response = this.services.connectorWebhook?.(
+        request,
+        request.headers[RELAY_DRAINED_HEADER] === "1",
+      );
       if (response) return response;
     }
     const app = view;
