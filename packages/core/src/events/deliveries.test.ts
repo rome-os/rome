@@ -422,14 +422,36 @@ describe("subscriptions", () => {
     expect(owed()).toEqual(untouched);
   });
 
-  it("serializes legacy mail without an explicit mailbox", async () => {
-    const mail = new MailSubscriptions(events, []);
+  it("retries only the row whose group could not be determined", async () => {
+    const seen: string[] = [];
+    const sub = events.subscribe(topic, "sub");
+    sub.attach(
+      (e) => {
+        seen.push(e.id);
+        return "taken";
+      },
+      (e) => {
+        if (e.id === "bad") throw new Error("missing group");
+        return "ok";
+      },
+    );
+    publish("bad");
+    publish("good");
+    await settle();
+    expect(seen).toEqual(["good"]);
+    expect(owed()).toMatchObject([{ seq: 1, attempts: 1, lastError: "missing group" }]);
+    expect(owed()[0].nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("serializes custom mail without an explicit mailbox", async () => {
+    const custom = "provider:event:custom.new_mail";
+    const mail = new MailSubscriptions(events, [custom]);
     const gate = deferred<DeliveryAnswer>();
     const handle = rs.fn(() => gate.promise);
     mail.register(handle);
     mail.start();
-    publish("a");
-    publish("b", "  ");
+    events.publish(custom, { id: "a", publisher: "connector", data: {} });
+    events.publish(custom, { id: "b", publisher: "connector", data: { emailAddress: "  " } });
     await settle();
     expect(handle).toHaveBeenCalledTimes(1);
     gate.resolve("taken");
@@ -456,6 +478,11 @@ describe("subscriptions", () => {
       publisher: "connector",
       id: "old",
       data: { emailAddress: "alice@example.org", messageId: "old" },
+    });
+    events.publish(outlook, {
+      publisher: "connector",
+      id: "ambiguous",
+      data: { mailboxId: "box", messageId: "ambiguous" },
     });
     await settle();
     expect(seen).toEqual(["new"]);

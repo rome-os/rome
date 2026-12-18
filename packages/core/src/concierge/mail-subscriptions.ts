@@ -1,9 +1,15 @@
 import type { Handler, Subscription } from "../events/deliveries.js";
 import type { Event, Events } from "../events/events.js";
 
-// Each subscription covers one topic. Legacy events without a mailbox share a slot.
+const builtin = new Set([
+  "provider:event:google.gmail_new_message",
+  "provider:event:microsoft.outlook_new_message",
+]);
+
+// Built-in readers require an address. Custom topics may identify a mailbox by ID alone.
 function mailbox(event: Event): string {
-  for (const value of [event.data.emailAddress, event.data.mailboxId]) {
+  const address = event.data.emailAddress;
+  for (const value of builtin.has(event.topic) ? [address] : [address, event.data.mailboxId]) {
     if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
   }
   return "";
@@ -20,8 +26,7 @@ export class MailSubscriptions {
     private readonly events: Events,
     topics: string[],
   ) {
-    this.add("provider:event:google.gmail_new_message");
-    this.add("provider:event:microsoft.outlook_new_message");
+    for (const topic of builtin) this.add(topic);
     for (const topic of topics) this.add(topic);
   }
 
@@ -35,7 +40,7 @@ export class MailSubscriptions {
   register(handler: Handler) {
     this.handler = async (event) => {
       const account = mailbox(event);
-      if (!account) return handler(event);
+      if (!account) return builtin.has(event.topic) ? "rejected" : handler(event);
       const key = JSON.stringify([event.topic, account]);
       if (this.paused.has(key)) return "not_yet";
       const generation = this.generation;

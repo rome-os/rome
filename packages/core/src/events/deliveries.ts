@@ -131,9 +131,18 @@ export class Subscription {
           publishedAt: row.publishedAt,
           data: row.data as EventData,
         };
-        const group = item.at === null ? item.group : token.group?.(event);
+        let handle = token.handle;
+        let group: string | undefined;
+        try {
+          group = item.at === null ? item.group : token.group?.(event);
+        } catch (error) {
+          // Grouping is subscriber code. Persist its failure like a handler failure.
+          handle = () => {
+            throw error;
+          };
+        }
+        if (token.group && item.at !== null) this.cursor = { seq, at: item.at };
         if (group !== undefined) {
-          if (item.at !== null) this.cursor = { seq, at: item.at };
           if (this.active.has(group)) {
             const queue = this.parked.get(group) ?? new Map<number, number>();
             queue.set(seq, attempts);
@@ -147,7 +156,7 @@ export class Subscription {
         const work = Promise.resolve()
           .then(async () => {
             if (this.attached === token && !this.stopped)
-              await this.deliver(token, event, seq, attempts);
+              await this.deliver(token, handle, event, seq, attempts);
           })
           .finally(() => {
             // A replacement scan excluded this running sequence before the old answer was discarded.
@@ -181,7 +190,13 @@ export class Subscription {
     if (!this.stopped) this.later(30_000);
   }
 
-  private async deliver(token: { handle: Handler }, event: Event, seq: number, attempts: number) {
+  private async deliver(
+    token: { handle: Handler },
+    handle: Handler,
+    event: Event,
+    seq: number,
+    attempts: number,
+  ) {
     const generation = this.retries;
     const fields = { subscription: this.name, topic: this.topic, seq };
     if (this.now() - event.publishedAt.getTime() >= 24 * HOUR && !this.warned.has(seq)) {
@@ -196,7 +211,7 @@ export class Subscription {
     let answer: DeliveryAnswer = "not_yet";
     let error: string | null = null;
     try {
-      answer = await token.handle(event);
+      answer = await handle(event);
     } catch (cause) {
       error = messageOf(cause);
       log.warn("event handler failed", { ...fields, error });
