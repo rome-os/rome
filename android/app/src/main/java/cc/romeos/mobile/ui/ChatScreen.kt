@@ -69,6 +69,7 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.MessageSearch
 import cc.romeos.mobile.chat.Screen
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.LoadBar
@@ -98,6 +99,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     val task by workspace.task.collectAsStateWithLifecycle()
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
     val agentPage by workspace.agentPage.collectAsStateWithLifecycle()
+    val search by workspace.search.collectAsStateWithLifecycle()
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
     val taskList by workspace.tasks.collectAsStateWithLifecycle()
@@ -151,6 +153,11 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                 workspace.newChat()
                 closeDrawer()
             },
+            onSearch = {
+                workspace.openSearch()
+                closeDrawer()
+            },
+            searching = search != null && task == null,
             // Settings rise over the open drawer, which is still there when they close, as on iOS.
             onAppSettings = workspace::openSettings,
             onSettings = { chat ->
@@ -185,7 +192,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                 CompositionLocalProvider(LocalUriHandler provides links, LocalNotices provides notices, LocalTaskLinks provides taskLinks) {
                     // The screens over each other, as the workspace stands: the chat, the Agent page,
                     // a task chat. Each keeps its saved state and its ViewModel while covered.
-                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task)
+                    val screens = Screen.stack(store, agentPage = agentPage != null, task = task, search = search != null)
                     val density = LocalDensity.current
                     val taskMotion = remember(density) { ScreenMotion.task(density) }
                     // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
@@ -224,7 +231,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                                 RomeUpdatedNotice(
                                                     updater = app.romeUpdate,
                                                     agentName = agentName,
-                                                    visible = task == null && agentPage == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen && game == null,
+                                                    visible = task == null && agentPage == null && search == null && chatSettings == null && appSettings.isEmpty() && !drawer.isOpen && game == null,
                                                 )
                                             },
                                             // An archived chat reads only: a bar offers Unarchive in place of the composer.
@@ -240,6 +247,20 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                         // The page grows out of the avatar of the chat under it.
                                         val onGame: (String) -> Unit = { name -> app.openGame(StackGameLaunch(backTo = name)) }
                                         store?.let { chat -> AgentZoomPage(chat) { AgentPage(workspace, tab, onGame) } } ?: AgentPage(workspace, tab, onGame)
+                                    }
+                                    entry<Screen.Search>(metadata = ScreenMotion.search) {
+                                        // The page keeps its search while it slides away after closing.
+                                        val kept = remember { arrayOfNulls<MessageSearch>(1) }
+                                        (search ?: kept[0])?.let { open ->
+                                            kept[0] = open
+                                            SearchPage(
+                                                search = open,
+                                                mainId = chats.firstOrNull { it.main }?.id,
+                                                onMenu = onMenu,
+                                                menuDot = !listOpen && TopicList.hasUnread(chats, besides = null),
+                                                onOpen = workspace::openSearchHit,
+                                            )
+                                        }
                                     }
                                     entry<Screen.Task>(metadata = taskMotion) { (openTask) ->
                                         ChatScreen(

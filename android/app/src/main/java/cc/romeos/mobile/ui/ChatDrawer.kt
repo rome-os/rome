@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -81,7 +82,7 @@ private val ICON_COLUMN = 22.dp
 private val ROW_SHAPE = RoundedCornerShape(14.dp)
 
 /**
- * The drawer, as iOS draws it (`DrawerView`): Chat, then the topic chats under a header that
+ * The drawer, as iOS draws it (`DrawerView`): the Search field, Chat, then the topic chats under a header that
  * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, or
  * the app's icon with a small pin on its corner) and its unread count at its end. Older and
  * Archived open in place under the list. A long press on a row offers Settings, Pin or Unpin,
@@ -99,6 +100,10 @@ fun ChatDrawer(
     pinned: Boolean = false,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
+    /** The Search field at the top: opens the Search page. */
+    onSearch: () -> Unit = {},
+    /** The Search page is on screen: no chat row shows selected. */
+    searching: Boolean = false,
     /** The account row: the app's Settings. */
     onAppSettings: () -> Unit,
     /** A row's Settings, as its header's ⋮ opens them. */
@@ -134,13 +139,16 @@ fun ChatDrawer(
         if (inArchived && !archivedOpen) archivedOpen = true.also { fold.archivedOpen = true }
     }
     val unread = topics.sumOf { (it.unread ?: 0).coerceAtLeast(0) }
+    val selectedId = currentId.takeUnless { searching }
 
     DrawerContainer(pinned, colors.board) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp)) {
+            SearchRow(onSearch)
+            Spacer(Modifier.height(14.dp))
             DrawerItem(
                 title = stringResource(R.string.chat),
-                selected = main != null && main.id == currentId,
-                unread = if (main == null || main.id == currentId) 0 else main.unread ?: 0,
+                selected = main != null && main.id == selectedId,
+                unread = if (main == null || main.id == selectedId) 0 else main.unread ?: 0,
                 onClick = { main?.let { onOpen(it.id) } },
             ) { tint -> Icon(RomeIcons.Home, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
             Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp).fillMaxWidth().height(0.5.dp).background(colors.hair))
@@ -174,7 +182,7 @@ fun ChatDrawer(
                         items(list, key = { (if (isArchived) "a:" else "t:") + it.id }) { chat ->
                             TopicRow(
                                 chat = chat,
-                                selected = chat.id == currentId,
+                                selected = chat.id == selectedId,
                                 archived = isArchived,
                                 workspace = workspace,
                                 onOpen = { onOpen(chat.id) },
@@ -259,6 +267,26 @@ private class OpenHold {
             }
         }
         return held
+    }
+}
+
+/** The Search field atop the drawer, as iOS draws it: a capsule in the drawer's field color that opens the Search page. */
+@Composable
+private fun SearchRow(onClick: () -> Unit) {
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(drawerColors().field)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+    ) {
+        Icon(RomeIcons.Search, contentDescription = null, tint = sub, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.search), fontSize = 17.sp, color = sub, maxLines = 1)
     }
 }
 

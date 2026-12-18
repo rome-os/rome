@@ -142,7 +142,7 @@ data class CreatedTurn(val turnId: String? = null, val inputId: String? = null, 
 @Serializable
 data class ActiveTurn(val turnId: String, val status: String? = null, val quiet: Boolean? = null)
 
-/** One row of `GET /chat/sessions`: what a task card reads of its task chat. */
+/** One row of `GET /chat/sessions`: what a task card reads of its task chat, and a search hit of its chat. */
 @Serializable
 data class ChatSession(
     val id: String,
@@ -150,7 +150,27 @@ data class ChatSession(
     val running: Boolean? = null,
     /** The chat waits on the guardian (a question or an approval) and no turn runs. */
     val awaitingGuardian: Boolean? = null,
-)
+    /**
+     * What kind the chat is, as core decides it (docs/domains/chats.md#chat-kind): `main`, `topic`,
+     * `task`, `fork`, `common` or `visitor`. Absent from an older server; read [chatKind].
+     */
+    val kind: String? = null,
+    val agentName: String? = null,
+    val triggerKind: String? = null,
+    val archivedAt: String? = null,
+) {
+    /**
+     * The chat's kind: what the server says, else, from an older server that says none, what its
+     * dashboard works out from the chat's agent and trigger, as iOS reads it. `mainId` is the main
+     * Chat's id as the chat list has it.
+     */
+    fun chatKind(mainId: String?): String = kind ?: when {
+        triggerKind == "concierge" -> "task"
+        id == mainId || id == "concierge" -> "main"
+        agentName == "core:concierge" -> "topic"
+        else -> "other"
+    }
+}
 
 /** `GET /approvals/:id`: whether an approval is answered. A stored `approval_card` part always says `pending`. */
 @Serializable
@@ -613,3 +633,13 @@ data class ChatShareLink(
     /** The chat's name now; the main Chat's is "Chat". */
     val chatName: String? = null,
 )
+
+/**
+ * One hit of `GET /chat/sessions/search`: a chat and its newest message that holds every word
+ * of the search. The server answers one hit per chat, newest first.
+ */
+@Serializable
+data class SearchHit(val session: ChatSession, val message: Snippet) {
+    @Serializable
+    data class Snippet(val id: String, val role: String = "", val snippet: String = "", val createdAt: String? = null)
+}
