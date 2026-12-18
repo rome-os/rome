@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Rome
 
@@ -7,6 +8,47 @@ import Testing
     private let preview = JSONValue.object([
         "kind": .string("secret_access"), "names": .array([.string("Z"), .string("A")]), "ttlMinutes": .number(15),
     ])
+
+    /// MainShell keeps the main chat mounted when another chat covers it.
+    @Test func hidingAMountedChatClearsThePINAndFocus() async throws {
+        let request = try #require(VaultGrant(id: "ap", preview: preview))
+        func chat(hidden: Bool) -> some View {
+            VaultPINCard(request: request, reason: nil, submitting: nil, error: nil, grant: { _, _ in }, reject: {})
+                .opacity(hidden ? 0 : 1)
+                .environment(\.offScreen, hidden)
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: chat(hidden: false))
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            window.windowScene = nil
+        }
+        func secureField(in view: UIView) -> UITextField? {
+            if let field = view as? UITextField, field.isSecureTextEntry { return field }
+            for child in view.subviews {
+                if let field = secureField(in: child) { return field }
+            }
+            return nil
+        }
+        host.view.layoutIfNeeded()
+        let field = try #require(secureField(in: host.view))
+        try #require(field.becomeFirstResponder())
+        field.insertText("012345")
+        try #require(field.text?.count == 6)
+        host.rootView = chat(hidden: true)
+        for _ in 0..<50 where field.isFirstResponder || field.hasText {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!field.isFirstResponder)
+        host.rootView = chat(hidden: false)
+        host.view.layoutIfNeeded()
+        #expect(secureField(in: host.view) === field)
+        #expect(!field.hasText)
+    }
 
     @Test func onlyCompleteVaultRequestsAllowNativeEntry() throws {
         struct Case: Decodable {

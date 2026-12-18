@@ -8,6 +8,7 @@ struct VaultPINCard: View {
     let grant: (VaultGrant, String) async throws -> Void
     let reject: () -> Void
 
+    @Environment(\.offScreen) private var offScreen
     @FocusState private var focused: Bool
     @State private var pin = ""
     @State private var granting = false
@@ -37,9 +38,8 @@ struct VaultPINCard: View {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 Button {
-                    pin = ""
+                    clearEntry()
                     failure = nil
-                    focused = false
                     reject()
                 } label: {
                     Text("Reject")
@@ -67,9 +67,15 @@ struct VaultPINCard: View {
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.bigCardRadius, style: .continuous))
         .hairline(radius: Metrics.bigCardRadius)
         .padding(.top, 4)
-        .onDisappear { pin = "" }
+        .onDisappear(perform: clearEntry)
+        .onChange(of: offScreen) { _, hidden in
+            if hidden { clearEntry() }
+        }
+        .onChange(of: failure) { _, error in
+            if let error { focused = !offScreen && !error.blocksEntry }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            pin = ""
+            clearEntry()
         }
         .onChange(of: submitting) { _, decision in if decision != nil { pin = "" } }
         .task(id: failure) {
@@ -80,15 +86,20 @@ struct VaultPINCard: View {
         }
     }
 
+    private func clearEntry() {
+        pin = ""
+        focused = false
+    }
+
     private var canSubmit: Bool {
-        !busy && failure?.blocksEntry != true && VaultGrant.accepts(pin)
+        !offScreen && !busy && failure?.blocksEntry != true && VaultGrant.accepts(pin)
     }
 
     private var pinField: some View {
         SecureField("Vault PIN", text: $pin)
             .keyboardType(.numberPad)
             .focused($focused)
-            .disabled(busy || failure?.blocksEntry == true)
+            .disabled(offScreen || busy || failure?.blocksEntry == true)
             .onChange(of: pin) { old, value in
                 if value.utf8.count > 6 || !value.utf8.allSatisfy({ (48...57).contains($0) }) { pin = old }
             }
@@ -127,7 +138,6 @@ struct VaultPINCard: View {
                 focused = false
             } catch {
                 failure = error as? VaultFailure ?? .unavailable
-                focused = failure?.blocksEntry != true
             }
         }
         pin = ""

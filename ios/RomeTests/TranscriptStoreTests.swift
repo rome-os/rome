@@ -528,8 +528,10 @@ final class FakeBackend: RomeBackend {
     }
     var grants: [VaultGrant] = []
     var grantFailure: VaultFailure?
+    var beforeGrantReply: (() -> Void)?
     func grantVault(_ request: VaultGrant, pin: String) async throws {
         grants.append(request)
+        beforeGrantReply?()
         if let grantFailure { throw grantFailure }
     }
     /// What a decision on an approval fails with; nil lets it through.

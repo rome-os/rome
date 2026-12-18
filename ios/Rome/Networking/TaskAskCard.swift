@@ -216,7 +216,8 @@ struct TaskAskCard: Hashable, Sendable {
     /// has taken and not yet announced.
     static func settling(content: String, kind: String, id: String, outcome: JSONValue) -> String? {
         patching(content: content, kind: kind, id: id) { card in
-            guard case .object(var map) = card else { return }
+            // A live event can deliver the execution result before the decision request returns.
+            guard case .object(var map) = card, map["outcome"] == nil || map["outcome"] == .null else { return }
             map["outcome"] = outcome
             card = .object(map)
         }
@@ -236,6 +237,7 @@ struct TaskAskCard: Hashable, Sendable {
                   var card = part["card"], card["kind"]?.string == kind, card["id"]?.string == id
             else { continue }
             change(&card)
+            guard card != part["card"] else { continue }
             part["card"] = card
             parts[index] = .object(part)
             changed = true

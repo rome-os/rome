@@ -177,6 +177,36 @@ private func message(_ id: String, _ content: String, at seconds: TimeInterval) 
         #expect(value.outcome == .approved)
     }
 
+    @Test(arguments: [true, false])
+    func aForwardedGrantKeepsTheExecutionResult(eventFirst: Bool) async throws {
+        let backend = FakeBackend()
+        func vault(outcome: String = "null") -> String {
+            #"{"kind":"approval","id":"ap","title":"Use key","actionName":"system:vault_apply","since":7,"preview":{"kind":"secret_access","name":"KEY","ttlMinutes":15},"outcome":\#(outcome)}"#
+        }
+        let pending = vault()
+        let grant = try #require(card(pending)?.approvalPart?.vault)
+        backend.stored = [message("a", content(show: "ask", card: pending), at: 0)]
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        await store.reload()
+        let resultCard = vault(outcome: #"{"kind":"approved","execution":{"state":"failed"}}"#)
+        let failed = try JSONDecoder().decode(JSONValue.self, from: Data(resultCard.utf8))
+        func approval() -> TaskAskCard.Approval? {
+            guard case .taskChat(_, _, _, let result?)? = store.messages.first?.parts.first,
+                  case .approval(let value) = result.kind else { return nil }
+            return value
+        }
+        if eventFirst { backend.beforeGrantReply = { [weak store] in store?.settle(failed) } }
+        try await store.grantVault(grant, pin: "012345", watch: false)
+        if !eventFirst {
+            #expect(approval()?.outcome == .approved)
+            store.settle(failed)
+        }
+        let value = try #require(approval())
+        #expect(value.outcome == .approved)
+        #expect(value.execution == .failed)
+        #expect(backend.approvalReads.isEmpty)
+    }
+
     /// A task that ends sends `chat_card_settled` with `closed: true` for each
     /// card still open: the waiting card turns read only at once.
     @Test func aSettledEventClosesAWaitingCardLive() async throws {
