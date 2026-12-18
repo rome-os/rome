@@ -84,7 +84,8 @@ systemPromptPrefix: |
   # Voice terms
 
   These names and terms help dictation and voice conversations spell what you say correctly.
-  Rome sends the list to the transcription provider only while `send` above is `on`.
+  Rome sends the list to the transcription provider only while `send` above is `on`, `true`,
+  or `yes`.
 
   Dream builds Learned from memory and from your own messages in dashboard chats, and
   updates it each time it runs. Dream does not change Mine, Never, or `send`. Put each term
