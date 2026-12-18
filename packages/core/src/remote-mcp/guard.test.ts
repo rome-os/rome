@@ -106,3 +106,11 @@ it("defers compilation until invocation and isolates reused schema IDs", async (
     await client.close();
   }
 });
+
+it("rejects oversized schemas during discovery", async () => {
+  const outputSchema = { type: "object", description: "x".repeat(32768) };
+  const tools = [{ name: "x", inputSchema: { type: "object" }, outputSchema }];
+  await expect(
+    discover((id) => Response.json({ jsonrpc: "2.0", id, result: { tools } })),
+  ).rejects.toThrow("schema too large");
+});
