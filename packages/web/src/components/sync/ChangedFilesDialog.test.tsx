@@ -298,6 +298,25 @@ describe("ChangedFilesDialog", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("asks only on the row pressed when a path is listed twice", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/sync/changes")
+        ? Response.json({
+            files: [
+              { path: "file.txt", change: "removed" },
+              { path: "file.txt", change: "added" },
+            ],
+          })
+        : Response.json({}, { status: 404 })) as typeof fetch);
+
+    render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await screen.findAllByRole("button", { name: "Undo file.txt" });
+    const [removed] = screen.getAllByRole("button", { name: "Undo file.txt" });
+    await userEvent.click(removed as HTMLElement);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Delete file.txt" })).toBeNull();
+  });
+
   it("clears the previous file list when loading a different project", async () => {
     let secondFetchStarted = false;
     let resolveSecondFetch: ((response: Response) => void) | undefined;

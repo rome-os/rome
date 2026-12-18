@@ -75,7 +75,7 @@ export function ChangedFilesDialog({
   // a double press never lands on Discard however the dialog lays out. This
   // is already a dialog, and no dialog opens from one. It lasts one opening of
   // one folder.
-  const [asking, setAsking] = useState<{ all: true } | { path: string } | null>(null);
+  const [asking, setAsking] = useState<{ all: true } | { row: string } | null>(null);
   const [selectedFile, setSelectedFile] = useState<ChangedFile | null>(null);
   const [diff, setDiff] = useState<ChangeDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -306,8 +306,11 @@ export function ChangedFilesDialog({
                   {files.map((file) => {
                     const meta = CHANGE_META[file.change];
                     const { dir, name } = splitPath(file.path);
+                    // A path can be listed twice, as deleted and as new: the
+                    // question belongs to the row pressed.
+                    const row = `${file.change}:${file.path}`;
                     return (
-                      <li key={`${file.change}:${file.path}`}>
+                      <li key={row}>
                         <div className="group flex items-center gap-1 rounded-8 transition hover:bg-surface-muted focus-within:bg-surface-muted">
                           <button
                             type="button"
@@ -349,14 +352,10 @@ export function ChangedFilesDialog({
                                 ? `Undoing changes to ${file.path}`
                                 : `Undo ${file.path}`
                             }
-                            aria-expanded={
-                              asking !== null && "path" in asking && asking.path === file.path
-                            }
+                            aria-expanded={asking !== null && "row" in asking && asking.row === row}
                             onClick={() =>
                               setAsking((current) =>
-                                current && "path" in current && current.path === file.path
-                                  ? null
-                                  : { path: file.path },
+                                current && "row" in current && current.row === row ? null : { row },
                               )
                             }
                           >
@@ -368,7 +367,7 @@ export function ChangedFilesDialog({
                             Undo
                           </Button>
                         </div>
-                        {asking && "path" in asking && asking.path === file.path ? (
+                        {asking && "row" in asking && asking.row === row ? (
                           // An added file has no committed copy: undoing deletes it.
                           <UndoConfirm
                             text={
