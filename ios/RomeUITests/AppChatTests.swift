@@ -16,18 +16,12 @@ final class AppChatTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
 
-        // The hidden pages keep their header buttons in the tree: only the
-        // one on screen is pressed.
-        let menu = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex
-            .first { $0.isHittable && $0.frame.width <= 60 } ?? app.buttons["Open navigation"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 30))
-        // On a fresh simulator the Apple Intelligence banner can cover the
-        // navigation button. Tapping it opens Siri settings.
-        let banner = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            .descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Ready for Apple Intelligence'")).firstMatch
-        XCTAssertTrue(banner.waitForNonExistence(timeout: 15))
-        menu.tap()
+        XCTAssertTrue(app.buttons["Open navigation"].firstMatch.waitForExistence(timeout: 30))
+        // Open from the left edge, clear of system banners that can intercept
+        // the header tap on a fresh simulator.
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
         let apps = app.buttons["Apps"].firstMatch
         XCTAssertTrue(waitHittable(apps), "the drawer never opened")
         apps.tap()
