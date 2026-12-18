@@ -713,6 +713,28 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   };
 
   /**
+   * The latest reset time an incident's notice or its tasks' cards hold, as a
+   * time, or -Infinity when none is known. `except`'s card is the new failure's.
+   */
+  const resetAt = (outage: ProviderOutage, cards: OpenProviderCard[], except: string) =>
+    Math.max(
+      ...[
+        outage.until,
+        ...cards
+          .filter(
+            (card) =>
+              card.chatId !== except &&
+              card.part.provider === outage.provider &&
+              card.part.reason === outage.reason &&
+              outage.chats.some((chat) => chat.chatId === card.chatId),
+          )
+          .map((card) => card.part.until),
+      ]
+        .map((until) => (until ? Date.parse(until) : Number.NaN))
+        .filter((time) => !Number.isNaN(time)),
+    );
+
+  /**
    * Adds an unattended chat to its incident's notice, in its owner's main
    * chat, opening one with a push to that owner.
    */
@@ -722,15 +744,35 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       const owner = chat ? conciergeOwnerOf(chat) : GUARDIAN_OWNER;
       const noticeChatId = await deps.mainChatId(owner);
       if (!noticeChatId) return;
-      const outages = await readOutages();
-      const open = outages.find(
-        (outage) =>
-          outage.provider === part.provider &&
-          outage.reason === part.reason &&
-          outage.noticeChatId === noticeChatId,
-      );
+      const cards = await readCards();
+      const same = (outage: ProviderOutage) =>
+        outage.provider === part.provider &&
+        outage.reason === part.reason &&
+        outage.noticeChatId === noticeChatId;
+      // A usage limit after an earlier one's reset time is a new incident: the
+      // earlier notice reads as one line, and this one opens its own.
+      const over = (outage: ProviderOutage) => {
+        if (outage.reason !== "quota") return false;
+        const at = resetAt(outage, cards, turn.chatId);
+        return Number.isFinite(at) && at <= now().getTime();
+      };
+      const all = await readOutages();
+      const outages = all.filter((outage) => !(same(outage) && over(outage)));
+      for (const outage of all.filter((outage) => same(outage) && over(outage))) {
+        const at = now().toISOString();
+        await deps.webchatRepo
+          .updateMessageContent(
+            outage.noticeMessageId,
+            JSON.stringify([noticePart(outage, { at, by: "recovered", continued: false })]),
+          )
+          .catch(() => undefined);
+      }
+      const open = outages.find(same);
       if (open) {
-        if (open.chats.some((chat) => chat.chatId === turn.chatId)) return;
+        if (open.chats.some((chat) => chat.chatId === turn.chatId)) {
+          if (outages.length !== all.length) await writeOutages(outages);
+          return;
+        }
         open.chats.push({ chatId: turn.chatId, agentName: turn.agentName });
         open.part = noticePart(open);
         await writeOutages(outages);
@@ -989,71 +1031,12 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       if (changed) await writeCards(cards);
     });
 
-  /**
-   * A usage limit that has reset ends its incident: the notice reads as one
-   * line, and the next limit opens a notice of its own. It has reset once a
-   * usage read shows the provider available after the latest reset time its
-   * notice or its tasks' cards hold. A limit with no known reset time, such as one on a
-   * key billed per use, ends only when every task's card settles. A task's
-   * card stays open until a turn of its chat runs.
-   */
-  const endLimits = (provider: DefaultModelProvider) =>
-    serial(async () => {
-      const outages = await readOutages();
-      const cards = await readCards();
-      const inOutage = (outage: ProviderOutage, card: OpenProviderCard) =>
-        card.part.provider === outage.provider &&
-        card.part.reason === outage.reason &&
-        outage.chats.some((chat) => chat.chatId === card.chatId);
-      const untilOf = (card: OpenProviderCard) => card.part.until;
-      const resetAt = (outage: ProviderOutage) =>
-        Math.max(
-          ...[outage.until, ...cards.filter((card) => inOutage(outage, card)).map(untilOf)]
-            .map((until) => (until ? Date.parse(until) : Number.NaN))
-            .filter((time) => !Number.isNaN(time)),
-        );
-      const reset = (outage: ProviderOutage) => {
-        if (outage.provider !== provider || outage.reason !== "quota") return false;
-        const at = resetAt(outage);
-        return Number.isFinite(at) && at <= now().getTime();
-      };
-      if (!outages.some(reset)) return;
-      const at = now().toISOString();
-      const left: ProviderOutage[] = [];
-      for (const outage of outages) {
-        if (!reset(outage)) {
-          left.push(outage);
-          continue;
-        }
-        try {
-          await deps.webchatRepo.updateMessageContent(
-            outage.noticeMessageId,
-            JSON.stringify([noticePart(outage, { at, by: "recovered", continued: false })]),
-          );
-        } catch (error) {
-          // Kept, so the next read that shows the provider available tries again.
-          log.warn("provider outage notice could not be rewritten", { error: String(error) });
-          left.push(outage);
-        }
-      }
-      await writeOutages(left);
-    });
-
   // A usage limit names when it ends: a quota card written without that time
   // learns it from the account read, for its copy, and what it may promise.
   const stopAccounts = deps.accounts.onChanged((provider, _change, succeeded) => {
     if (stopped || succeeded === false) return;
     if (provider !== "anthropic" && provider !== "openai") return;
     const report = deps.accounts.read()[provider];
-    if (report?.state === "available") {
-      // Only a usage read says a limit is over: a lookup that failed reads available too.
-      if (report.usage && !report.usage.error) {
-        void endLimits(provider).catch((error: unknown) =>
-          log.warn("provider outages could not end", { error: String(error) }),
-        );
-      }
-      return;
-    }
     const until = report?.state === "usage_limit_reached" ? report.usageLimitUntil : undefined;
     if (!until) return;
     const waiting = (card: OpenProviderCard) =>
