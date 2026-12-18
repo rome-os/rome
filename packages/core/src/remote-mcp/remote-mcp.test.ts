@@ -43,6 +43,9 @@ function fixture(
   const calls: string[] = [];
   let challenge = "";
   let expired = false;
+  let delayedCall: Promise<void> | undefined;
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let notifications = false;
   let sessionGone = false;
   let publicCatalog = false;
   let supportsIssuer = true;
@@ -86,6 +89,17 @@ function fixture(
           refresh_token: refresh ? "refresh" : undefined,
         });
       }
+      if (init?.method === "GET" && notifications) {
+        calls.push("stream");
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              stream = c;
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
       if (init?.method !== "POST") return new Response(null, { status: 405 });
       if (sessionGone) return new Response(null, { status: 404 });
       const needsAuth = !publicCatalog || JSON.parse(String(init.body)).method === "tools/call";
@@ -102,6 +116,7 @@ function fixture(
         });
       const { method, id, params } = JSON.parse(String(init.body));
       calls.push(method);
+      if (method === "tools/call") await delayedCall;
       if (id === undefined) return new Response(null, { status: 202 });
       const result =
         method === "initialize"
@@ -159,6 +174,21 @@ function fixture(
     },
     expire: () => {
       expired = true;
+    },
+    pauseCall: (wait: Promise<void>) => {
+      delayedCall = wait;
+    },
+    notifications: () => {
+      notifications = true;
+    },
+    endStream: () => stream?.close(),
+    changed: () => {
+      if (!stream) throw new Error("No stream");
+      stream.enqueue(
+        new TextEncoder().encode(
+          'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n',
+        ),
+      );
     },
     pauseToken: (wait: Promise<void>) => {
       tokenWait = wait;
@@ -464,7 +494,8 @@ for (const scenario of ["denied", "timeout", "invalid", "success"] as const) {
     expect((await pending).isError).toBe(scenario !== "success");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls.filter((c) => c === "tools/call")).toHaveLength(scenario === "success" ? 1 : 0);
-    if (scenario === "invalid") expect(mcp.list()[0]?.status).toBe("failed");
+    expect(mcp.list()[0]?.status).toBe(scenario === "invalid" ? "failed" : "ready");
+    if (scenario === "success") expect(calls).not.toContain("notifications/cancelled");
     await mcp.remove(server.id);
   });
 }
@@ -533,4 +564,96 @@ it("requires a manual Settings call for unmarked tools even if chat guesses the 
   expect((await call!.handler(args)).isError).toBe(true);
   expect(calls).not.toContain("tools/call");
   await mcp.remove(connectionId);
+});
+
+it("discards a result after the initiating turn is stopped", async () => {
+  const { mcp, add, pauseCall, calls } = fixture();
+  await add({ kind: "bearer", token: "secret" });
+  let live = true;
+  let release!: () => void;
+  pauseCall(
+    new Promise<void>((r) => {
+      release = r;
+    }),
+  );
+  const id = mcp.list()[0]!.id;
+  const pending = mcp.call(
+    id,
+    "echo",
+    { text: "private-result" },
+    { actor: guardian, live: () => live },
+  );
+  await rs.waitFor(() => expect(calls).toContain("tools/call"));
+  live = false;
+  release();
+  const result = await pending;
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result)).not.toContain("private-result");
+  await mcp.remove(id);
+});
+
+it("withdraws the read-only catalog when the server signals a change", async () => {
+  const { mcp, add, notifications, changed, calls } = fixture();
+  notifications();
+  await add({ kind: "bearer", token: "secret" });
+  const id = mcp.list()[0]!.id;
+  const tools = await mcp.tools(context);
+  changed();
+  await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("failed"));
+  expect((await tools[2]!.handler({ connectionId: id, tool: "echo", args: {} })).isError).toBe(
+    true,
+  );
+  expect(calls).not.toContain("tools/call");
+  await mcp.remove(id);
+});
+
+it("serializes parallel calls across one rotating refresh token", async () => {
+  const { mcp, add, expire, calls, pauseToken } = fixture(guardian, "success");
+  await add({ kind: "oauth" });
+  const server = mcp.list()[0]!;
+  await mcp.finish(
+    new URL(server.authorize!).searchParams.get("state")!,
+    "code",
+    "https://login.example",
+  );
+  expire();
+  let release!: () => void;
+  pauseToken(
+    new Promise<void>((r) => {
+      release = r;
+    }),
+  );
+  const run = () =>
+    mcp.call(server.id, "echo", { text: "hello" }, { actor: guardian, live: () => true });
+  const pending = Promise.all([run(), run()]);
+  await rs.waitFor(() =>
+    expect(calls.filter((c) => c === "https://login.example")).toHaveLength(2),
+  );
+  release();
+  expect((await pending).map((r) => r.isError)).toEqual([false, false]);
+  expect(calls.filter((c) => c === "https://login.example")).toHaveLength(2);
+  expect(calls).not.toContain("notifications/cancelled");
+  await mcp.remove(server.id);
+});
+
+it("stops the notification stream before reconnecting with revoked credentials", async () => {
+  const { add, mcp, notifications, calls, endStream } = fixture();
+  notifications();
+  await add({ kind: "bearer", token: "secret" });
+  expect(calls.filter((c) => c === "stream")).toHaveLength(1);
+  resetFeatureGates();
+  endStream();
+  await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("failed"), { timeout: 3500 });
+  expect(calls.filter((c) => c === "stream")).toHaveLength(1);
+  await mcp.remove(mcp.list()[0]!.id);
+});
+
+it("never transfers an existing connection to a replacement guardian", async () => {
+  const seat = { accountId: guardian.accountId as string, email: guardian.email as string };
+  const { add, mcp } = fixture(seat);
+  await add({ kind: "bearer", token: "secret" });
+  seat.accountId = "replacement";
+  setFeatureGates({ checkGate: async () => true });
+  expect(await mcp.canUse({ ...guardian, ...seat })).toBe(true);
+  expect(mcp.list()).toEqual([]);
 });

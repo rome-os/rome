@@ -26,7 +26,13 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
     if (!input.success || !origin || origin === "null")
       return c.json({ error: "Invalid MCP settings" }, 400);
     try {
-      return c.json(await mcp.add(input.data, new URL("/api/remote-mcp/callback", origin).href));
+      return c.json(
+        await mcp.add(
+          input.data,
+          new URL("/api/remote-mcp/callback", origin).href,
+          enteredPerson(c),
+        ),
+      );
     } catch {
       return c.json({ error: "MCP connection failed" }, 422);
     }

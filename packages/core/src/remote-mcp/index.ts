@@ -1,5 +1,8 @@
 import { checkAccountGate } from "@rome-os/libs/feature-flags";
 import type { SessionActor } from "../access/session-actor.js";
+import { Mutex, withTimeout } from "async-mutex";
+import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -153,7 +156,13 @@ class Grant implements OAuthClientProvider {
   }
 }
 
+// The SDK treats a generic fetch error as a reason to restart OAuth. A
+// cancelled invocation should leave the connection's credentials intact.
+class InvocationExpired extends OAuthError {}
+
 type Connection = {
+  owner: Extract<SessionActor, { kind: "guardian" }>;
+  calls: Mutex;
   callback: string;
   abort: AbortController;
   id: string;
@@ -194,7 +203,19 @@ export class RemoteMcp {
           actor.email?.trim().toLowerCase() !== email)
       )
         return false;
-      return await checkAccountGate("rome_remote_mcp", seat.accountId, email);
+      if (!(await checkAccountGate("rome_remote_mcp", seat.accountId, email))) return false;
+      // A seat can be rebound. A newly targeted account must never inherit
+      // the previous account's connections or pending OAuth authorizations.
+      for (const server of this.servers.values()) {
+        if (
+          server.owner.accountId !== seat.accountId ||
+          server.owner.email?.trim().toLowerCase() !== email
+        ) {
+          this.servers.delete(server.id);
+          this.withdraw(server);
+        }
+      }
+      return true;
     } catch {
       return false;
     }
@@ -228,7 +249,9 @@ export class RemoteMcp {
     });
   }
 
-  async add(input: Input, redirectUrl: string) {
+  async add(input: Input, redirectUrl: string, owner: SessionActor) {
+    if (owner.kind !== "guardian" || !(await this.canUse(owner)))
+      throw new Error("MCP access unavailable");
     if (
       [...this.servers.values()].some((s) => s.input.name === input.name) ||
       this.servers.size >= 12
@@ -236,6 +259,8 @@ export class RemoteMcp {
       throw new Error("Name unavailable");
     const server: Connection = {
       callback: redirectUrl,
+      owner: { ...owner },
+      calls: new Mutex(),
       abort: new AbortController(),
       id: randomUUID(),
       input,
@@ -247,15 +272,7 @@ export class RemoteMcp {
       if (input.auth.kind === "oauth") {
         // Let the SDK initialize first so it can honor resource_metadata
         // and scope from the server's WWW-Authenticate challenge.
-        server.grant = new Grant(
-          redirectUrl,
-          () => {
-            server.status = "failed";
-            server.abort.abort();
-            void server.client?.close().catch(() => {});
-          },
-          input.auth.clientId,
-        );
+        server.grant = new Grant(redirectUrl, () => this.withdraw(server), input.auth.clientId);
       }
       await this.connect(server);
       return {};
@@ -297,25 +314,43 @@ export class RemoteMcp {
     }
   }
 
+  private withdraw(server: Connection) {
+    server.status = "failed";
+    server.tools = [];
+    server.abort.abort();
+    void server.client?.close().catch(() => {});
+  }
+
   private fetchFor(server: Connection): typeof remoteFetch {
     return async (input, init) => {
       const call = this.invocation.getStore();
-      const signal = call
-        ? AbortSignal.any([server.abort.signal, call.signal])
-        : server.abort.signal;
-      signal.throwIfAborted();
-      if (
-        call &&
-        (!(await this.canUse(call.actor)) || !call.live() || performance.now() >= call.deadline)
-      )
-        throw new Error("MCP invocation expired");
-      signal.throwIfAborted();
-      const response = await this.request(input, {
-        ...init,
-        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
-      });
-      signal.throwIfAborted();
-      return response;
+      const signal = AbortSignal.any([
+        server.abort.signal,
+        ...(call ? [call.signal] : []),
+        ...(init?.signal ? [init.signal] : []),
+      ]);
+      try {
+        signal.throwIfAborted();
+        if (call) {
+          if (
+            !(await this.canUse(call.actor)) ||
+            !call.live() ||
+            performance.now() >= call.deadline
+          )
+            throw new InvocationExpired("MCP invocation expired");
+        } else if (!(await this.canUse(server.owner))) {
+          // Also guard SDK-initiated requests, including SSE reconnects.
+          this.withdraw(server);
+          throw new InvocationExpired("MCP access revoked");
+        }
+        signal.throwIfAborted();
+        const response = await this.request(input, { ...init, signal });
+        signal.throwIfAborted();
+        return response;
+      } catch (error) {
+        if (signal.aborted) throw new InvocationExpired("MCP request cancelled");
+        throw error;
+      }
     };
   }
 
@@ -323,6 +358,11 @@ export class RemoteMcp {
     server.abort.signal.throwIfAborted();
     const { input, grant } = server;
     const client = new Client({ name: "Rome", version: "1.0" });
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      // A stale readOnlyHint must never authorize another action. Reconnect
+      // explicitly to inspect the new catalog under a new connection ID.
+      this.withdraw(server);
+    });
     const transport = new StreamableHTTPClientTransport(new URL(input.url), {
       fetch: this.fetchFor(server),
       authProvider: grant,
@@ -371,7 +411,7 @@ export class RemoteMcp {
     const server = this.servers.get(id);
     if (!server || server.status !== "failed") return false;
     await this.remove(id);
-    await this.add(server.input, server.callback);
+    await this.add(server.input, server.callback, server.owner);
     return true;
   }
 
@@ -400,6 +440,8 @@ export class RemoteMcp {
     )
       return { isError: true, content: [{ type: "text", text: "MCP tool unavailable" }] };
     const client = server.client;
+    const deadline = performance.now() + this.callTimeoutMs;
+    let release: (() => void) | undefined;
     const lifetime = new AbortController();
     const signal = AbortSignal.any([
       lifetime.signal,
@@ -407,14 +449,28 @@ export class RemoteMcp {
       server.abort.signal,
     ]);
     try {
-      const result = await this.invocation.run(
-        { ...caller, signal, deadline: performance.now() + this.callTimeoutMs },
-        () =>
-          client.callTool({ name: toolName, arguments: args }, undefined, {
-            timeout: this.callTimeoutMs,
-            signal,
-          }),
+      // OAuth refresh tokens may rotate. The wait counts toward the
+      // original deadline, and each caller retains its own authority.
+      if (server.grant) release = await withTimeout(server.calls, this.callTimeoutMs).acquire();
+      const remaining = Math.floor(deadline - performance.now());
+      if (remaining <= 0 || signal.aborted || server.client !== client || !caller.live())
+        throw new InvocationExpired("MCP invocation expired");
+      const result = await this.invocation.run({ ...caller, signal, deadline }, () =>
+        client.callTool({ name: toolName, arguments: args }, undefined, {
+          // The SDK retains listeners even after success. Only cancel our
+          // transport fetches in finally and let the SDK own its timeout.
+          timeout: remaining,
+        }),
       );
+      if (
+        !(await this.canUse(caller.actor)) ||
+        !caller.live() ||
+        signal.aborted ||
+        performance.now() >= deadline ||
+        server.client !== client ||
+        server.status !== "ready"
+      )
+        throw new InvocationExpired("MCP result no longer authorized");
       return {
         isError: result.isError === true,
         content: [
@@ -449,6 +505,7 @@ export class RemoteMcp {
       };
     } finally {
       lifetime.abort();
+      release?.();
     }
   }
 
