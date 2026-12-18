@@ -2,7 +2,7 @@ import { remoteClient, remoteTransport } from "./guard.js";
 import { afterEach, it, expect, rs } from "@rstest/core";
 import { isPublicAddress, limitResponse, publicEndpoint, remoteFetch } from "./transport.js";
 
-afterEach(rs.restoreAllMocks);
+afterEach(() => void rs.restoreAllMocks());
 it("accepts only HTTPS hostnames without embedded credentials or fragments", () => {
   expect(publicEndpoint(new URL("https://tools.example/mcp"))).toBe(true);
   const bad = ["localhost", "127.1", "[::1]", "user@tools.example", "tools.example/#secret"];

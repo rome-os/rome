@@ -2,7 +2,7 @@ import { remoteClient, remoteTransport } from "./guard.js";
 import { readCatalog } from "./catalog.js";
 import { expect, it, rs, afterEach } from "@rstest/core";
 
-afterEach(rs.restoreAllMocks);
+afterEach(() => void rs.restoreAllMocks());
 const event = (m: object) => "data: " + JSON.stringify(m) + "\n\n";
 const headers = { "content-type": "text/event-stream" };
 const endpoint = new URL("https://tools.example/mcp");
