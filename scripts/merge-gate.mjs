@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 /** Most lines a PR may add and still merge without its owner. */
 export const MAX_ADDED_LINES = 400;
@@ -327,15 +328,16 @@ export function passedForHead(runs, pr) {
 
 export function pendingForHead(runs, pr) {
   const checks = new Set(["ci.yml", "pr-title.yml"]);
+  const pathOf = (run) => run.path.split("@", 1)[0];
   for (const run of runs) {
     if (!matchesHead(run, pr)) continue;
-    const name = run.path.replace(/^\.github\/workflows\//, "");
+    const name = pathOf(run).replace(/^\.github\/workflows\//, "");
     if (name !== "merge-gate.yml" && name !== "merge-gate-recheck.yml") checks.add(name);
   }
   return [...checks].filter(
     (name) =>
       !passedForHead(
-        runs.filter((run) => run.path === `.github/workflows/${name}`),
+        runs.filter((run) => pathOf(run) === `.github/workflows/${name}`),
         pr,
       ),
   );
@@ -355,15 +357,25 @@ export async function pendingChecks(pr, read = github) {
   return ["complete workflow history (push a new commit)"];
 }
 
-// An approval can disappear during CI lookup and a run can restart during
-// review lookup. Check both again and finish with the owner's holds and
-// reviews. GitHub cannot read the two services in one transaction.
-export async function judgeAfterChecks(readVerdict, readPending) {
-  let current = await readVerdict();
-  for (let round = 0; round < 2 && current.verdict === "merge"; round++) {
-    const pending = await readPending();
-    if (pending.length) return { ...current, pending };
-    current = await readVerdict();
+// Refresh permissions and the verdict after CI, then check for CI restarts.
+// The final read compares review records without another round of permission
+// lookups. GitHub cannot read both services in one transaction.
+export async function judgeAfterChecks(readVerdict, readPending, readReviews) {
+  const first = await readVerdict();
+  if (first.verdict !== "merge") return { ...first, pending: [] };
+  const pending = await readPending();
+  if (pending.length) return { ...first, pending };
+  const current = await readVerdict();
+  if (current.verdict !== "merge") return { ...current, pending: [] };
+  const latest = await readPending();
+  if (latest.length) return { ...current, pending: latest };
+  if (!isDeepStrictEqual(current.reviews, await readReviews())) {
+    return {
+      verdict: "wait",
+      hold: false,
+      reasons: ["received a review change during the CI check"],
+      pending: [],
+    };
   }
   return { ...current, pending: [] };
 }
@@ -386,9 +398,10 @@ async function main() {
   }
   const released = pr.labels.some((l) => l.name === RELEASED);
   const files = await everyPage(`/pulls/${number}/files`);
+  const readReviews = () => everyPage(`/pulls/${number}/reviews`);
   const readVerdict = async () => {
     const [reviews, events] = await Promise.all([
-      everyPage(`/pulls/${number}/reviews`),
+      readReviews(),
       released ? everyPage(`/issues/${number}/events`) : [],
     ]);
     const releasedBy = standingRelease(events);
@@ -396,10 +409,12 @@ async function main() {
       [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
       (login) => github(`/collaborators/${login}/permission`),
     );
-    return judge({ pr, files, reviews, writers, releasedBy });
+    return { ...judge({ pr, files, reviews, writers, releasedBy }), reviews };
   };
-  const { verdict, hold, reasons, pending } = await judgeAfterChecks(readVerdict, () =>
-    pendingChecks(pr),
+  const { verdict, hold, reasons, pending } = await judgeAfterChecks(
+    readVerdict,
+    () => pendingChecks(pr),
+    readReviews,
   );
   // The files and reviews were read after the PR. A push or a new base in
   // between would mix two revisions into one judgement.

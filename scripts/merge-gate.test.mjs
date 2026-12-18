@@ -322,16 +322,42 @@ test("CI and title results belong to the latest run for this PR and head", () =>
   }
 });
 
-test("a CI rerun during the review refresh holds the PR", async () => {
-  let reads = 0;
+test("stable approvals and green CI allow a merge", async () => {
   const result = await judgeAfterChecks(
-    async () => {
-      reads++;
-      return judged({});
-    },
-    async () => (reads > 1 ? ["ci.yml"] : []),
+    async () => ({ ...judged({}), reviews: APPROVED }),
+    async () => [],
+    async () => structuredClone(APPROVED),
   );
-  assert.deepEqual(result.pending, ["ci.yml"]);
+  assert.equal(result.verdict, "merge");
+  assert.deepEqual(result.pending, []);
+});
+
+test("a CI restart during either review refresh holds the PR", async () => {
+  for (const restartAt of [1, 2]) {
+    let reads = 0;
+    const result = await judgeAfterChecks(
+      async () => {
+        reads++;
+        return judged({});
+      },
+      async () => (reads >= restartAt ? ["ci.yml"] : []),
+    );
+    assert.deepEqual(result.pending, ["ci.yml"]);
+  }
+});
+
+test("a dismissal during the last CI request invalidates the review snapshot", async () => {
+  let reads = 0;
+  let current = APPROVED;
+  const result = await judgeAfterChecks(
+    async () => ({ ...judged({ reviews: current }), reviews: current }),
+    async () => {
+      if (++reads === 2) current = [];
+      return [];
+    },
+    async () => current,
+  );
+  assert.equal(result.verdict, "wait");
 });
 
 test("wait for path-filtered workflows only when they ran for this PR", () => {
@@ -347,6 +373,17 @@ test("wait for path-filtered workflows only when they ran for this PR", () => {
   });
   const base = [run("ci.yml"), run("pr-title.yml")];
   assert.deepEqual(pendingForHead(base, pull), []);
+  assert.deepEqual(
+    pendingForHead(
+      [
+        run("ci.yml@main"),
+        run("pr-title.yml@main"),
+        { ...run("merge-gate.yml@main"), status: "in_progress" },
+      ],
+      pull,
+    ),
+    [],
+  );
   for (const name of [
     "rome-node.yml",
     "host-helper.yml",
@@ -381,11 +418,12 @@ test("a dismissal during either CI read prevents a green gate", async () => {
     let reviews = APPROVED;
     let reads = 0;
     const result = await judgeAfterChecks(
-      async () => judged({ reviews }),
+      async () => ({ ...judged({ reviews }), reviews }),
       async () => {
         if (++reads === dismissAt) reviews = [{ ...APPROVED[0], state: "DISMISSED" }];
         return [];
       },
+      async () => reviews,
     );
     assert.equal(result.verdict, "wait");
   }
@@ -394,6 +432,7 @@ test("a dismissal during either CI read prevents a green gate", async () => {
 test("every PR workflow that the gate waits for can trigger a recheck", () => {
   const dir = new URL("../.github/workflows/", import.meta.url);
   const read = (name) => readFileSync(new URL(name, dir), "utf8");
+  assert.match(read("merge-gate-recheck.yml"), /types: \[in_progress, completed\]/);
   const names = read("merge-gate-recheck.yml")
     .match(/workflows: \[(.*)\]/)[1]
     .split(", ");

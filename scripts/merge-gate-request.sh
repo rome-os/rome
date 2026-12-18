@@ -6,6 +6,11 @@ set -euo pipefail
   exit 2
 }
 
+command -v jq >/dev/null || {
+  echo "jq is required. Run nix develop." >&2
+  exit 1
+}
+
 result=$(gh api graphql -F n="$1" -f query='
 query($n:Int!) {
   viewer { login }

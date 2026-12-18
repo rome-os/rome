@@ -14,7 +14,7 @@ on:
   # The default branch handles these events without checking out PR code.
   workflow_run:
     workflows: [CI, PR title, Rome Node package, Host helper, Desktop native helper, Android CI, iOS CI]
-    types: [completed]
+    types: [in_progress, completed]
   # An approval and a request for changes both arrive as reviews.
   pull_request_review:
     types: [submitted, edited, dismissed]
