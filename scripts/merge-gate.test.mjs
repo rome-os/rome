@@ -303,54 +303,52 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     id: 1,
   };
   const rule = { ...run, workflow_id: 999999999, id: 2 };
-  const out = execFileSync(
-    "bash",
-    [
-      "-euo",
-      "pipefail",
-      "-c",
-      `
-    marker=$(mktemp)
-    trap 'rm -f "$marker"' EXIT
+  const invoke = (runs) =>
+    execFileSync(
+      "bash",
+      [
+        "-e",
+        "-c",
+        `
     gh() {
       case "$*" in
         *pulls/8) echo '{"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"abc123"},"state":"open"}' ;;
-        *--paginate*) echo "$RUNS" ;;
+        *--paginate*) [[ -n "$RUNS" ]] || return 1; echo "$RUNS" ;;
         *runs/1/rerun) echo ordinary ;;
-        *runs/3/rerun) echo ruleset; echo done > "$marker" ;;
-        *runs/1\\ --jq*)
-          for i in {1..100}; do
-            if [[ -s "$marker" ]]; then echo completed; return; fi
-            sleep 0.01
-          done
-          return 1 ;;
+        *runs/3/rerun) echo ruleset ;;
+        *runs/1\\ --jq*) echo "$ORDINARY" ;;
         *runs/3\\ --jq*) echo completed ;;
         *) exit 1 ;;
       esac
     }
+    sleep() { exit 5; }
     ${script}
-  `,
-    ],
-    {
-      encoding: "utf8",
-      timeout: 5000,
-      env: {
-        PATH: process.env.PATH,
-        GH_REPO: "rome-os/rome",
-        PR_NUMBER: "8",
-        HEAD_SHA: HEAD,
-        RUNS: JSON.stringify({
-          workflow_runs: [
-            run,
-            rule,
-            { ...rule, id: 3, run_number: 2 },
-            { ...rule, id: 4, run_number: 3, pull_requests: [{ number: 9 }] },
-          ],
-        }),
+    `,
+      ],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          PATH: process.env.PATH,
+          GH_REPO: "rome-os/rome",
+          PR_NUMBER: "8",
+          HEAD_SHA: HEAD,
+          ORDINARY: runs?.length === 1 ? "completed" : "queued",
+          RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
+        },
       },
-    },
-  );
-  assert.deepEqual(out.trim().split("\n"), ["ruleset", "ordinary"]);
+    );
+  const linked = [
+    run,
+    rule,
+    { ...rule, id: 3, run_number: 2 },
+    { ...rule, id: 4, run_number: 3, pull_requests: [{ number: 9 }] },
+  ];
+  assert.equal(invoke(linked).trim(), "ruleset");
+  assert.equal(invoke(linked).trim(), "ruleset");
+  assert.equal(invoke([run]).trim(), "ordinary");
+  assert.throws(() => invoke(null));
+  assert.match(recheck, /github\.event\.changes\.title/);
 });
 
 test("CI and title results belong to the latest run for this PR and head", () => {

@@ -28,14 +28,14 @@ permissions:
 
 jobs:
   recheck:
-    # A base edit matters immediately. Title checks also finish on body edits,
+    # Base and title edits matter immediately. Title checks also finish on body edits,
     # and each completion counts toward GitHub's limit of 50 re-runs.
     if: >-
       github.event.pull_request.user.login == 'zhangfand' && github.event.pull_request.head.repo.full_name == 'rome-os/rome' &&
       (github.event_name == 'pull_request_review'
       || github.event.action == 'ready_for_review'
       || github.event.action == 'converted_to_draft'
-      || (github.event.action == 'edited' && github.event.changes.base && true)
+      || (github.event.action == 'edited' && (github.event.changes.base || github.event.changes.title) && true)
       || github.event.label.name == 'needs-human'
       || github.event.label.name == 'human-approved')
       || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number
@@ -60,6 +60,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           PR_NUMBER: ${{ github.event.pull_request.number || matrix.pr }}
         run: |
+          set -o pipefail
           # A workflow run identifies its actor, who may be a reviewer or a pusher.
           # Read the author from the PR before requesting a re-run.
           pr="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
@@ -69,7 +70,8 @@ jobs:
             exit 0
           fi
           # The filename endpoint omits runs that organization rules launch.
-          # Refresh the latest run per workflow, including the ordinary one.
+          # Before rollout the ordinary gate is the only run. Once a ruleset
+          # run exists, waiting on the ordinary one would block future events.
           ids=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
             jq -sr --arg sha "$HEAD_SHA" --argjson number "$PR_NUMBER" '
               [.[].workflow_runs[] | select(
@@ -77,8 +79,8 @@ jobs:
                 .repository.id == 1343438200 and .head_repository.id == 1343438200 and
                 (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
                 any(.pull_requests[]; .number == $number))]
+              | if any(.[]; .workflow_id != 457616143) then map(select(.workflow_id != 457616143)) else . end
               | group_by(.workflow_id)[] | max_by(.run_number) | .id')
-          # A queued ordinary run must not hold up a completed ruleset run.
           rerun_gate() {
             local run_id="$1" status
             # A run already in flight may have missed this event.
