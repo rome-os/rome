@@ -34,6 +34,19 @@ class ConnectionsTest {
         assertFalse(kinds[1].addable)
     }
 
+    @Test fun aKindSaysWhatItDoesAsTheInstanceWroteIt() {
+        val kinds = ConnectionKind.list(
+            json(
+                """{"kinds":[{"kind":"telegram","name":"Telegram","about":{"lines":["Reply when people message this account","Start a task"],"note":"Disconnect anytime."},
+                "accounts":[{"id":"c1","handle":"@bot","status":{"state":"working"},"about":{"lines":["Reply when people message @bot"]}}]},
+                {"kind":"github","name":"GitHub","about":{"lines":[]},"accounts":[]}]}""",
+            ),
+        )!!
+        assertEquals(ConnectionAbout(listOf("Reply when people message this account", "Start a task"), "Disconnect anytime."), kinds[0].about)
+        assertEquals(listOf("Reply when people message @bot"), kinds[0].accounts[0].about?.lines)
+        assertNull(kinds[1].about)
+    }
+
     @Test fun aStateThisAppDoesNotKnowStillNeedsTheGuardian() {
         assertEquals(ConnectionStatus.Unknown, ConnectionStatus.of(json("""{"state":"paused-by-platform"}""")))
         assertNull(ConnectionStatus.of(json("null")))

@@ -254,184 +254,92 @@
       "telegram": {
         "bot": {
           "titleFallback": "Your agent's Telegram account",
-          "subtitle": "Create the account with @BotFather.",
-          "bullets": {
-            "reply": "Reply when people message {{identity}}",
-            "start": "Start a task when a new message arrives"
-          },
-          "bulletsFallback": {
-            "reply": "Reply when people message this account",
-            "start": "Start a task when a new message arrives"
-          }
+          "subtitle": "Create the account with @BotFather."
         }
       },
       "telegram_user": {
         "bot": {
-          "title": "Your account",
-          "bullets": {
-            "send": "Send messages from your account — reach suppliers and customers as you",
-            "read": "Read and summarize your chats and groups",
-            "notice": "Notice when something needs your attention in a group"
-          },
-          "privacyNote": "Encrypted, stored only on your instance, visible in Telegram's active sessions. Disconnect anytime."
+          "title": "Your account"
         }
       },
       "line": {
         "bot": {
-          "titleFallback": "Your agent's LINE account",
-          "bullets": {
-            "reply": "Reply when people message {{identity}}",
-            "start": "Start a task when a new message arrives"
-          },
-          "bulletsFallback": {
-            "reply": "Reply when people message this account",
-            "start": "Start a task when a new message arrives"
-          }
+          "titleFallback": "Your agent's LINE account"
         }
       },
       "whatsapp": {
         "bot": {
-          "title": "Your WhatsApp",
-          "bullets": {
-            "reply": "Reply when people message you on WhatsApp",
-            "start": "Start a task when a new message arrives"
-          }
+          "title": "Your WhatsApp"
         }
       },
       "linkedin": {
         "bot": {
-          "title": "Your LinkedIn",
-          "bullets": {
-            "read": "Keep a synced copy of your LinkedIn inbox",
-            "recap": "Read and recap your LinkedIn chats"
-          }
+          "title": "Your LinkedIn"
         }
       },
       "discord": {
         "bot": {
-          "titleFallback": "Your agent's Discord account",
-          "bullets": {
-            "reply": "Reply when people message {{identity}} in your servers",
-            "start": "Start a task when a new message arrives"
-          },
-          "bulletsFallback": {
-            "reply": "Reply when people message this account in your servers",
-            "start": "Start a task when a new message arrives"
-          }
+          "titleFallback": "Your agent's Discord account"
         }
       },
       "slack_app": {
         "bot": {
-          "title": "Rome in your Slack",
-          "bullets": {
-            "reply": "Answer your direct messages and mentions in your Slack workspace",
-            "tasks": "Run tasks you ask for there and reply with the result"
-          }
+          "title": "Rome in your Slack"
         }
       },
       "discord_app": {
         "bot": {
-          "title": "Rome in your Discord",
-          "bullets": {
-            "reply": "Answer your direct messages, and your @mentions in your servers",
-            "tasks": "Run tasks you ask for there and reply with the result"
-          }
+          "title": "Rome in your Discord"
         }
       },
       "feishu": {
         "bot": {
-          "title": "Your agent's Feishu account",
-          "bullets": {
-            "reply": "Reply when people message your agent on Feishu",
-            "start": "Start a task when a new message arrives"
-          }
+          "title": "Your agent's Feishu account"
         }
       },
       "email": {
         "bot": {
-          "title": "Your agent's email address",
-          "bullets": {
-            "reply": "Email your agent and it replies",
-            "start": "Start a task when a new email arrives"
-          }
+          "title": "Your agent's email address"
         }
       },
       "agents": {
         "bot": {
-          "title": "Messages with your other agents",
-          "bullets": {
-            "reply": "Your dots message your agent through Rome Cloud",
-            "start": "Your agent messages a dot when something needs its attention"
-          }
+          "title": "Messages with your other agents"
         }
       },
       "github": {
         "user": {
-          "title": "Your GitHub account",
-          "bullets": {
-            "work": "Work with your repositories, issues, pull requests, and project boards as you",
-            "watch": "React when something happens in your repositories"
-          },
-          "privacyNote": "You approve access on GitHub; you can disconnect here anytime."
+          "title": "Your GitHub account"
         }
       },
       "github_app": {
         "user": {
-          "title": "Your GitHub account, by repository",
-          "bullets": {
-            "work": "Work with the repositories where you install Rome's GitHub App, as you",
-            "watch": "React when something happens there, without being a repository admin",
-            "install": "Pick those repositories on GitHub right after connecting; access renews by itself every 8 hours"
-          },
-          "privacyNote": "You approve access on GitHub; you can disconnect here anytime."
+          "title": "Your GitHub account, by repository"
         }
       },
       "google": {
         "user": {
-          "title": "Your Gmail account",
-          "bullets": {
-            "read": "Find and read any of your mail, older and sent mail included, and save attachments",
-            "send": "Send new mail and replies, with Cc, Bcc and attachments, only after you approve each exact message",
-            "watch": "Tell you right away when important mail reaches your inbox, and put other worthwhile mail in your briefs when they are on"
-          },
-          "privacyNote": "You approve access on Google. Rome never changes, labels or deletes your mail, and you can disconnect here anytime."
+          "title": "Your Gmail account"
         }
       },
       "microsoft": {
         "user": {
-          "title": "Your Outlook account",
-          "bullets": {
-            "read": "Find and read any of your mail, older and sent mail included",
-            "send": "Send new plain-text mail only after you approve each exact message",
-            "watch": "Tell you right away when important mail reaches your inbox, and put other worthwhile mail in your briefs when they are on"
-          },
-          "privacyNote": "You approve access on Microsoft. Rome never changes, moves or deletes your mail, and you can disconnect here anytime."
+          "title": "Your Outlook account"
         }
       },
       "notion": {
         "user": {
-          "title": "Your Notion workspace",
-          "bullets": {
-            "work": "Read and edit the pages you share with Rome. Trash and comments need your approval each time"
-          },
-          "privacyNote": "You pick the pages on Notion; you can disconnect here anytime."
+          "title": "Your Notion workspace"
         }
       },
       "shopify": {
         "user": {
-          "title": "Your Shopify store",
-          "bullets": {
-            "work": "Update products and inventory, and read orders, in your store"
-          },
-          "privacyNote": "You approve access on Shopify; you can disconnect here anytime."
+          "title": "Your Shopify store"
         }
       },
       "composio": {
         "user": {
-          "title": "Your Composio account",
-          "bullets": {
-            "act": "Act through the third-party apps you connect via Composio"
-          }
+          "title": "Your Composio account"
         }
       }
     },

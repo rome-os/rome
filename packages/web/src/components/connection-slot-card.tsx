@@ -174,7 +174,7 @@ export function ConnectionSlotCard({
           <p>{t(`connections.headings.${headingRole}`)}</p>
           <ul className="list-disc space-y-2 pl-5">
             {copy.bullets.map((bullet) => (
-              <li key={bullet.key}>{t(bullet.key, bullet.params)}</li>
+              <li key={bullet}>{bullet}</li>
             ))}
           </ul>
         </div>
@@ -183,7 +183,7 @@ export function ConnectionSlotCard({
       {copy.privacyNote && (
         <div className="flex items-start gap-2 rounded-8 bg-info-bg p-3 text-ui text-info-fg">
           <Lock className="mt-1 size-4 shrink-0" aria-hidden />
-          <span>{t(copy.privacyNote.key, copy.privacyNote.params)}</span>
+          <span>{copy.privacyNote}</span>
         </div>
       )}
 

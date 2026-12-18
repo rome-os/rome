@@ -14,7 +14,9 @@ import {
   sanitizeDrainUrl,
   type RelayDrainSetting,
 } from "../../relay/settings.js";
+import { composioAbout } from "@rome/api-types/connection-about";
 import type { ApiDeps } from "../deps.js";
+import { readerLanguage } from "../reader-language.js";
 
 // The instance-level integration surfaces that are NOT connections: the Watch
 // relay ingress and the Composio account broker, plus the OAuth provider-token
@@ -116,7 +118,10 @@ export function integrationsRoutes(deps: ApiDeps): Hono {
 
   app.get("/integrations/composio/status", async (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json({ composio: await getComposioStatus() });
+    // What the Composio account lets the agent do, as `about` on a kind of
+    // `GET /api/connections` says it.
+    const language = await readerLanguage(c.req.header("accept-language"), deps.settingsRepo);
+    return c.json({ composio: await getComposioStatus(), about: composioAbout(language) });
   });
 
   app.post("/integrations/composio/login", async (c) => {

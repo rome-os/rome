@@ -1,32 +1,27 @@
 /**
  * Read-only copy for the Connection detail page's slot cards.
  *
- * Each slot renders as a card (see `connection-slot-card.tsx`) whose plain-language
- * enablement bullets, title, subtitle, and (where warranted) privacy note are all
+ * Each slot renders as a card (see `connection-slot-card.tsx`) whose title,
+ * subtitle, enablement bullets and (where warranted) privacy note are all
  * hand-written per service — the internal Talk/Act/Watch taxonomy never surfaces.
- * This module is a pure key map from `(service, slot key)` to the settings-
- * namespace i18n keys the card renders; the consumer owns the `t()` call so every
- * locale reads the same way.
  *
- * Copy lives under `connections.cards.<service>.<slot>`:
+ * What a slot lets the agent do — its bullets and privacy note — comes from
+ * core, already in the language the dashboard shows: each kind's `about` on
+ * `GET /api/connections` (its account's, for a bot whose lines name it), and
+ * the Composio account's beside its status. The dashboard keeps no copy of
+ * those words, so it says what the iOS and Android apps say.
+ *
+ * The title and subtitle stay dashboard copy, under
+ * `connections.cards.<service>.<slot>`:
  *   - `title` / `titleFallback` — the card's slot title. Services whose connected
  *     identity is not the title (Telegram/Discord bots show `@identity` as the
  *     title and fall back to `titleFallback` before connecting) carry both.
  *   - `subtitle` — a short "how you add it" line under the title.
- *   - `bullets.*` — the enablement bullets, keyed by name. The ordered key list
- *     per slot lives in {@link BULLET_KEYS} here (i18n JSON has no arrays), so the
- *     card renders them in a stable order. Bullets may interpolate `{{identity}}`.
- *   - `bulletsFallback.*` — the bullet set to use before the identity is known
- *     (so an unconnected bot reads "Reply when people message this account", not a
- *     dangling `{{identity}}`). Only services that interpolate identity carry it.
- *   - `privacyNote` — the lock-box reassurance line, shown for a kind whose copy
- *     has one (personal-account sessions, OAuth token storage).
  *
  * Shared card headings ("This connection lets your agent" etc.) and the
  * "Available to add" label live under `connections.headings.*`.
  */
 
-import i18n from "@/i18n";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 
 /**
@@ -44,64 +39,36 @@ export interface SlotCardCopy {
   title: CopyDescriptor | null;
   /** The short "how to add it" subtitle. Null when there is none. */
   subtitle: CopyDescriptor | null;
-  /** The plain-language enablement bullets, in render order. */
-  bullets: CopyDescriptor[];
-  /** The lock-box reassurance line, or null when none is warranted. */
-  privacyNote: CopyDescriptor | null;
+  /** The plain-language enablement bullets, in render order, as core wrote them. */
+  bullets: string[];
+  /** The lock-box reassurance line as core wrote it, or null when none is warranted. */
+  privacyNote: string | null;
 }
 
 /**
- * The ordered bullet key names per `${connectionId}.${slotId}`. i18n JSON stores
- * bullets as a named object (no arrays), so the order is owned here. A slot with
- * no entry renders no bullets.
- */
-const BULLET_KEYS: Record<string, string[]> = {
-  "telegram.bot": ["reply", "start"],
-  "telegram_user.bot": ["send", "read", "notice"],
-  "line.bot": ["reply", "start"],
-  "whatsapp.bot": ["reply", "start"],
-  "linkedin.bot": ["read", "recap"],
-  "discord.bot": ["reply", "start"],
-  "feishu.bot": ["reply", "start"],
-  "slack_app.bot": ["reply", "tasks"],
-  "discord_app.bot": ["reply", "tasks"],
-  "email.bot": ["reply", "start"],
-  "agents.bot": ["reply", "start"],
-  "github.user": ["work", "watch"],
-  "github_app.user": ["work", "watch", "install"],
-  "google.user": ["read", "send", "watch"],
-  "microsoft.user": ["read", "send", "watch"],
-  "notion.user": ["work"],
-  "shopify.user": ["work"],
-  "composio.user": ["act"],
-};
-
-/**
- * Slots whose bullets interpolate the connected identity. Before the identity is
- * known these read from `bulletsFallback` (and the title from `titleFallback`)
- * instead, so an unconnected bot never shows a dangling `{{identity}}`.
+ * Slots whose title is the connected identity. Before the identity is known
+ * the title reads from `titleFallback` instead.
  */
 const IDENTITY_SLOTS = new Set(["telegram.bot", "line.bot", "discord.bot"]);
 
 /**
  * Resolve the full copy for one slot card. `identityKnown` selects the
- * identity-interpolating vs. fallback copy for slots that carry both.
+ * identity title vs. the fallback title for slots that carry both.
  */
 export function slotCardCopy(
   service: string,
-  slot: Pick<ConnectionSlot, "key" | "identity">,
+  slot: Pick<ConnectionSlot, "key" | "about">,
   identityKnown: boolean,
 ): SlotCardCopy {
   const slotKey = `${service}.${slot.key}`;
   const base = `connections.cards.${service}.${slot.key}`;
   const usesIdentity = IDENTITY_SLOTS.has(slotKey);
-  const withIdentity = usesIdentity && identityKnown;
 
-  // Identity-interpolating slots keep the connected identity as the title; only
-  // their fallback (pre-connect) copy names the slot. Every other slot has a
+  // Identity slots keep the connected identity as the title; only their
+  // fallback (pre-connect) copy names the slot. Every other slot has a
   // static `title`.
   const title: CopyDescriptor | null = usesIdentity
-    ? withIdentity
+    ? identityKnown
       ? null
       : { key: `${base}.titleFallback` }
     : { key: `${base}.title` };
@@ -110,20 +77,12 @@ export function slotCardCopy(
     ? { key: `${base}.subtitle` }
     : null;
 
-  // Identity slots read fallback bullets until the identity is known; every
-  // other slot always reads its `bullets`.
-  const bulletsBase = usesIdentity && !withIdentity ? `${base}.bulletsFallback` : `${base}.bullets`;
-  const bullets: CopyDescriptor[] = (BULLET_KEYS[slotKey] ?? []).map((name) => ({
-    key: `${bulletsBase}.${name}`,
-    params: slot.identity ? { identity: slot.identity } : undefined,
-  }));
-
-  // A kind whose copy says how its access is approved and taken back shows it.
-  const privacyNote: CopyDescriptor | null = i18n.exists(`${base}.privacyNote`, { ns: "settings" })
-    ? { key: `${base}.privacyNote` }
-    : null;
-
-  return { title, subtitle, bullets, privacyNote };
+  return {
+    title,
+    subtitle,
+    bullets: slot.about?.lines ?? [],
+    privacyNote: slot.about?.note ?? null,
+  };
 }
 
 /**

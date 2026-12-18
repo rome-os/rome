@@ -8401,6 +8401,26 @@
         }
       }
     },
+    "This connection lets your agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个连接让你的 agent 能"
+          }
+        }
+      }
+    },
+    "This connection will let your agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接后，你的 agent 将能"
+          }
+        }
+      }
+    },
     "Where your data goes" : {
       "localizations" : {
         "zh-Hans" : {

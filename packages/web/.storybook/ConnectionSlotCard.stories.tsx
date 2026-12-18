@@ -4,6 +4,7 @@ import { ConnectionBrandBadge } from "../src/components/brand-icons/connection-b
 import { Button } from "../src/components/ui/button";
 import { AvailableToAddLabel, ConnectionSlotCard } from "../src/components/connection-slot-card";
 import type { ConnectionSlot } from "../src/lib/connection-cards";
+import { accountAbout, kindAbout } from "@rome/api-types/connection-about";
 
 const telegramBot: ConnectionSlot = {
   key: "bot",
@@ -15,6 +16,8 @@ const telegramBot: ConnectionSlot = {
   identity: null,
   activeSetupCid: null,
   link: "own_account",
+  // What core says the kind does, as `GET /api/connections` answers it.
+  about: kindAbout("telegram", "en"),
 };
 
 const telegramSession: ConnectionSlot = {
@@ -27,6 +30,7 @@ const telegramSession: ConnectionSlot = {
   identity: null,
   activeSetupCid: null,
   link: "delegate",
+  about: kindAbout("telegram_user", "en"),
 };
 
 const meta = {
@@ -69,6 +73,7 @@ export const ConnectedBot: Story = {
       state: "working",
       status: { state: "working" },
       identity: "@rome_bot",
+      about: accountAbout("telegram", { name: "@rome_bot", handle: null }, "en"),
     },
     state: "connected",
     role: "primary",

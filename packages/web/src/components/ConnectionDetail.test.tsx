@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "@/i18n";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { accountCard, kindCard, type ConnectionCard } from "@/lib/connection-cards";
-import { accountOf, kindOf } from "@/test/kinds";
+import { aboutOf, accountOf, kindOf } from "@/test/kinds";
 import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { toast } from "sonner";
@@ -95,7 +95,10 @@ function oauthConnect(service: string): ConnectHint {
 function cardFor(connections: ApiConnection[], service: string): ConnectionCard {
   const connection = connections.find((entry) => entry.connectionKind === service);
   if (!connection) throw new Error(`no connection of kind ${service}`);
-  return accountCard(connection, service);
+  // What core says the account does: named once it is connected and known.
+  const display = Object.values(connection.display).find((entry) => entry) ?? null;
+  const name = connection.status ? display?.displayName || display?.handle || display?.email : null;
+  return accountCard(connection, service, aboutOf(service, name));
 }
 
 function renderBody(card: ConnectionCard, composio: ComposioCliStatus | null = null) {
