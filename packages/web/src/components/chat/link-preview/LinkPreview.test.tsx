@@ -75,6 +75,56 @@ describe("LinkWithPreview", () => {
     expect(asked).toEqual([PULL]);
   });
 
+  it("shows the lines a pull request and a commit change, in green and red", async () => {
+    previews[PULL] = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "Join with the invited email",
+      status: "open",
+      author: null,
+      createdAt: "2026-12-16T02:30:25Z",
+      changes: { additions: 2525, deletions: 425 },
+    };
+    const commit = "https://github.com/rome-os/rome/commit/dc92bc1a5";
+    previews[commit] = {
+      kind: "github_commit",
+      repo: "rome-os/rome",
+      sha: "dc92bc1a55af812503c8b12a7eae9f7edf2957f9",
+      title: "feat: join",
+      author: null,
+      committedAt: "2026-12-16T02:45:03Z",
+      changes: { additions: 1, deletions: 7 },
+    };
+    fireEvent.focus(renderLink(PULL, "rome#3444"));
+    const pull = await screen.findByText("2,525 lines added, 425 removed");
+    expect(screen.getByText("+2,525").className).toContain("text-success-fg");
+    expect(screen.getByText("−425").className).toContain("text-destructive-fg");
+    expect(pull.closest("[data-link-preview]")?.getAttribute("data-link-preview")).toBe(
+      "github_pull",
+    );
+    cleanup();
+
+    fireEvent.focus(renderLink(commit, "dc92bc1"));
+    expect(await screen.findByText("1 line added, 7 removed")).toBeTruthy();
+    expect(screen.getByText("+1")).toBeTruthy();
+  });
+
+  it("shows no line counts where core has none", async () => {
+    previews[PULL] = {
+      kind: "github_pull",
+      repo: "rome-os/rome",
+      number: 3444,
+      title: "Join with the invited email",
+      status: "open",
+      author: null,
+      createdAt: "2026-12-16T02:30:25Z",
+    };
+    fireEvent.focus(renderLink(PULL, "rome#3444"));
+    expect(await screen.findByText("Open")).toBeTruthy();
+    expect(document.querySelector("[data-changes]")).toBeNull();
+  });
+
   it("reads a stale answer again when the card opens again", async () => {
     const opened: LinkPreview = {
       kind: "github_pull",
