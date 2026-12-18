@@ -504,7 +504,9 @@ export function startConciergeEvents(
         : [];
     service.turnSettled(chatId);
     // A newer turn already running keeps its own timers and triggers.
-    if (running.length === 0) service.messageStatus.turnSettled(chatId);
+    // On a connection the next turn takes its message as it starts, and the
+    // ended turn's calls are dropped already: nothing chat-wide is reset.
+    if (running.length === 0 && !ownOnly) service.messageStatus.turnSettled(chatId);
     // A turn cut short with nothing carrying it on was stopped by its owner:
     // the messages it took stay stopped, and the next turn is told so.
     const outcome = { stopped: status === "interrupted", failed: status === "error" };

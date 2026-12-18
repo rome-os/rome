@@ -117,12 +117,12 @@ export class MessageStatusTracker {
     const turn = this.callsOf(chatId, turnId);
     turn.count += 1;
     // Work made of short calls is work too: the second one shows it.
-    if (turn.count === 2) return this.guard(this.ranLong(chatId));
+    if (turn.count === 2) return this.guard(this.ranLong(chatId, turnId));
     turn.running.get(callId)?.done();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         turn.running.delete(callId);
-        void this.guard(this.ranLong(chatId)).then(() => resolve());
+        void this.guard(this.ranLong(chatId, turnId)).then(() => resolve());
       }, this.graceMs);
       timer.unref?.();
       turn.running.set(callId, {
@@ -200,9 +200,10 @@ export class MessageStatusTracker {
 
   // Work handed on from an earlier turn is the work: the messages beside it
   // show none of their own.
-  private async ranLong(chatId: string): Promise<void> {
+  private async ranLong(chatId: string, callerTurn: string): Promise<void> {
+    // Only the messages of the turn whose call ran long, on a connection.
+    const turnId = this.ownTurns.has(chatId) ? callerTurn : undefined;
     if (await this.repo.anyInheritedWorking(chatId)) return;
-    const turnId = this.ownTurns.has(chatId) ? this.calls.get(chatId)?.turnId : undefined;
     await this.repo.markWorking(chatId, {
       except: [...(this.joined.get(chatId) ?? [])],
       ...(turnId ? { turnId } : {}),

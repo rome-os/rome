@@ -2453,7 +2453,7 @@ export class ConciergeService {
     ) {
       return null;
     }
-    this.messageStatus.taken(chatId, messageKey, turnId, { ownTurn: true });
+    // Its working triggers start with the turn: it may wait behind another.
     void this.deps.tasks.repo.takeMessage(turnId, { chatId, messageKey }).catch((error: unknown) =>
       log.warn("failed to record the message a turn took", {
         chatId,
@@ -2464,8 +2464,6 @@ export class ConciergeService {
     return {
       event: (msg) => {
         if (msg.type === "turn_start") {
-          // A turn queued behind another starts now: the end of the one
-          // before it let go of the chat's working triggers.
           this.messageStatus.taken(chatId, messageKey, turnId, { ownTurn: true });
         } else if (msg.type === "tool_use" && msg.tool && msg.id) {
           void this.messageStatus.toolCalled(chatId, turnId, msg.tool, msg.id);

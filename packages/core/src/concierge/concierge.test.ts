@@ -1285,6 +1285,7 @@ describe("Concierge tools", () => {
       expect(watch).not.toBeNull();
       await new Promise((resolve) => setTimeout(resolve, 20));
       // Two working tool calls show it working, as on the dashboard.
+      watch?.event({ type: "turn_start" });
       watch?.event({ type: "tool_use", tool: "web_search", id: "t1" });
       watch?.event({ type: "tool_use", tool: "web_search", id: "t2" });
       await rs.waitFor(async () =>
@@ -1456,13 +1457,14 @@ describe("Concierge tools", () => {
       const chatId = await connectionChat(s);
       s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
       s.deps.reactInChat = async () => {};
-      s.service.observeConnectionTurn({
+      const before = s.service.observeConnectionTurn({
         agentName: CONCIERGE_AGENT_ID,
         turnId: "c-before",
         channel: "discord_app",
         chatId,
         messageKey: "800000000000000011",
       });
+      before?.event({ type: "turn_start" });
       const next = s.service.observeConnectionTurn({
         agentName: CONCIERGE_AGENT_ID,
         turnId: "c-after",
@@ -1474,8 +1476,8 @@ describe("Concierge tools", () => {
       const statusOf = async (key: string) =>
         (await s.service.deps.tasks.messageStatusesOf(chatId, [key])).get(key);
       // The running turn's work shows on its own message only.
-      s.service.messageStatus.toolCalled(chatId, "c-before", "web_search", "b1");
-      await s.service.messageStatus.toolCalled(chatId, "c-before", "web_search", "b2");
+      before?.event({ type: "tool_use", tool: "web_search", id: "b1" });
+      before?.event({ type: "tool_use", tool: "web_search", id: "b2" });
       await rs.waitFor(async () => expect(await statusOf("800000000000000011")).toBe("working"));
       expect(await statusOf("800000000000000012")).toBeUndefined();
       await s.finish({
