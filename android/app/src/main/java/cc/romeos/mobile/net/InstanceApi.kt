@@ -8,6 +8,9 @@ import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,6 +61,10 @@ class InstanceSession(
     /** Requests pass [gate] untouched: the session was never held, or it opened. */
     @Volatile private var free = !held
 
+    private val _isOpen = MutableStateFlow(!held)
+    /** The Rome may be asked: the session was never held, or the open picked this Rome. */
+    val isOpen: StateFlow<Boolean> = _isOpen.asStateFlow()
+
     /** Returns once requests may go; throws when the Rome was not opened after all. */
     suspend fun ready() = opened.await()
 
@@ -65,6 +72,7 @@ class InstanceSession(
     fun open(token: String) {
         this.token = token
         if (opened.complete(Unit)) free = true
+        _isOpen.value = true
     }
 
     /** The open picked something else: what waits fails, and nothing more goes. */

@@ -133,8 +133,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private var previewOf: String? = null
 
     /**
-     * The app is in front: a workspace made meanwhile starts knowing it, and an open retried while a
-     * preview shows waits for it. Declared before `init`, which makes the preview.
+     * The app is in front: every workspace follows it from the moment it is made, and an open retried
+     * while a preview shows waits for it. Declared before `init`, which makes the preview.
      */
     private val front = MutableStateFlow(true)
 
@@ -505,7 +505,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
-        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true, inFront = front.value)
+        // It follows the app in and out of the front from now on, before any open picks it.
+        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true, front = front)
     }
 
     /**
@@ -527,8 +528,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             // Nothing kept, or the app went past the launch meanwhile (a sign-in callback, a local Rome).
             if (main == null || _phase.value != Phase.Starting) return
-            // The app left while the disk was read: the preview starts in the background.
-            if (!front.value) workspace.foreground(false)
             ImageAuth.session = session
             previewOf = instance.id
             _preview.value = workspace
@@ -590,8 +589,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
         // Pictures load with the session of the workspace that shows, on either path.
         ImageAuth.session = workspace.api.session
-        // Made, or kept, while the app is away: it starts in the background, before any read is released.
-        if (!front.value) workspace.foreground(false)
         // The release is checked while Chat loads: a Rome below the app's minimum gets the update
         // page instead of Chat, one only behind gets the drawer's row. A slow check holds the app
         // only briefly: the page covers Chat when the answer comes.
@@ -625,9 +622,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun foreground(on: Boolean) {
+        // Every workspace, the preview and one still opening too, follows it.
         front.value = on
-        // The workspace still opening (the preview too) hears it: it shows in the state the app is in.
-        listOfNotNull((_phase.value as? Phase.Ready)?.workspace ?: _preview.value, starting).distinct().forEach { it.foreground(on) }
         if (!on) return
         update?.foreground()
         syncLanguage()

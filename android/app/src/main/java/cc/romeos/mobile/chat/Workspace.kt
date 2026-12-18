@@ -22,9 +22,12 @@ import cc.romeos.mobile.settings.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -34,19 +37,26 @@ class Workspace(
     name: String,
     val api: InstanceApi,
     private val scope: CoroutineScope,
-    /** Something covers the chats from the start (the Rome's update check): nothing is read until [cover] lifts it. */
+    /** Something covers the chats from the start (the Rome's update check): none is seen until [cover] lifts it. */
     covered: Boolean = false,
     /** Each chat's draft, kept on this phone. */
     val drafts: DraftStore? = null,
     /** The newest messages of the main Chat and each topic chat, kept on this phone. */
     private val transcripts: TranscriptCache? = null,
-    /** The app is in front as the workspace is made; one opened while it is in the background waits for [foreground]. */
-    inFront: Boolean = true,
+    /** The app is in front: the app's own state, which the workspace follows from the moment it is made. */
+    private val front: StateFlow<Boolean> = MutableStateFlow(true),
 ) {
     val live = LiveEvents(api, scope)
 
-    /** The app is in front: the live socket runs, and the chat on top is open. */
-    private var inFront = inFront.also { if (!it) live.pause() }
+    /** The front state the workspace last acted on (the socket, the drafts); [watchFront] follows the app's. */
+    private var inFront = front.value.also { if (!it) live.pause() }
+    private val watchFront = scope.launch {
+        front.collect { on ->
+            if (on == inFront) return@collect
+            inFront = on
+            foreground(on)
+        }
+    }
 
     private val _name = MutableStateFlow(name)
     /** The Rome's name: the one kept, until the open has Rome Cloud's. */
@@ -286,43 +296,38 @@ class Workspace(
         return store
     }
 
-    /** Something covers the chats (the Rome's update page): what arrives is not marked read. */
-    private var covered = covered
-    /** The cover ended the chat's open: lifting it opens the chat again, so its unread line shows. */
-    private var openEnded = false
+    /** Something covers the chats (the Rome's update page, the AI data consent page). */
+    private val coveredBy = MutableStateFlow(covered)
 
-    /**
-     * The Rome's update page covers the chats, or lifts. While covered nothing is marked read, so
-     * the guardian keeps the unread line for replies they never saw.
-     */
+    /** The Rome's update page or the consent page covers the chats, or lifts. */
     fun cover(on: Boolean) {
-        if (covered == on) return
-        covered = on
-        val stores = listOfNotNull(_current.value, _task.value)
-        if (on) {
-            for (store in stores) {
-                store.holdReads()
-                store.endOpen()
-            }
-            openEnded = true
-        } else {
-            for (store in stores) {
-                // A new open reads the read mark first; the read then waits for it. Only the store
-                // on top opens, and only in front.
-                if (openEnded && inFront && store === visible()) store.reopen()
-                store.releaseReads()
-            }
-            openEnded = false
-        }
+        coveredBy.value = on
     }
 
+    /**
+     * The chat the guardian sees, or null: the app is in front, the Rome open (a preview's session
+     * has opened) and uncovered, and the chat on top of [Screen.stack]. A full-screen sheet over it
+     * (Settings) does not count. A chat is open while it is this one, and only then marks what it
+     * shows read and tries a failed read again by itself.
+     */
+    private val seen: Flow<ChatStore?> =
+        combine(
+            combine(front, api.session.isOpen, coveredBy) { inFront, opened, covered -> inFront && opened && !covered },
+            _current,
+            _task,
+            _agentPage,
+        ) { seeing, current, task, agentPage ->
+            if (!seeing) null else task ?: current.takeIf { agentPage == null }
+        }
+
+    /** Whether `store` is the chat the guardian sees, as it changes. */
+    private fun visibility(store: ChatStore): Flow<Boolean> = seen.map { it === store }
+
     private fun show(store: ChatStore, empty: Boolean = false) {
-        dropTask()
-        dropAgentPage()
+        closeTask()
+        closeAgentPage()
         _current.value?.stop()
-        if (covered) store.holdReads()
-        // Made while the app is in the background (a first send's chat, landing late): it opens when the app comes back.
-        _current.value = store.also { it.start(empty, inFront = inFront) }
+        _current.value = store.also { it.start(empty, visibility(it)) }
         // A blank page has no tasks yet.
         _tasks.value?.stop()
         _tasks.value = if (store.blank) null else TaskListStore(store.sessionId, api, live, scope).also { it.start() }
@@ -341,31 +346,12 @@ class Workspace(
         }
         _outputs.value?.start()
         _agentTab.value = tab
-        // The page covers the chat: its open ends, and what arrives meanwhile is not marked read.
-        if (_agentPage.value == null && _task.value == null) current.endOpen()
         _agentPage.value = tab
     }
 
     fun closeAgentPage() {
-        val open = _agentPage.value != null
-        dropAgentPage()
-        if (open) uncovered()
-    }
-
-    private fun dropAgentPage() {
         _agentPage.value = null
         _outputs.value?.stop()
-    }
-
-    /** The store on top of [Screen.stack], the one the guardian sees: a task chat, else the chat unless the Agent page covers it. */
-    private fun visible(): ChatStore? = _task.value ?: _current.value.takeIf { _agentPage.value == null }
-
-    /**
-     * A task chat or the Agent page closed: the chat under it, when it is on top again, opens
-     * again (iOS `ChatLeaveWatch`), so what arrived meanwhile gets its unread line.
-     */
-    private fun uncovered() {
-        if (inFront && !covered && visible() === _current.value) _current.value?.reopen()
     }
 
     private val _chatSettings = MutableStateFlow<ChatSettingsSession?>(null)
@@ -473,22 +459,11 @@ class Workspace(
 
     fun openTask(chatId: String) {
         if (_task.value?.sessionId == chatId) return
-        // The task covers the chat (and the Agent page): its open ends until it shows again.
-        if (_task.value == null && _agentPage.value == null) _current.value?.endOpen()
         _task.value?.stop()
-        _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also {
-            if (covered) it.holdReads()
-            it.start(inFront = inFront)
-        }
+        _task.value = ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts).also { it.start(visibility = visibility(it)) }
     }
 
     fun closeTask() {
-        val open = _task.value != null
-        dropTask()
-        if (open) uncovered()
-    }
-
-    private fun dropTask() {
         _task.value?.stop()
         _task.value = null
     }
@@ -503,27 +478,21 @@ class Workspace(
      * from the new process, and the live socket starts over. Settings' version is read again.
      */
     fun restarted() {
-        if (inFront) live.resume()
+        if (front.value) live.resume()
         refreshChats()
         refreshArchived()
         scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
     }
 
-    fun foreground(on: Boolean) {
-        inFront = on
+    /** The app came to the front or left it. The chat on top opens and closes with it by itself ([seen]). */
+    private fun foreground(on: Boolean) {
         if (on) {
             // Back from a connect's page in the browser.
             connections.returned()
             live.resume()
             refreshChats()
-            // Back in front, the chat on top opens again: what arrived meanwhile is unread. One a
-            // task or the Agent page covers opens when they close.
-            visible()?.reopen()
         } else {
             live.pause()
-            // In the background a chat tries no failed read again.
-            _current.value?.endOpen()
-            _task.value?.endOpen()
             // Drafts and the chats' newest messages are written before the app may be killed.
             drafts?.writeNow()
             transcripts?.flush()
@@ -608,6 +577,7 @@ class Workspace(
 
     fun close() {
         closed = true
+        watchFront.cancel()
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()

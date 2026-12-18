@@ -18,9 +18,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -168,8 +171,13 @@ class ChatStore(
     private var failedLoads = 0
     /** The next automatic try; null while none waits. */
     private var autoRetry: Job? = null
-    /** The chat is open: started, and neither closed nor in the background. Only then is a read tried again by itself. */
-    private var onScreen = false
+    /**
+     * The guardian sees the chat (the workspace says so: [start]'s `visibility`). Only then is it
+     * open: what it shows is marked read, and a failed read is tried again by itself.
+     */
+    private var shown = false
+    /** Follows the chat's visibility from [start] to [stop]. */
+    private var watching: Job? = null
     /** How long the first automatic try waits; each next one waits twice as long, at most [AUTO_RETRY_MOST]. */
     var autoRetryFirst = 1_000L
     /** The least time Retry's spinner shows, so an attempt that fails at once is still seen. */
@@ -194,36 +202,40 @@ class ChatStore(
     var readMarkWait = 2_000L
 
     /**
-     * Something covers the chat (the Rome's update page): what it shows is not seen, so nothing is
-     * marked read until [releaseReads].
-     */
-    var readsHeld = false
-        private set
-
-    fun holdReads() {
-        readsHeld = true
-    }
-
-    /** The chat shows again: what it holds is read now. */
-    fun releaseReads() {
-        if (!readsHeld) return
-        readsHeld = false
-        markRead()
-    }
-
-    /**
      * `empty`: a chat just made, known to hold nothing yet, shows at once instead of waiting for its first read.
-     * `inFront`: false when the app is in the background, as for a chat made after it left: it opens
-     * when the app comes back ([reopen]), and until then marks nothing read and tries no read again.
+     * `visibility`: whether the guardian sees the chat, as it changes. The chat reads its newest page
+     * at once, seen or not; each time it comes into view it opens: it reads again, marks what it
+     * shows read, and tries a failed read again by itself. Out of view, it does none of that.
      */
-    fun start(empty: Boolean = false, inFront: Boolean = true) {
+    fun start(empty: Boolean = false, visibility: Flow<Boolean> = flowOf(true)) {
         if (blank || empty) publish { it.copy(loaded = true, readOnce = true) }
         if (blank) return
         showCached()
-        onScreen = inFront
         subscription = live.subscribe(LiveTopic.chat(sessionId), ::handle)
-        if (inFront) beginOpen()
         refresh()
+        watching = scope.launch { visibility.distinctUntilChanged().collect { if (it) cameIntoView() else leftView() } }
+    }
+
+    /**
+     * The chat came into view: a new open (iOS `chatShown`), which the read of the newest page
+     * completes: the one under way, else a new one. A chat whose read failed tries again where it
+     * shows, its bar's spinner running.
+     */
+    private fun cameIntoView() {
+        shown = true
+        beginOpen()
+        when {
+            _state.value.loadError == LoadError.Failed && !_state.value.retrying -> retryLoad()
+            // A read under way (the first, or Retry's) answers for the open; failing now, it waits for a retry.
+            refreshing?.isActive == true -> Unit
+            else -> refresh()
+        }
+    }
+
+    /** The chat left view (another page on top, the app in the background, a cover): no retry waits, and the unread line goes. */
+    private fun leftView() {
+        shown = false
+        endOpen()
     }
 
     /**
@@ -255,7 +267,9 @@ class ChatStore(
     fun stop() {
         subscription?.let(live::unsubscribe)
         subscription = null
-        endOpen()
+        watching?.cancel()
+        watching = null
+        leftView()
         closeThread()
         stopped = true
         // Their bubbles leave the screen: the chat's draft takes them back.
@@ -263,11 +277,11 @@ class ChatStore(
     }
 
     /**
-     * The chat opened: it came on screen, or the app came back to the front. Reads the read
-     * mark before the open marks the chat read, so the rows can show where the unread
-     * messages start; what the chat holds waits for the next read of the newest page.
+     * The chat opened. Reads the read mark before the open marks the chat read, so the rows can
+     * show where the unread messages start; what the chat holds waits for the next read of the
+     * newest page.
      */
-    fun beginOpen() {
+    private fun beginOpen() {
         if (!concierge || blank || openRead != null) return
         openFetched = false
         openedThrough = Long.MIN_VALUE
@@ -284,10 +298,8 @@ class ChatStore(
         }
     }
 
-    /** The chat closed or went to the background: the line goes, and the next open looks again. */
-    fun endOpen() {
-        // Off screen nothing is tried again; the next open reads at once.
-        onScreen = false
+    /** The open ends: the line goes, the next open looks again, and no retry waits. */
+    private fun endOpen() {
         autoRetry?.cancel()
         autoRetry = null
         openRead?.cancel()
@@ -301,14 +313,6 @@ class ChatStore(
             unread = null
             publish { it }
         }
-    }
-
-    /** The app came back to the front: a new open, which the read of the newest page completes. */
-    fun reopen() {
-        onScreen = !stopped
-        beginOpen()
-        // A chat whose read failed tries again where it shows: the bar's spinner runs at once.
-        if (_state.value.loadError == LoadError.Failed) retryLoad() else refresh()
     }
 
     /**
@@ -352,7 +356,7 @@ class ChatStore(
             autoRetry = null
             return
         }
-        if (!onScreen || autoRetry != null) return
+        if (!shown || autoRetry != null) return
         val wait = min(autoRetryFirst shl min(failedLoads - 1, 5), AUTO_RETRY_MOST)
         autoRetry = scope.launch {
             delay(wait)
@@ -837,8 +841,8 @@ class ChatStore(
         runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
 
     private fun markRead() {
-        // Off screen, a read that lands late (an automatic try, a retry) marks nothing the guardian did not see.
-        if (readsHeld || blank || !onScreen) return
+        // Out of view (another page on top, a cover, the background), a read that lands marks nothing the guardian did not see.
+        if (blank || !shown) return
         // A Concierge chat is read only while it is open and its newest page came in: a page landing
         // after it closed, or a cover lifting before the page, marks nothing.
         if (concierge && (openRead == null || !openFetched)) return
@@ -850,7 +854,7 @@ class ChatStore(
                 // The chat closed, or opened again, while it waited: a read now would clear messages never seen.
                 if (openRead !== waiting) return@launch
             }
-            if (!onScreen) return@launch
+            if (!shown) return@launch
             runCatching { api.markRead(sessionId) }
         }
     }

@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -29,9 +31,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * When the main Chat is open, as the app goes to the background and back while a Rome opens, and
- * while a task chat covers it: only the chat the guardian sees retries its failed reads and marks
- * what arrives read.
+ * Which chat is open as the app goes to the background and back while a Rome opens, while a
+ * preview waits for its Rome, and while a task chat or the Agent page covers the Chat: only the
+ * chat the guardian sees retries its failed reads and marks what arrives read.
  */
 class WorkspaceLifecycleTest {
     private val server = MockWebServer()
@@ -91,21 +93,25 @@ class WorkspaceLifecycleTest {
 
     private fun cache() = TranscriptCache(File(dir, "Transcripts"), "rome", scope)
 
-    private fun workspace(inFront: Boolean, transcripts: TranscriptCache? = null): Workspace {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
-        return Workspace("Mine", api, scope, transcripts = transcripts, inFront = inFront)
-    }
+    /** The app's front state, which every workspace made here follows. */
+    private val front = MutableStateFlow(true)
+
+    private fun workspace(transcripts: TranscriptCache? = null, session: InstanceSession = session(), covered: Boolean = false): Workspace =
+        Workspace("Mine", InstanceApi(session), scope, covered = covered, transcripts = transcripts, front = front)
+
+    private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
 
     @Test fun madeInTheBackgroundAndBackBeforeItShowsItGoesLive() = runBlocking {
         mainFails = true
         holdChats = CountDownLatch(1)
-        val space = workspace(inFront = false)
+        front.value = false
+        val space = workspace()
         scope.launch { space.load() }
         waitFor { count("/api/concierge/chats") == 1 }
-        // Back in front while the chat list is read (the open forwards it to the workspace it starts).
-        space.foreground(true)
+        // Back in front while the chat list is read.
+        front.value = true
         holdChats!!.countDown()
-        // The live socket opens, and the main Chat, open, tries its failed read again.
+        // The live socket opens, and the main Chat, seen, tries its failed read again.
         waitFor { count("/ws/events") > 0 }
         waitFor { count(MAIN_PAGE) >= 2 }
         space.close()
@@ -113,16 +119,16 @@ class WorkspaceLifecycleTest {
 
     @Test fun madeInFrontAndLeftWhileItOpensItMarksNothingRead() = runBlocking {
         holdChats = CountDownLatch(1)
-        val space = workspace(inFront = true)
+        val space = workspace()
         scope.launch { space.load() }
         waitFor { count("/api/concierge/chats") == 1 }
-        space.foreground(false)
+        front.value = false
         holdChats!!.countDown()
         waitFor { count(MAIN_PAGE) == 1 }
         delay(1_000)
         assertFalse(requests.any { it.url.encodedPath == MAIN_READ })
         // Back in front: the chat opens and is read.
-        space.foreground(true)
+        front.value = true
         waitFor { requests.any { it.url.encodedPath == MAIN_READ } }
         space.close()
     }
@@ -130,10 +136,10 @@ class WorkspaceLifecycleTest {
     @Test fun madeInFrontAndLeftWhileItOpensItTriesNoFailedReadAgain() = runBlocking {
         mainFails = true
         holdChats = CountDownLatch(1)
-        val space = workspace(inFront = true)
+        val space = workspace()
         scope.launch { space.load() }
         waitFor { count("/api/concierge/chats") == 1 }
-        space.foreground(false)
+        front.value = false
         holdChats!!.countDown()
         waitFor { count(MAIN_PAGE) == 1 }
         delay(2_500)
@@ -148,8 +154,9 @@ class WorkspaceLifecycleTest {
         }.close()
         TranscriptCache.settle()
         mainFails = true
-        val space = workspace(inFront = false, transcripts = cache())
-        // The app's start lands while the kept chats are still read from disk.
+        front.value = false
+        val space = workspace(transcripts = cache())
+        // The app comes to the front while the kept chats are still read from disk.
         val disk = TranscriptCache.holdDisk()
         val restored = scope.launch {
             val main = space.restore()!!
@@ -158,7 +165,7 @@ class WorkspaceLifecycleTest {
             // The open picked it: the chats are read, as `start` does.
             runCatching { space.load() }
         }
-        space.foreground(true)
+        front.value = true
         disk.countDown()
         restored.join()
         waitFor { count("/ws/events") > 0 }
@@ -167,9 +174,27 @@ class WorkspaceLifecycleTest {
         space.close()
     }
 
+    @Test fun aTaskAndTheAgentPageOpenedAndClosedOverAPreviewLeaveTheChatOpenOnceTheRomeOpens() = runBlocking {
+        val session = session(held = true)
+        val space = workspace(session = session, covered = true)
+        space.open("concierge")
+        // While the preview shows: a task card opens and closes, the Agent page too.
+        space.openTask("task-1")
+        space.openAgentPage(AgentTab.Tasks)
+        space.closeTask()
+        space.closeAgentPage()
+        delay(300)
+        assertTrue(requests.isEmpty())
+        // The open picks this Rome and the cover lifts: the Chat on top opens, reads and is read.
+        session.open("tok")
+        space.cover(false)
+        waitFor { requests.any { it.url.encodedPath == MAIN_READ } }
+        space.close()
+    }
+
     @Test fun aReadThatLandsBehindATaskMarksTheChatUnderItNothing() = runBlocking {
         holdMain = CountDownLatch(1)
-        val space = workspace(inFront = true)
+        val space = workspace()
         space.load()
         waitFor { count(MAIN_PAGE) == 1 }
         // A task card opens its task chat over the Chat while the Chat's read is still out.
@@ -178,15 +203,31 @@ class WorkspaceLifecycleTest {
         waitFor { space.current.value!!.state.value.loaded }
         delay(800)
         assertFalse(requests.any { it.url.encodedPath == MAIN_READ })
-        // Away and back: only the task, on top, opens again; the Chat under it may read, but marks nothing.
-        space.foreground(false)
-        space.foreground(true)
+        // Away and back: the task stays on top; the Chat under it may read, but marks nothing.
+        front.value = false
+        front.value = true
         delay(800)
         assertFalse(requests.any { it.url.encodedPath == MAIN_READ })
         // The task closes: the Chat shows, opens and reads.
         space.closeTask()
         waitFor { requests.any { it.url.encodedPath == MAIN_READ } }
         assertTrue(count(MAIN_PAGE) >= 2)
+        space.close()
+    }
+
+    @Test fun theAgentPageOverTheChatKeepsItClosedUntilItCloses() = runBlocking {
+        val space = workspace()
+        space.load()
+        waitFor { requests.any { it.url.encodedPath == MAIN_READ } }
+        val reads = count(MAIN_READ)
+        space.openAgentPage(AgentTab.Outputs)
+        // A reply that arrives while the page shows is not read.
+        space.current.value!!.refresh()
+        waitFor { count(MAIN_PAGE) >= 2 }
+        delay(500)
+        assertEquals(reads, count(MAIN_READ))
+        space.closeAgentPage()
+        waitFor { count(MAIN_READ) > reads }
         space.close()
     }
 }
