@@ -27,13 +27,16 @@ export class EventDeliveriesRepository {
       .map((row) => row.name.slice(prefix.length));
   }
 
-  pending(name: string, running: number[], limit: number) {
+  pending(name: string, running: number[], limit: number, after?: { at: Date; seq: number }) {
     return this.db
       .select({ seq: owed.seq, at: owed.nextAttemptAt, attempts: owed.attempts })
       .from(owed)
       .where(
         and(
           eq(owed.subscription, name),
+          after
+            ? sql`(${owed.nextAttemptAt}, ${owed.seq}) > (${after.at.getTime()}, ${after.seq})`
+            : undefined,
           running.length ? notInArray(owed.seq, running) : undefined,
         ),
       )

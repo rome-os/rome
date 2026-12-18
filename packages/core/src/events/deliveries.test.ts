@@ -310,6 +310,41 @@ describe("subscriptions", () => {
     expect(owed().map((row) => row.seq)).toEqual([1]);
   });
 
+  it("scans past a full batch for a different mailbox", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const gate = deferred<DeliveryAnswer>();
+    const seen: string[] = [];
+    mail.register((event) => {
+      seen.push(event.id);
+      return gate.promise;
+    });
+    mail.start();
+    for (let i = 0; i < 65; i++) publish(String(i), "a");
+    publish("other", "b");
+    await settle();
+    expect(seen).toEqual(["0", "other"]);
+    const untouched = owed().slice(1, 65);
+    const done = events.stop();
+    gate.resolve("taken");
+    await done;
+    expect(owed()).toEqual(untouched);
+  });
+
+  it("serializes legacy mail without an explicit mailbox", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const gate = deferred<DeliveryAnswer>();
+    const handle = rs.fn(() => gate.promise);
+    mail.register(handle);
+    mail.start();
+    publish("a");
+    publish("b", "  ");
+    await settle();
+    expect(handle).toHaveBeenCalledTimes(1);
+    gate.resolve("taken");
+    await settle();
+    expect(handle).toHaveBeenCalledTimes(2);
+  });
+
   it("pauses a disconnected mailbox until a connection change", async () => {
     const mail = new MailSubscriptions(events, []);
     let offline = true;

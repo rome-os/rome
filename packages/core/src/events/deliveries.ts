@@ -25,7 +25,9 @@ export function retryDelayMs(attempts: number, random = Math.random): number {
 }
 
 export class Subscription {
-  private attached?: { handle: Handler };
+  private attached?: { handle: Handler; group?: (event: Event) => string };
+  private readonly active = new Set<string>();
+  private scan = 0;
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -45,9 +47,9 @@ export class Subscription {
     private readonly outside: (run: () => void) => void,
   ) {}
 
-  attach(handle: Handler) {
+  attach(handle: Handler, group?: (event: Event) => string) {
     if (this.attached || this.stopped) throw new Error(`Cannot attach to ${this.name}`);
-    const token = { handle };
+    const token = { handle, group };
     this.attached = token;
     this.wake();
     return () => {
@@ -79,16 +81,15 @@ export class Subscription {
     this.timer.unref?.();
   }
 
-  private pump() {
+  private pump(after?: { at: Date; seq: number }) {
+    const scan = ++this.scan;
     clearTimeout(this.timer);
     const token = this.attached;
     if (!token || this.stopped || this.running.size >= MAX_RUNNING) return;
     try {
-      const pending = this.repo.pending(
-        this.name,
-        [...this.running.keys()],
-        MAX_RUNNING - this.running.size,
-      );
+      // Busy groups consume no slots. Bound the number of payloads read in one turn.
+      const limit = token.group ? 32 : MAX_RUNNING - this.running.size;
+      const pending = this.repo.pending(this.name, [...this.running.keys()], limit, after);
       for (const { seq, at, attempts } of pending) {
         if (this.attached !== token || this.stopped) return;
         const wait = at.getTime() - this.now();
@@ -102,22 +103,36 @@ export class Subscription {
           publishedAt: row.publishedAt,
           data: row.data as EventData,
         };
+        const group = token.group?.(event);
+        if (group !== undefined) {
+          if (this.active.has(group)) continue;
+          this.active.add(group);
+        }
         const work = Promise.resolve()
           .then(async () => {
             if (this.attached === token && !this.stopped)
               await this.deliver(token, event, seq, attempts);
           })
+          .finally(() => {
+            if (group !== undefined) this.active.delete(group);
+            this.running.delete(seq);
+          })
           .then(
             () => {
-              this.running.delete(seq);
               this.wake();
             },
             (error) => {
-              this.running.delete(seq);
               this.failed(error);
             },
           );
         this.running.set(seq, work);
+        if (this.running.size >= MAX_RUNNING) return;
+      }
+      if (token.group && pending.length === limit) {
+        const last = pending[pending.length - 1];
+        setImmediate(() => {
+          if (this.scan === scan) this.pump(last);
+        });
       }
     } catch (error) {
       this.failed(error);

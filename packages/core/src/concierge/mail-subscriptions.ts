@@ -1,10 +1,16 @@
-import { Mutex } from "async-mutex";
-import type { DeliveryAnswer, Handler, Subscription } from "../events/deliveries.js";
-import type { Events } from "../events/events.js";
+import type { Handler, Subscription } from "../events/deliveries.js";
+import type { Event, Events } from "../events/events.js";
+
+// Each subscription covers one topic. Legacy events without a mailbox share a slot.
+function mailbox(event: Event): string {
+  for (const value of [event.data.mailboxId, event.data.emailAddress]) {
+    if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
+  }
+  return "";
+}
 
 export class MailSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>();
-  private readonly locks = new Map<string, Mutex>();
   private readonly paused = new Map<string, ReturnType<typeof setTimeout>>();
   private generation = 0;
   private handler?: Handler;
@@ -23,39 +29,31 @@ export class MailSubscriptions {
     if (this.subscriptions.has(topic)) return;
     const sub = this.events.subscribe(topic, `core:mail:${topic}`);
     this.subscriptions.set(topic, sub);
-    if (this.started && this.handler) sub.attach(this.handler);
+    if (this.started && this.handler) sub.attach(this.handler, mailbox);
   }
 
   register(handler: Handler) {
     this.handler = async (event) => {
-      const mailbox = event.data.mailboxId ?? event.data.emailAddress;
-      if (typeof mailbox !== "string" || !mailbox.trim()) return handler(event);
-      const key = JSON.stringify([event.topic, mailbox.trim().toLowerCase()]);
-      const lock = this.locks.get(key) ?? new Mutex();
-      this.locks.set(key, lock);
-      try {
-        return await lock.runExclusive(async (): Promise<DeliveryAnswer> => {
-          if (this.events.isStopped || this.paused.has(key)) return "not_yet";
-          const generation = this.generation;
-          const answer = await handler(event);
-          // Coalesce disconnected reads until reconnect or just before the first retry.
-          if (answer === "not_yet" && generation === this.generation) {
-            const timer = setTimeout(() => this.paused.delete(key), 20_000);
-            timer.unref?.();
-            this.paused.set(key, timer);
-          }
-          return answer;
-        });
-      } finally {
-        if (!lock.isLocked() && this.locks.get(key) === lock) this.locks.delete(key);
+      const account = mailbox(event);
+      if (!account) return handler(event);
+      const key = JSON.stringify([event.topic, account]);
+      if (this.paused.has(key)) return "not_yet";
+      const generation = this.generation;
+      const answer = await handler(event);
+      // Coalesce disconnected reads until reconnect or just before the first retry.
+      if (answer === "not_yet" && generation === this.generation) {
+        const timer = setTimeout(() => this.paused.delete(key), 20_000);
+        timer.unref?.();
+        this.paused.set(key, timer);
       }
+      return answer;
     };
   }
 
   start() {
     if (this.started || !this.handler) return;
     this.started = true;
-    for (const sub of this.subscriptions.values()) sub.attach(this.handler);
+    for (const sub of this.subscriptions.values()) sub.attach(this.handler, mailbox);
   }
 
   retryNow() {

@@ -104,9 +104,6 @@ export class Events {
   private readonly outside = AsyncLocalStorage.snapshot();
   private stopped = false;
 
-  get isStopped() {
-    return this.stopped;
-  }
   private readonly pruneTimer: ReturnType<typeof setInterval>;
 
   constructor(
