@@ -44,6 +44,7 @@ import {
 // refreshes. Persisting one here would leave the stored and enforced policies
 // disagreeing until restart.
 const DEDICATED_ROUTE_KEYS: Record<string, string> = {
+  [RELAY_SETTING_KEY]: "/api/integrations/relay",
   [APP_PERMISSIONS_SETTING_KEY]: "/api/public-access",
   [DASHBOARD_ACCESS_SETTING_KEY]: "/api/dashboard-access",
   [VOICE_SPEAKING_SETTING_KEY]: "/api/voice-conversation/settings",

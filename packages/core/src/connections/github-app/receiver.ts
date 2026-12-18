@@ -7,6 +7,7 @@ import { headerOf, type MailboxAnswer, type MailboxDelivery } from "../mailbox.j
 export function githubAppReceiver(
   secret: () => string | undefined,
   events: Pick<EventService, "publish">,
+  ready: () => boolean = () => true,
 ) {
   return {
     async receive(
@@ -30,7 +31,8 @@ export function githubAppReceiver(
         return "rejected";
       }
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "rejected";
-      if (signal.aborted) return "not_yet";
+      // Publishing snapshots listeners and deduplicates this ID even if none are ready.
+      if (!ready() || signal.aborted) return "not_yet";
       // Match the Connector outbox so retries across the cutover reach routines once.
       try {
         await events.publish({

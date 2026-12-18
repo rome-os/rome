@@ -30,7 +30,14 @@ it("keeps one delivery across a Connector retry, reusing the signing key after r
     const restarted = new GithubAppSecret(test.db);
     expect(restarted.ensure()).toBe(key);
     const service = new EventService(bus, new EventCatalog());
-    const receiver = githubAppReceiver(() => restarted.read(), service);
+    let ready = false;
+    const receiver = githubAppReceiver(
+      () => restarted.read(),
+      service,
+      () => ready,
+    );
+    expect(await receiver.receive(request(key), new AbortController().signal)).toBe("not_yet");
+    ready = true;
     const invalid = request(key);
     invalid.headers["X-GitHub-Delivery"] = "x".repeat(4097);
     expect(await receiver.receive(invalid, new AbortController().signal)).toBe("rejected");

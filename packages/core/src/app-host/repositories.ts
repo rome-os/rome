@@ -6,6 +6,7 @@ import type {
   WebChatRecapRepository,
 } from "@rome-os/app-runtime";
 import { openChannelChat, type OpenSpeakerDeps } from "../connections/open-chat.js";
+import { RELAY_SETTING_KEY } from "../relay/settings.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import { type AppChatReadsDeps, appChatReads } from "./chat-reads.js";
@@ -66,7 +67,10 @@ function createChatRepository(repo: WebChatRepository, speakers: OpenSpeakerDeps
 function createAppSettingsRepository(repo: SettingsRepository): AppSettingsRepository {
   return {
     get: (key) => repo.get(key),
-    set: (key, value) => repo.set(key, value),
+    set: async (key, value) => {
+      if (key === RELAY_SETTING_KEY) throw new Error("Only Core may configure the relay mailbox");
+      await repo.set(key, value);
+    },
   };
 }
 

@@ -339,6 +339,12 @@ describe("Settings API", () => {
     expect(JSON.stringify(body)).not.toContain("ep-model");
   });
 
+  it("reserves relay writes for the dedicated integration route", async () => {
+    const res = await putSettings(app, { relay: { depositUrl: "https://elsewhere.test" } });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get("relay")).toBeNull();
+  });
+
   it("rejects publicAccess, which only PUT /public-access can apply", async () => {
     const setConfig = rs.spyOn(deps.permissions, "replace");
 

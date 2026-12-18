@@ -2614,8 +2614,16 @@ async function main() {
   // for the kind (connections/mailbox.ts). On the mailbox's URL with no name,
   // a request's headers say which kind it is for.
   const slackSetupHolds = new SetupHolds();
+  let routineListenersReady = false;
   const mailboxReceivers = new Map<string, Receiver>([
-    ["github_app", githubAppReceiver(() => githubSecret.read(), eventService)],
+    [
+      "github_app",
+      githubAppReceiver(
+        () => githubSecret.read(),
+        eventService,
+        () => routineListenersReady,
+      ),
+    ],
     [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, { setups: slackSetupHolds })],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
     [
@@ -3523,6 +3531,7 @@ async function main() {
   });
 
   await routineEngine.start();
+  routineListenersReady = true;
 
   favorDispatchRunner.start();
 

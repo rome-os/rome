@@ -40,6 +40,8 @@ const watchSchema = z
 /** A repository this Rome receives through the app, as last sent to the gateway. */
 export interface GithubAppWatch {
   repo: string;
+  /** A rename at GitHub must leave the original follow addressable for stop. */
+  gatewayRepo?: string;
   /** Legacy watches carried the mailbox and signing secret until their first renewal. */
   depositUrl?: string;
   depositSecret?: string;
@@ -128,7 +130,7 @@ export function registerGithubAppActions(
   const bearer = options.bearer ?? cloudBearer;
 
   let release = options.watches.keys().length ? options.claimMailbox() : undefined;
-  type Call = { kind: "watch" | "check" | "stop"; repo: string };
+  type Call = { kind: "watch" | "check" | "stop"; repo: string; followedAs?: string };
 
   /** One call to the gateway, for the connected GitHub App grant. */
   async function call(input: Call): Promise<ActionResult> {
@@ -186,8 +188,12 @@ export function registerGithubAppActions(
     if (!response.ok) return { status: "error", error: refusal(repo, response.status, body) };
     if (depositUrl && depositSecret) {
       const canonical = typeof body?.repo === "string" ? body.repo : repo;
-      options.watches.put({ repo: canonical });
-      if (canonical.toLowerCase() !== repo.toLowerCase()) options.watches.remove(repo);
+      const followedAs = input.followedAs ?? repo;
+      options.watches.put(
+        canonical.toLowerCase() === followedAs.toLowerCase()
+          ? { repo: canonical }
+          : { repo: followedAs, gatewayRepo: canonical },
+      );
       release ??= options.claimMailbox();
     }
     return { status: "ok", data: body ?? {} };
@@ -210,7 +216,10 @@ export function registerGithubAppActions(
       const { repo, dryRun, stop } = parsed.data;
       if (stop) {
         return inTurn(async () => {
-          const result = await call({ kind: "stop", repo });
+          const result = await call({
+            kind: "stop",
+            repo: options.watches.get(repo)?.gatewayRepo ?? repo,
+          });
           // Not connected by repository, nothing at the gateway is left to stop,
           // and a later reconnect must not bring the repository back.
           const gone =
@@ -238,7 +247,11 @@ export function registerGithubAppActions(
           // Only while still kept: a stop may have ended it since the list was read.
           const watch = options.watches.get(repo);
           if (!watch) return;
-          const result = await call({ kind: "watch", repo: watch.repo });
+          const result = await call({
+            kind: "watch",
+            repo: watch.gatewayRepo ?? watch.repo,
+            followedAs: watch.repo,
+          });
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
             log.warn("github app watch not renewed", { repo: watch.repo, error: result.error });
         });

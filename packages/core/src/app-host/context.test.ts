@@ -238,7 +238,7 @@ export function createAction(config, deps) {
     });
   });
 
-  it("exposes adapter ports instead of broad internal repository objects", () => {
+  it("exposes adapter ports instead of broad internal repository objects", async () => {
     const settingsRepo = {
       get: rs.fn(async () => null),
       set: rs.fn(async () => undefined),
@@ -258,6 +258,12 @@ export function createAction(config, deps) {
       speakers: {} as OpenSpeakerDeps,
     });
 
+    await expect(
+      repositories.settings.set("relay", { depositUrl: "https://elsewhere.test" }),
+    ).rejects.toThrow("relay");
+    expect(settingsRepo.set).not.toHaveBeenCalled();
+    await repositories.settings.set("theme", "dark");
+    expect(settingsRepo.set).toHaveBeenCalledWith("theme", "dark");
     expect("delete" in repositories.settings).toBe(false);
     expect("getAll" in repositories.settings).toBe(false);
     expect("deleteSession" in repositories.webchatRecaps!).toBe(false);

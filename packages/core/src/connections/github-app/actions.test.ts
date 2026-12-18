@@ -258,6 +258,21 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(watches.keys().sort()).toEqual(["acme/a", "acme/b", "acme/c"]);
   });
 
+  it("stops a renamed repository using the original follow after renewal", async () => {
+    const s = setup({
+      kept: [{ repo: "acme/old" }],
+      answer: { status: 200, body: { repo: "acme/new" } },
+    });
+    await s.renew();
+    s.fetchImpl.mockClear();
+    await s.run({ repo: "acme/old", stop: true });
+    expect(s.kept()).toEqual([]);
+    expect(sent(s.fetchImpl)).toMatchObject({ method: "DELETE", body: { repo: "acme/new" } });
+    expect(s.release).toHaveBeenCalledTimes(1);
+    await s.renew();
+    expect(s.fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("never sends a watch again that a stop ended during a renewal pass", async () => {
     const kept = ["acme/a", "acme/b"].map((repo) => ({
       repo,
