@@ -78,17 +78,27 @@ jobs:
                 (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
                 any(.pull_requests[]; .number == $number))]
               | group_by(.workflow_id)[] | max_by(.run_number) | .id')
-          failed=0
-          for run_id in $ids; do
+          # A queued ordinary run must not hold up a completed ruleset run.
+          rerun_gate() {
+            local run_id="$1" status
             # A run already in flight may have missed this event.
             while true; do
-              status=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .status)
+              status=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .status) || return 1
               [[ "$status" == completed ]] && break
               sleep 5
             done
             if ! gh api -X POST "repos/$GH_REPO/actions/runs/$run_id/rerun"; then
               echo "::error::Could not re-run the gate. Push a commit or reopen the PR."
-              failed=1
+              return 1
             fi
+          }
+          workers=()
+          for run_id in $ids; do
+            rerun_gate "$run_id" &
+            workers+=("$!")
+          done
+          failed=0
+          for pid in "${workers[@]}"; do
+            wait "$pid" || failed=1
           done
           exit "$failed"

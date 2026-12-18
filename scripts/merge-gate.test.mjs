@@ -290,7 +290,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   assert.match(recheck, /actions\/runs\?event=pull_request/);
   assert.match(recheck, /actions\/runs\/\$run_id\/rerun/);
   assert.doesNotMatch(recheck, /actions\/workflows\/merge-gate/);
-  const filter = recheck.split('--argjson number "$PR_NUMBER" \'')[1].split("'")[0];
+  const script = recheck.split("        run: |\n")[1];
   const run = {
     event: "pull_request",
     path: ".github/workflows/merge-gate.yml",
@@ -302,23 +302,55 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     run_number: 1,
     id: 1,
   };
-  const rule = { ...run, workflow_id: 999, id: 2 };
+  const rule = { ...run, workflow_id: 999999999, id: 2 };
   const out = execFileSync(
-    "jq",
-    ["-sr", "--arg", "sha", HEAD, "--argjson", "number", "8", filter],
+    "bash",
+    [
+      "-euo",
+      "pipefail",
+      "-c",
+      `
+    marker=$(mktemp)
+    trap 'rm -f "$marker"' EXIT
+    gh() {
+      case "$*" in
+        *pulls/8) echo '{"user":{"login":"zhangfand"},"head":{"repo":{"full_name":"rome-os/rome"},"sha":"abc123"},"state":"open"}' ;;
+        *--paginate*) echo "$RUNS" ;;
+        *runs/1/rerun) echo ordinary ;;
+        *runs/3/rerun) echo ruleset; echo done > "$marker" ;;
+        *runs/1\\ --jq*)
+          for i in {1..100}; do
+            if [[ -s "$marker" ]]; then echo completed; return; fi
+            sleep 0.01
+          done
+          return 1 ;;
+        *runs/3\\ --jq*) echo completed ;;
+        *) exit 1 ;;
+      esac
+    }
+    ${script}
+  `,
+    ],
     {
       encoding: "utf8",
-      input: JSON.stringify({
-        workflow_runs: [
-          run,
-          rule,
-          { ...rule, id: 3, run_number: 2 },
-          { ...rule, id: 4, run_number: 3, pull_requests: [{ number: 9 }] },
-        ],
-      }),
+      timeout: 5000,
+      env: {
+        PATH: process.env.PATH,
+        GH_REPO: "rome-os/rome",
+        PR_NUMBER: "8",
+        HEAD_SHA: HEAD,
+        RUNS: JSON.stringify({
+          workflow_runs: [
+            run,
+            rule,
+            { ...rule, id: 3, run_number: 2 },
+            { ...rule, id: 4, run_number: 3, pull_requests: [{ number: 9 }] },
+          ],
+        }),
+      },
     },
   );
-  assert.deepEqual(out.trim().split("\n").sort(), ["1", "3"]);
+  assert.deepEqual(out.trim().split("\n"), ["ruleset", "ordinary"]);
 });
 
 test("CI and title results belong to the latest run for this PR and head", () => {
