@@ -153,7 +153,7 @@ function deliver(db: DrizzleDb, service: Publisher, id: string, now: number) {
         id,
         failures,
         retry,
-        error: error instanceof SyntaxError ? "invalid_json" : error.code,
+        error: error instanceof EventsError ? error.code : "invalid_json",
       });
       return retry;
     }
