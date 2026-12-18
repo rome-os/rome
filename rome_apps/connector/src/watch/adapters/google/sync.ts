@@ -7,6 +7,8 @@
 // Reading from the last point is what makes a dropped or repeated announcement
 // harmless: the next one reads what the lost one would have.
 
+import { gmailMessage } from "../../../api/mail-events.js";
+import type { z } from "@rome-os/app-runtime";
 import { randomBytes } from "node:crypto";
 import type { RomeAppContext } from "@rome-os/app-runtime";
 import { EventsRepo } from "../../../api/events-repo.js";
@@ -206,7 +208,7 @@ export async function syncMailbox(ctx: SyncContext, emailAddress: string): Promi
           ...(message.threadId ? { threadId: message.threadId } : {}),
           labelIds: message.labelIds,
           historyId: at,
-        }),
+        } satisfies z.input<typeof gmailMessage>),
       });
       if (inserted) stored++;
     }

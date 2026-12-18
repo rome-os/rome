@@ -261,27 +261,47 @@ describe("publishPendingEvents", () => {
     );
   }
 
-  it("publishes mail by mailbox and message, bounding long Outlook ids", async () => {
+  it("does not publish malformed mail read from the outbox", async () => {
     const { calls, run } = recordingRunAction();
-    for (const [provider, eventType, messageId] of [
-      ["google", "gmail_new_message", "m"],
-      ["microsoft", "outlook_new_message", "x".repeat(260)],
-      ["google", "gmail_new_message", ""],
-    ] as const) {
+    await harness.repo.insertEventIfAbsent({
+      eventId: "missing-mailbox",
+      provider: "microsoft",
+      eventType: "outlook_new_message",
+      topic: "provider:event:microsoft.outlook_new_message",
+      receivedAt,
+      payloadJson: JSON.stringify({ emailAddress: "a@example.org", messageId: "m" }),
+    });
+    await publishPendingEvents(harness.repo, run, silentLog());
+    expect(calls).toEqual([]);
+  });
+
+  it("identifies mail by a stable mailbox and the exact message id", async () => {
+    const { calls, run } = recordingRunAction();
+    const emit = async (emailAddress: string, messageId: string, mailboxId?: string) => {
+      const [provider, eventType] = mailboxId
+        ? ["microsoft", "outlook_new_message"]
+        : ["google", "gmail_new_message"];
       await harness.repo.insertEventIfAbsent({
         eventId: "delivery-" + calls.length,
         provider,
         eventType,
         topic: `provider:event:${provider}.${eventType}`,
         receivedAt,
-        payloadJson: JSON.stringify({ emailAddress: "Alice@Example.com", messageId }),
+        payloadJson: JSON.stringify({ emailAddress, messageId, mailboxId }),
       });
       await publishPendingEvents(harness.repo, run, silentLog());
-    }
-    expect(calls.map((call) => call.args.orderingKey)).toEqual(Array(3).fill("alice@example.com"));
-    expect(calls[0]?.args.id).toBe(JSON.stringify(["alice@example.com", "m"]));
-    expect(calls[1]?.args.id).toMatch(/^[a-f0-9]{64}$/);
-    expect(calls[2]?.args.id).toBe("delivery-2");
+      return calls.at(-1)?.args.id;
+    };
+    const first = await emit("Alice@example.com", "m");
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(await emit("alice@example.com", "m")).toBe(first);
+    expect(await emit("alice@example.com", "M")).not.toBe(first);
+    const long = "x".repeat(260);
+    const previous = await emit("before@example.com", long, "box");
+    expect(previous).toMatch(/^[a-f0-9]{64}$/);
+    expect(await emit("after@example.com", long, "box")).toBe(previous);
+    expect(await emit("after@example.com", long, "other")).not.toBe(previous);
+    expect(calls.every((c) => !("orderingKey" in c.args))).toBe(true);
   });
 
   it("publishes a stored event under its topic once", async () => {

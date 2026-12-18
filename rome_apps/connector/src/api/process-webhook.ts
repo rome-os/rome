@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { mailIdentity } from "./mail-events.js";
 import type { Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -8,7 +8,7 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import { buildTopic, GMAIL_NEW_MESSAGE_EVENT, OUTLOOK_NEW_MESSAGE_EVENT } from "./topic.js";
+import { buildTopic, GOOGLE_PROVIDER, MICROSOFT_PROVIDER } from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -30,11 +30,6 @@ const EVENT_SOURCE = "connector";
 
 /** The provider of the events GitHub's own webhook delivers. */
 const GITHUB_PROVIDER = "github";
-/** The provider of the events Rome's Google connection announces (watch/adapters/google). */
-const GOOGLE_PROVIDER = "google";
-/** The provider of the events Rome's Outlook connection notifies (watch/adapters/microsoft). */
-const MICROSOFT_PROVIDER = "microsoft";
-
 /**
  * The key a Composio event's bus payload carries its stored delivery id under:
  * Composio's message id, or the webhook id. It is the same for every publish
@@ -56,20 +51,6 @@ function busPayload(event: { provider: string; eventId: string; payloadJson: str
     return payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
-}
-
-function mailIdentity(topic: string, deliveryId: string, payload: unknown) {
-  if (topic !== GMAIL_NEW_MESSAGE_EVENT && topic !== OUTLOOK_NEW_MESSAGE_EVENT) return {};
-  const fields = payload as { emailAddress?: unknown; messageId?: unknown } | null;
-  const mailbox = typeof fields?.emailAddress === "string" ? fields.emailAddress.toLowerCase() : "";
-  const message = fields?.messageId;
-  const id =
-    mailbox && typeof message === "string" && message
-      ? JSON.stringify([mailbox, message])
-      : deliveryId;
-  const bounded = (value: string) =>
-    value.length <= 200 ? value : createHash("sha256").update(value).digest("hex");
-  return { id: bounded(id), ...(mailbox ? { orderingKey: bounded(mailbox) } : {}) };
 }
 
 export type RunAction = (name: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -115,7 +96,7 @@ export async function publishPendingEvents(
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
-        ...mailIdentity(event.topic, event.eventId, payload),
+        ...mailIdentity(event.topic, payload),
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;
