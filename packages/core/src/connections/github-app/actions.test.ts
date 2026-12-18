@@ -241,8 +241,10 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
         secret: () => SECRET,
         claimMailbox: () => () => {},
         // The gateway answers with the repository it was asked for.
-        fetchImpl: (async (_url: URL, init?: RequestInit) =>
-          new Response(JSON.stringify({ repo: JSON.parse(String(init?.body)).repo }))) as never,
+        fetchImpl: (async (_url: URL, init?: RequestInit) => {
+          const { repo } = JSON.parse(String(init?.body));
+          return Response.json({ repo, repositoryId: repo.charCodeAt(5) });
+        }) as never,
         readToken: async () => "ghu_token",
         bearer: async () => "instance-jwt",
         watches,
@@ -255,19 +257,27 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
       ),
       run({ repo: "acme/old", stop: true }),
     ]);
-    expect(watches.keys().sort()).toEqual(["acme/a", "acme/b", "acme/c"]);
+    expect(
+      watches
+        .keys()
+        .map((key) => watches.get(key)?.repo)
+        .sort(),
+    ).toEqual(["acme/a", "acme/b", "acme/c"]);
   });
 
   it("stops a renamed repository using the original follow after renewal", async () => {
     const s = setup({
       kept: [{ repo: "acme/old" }],
-      answer: { status: 200, body: { repo: "acme/new" } },
+      answer: { status: 200, body: { repo: "acme/new", repositoryId: 1 } },
     });
     await s.renew();
     s.fetchImpl.mockClear();
     await s.run({ repo: "acme/old", stop: true });
     expect(s.kept()).toEqual([]);
-    expect(sent(s.fetchImpl)).toMatchObject({ method: "DELETE", body: { repo: "acme/new" } });
+    expect(sent(s.fetchImpl)).toMatchObject({
+      method: "DELETE",
+      body: { repo: "acme/new" },
+    });
     expect(s.release).toHaveBeenCalledTimes(1);
     await s.renew();
     expect(s.fetchImpl).toHaveBeenCalledTimes(1);
@@ -276,7 +286,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
   it("coalesces a follow by the new name and also stops by that name", async () => {
     const s = setup({
       kept: [{ repo: "acme/old" }],
-      answer: { status: 200, body: { repo: "Acme/New" } },
+      answer: { status: 200, body: { repo: "Acme/New", repositoryId: 1 } },
     });
     await s.renew();
     await s.run({ repo: "acme/new" });
@@ -292,7 +302,7 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
   it("merges a new-name follow that preceded renewal of the old name", async () => {
     const s = setup({
       kept: [{ repo: "acme/old" }],
-      answer: { status: 200, body: { repo: "Acme/New" } },
+      answer: { status: 200, body: { repo: "Acme/New", repositoryId: 1 } },
     });
     await s.run({ repo: "acme/new" });
     await s.renew();
@@ -302,11 +312,18 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
   });
 
   it("preserves a second repository when GitHub reuses its old name", async () => {
-    const s = setup({ kept: [{ repo: "acme/b", aliases: ["acme/a"] }, { repo: "acme/c" }] });
+    const s = setup({ kept: [{ repo: "acme/c" }] });
     s.fetchImpl.mockImplementation(async (_url, init) => {
       const { repo } = JSON.parse(String(init?.body));
-      return Response.json({ repo: repo === "acme/c" ? "acme/a" : repo });
+      return Response.json({
+        repo: repo === "acme/c" ? "acme/a" : repo,
+        repositoryId: repo === "acme/b" ? 1 : 2,
+      });
     });
+    s.fetchImpl.mockImplementationOnce(async () =>
+      Response.json({ repo: "acme/b", repositoryId: 1 }),
+    );
+    await s.run({ repo: "acme/a" });
     await s.renew();
     expect(s.kept()).toHaveLength(2);
     await s.run({ repo: "acme/a", stop: true });
@@ -349,13 +366,45 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     }
   });
 
+  it("replaces a canonical name held by an older ID or a legacy row before renewal", async () => {
+    for (const legacy of [false, true]) {
+      const s = setup({
+        kept: legacy ? [{ repo: "org/main" }] : [],
+        answer: { status: 200, body: { repo: "org/main", repositoryId: 2 } },
+      });
+      if (!legacy) {
+        s.fetchImpl.mockImplementationOnce(async () =>
+          Response.json({ repo: "org/main", repositoryId: 1 }),
+        );
+        await s.run({ repo: "org/main" });
+      }
+      await s.run({ repo: legacy ? "org/old" : "org/main" });
+      expect(s.kept()).toHaveLength(1);
+      await s.run({ repo: "org/main", stop: true });
+      s.fetchImpl.mockClear();
+      await s.renew();
+      expect(s.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps the repository ID and aliases after an incomplete gateway response", async () => {
+    const s = setup({ answer: { status: 200, body: { repo: "org/main", repositoryId: 2 } } });
+    await s.run({ repo: "org/old" });
+    const before = s.kept();
+    s.fetchImpl.mockImplementationOnce(async () => Response.json({ repo: "org/main" }));
+    await s.renew();
+    expect(s.kept()).toEqual(before);
+    await s.run({ repo: "org/old", stop: true });
+    expect(s.kept()).toEqual([]);
+  });
+
   it("never sends a watch again that a stop ended during a renewal pass", async () => {
     const kept = ["acme/a", "acme/b"].map((repo) => ({
       repo,
       depositUrl: MAILBOX,
       depositSecret: SECRET,
     }));
-    const s = setup({ kept, answer: { status: 200, body: {} } });
+    const s = setup({ kept, answer: { status: 200, body: { repo: "acme/a", repositoryId: 1 } } });
     await Promise.all([s.renew(), s.run({ repo: "acme/b", stop: true })]);
     const calls = s.fetchImpl.mock.calls.map(
       ([, init]) => `${init?.method} ${JSON.parse(String(init?.body)).repo}`,

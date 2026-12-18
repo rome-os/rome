@@ -47,6 +47,16 @@ export class GithubAppWatches implements GithubAppWatchStore {
   put(watch: GithubAppWatch, key = keyOf(watch.repo), priorKey?: string): void {
     // Keep only one renewable row, including across a crash during a legacy upgrade.
     this.db.transaction((tx) => {
+      // A new ID can take over an existing name. Historical aliases on other
+      // repositories do not identify the current owner of that name.
+      tx.delete(watchState)
+        .where(
+          and(
+            github,
+            sql`lower(json_extract(${watchState.value}, '$.repo')) = ${keyOf(watch.repo)} AND ${watchState.key} <> ${key}`,
+          ),
+        )
+        .run();
       tx.insert(watchState)
         .values({ kind, key, value: watch })
         .onConflictDoUpdate({ target: [watchState.kind, watchState.key], set: { value: watch } })

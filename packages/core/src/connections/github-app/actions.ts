@@ -37,6 +37,11 @@ const watchSchema = z
   })
   .strict();
 
+const registrationSchema = z.object({
+  repo: watchSchema.shape.repo,
+  repositoryId: z.number().int().positive(),
+});
+
 /** A repository this Rome receives through the app, as last sent to the gateway. */
 export interface GithubAppWatch {
   repo: string;
@@ -188,13 +193,18 @@ export function registerGithubAppActions(
     const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok) return { status: "error", error: refusal(repo, response.status, body) };
     if (depositUrl && depositSecret) {
-      const canonical = typeof body?.repo === "string" ? body.repo : repo;
-      // Gateway IDs survive renames. Names are only addresses for follow and stop.
-      const key =
-        typeof body?.repositoryId === "number"
-          ? String(body.repositoryId)
-          : canonical.toLowerCase();
+      const registration = registrationSchema.safeParse(body);
+      if (!registration.success)
+        return {
+          status: "error",
+          error: "github_app_unavailable: incomplete gateway registration",
+        };
+      const { repo: canonical, repositoryId } = registration.data;
+      const key = String(repositoryId);
       const previous = options.watches.get(key);
+      // A normal renewal already has the right key, name and aliases.
+      if (input.renewing === key && previous?.repo === canonical)
+        return { status: "ok", data: body ?? {} };
       const aliases = new Set(previous?.aliases);
       aliases.add(repo.toLowerCase());
       if (previous) aliases.add(previous.repo.toLowerCase());
