@@ -22,14 +22,14 @@ export type McpEndpoint = Readonly<
   )
 >;
 async function authorize(server: Exclude<McpEndpoint, { auth: "anonymous" }>, signal: AbortSignal) {
-  const cancelled = Promise.withResolvers<never>();
-  const stop = () => cancelled.reject(signal.reason);
-  signal.addEventListener("abort", stop, { once: true });
-  try {
-    return await Promise.race([server.authorize(signal), cancelled.promise]);
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
+  return new Promise<string>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    server
+      .authorize(signal)
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 const generations = new WeakMap<McpEndpoint, string>();
 function generation(endpoint: McpEndpoint) {
