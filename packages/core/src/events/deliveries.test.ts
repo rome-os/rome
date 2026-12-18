@@ -437,6 +437,34 @@ describe("subscriptions", () => {
     expect(handle).toHaveBeenCalledTimes(2);
   });
 
+  it("shares an Outlook read and disconnect pause across old and new payloads", async () => {
+    const mail = new MailSubscriptions(events, []);
+    const gate = deferred<DeliveryAnswer>();
+    const seen: string[] = [];
+    mail.register((event) => {
+      seen.push(event.id);
+      return gate.promise;
+    });
+    mail.start();
+    const outlook = "provider:event:microsoft.outlook_new_message";
+    events.publish(outlook, {
+      publisher: "connector",
+      id: "new",
+      data: { mailboxId: "box", emailAddress: "Alice@example.org", messageId: "new" },
+    });
+    events.publish(outlook, {
+      publisher: "connector",
+      id: "old",
+      data: { emailAddress: "alice@example.org", messageId: "old" },
+    });
+    await settle();
+    expect(seen).toEqual(["new"]);
+    gate.resolve("not_yet");
+    await settle();
+    expect(seen).toEqual(["new"]);
+    expect(owed()).toHaveLength(2);
+  });
+
   it("pauses a disconnected mailbox until a connection change", async () => {
     const mail = new MailSubscriptions(events, []);
     let offline = true;
@@ -731,7 +759,7 @@ it("reads only pending deliveries in due order without sorting the backlog", () 
 });
 
 it.each([
-  "alice",
+  "alice@example.org",
   "a".repeat(205) + "@example.com",
 ])("upgrades a mailbox in queue order without reusing a deleted seq (%#)", async (mailbox) => {
   rs.useFakeTimers({ now: new Date("2026-12-18T00:00:00Z") });
@@ -743,10 +771,10 @@ it.each([
     for (const id of ["b", "a"])
       db.prepare("INSERT INTO event_deliveries VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(
         "core:mail",
-        id,
+        JSON.stringify([topic, mailbox, id]),
         topic,
         "connector",
-        JSON.stringify({ id }),
+        JSON.stringify({ emailAddress: mailbox, messageId: id }),
         "2026-12-12T00:00:00.123Z",
         JSON.stringify([topic, mailbox]),
         2,
@@ -765,25 +793,28 @@ it.each([
     ).toEqual(
       ["a", "b"].map((id, i) => ({
         seq: 13 + i,
-        event_id: id,
+        event_id: expect.stringMatching(/^[0-9a-f]{32}$/),
         published_at: Date.parse("2026-12-12T00:00:00.123Z"),
-        data: JSON.stringify({ id }),
+        data: JSON.stringify({ emailAddress: mailbox, messageId: id }),
         subscription: `core:mail:${topic}`,
         ordering_key: null,
         attempts: 2,
         next_attempt_at: 999,
       })),
     );
+    const ids = db.prepare("SELECT event_id FROM events ORDER BY seq").pluck().all();
+    expect(new Set(ids).size).toBe(2);
     const mail = new MailSubscriptions(events, []);
     const seen: string[] = [];
     mail.register((event) => {
-      seen.push(event.id);
-      return seen.length === 1 ? "not_yet" : "taken";
+      seen.push(String(event.data.messageId));
+      if (seen.length === 1) throw new Error("temporary message failure");
+      return "taken";
     });
     events.publish(topic, {
       id: "new",
       publisher: "connector",
-      data: { id: "new" },
+      data: { emailAddress: mailbox, messageId: "new" },
     });
     mail.start();
     await settle();
@@ -792,6 +823,12 @@ it.each([
     await settle();
     expect(seen).toEqual(["a", "b", "new", "a"]);
     expect(db.prepare("SELECT seq FROM event_deliveries").all()).toEqual([]);
+    expect(
+      db
+        .prepare("SELECT event_id FROM events WHERE seq IN (13,14) AND data='{}' ORDER BY seq")
+        .pluck()
+        .all(),
+    ).toEqual(ids);
     await events.stop();
   } finally {
     rs.useRealTimers();

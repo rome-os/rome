@@ -3,7 +3,7 @@ import type { Event, Events } from "../events/events.js";
 
 // Each subscription covers one topic. Legacy events without a mailbox share a slot.
 function mailbox(event: Event): string {
-  for (const value of [event.data.mailboxId, event.data.emailAddress]) {
+  for (const value of [event.data.emailAddress, event.data.mailboxId]) {
     if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
   }
   return "";

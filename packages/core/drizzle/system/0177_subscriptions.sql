@@ -16,7 +16,8 @@ SELECT *, coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)
 FROM event_deliveries;
 --> statement-breakpoint
 INSERT INTO events(seq, topic, event_id, publisher, ordering_key, data, published_at)
-SELECT seq, topic, event_id, source, NULL, payload,
+-- Legacy IDs include addresses. Keep those only in the payload until acknowledgment.
+SELECT seq, topic, lower(hex(randomblob(16))), source, NULL, payload,
     coalesce(cast(round(unixepoch(emitted_at, 'subsec') * 1000) AS INTEGER), created_at)
 FROM owed_mail;
 --> statement-breakpoint

@@ -123,5 +123,5 @@ It uses no other part of Rome.
 - **A subscription left behind by removed code keeps owing events** until code that reads and deletes subscriptions has a caller.
 - **Some mail may come twice in the first eight days after the upgrade.** Before it, nothing remembered mail that was already stored, and some mail ids change to the form set by the Connector app (see `publish`). A redelivery of such a mail is kept as new.
 - **After a restart, a subscription name used on another topic is refused only while it still owes events there**, since subscriptions are not stored.
-- **At upgrade, pending mail moves from `core:mail` to `core:mail:<topic>`.** Each message keeps its payload, attempt count and retry time.
+- **At upgrade, pending mail moves from `core:mail` to `core:mail:<topic>`.** Each message keeps its payload, attempt count and retry time. A fresh random id replaces the old id that included the mailbox address.
 - **The upgrade is one way.** Rolling back to an older Rome after it without restoring the database is not supported; mail owed then may be collected twice or not at all.
