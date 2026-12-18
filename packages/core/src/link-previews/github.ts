@@ -70,7 +70,7 @@ export function targetKey(target: GithubTarget): string {
 export type GithubRead =
   | { result: "found"; preview: LinkPreview }
   | { result: "gone" }
-  | { result: "failed"; status?: number; limited?: boolean };
+  | { result: "failed"; status?: number };
 
 export async function readGithubTarget(
   target: GithubTarget,
@@ -148,7 +148,7 @@ async function readCommit(sha: string, repo: string, get: Get): Promise<GithubRe
 type GithubAnswer =
   | { result: "body"; body: unknown }
   | { result: "gone"; status: number }
-  | { result: "failed"; status?: number };
+  | { result: "failed"; status?: number; limited?: boolean };
 
 async function getJson(
   path: string,
