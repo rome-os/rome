@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
 import { createLogger } from "../logger.js";
 import type { Event, EventData } from "./events.js";
@@ -29,7 +28,6 @@ export class Subscription {
   private attached?: { handle: Handler };
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
-  private readonly outside = AsyncLocalStorage.snapshot();
   private timer?: ReturnType<typeof setTimeout>;
   private queued = false;
   private stopDeadline = Infinity;
@@ -44,6 +42,7 @@ export class Subscription {
     readonly topic: string,
     private readonly repo: EventDeliveriesRepository,
     private readonly now: () => number,
+    private readonly outside: (run: () => void) => void,
   ) {}
 
   attach(handle: Handler) {
@@ -156,15 +155,34 @@ export class Subscription {
     } finally {
       clearTimeout(slow);
     }
-    // A handler can resume before an overdue timer on a busy event loop.
-    if (this.attached !== token || performance.now() >= this.stopDeadline) return;
-    if (answer === "taken" || answer === "rejected") {
-      if (answer === "rejected") log.warn("event rejected", fields);
-      this.repo.finish(this.name, seq);
-      this.warned.delete(seq);
-    } else {
-      const delay = generation === this.retries ? retryDelayMs(attempts + 1) : 0;
-      this.repo.retry(this.name, seq, attempts + 1, new Date(this.now() + delay), error);
+    if (answer === "rejected") log.warn("event rejected", fields);
+    const retryAt =
+      answer !== "taken" && answer !== "rejected"
+        ? new Date(this.now() + retryDelayMs(attempts + 1))
+        : null;
+    // Keep the slot and the ordering key while SQLite is busy. Calling the
+    // handler again could repeat an external effect it already completed.
+    let wait = 100;
+    while (this.attached === token && performance.now() < this.stopDeadline) {
+      try {
+        if (retryAt) {
+          const at = generation === this.retries ? retryAt : new Date(this.now());
+          this.repo.retry(this.name, seq, attempts + 1, at, error);
+        } else {
+          this.repo.finish(this.name, seq);
+          this.warned.delete(seq);
+        }
+        return;
+      } catch (cause) {
+        log.warn("could not save event answer, will retry", { ...fields, error: messageOf(cause) });
+        const remaining = this.stopDeadline - performance.now();
+        if (remaining <= 0) return;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.min(wait, remaining));
+          timer.unref?.();
+        });
+        wait = Math.min(wait * 2, 2000);
+      }
     }
   }
 

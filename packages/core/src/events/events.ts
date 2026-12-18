@@ -83,7 +83,8 @@ export class Events {
     if (previous !== undefined && previous !== topic)
       throw new Error(`Subscription ${name} belongs to ${previous}`);
     if (current) return current;
-    const subscription = new Subscription(name, topic, this.repo, () => this.now());
+    // A topic learned during a request must never retain the session of that request.
+    const subscription = new Subscription(name, topic, this.repo, () => this.now(), this.outside);
     this.subscriptions.set(name, subscription);
     return subscription;
   }

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
@@ -42,6 +43,36 @@ describe("subscriptions", () => {
     events.publish(topic, { id, publisher: "connector", orderingKey, data: { subject: id } });
   const owed = () => test.db.select().from(eventDeliveries).all();
   const kept = () => test.db.select().from(eventsTable).all();
+
+  it("never borrows the session that discovers a topic or publishes its mail", async () => {
+    rs.useRealTimers();
+    try {
+      const session = new AsyncLocalStorage<string>();
+      const answer = deferred<string | undefined>();
+      session.run("discovery", () => {
+        events.subscribe(topic, "dynamic").attach(() => {
+          answer.resolve(session.getStore());
+          return "taken";
+        });
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      session.run("publisher", () => publish("1"));
+      expect(await answer.promise).toBeUndefined();
+    } finally {
+      rs.useFakeTimers();
+    }
+  });
+
+  it("discovers only outstanding mail topics, once per topic", () => {
+    const repo = new EventDeliveriesRepository(test.db);
+    events.subscribe(topic, "other");
+    publish("before");
+    expect(repo.mailTopics()).toEqual([]);
+    events.subscribe(topic, `core:mail:${topic}`);
+    publish("one");
+    publish("two");
+    expect(repo.mailTopics()).toEqual([topic]);
+  });
 
   it("keeps one payload until the last answer and never replays older events", async () => {
     publish("before");
@@ -239,6 +270,55 @@ describe("subscriptions", () => {
     }
   });
 
+  it.each([
+    "taken",
+    "not_yet",
+  ] as const)("retries the %s write during shutdown without calling the handler twice", async (answer) => {
+    const gate = deferred<DeliveryAnswer>();
+    const handle = rs.fn(() => gate.promise);
+    events.subscribe(topic, "sub").attach(handle);
+    publish("mail");
+    await settle();
+    const operation = answer === "taken" ? "DELETE" : "UPDATE";
+    test.db.run(
+      sql.raw(
+        `CREATE TRIGGER busy BEFORE ${operation} ON event_deliveries BEGIN SELECT RAISE(ABORT,'busy'); END`,
+      ),
+    );
+    const done = events.stop();
+    gate.resolve(answer);
+    await settle();
+    expect(owed().map((row) => row.attempts)).toEqual([0]);
+    test.db.run(sql.raw("DROP TRIGGER busy"));
+    await rs.advanceTimersByTimeAsync(1000);
+    await done;
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(owed().map((row) => row.attempts)).toEqual(answer === "taken" ? [] : [1]);
+  });
+
+  it("keeps failed answer writes in flight across wakes and abandons them on detach", async () => {
+    const sub = events.subscribe(topic, "sub");
+    const seen: string[] = [];
+    const detach = sub.attach((e) => {
+      seen.push(e.id);
+      return "taken";
+    });
+    test.db.run(
+      sql.raw(
+        "CREATE TRIGGER busy BEFORE DELETE ON event_deliveries WHEN OLD.seq=1 BEGIN SELECT RAISE(ABORT,'busy'); END",
+      ),
+    );
+    publish("1", "a");
+    await settle();
+    publish("2", "b");
+    await settle();
+    expect(seen).toEqual(["1", "2"]);
+    detach();
+    test.db.run(sql.raw("DROP TRIGGER busy"));
+    await rs.advanceTimersByTimeAsync(1000);
+    expect(owed().map((row) => row.seq)).toEqual([1]);
+  });
+
   it("keeps an in-flight answer during shutdown and leaves the next event owed", async () => {
     const gate = deferred<DeliveryAnswer>();
     events.subscribe(topic, "sub").attach(() => gate.promise);
@@ -291,6 +371,9 @@ it("reads only eligible heads in due order without sorting the backlog", () => {
         },
       }),
     );
+    repo.mailTopics();
+    expect(plans.join(" ")).not.toMatch(/\bevents\b/);
+    plans.length = 0;
     repo.heads("mail", [1], 9);
     expect(plans.join(" ")).toContain("event_deliveries_heads_idx");
     expect(plans.join(" ")).not.toMatch(/TEMP B-TREE|SCAN |CORRELATED/);

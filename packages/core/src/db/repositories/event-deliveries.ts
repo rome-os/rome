@@ -19,13 +19,13 @@ export class EventDeliveriesRepository {
   }
 
   mailTopics() {
+    const prefix = "core:mail:";
     return this.db
-      .selectDistinct({ topic: events.topic })
+      .selectDistinct({ name: owed.subscription })
       .from(owed)
-      .innerJoin(events, eq(events.seq, owed.seq))
-      .where(sql`${owed.subscription} = 'core:mail:' || ${events.topic}`)
+      .where(sql`${owed.subscription} GLOB 'core:mail:*'`)
       .all()
-      .map((row) => row.topic);
+      .map((row) => row.name.slice(prefix.length));
   }
 
   /** Migration 0177 copies the legacy mailbox verbatim. SQLite has no SHA-256,
