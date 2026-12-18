@@ -39,12 +39,13 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
   const timer = setTimeout(() => deadline.abort(), 30000);
   timer.unref();
   try {
-    const response = await fetch(input, {
+    const options: RequestInit & { dispatcher: Agent } = {
       ...init,
       dispatcher,
       redirect: "error",
       signal: init?.signal ? AbortSignal.any([deadline.signal, init.signal]) : deadline.signal,
-    });
+    };
+    const response = await fetch(input, options);
     // Only the standalone notifications stream can outlive the request
     // deadline. Its lifetime is still bounded by disconnect.
     if (
