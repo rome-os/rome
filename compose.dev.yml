@@ -179,6 +179,7 @@ services:
   # Traefik). The wrapper exits when either pnpm dies so docker restarts
   # the container as a unit; the trap forwards `compose down` to both.
   rome:
+    stop_grace_period: 60s
     <<: *rome-build
     # Come back up after the daemon restarts (macOS sleep/wake, OrbStack
     # update) or after the wrapper exits when either pnpm dies — without this

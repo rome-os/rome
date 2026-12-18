@@ -19,6 +19,27 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve("tsx/package.json"))("esbuild");
 
+test("container shutdown leaves time for the daemon and its final telemetry flush", async () => {
+  const downMs = Number(
+    await readFile(join(root, "scripts/docker/s6-rc.d/rome-daemon/timeout-down"), "utf8"),
+  );
+  assert.ok(downMs > 40_000 + 5_000);
+  for (const path of ["docker-compose.yml", "compose.dev.yml", "scripts/setup.sh"]) {
+    const source = await readFile(join(root, path), "utf8");
+    const service = source.split("\n  rome:\n")[1]?.split(/\n  [^ ]/)[0] ?? "";
+    const seconds = Number(service.match(/^    stop_grace_period: (\d+)s$/m)?.[1]);
+    assert.ok(seconds * 1000 > downMs, path);
+  }
+  const quickstart = await readFile(join(root, "scripts/quickstart-docker.sh"), "utf8");
+  assert.match(quickstart, /--stop-timeout 60\b/);
+  assert.match(
+    quickstart,
+    /docker stop -t 60 "\$container_name"[^\n]*\n +docker rm "\$container_name"/,
+  );
+  const smoke = await readFile(join(root, "scripts/docker/entrypoint-smoke.mts"), "utf8");
+  assert.ok(Number(smoke.match(/const STOP_GRACE_S = (\d+)/)?.[1]) * 1000 > downMs);
+});
+
 for (const dockerfile of ["Dockerfile", "infra/rome/Dockerfile"]) {
   test(`${dockerfile} leaves OpenCLI on its browser extension transport`, async () => {
     const source = await readFile(join(root, dockerfile), "utf8");
