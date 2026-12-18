@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -7,7 +8,13 @@ import {
   normalizeComposioPayload,
   type SubscriptionEvent,
 } from "./normalize.js";
-import { buildTopic } from "./topic.js";
+import {
+  buildTopic,
+  GOOGLE_PROVIDER,
+  MICROSOFT_PROVIDER,
+  GMAIL_NEW_MESSAGE_EVENT,
+  OUTLOOK_NEW_MESSAGE_EVENT,
+} from "./topic.js";
 
 const TRIGGER_MESSAGE_TYPE = "composio.trigger.message";
 
@@ -29,11 +36,6 @@ const EVENT_SOURCE = "connector";
 
 /** The provider of the events GitHub's own webhook delivers. */
 const GITHUB_PROVIDER = "github";
-/** The provider of the events Rome's Google connection announces (watch/adapters/google). */
-const GOOGLE_PROVIDER = "google";
-/** The provider of the events Rome's Outlook connection notifies (watch/adapters/microsoft). */
-const MICROSOFT_PROVIDER = "microsoft";
-
 /**
  * The key a Composio event's bus payload carries its stored delivery id under:
  * Composio's message id, or the webhook id. It is the same for every publish
@@ -95,10 +97,16 @@ export async function publishPendingEvents(
       continue;
     }
     try {
+      const payload = busPayload(event);
+      // The adapters already key the outbox by mailbox and exact message id.
+      // Graph ids can exceed the event bus limit of 200 characters.
+      const mail =
+        event.topic === GMAIL_NEW_MESSAGE_EVENT || event.topic === OUTLOOK_NEW_MESSAGE_EVENT;
       await runAction(PUBLISH_EVENT_ACTION, {
         name: event.topic,
         source: EVENT_SOURCE,
-        payload: busPayload(event),
+        payload,
+        ...(mail ? { id: createHash("sha256").update(event.eventId).digest("hex") } : {}),
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;

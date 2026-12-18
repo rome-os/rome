@@ -261,6 +261,41 @@ describe("publishPendingEvents", () => {
     );
   }
 
+  it("reuses the bounded mail id when a publish has to be retried", async () => {
+    const { calls, run } = recordingRunAction();
+    for (const [provider, eventType] of [
+      ["google", "gmail_new_message"],
+      ["microsoft", "outlook_new_message"],
+    ]) {
+      const topic = `provider:event:${provider}.${eventType}`;
+      const messageId = "x".repeat(260);
+      const eventId = `${provider}:box:${messageId}`;
+      await harness.repo.insertEventIfAbsent({
+        eventId,
+        provider,
+        eventType,
+        topic,
+        receivedAt,
+        payloadJson: JSON.stringify({ emailAddress: "box", mailboxId: "box", messageId }),
+      });
+      await publishPendingEvents(
+        harness.repo,
+        async (name, args) => {
+          await run(name, args);
+          throw new Error("lost response");
+        },
+        silentLog(),
+        () => receivedAt,
+      );
+      await publishPendingEvents(harness.repo, run, silentLog(), () => at(600000));
+      const ids = calls.filter((c) => c.args.name === topic).map((c) => c.args.id);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).toMatch(/^[a-f0-9]{64}$/);
+      expect(ids[1]).toBe(ids[0]);
+    }
+    expect(calls[0].args.id).not.toBe(calls[2].args.id);
+  });
+
   it("publishes a stored event under its topic once", async () => {
     await store("evt-pub", receivedAt, { number: 42 });
     const { calls, run } = recordingRunAction();
