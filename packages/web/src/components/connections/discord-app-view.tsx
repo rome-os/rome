@@ -66,10 +66,10 @@ export async function openDiscordPage(
 
 /**
  * The page of Rome's working Discord bot: one card per server it was added
- * to, each with Remove and whether everyone there can use Rome; then what
- * the connection lets the agent do; then Add to server, and last a quiet
- * Disconnect Discord for the whole connection. Removing the last server
- * keeps the connection, so direct messages still reach Rome. Adding happens
+ * to, each with Remove and whether everyone there can use Rome, then Add to
+ * server; then what the connection lets the agent do. Removing the last
+ * server keeps the connection, so direct messages still reach Rome, and only
+ * then a quiet Disconnect Discord offers to end the whole connection. Adding happens
  * on Discord's own page, in a new tab; the list reads again when the
  * guardian comes back to this one.
  */
@@ -206,31 +206,31 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
     });
   }
 
+  // Disconnecting the whole connection is offered only once no server is
+  // left, so it cannot be mistaken for removing one server.
+  const noServer = servers !== null && listed.length === 0 && !loadError;
+
   return (
     <div className="flex flex-col gap-4">
       {cards}
       {loadFailed}
       {actionError && <p className="text-aux text-destructive-fg">{actionError}</p>}
-      {intro}
-      <Button
-        variant="outline"
-        size="sm"
-        className="self-start"
-        onClick={() => void addToServer()}
-        disabled={adding}
-      >
+      <Button className="self-start" onClick={() => void addToServer()} disabled={adding}>
         <Plus data-icon="inline-start" aria-hidden />
         {t("channels.discordApp.add")}
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="-ml-2 self-start text-muted-foreground"
-        onClick={onDisconnect}
-        disabled={disconnecting}
-      >
-        {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
-      </Button>
+      {intro}
+      {noServer && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-2 self-start text-muted-foreground"
+          onClick={onDisconnect}
+          disabled={disconnecting}
+        >
+          {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
+        </Button>
+      )}
       <RomeConfirmDialog
         open={confirming !== null}
         destructive

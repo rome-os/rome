@@ -102,7 +102,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
 }
 
 describe("the servers Rome's Discord bot was added to", () => {
-  it("draws one card per server, then what it lets the agent do, Add to server and Disconnect Discord", async () => {
+  it("draws one card per server and Add to server, then what it lets the agent do, and no Disconnect Discord", async () => {
     const calls = answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
@@ -112,12 +112,12 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(within(card).getByRole("button", { name: "Remove Ray's Lab" })).toBeTruthy();
     // No card for the bot itself: each server is one.
     expect(screen.queryByText("Rome Assistant")).toBeNull();
-    const intro = screen.getByText("This connection lets your agent");
     const add = screen.getByRole("button", { name: "Add to server" });
-    const disconnect = screen.getByRole("button", { name: "Disconnect Discord" });
-    expect(before(card, intro)).toBe(true);
-    expect(before(intro, add)).toBe(true);
-    expect(before(add, disconnect)).toBe(true);
+    const intro = screen.getByText("This connection lets your agent");
+    expect(before(card, add)).toBe(true);
+    expect(before(add, intro)).toBe(true);
+    // With a server left, nothing on the page ends the whole connection.
+    expect(screen.queryByRole("button", { name: "Disconnect Discord" })).toBeNull();
     expect(screen.queryByText("Your account")).toBeNull();
     expect(calls).not.toContain("GET /api/connections/discord-app/team");
   });

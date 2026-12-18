@@ -414,7 +414,7 @@ describe("ConnectionDetailBody — remaining channels", () => {
       "discord_app",
     );
 
-  it("shows a working official Discord app as its servers, with Disconnect Discord last", async () => {
+  it("shows a working official Discord app in no server with Add to server and Disconnect Discord", async () => {
     mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
     renderBody(officialDiscord("authorized"));
 
