@@ -614,4 +614,9 @@
         <item quantity="one">%1$d block</item>
         <item quantity="other">%1$d blocks</item>
     </plurals>
+    <!-- A chat's load bar and the page shown when the Rome cannot be reached. -->
+    <string name="load_offline">No network connection</string>
+    <string name="retry">Retry</string>
+    <string name="loading">Loading</string>
+    <string name="check_network_hint">Check the network and try again</string>
 </resources>

@@ -87,6 +87,7 @@ object RomeIcons {
     val Video @Composable get() = icon(R.drawable.ic_movie)
     val Voice @Composable get() = icon(R.drawable.ic_graphic_eq)
     val Warning @Composable get() = icon(R.drawable.ic_warning)
+    val WifiOff @Composable get() = icon(R.drawable.ic_wifi_off)
 
     @Composable
     private fun icon(@DrawableRes id: Int): ImageVector = ImageVector.vectorResource(id)

@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -74,6 +76,7 @@ class ChatStoreTest {
     }
 
     @After fun stop() {
+        Connectivity.offline = { false }
         scope.cancel()
         server.close()
         dir.deleteRecursively()
@@ -86,6 +89,10 @@ class ChatStoreTest {
     }
 
     private val dir: File = Files.createTempDirectory("drafts").toFile()
+
+    private companion object {
+        const val MESSAGES = "/api/chat/sessions/c1/messages"
+    }
 
     private fun store(drafts: DraftStore? = null, cache: TranscriptCache? = null): ChatStore {
         val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
@@ -181,7 +188,7 @@ class ChatStoreTest {
         disk.countDown()
         store.cachedShown()
         assertEquals(listOf("k1", "live"), ids(store))
-        assertFalse(store.state.value.failed)
+        assertTrue(store.state.value.loaded)
         cache.flush()
         TranscriptCache.settle()
         assertEquals(listOf("k1", "live"), cache().messages("c1")!!.map { it.id })
@@ -218,7 +225,8 @@ class ChatStoreTest {
         answer("/api/chat/sessions/c1/messages", json("""{"error":"Session not found"}""", 404))
         val store = store(cache = cache())
         store.start()
-        waitFor { store.state.value.failed }
+        // Gone for good: the bar shows at once, and the read is not tried again.
+        waitFor { store.state.value.loadError == LoadError.Failed }
         assertTrue(ids(store).isEmpty())
         TranscriptCache.settle()
         assertEquals(null, cache().messages("c1"))
@@ -231,12 +239,12 @@ class ChatStoreTest {
         val pageHeld = CountDownLatch(1)
         holdPage = pageHeld
         val store = store(cache = cache())
-        store.holdReads()
-        store.start()
+        val seen = MutableStateFlow(false)
+        store.start(visibility = seen)
         waitFor { store.state.value.loaded }
-        // The read mark is known; the newest page is not: lifting the cover reads nothing yet.
+        // The cover lifts: the read mark is read; the newest page is not in yet, so nothing is read.
+        seen.value = true
         waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1" } }
-        store.releaseReads()
         delay(300)
         assertFalse(requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" })
         pageHeld.countDown()
@@ -258,17 +266,185 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun offlineTheKeptMessagesStayWithoutAFailure() = runBlocking {
+    @Test fun aFailedReadKeepsTheKeptMessagesUnderItsBar() = runBlocking {
         cache().apply { save("c1", kept("k1")) }.close()
         TranscriptCache.settle()
-        answer("/api/chat/sessions/c1/messages", *Array(5) { json("{}", 503) })
+        answer(MESSAGES, *Array(5) { json("{}", 503) })
         val store = store(cache = cache())
+        store.autoRetryFirst = 50
         store.start()
-        waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/messages" } }
-        Thread.sleep(300)
+        waitFor { store.state.value.loadError == LoadError.Failed }
         assertTrue(store.state.value.loaded)
-        assertFalse(store.state.value.failed)
         assertEquals(listOf("k1"), ids(store))
+        store.stop()
+    }
+
+    // The load bar (iOS `readFailed`, `retryLoad`).
+
+    private fun reads() = requests.count { it.url.encodedPath == MESSAGES }
+
+    @Test fun onlyTheSecondFailedReadInARowShowsItsBarAndTheReadIsTriedAgainUntilItWorks() = runBlocking {
+        answer(MESSAGES, json("{}", 503), json("{}", 503))
+        val store = store()
+        // Wide enough that a busy machine still checks before the first try.
+        store.autoRetryFirst = 600
+        store.start()
+        waitFor { reads() == 1 }
+        delay(100)
+        // One failure is a blip: still the spinner, no bar.
+        assertNull(store.state.value.loadError)
+        assertFalse(store.state.value.loaded)
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
+        // The next try, 1.2 s later, works: the bar goes and the chat shows.
+        waitFor { store.state.value.loaded }
+        assertNull(store.state.value.loadError)
+        assertEquals(3, reads())
+        store.stop()
+    }
+
+    @Test fun withNoNetworkTheBarSaysSo() = runBlocking {
+        Connectivity.offline = { true }
+        // Nothing listens there: the read fails before any answer, as with no network.
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:1", "tok", renew = { null }))
+        val store = ChatStore("c1", api, LiveEvents(api, scope), scope)
+        store.autoRetryFirst = 50
+        store.start()
+        waitFor { store.state.value.loadError == LoadError.Offline }
+        assertEquals(LoadBar.Offline, LoadBar.of(store.state.value))
+        // The network is back but the Rome does not answer: the bar says that now.
+        Connectivity.offline = { false }
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        store.stop()
+    }
+
+    @Test fun aLostSessionShowsAtOnceAndIsNotTriedAgain() = runBlocking {
+        answer(MESSAGES, *Array(5) { json("{}", 401) })
+        val store = store()
+        store.autoRetryFirst = 50
+        store.start()
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        delay(300)
+        assertEquals(1, reads())
+        store.stop()
+    }
+
+    @Test fun aLostSessionDuringABackoffCancelsTheWaitingTry() = runBlocking {
+        answer(MESSAGES, json("{}", 503), *Array(5) { json("{}", 401) })
+        val store = store()
+        store.autoRetryFirst = 1_000
+        store.start()
+        waitFor { reads() == 1 }
+        // A read under way (a reconnect, Retry) meets the lost session before the timer fires.
+        store.refresh()
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        delay(1_500)
+        assertEquals(2, reads())
+        store.stop()
+    }
+
+    private val readPath = "/api/chat/sessions/c1/read"
+
+    @Test fun aRetryThatLandsAfterTheChatLeftMarksNothingRead() = runBlocking {
+        answer(MESSAGES, json("{}", 503))
+        val store = store()
+        val seen = MutableStateFlow(true)
+        store.autoRetryFirst = 600
+        store.start(visibility = seen)
+        waitFor { reads() == 1 }
+        // The automatic try's answer waits until the chat has left the screen.
+        val held = CountDownLatch(1)
+        holdPage = held
+        waitFor { reads() == 2 }
+        seen.value = false
+        held.countDown()
+        waitFor { store.state.value.loaded }
+        delay(300)
+        assertFalse(requests.any { it.url.encodedPath == readPath })
+        store.stop()
+    }
+
+    @Test fun aChatOutOfViewFromTheStartTriesNothingAgainUntilItIsSeen() = runBlocking {
+        answer(MESSAGES, json("{}", 503), json("{}", 503))
+        val store = store()
+        val seen = MutableStateFlow(false)
+        store.autoRetryFirst = 50
+        store.start(visibility = seen)
+        // It reads once, seen or not.
+        waitFor { reads() == 1 }
+        delay(400)
+        assertEquals(1, reads())
+        seen.value = true
+        // Back in front: it reads at once, tries again after the second failure, and marks the chat read.
+        waitFor { store.state.value.loaded }
+        waitFor { requests.any { it.url.encodedPath == readPath } }
+        store.stop()
+    }
+
+    @Test fun offScreenNothingIsTriedAgainAndComingBackReadsAtOnce() = runBlocking {
+        answer(MESSAGES, json("{}", 503), json("{}", 503))
+        val store = store()
+        val seen = MutableStateFlow(true)
+        store.autoRetryFirst = 600
+        store.start(visibility = seen)
+        waitFor { reads() == 1 }
+        seen.value = false
+        delay(800)
+        assertEquals(1, reads())
+        seen.value = true
+        waitFor { reads() == 2 }
+        // The second failure in a row shows the bar; the next try, while open, works.
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        waitFor { store.state.value.loaded && store.state.value.loadError == null }
+        store.stop()
+    }
+
+    @Test fun aChatLeftWhileRetrySpinsReadsAndTriesAgainWhenSeenAgain() = runBlocking {
+        answer(MESSAGES, *Array(8) { json("{}", 503) })
+        val store = store()
+        val seen = MutableStateFlow(true)
+        store.autoRetryFirst = 300
+        store.retryHold = 2_000
+        store.start(visibility = seen)
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        seen.value = false
+        val before = reads()
+        // Retry, then away while its spinner still shows: its read fails out of view, and nothing waits.
+        store.retryLoad()
+        waitFor { reads() == before + 1 }
+        delay(200)
+        assertTrue(store.state.value.retrying)
+        seen.value = true
+        // Seen again: it reads at once, and a failure waits for its automatic try.
+        waitFor { reads() >= before + 2 }
+        waitFor { reads() >= before + 3 }
+        store.stop()
+    }
+
+    @Test fun retrySpinsAtLeastItsHoldAndAFailureShakesTheBar() = runBlocking {
+        answer(MESSAGES, *Array(3) { json("{}", 503) })
+        val store = store()
+        val seen = MutableStateFlow(true)
+        store.autoRetryFirst = 300
+        store.retryHold = 300
+        store.start(visibility = seen)
+        waitFor { store.state.value.loadError == LoadError.Failed }
+        // Out of view: only Retry reads from here on.
+        seen.value = false
+        delay(100)
+        assertEquals(2, reads())
+        val started = System.currentTimeMillis()
+        store.retryLoad()
+        assertEquals(LoadBar.Failed(busy = true), LoadBar.of(store.state.value))
+        waitFor { !store.state.value.retrying }
+        assertTrue(System.currentTimeMillis() - started >= 300)
+        assertEquals(1, store.state.value.retryFailures)
+        assertEquals(LoadBar.Failed(busy = false), LoadBar.of(store.state.value))
+        // The next Retry works: the bar goes once its spinner has shown.
+        store.retryLoad()
+        waitFor { !store.state.value.retrying }
+        assertNull(LoadBar.of(store.state.value))
+        assertEquals(1, store.state.value.retryFailures)
         store.stop()
     }
 
@@ -459,7 +635,7 @@ class ChatStoreTest {
         val store = store()
         store.refresh()
         waitFor { store.state.value.loaded }
-        assertFalse(store.state.value.failed)
+        assertNull(store.state.value.loadError)
         assertFalse(store.state.value.running)
     }
 
@@ -470,13 +646,13 @@ class ChatStoreTest {
             json("""{"messages":[{"id":"a1","sessionId":"c1","turnId":"t1","role":"assistant","content":"$text","createdAt":"2026-12-15T10:00:05Z"}]}"""),
         )
         val store = store()
-        store.holdReads()
-        store.start()
+        val seen = MutableStateFlow(false)
+        store.start(visibility = seen)
         waitFor { store.state.value.loaded }
         Thread.sleep(300)
         assertFalse(requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" })
         // The page lifts: what the chat shows is read now.
-        store.releaseReads()
+        seen.value = true
         waitFor { requests.any { it.url.encodedPath == "/api/chat/sessions/c1/read" } }
         store.stop()
     }
@@ -490,7 +666,8 @@ class ChatStoreTest {
             json("""{"messages":[${msg("u1", "user", "2026-12-15T10:00:01Z")},${msg("a1", "assistant", "2026-12-15T10:00:02Z")},${msg("a2", "assistant", "2026-12-15T10:00:05Z")}]}"""),
         )
         val store = store()
-        store.start()
+        val seen = MutableStateFlow(true)
+        store.start(visibility = seen)
         waitFor { store.state.value.unread != null }
         assertEquals(UnreadSummary("a2", 1, false), store.state.value.unread)
         assertTrue(store.state.value.rows.map { it.key }.let { it.indexOf("unread-divider") == it.indexOf("a2:0") - 1 })
@@ -499,8 +676,8 @@ class ChatStoreTest {
         assertTrue(paths.indexOf("GET /api/chat/sessions/c1") < paths.indexOf("POST /api/chat/sessions/c1/read"))
 
         // Leaving the chat drops the line; the next open looks again.
-        store.endOpen()
-        assertEquals(null, store.state.value.unread)
+        seen.value = false
+        waitFor { store.state.value.unread == null }
         assertFalse(store.state.value.rows.any { it is Row.UnreadDivider })
         store.stop()
     }

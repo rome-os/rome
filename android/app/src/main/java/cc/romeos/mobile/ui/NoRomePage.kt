@@ -1,5 +1,6 @@
 package cc.romeos.mobile.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import cc.romeos.mobile.AppModel
 import cc.romeos.mobile.Phase
 import cc.romeos.mobile.Phase.NoRome.Wait
 import cc.romeos.mobile.R
+import cc.romeos.mobile.auth.AuthError
 import kotlinx.coroutines.delay
 
 /** How often a Rome being set up is looked up again, while its page shows. */
@@ -67,54 +69,78 @@ internal fun NoRomePage(phase: Phase.NoRome, model: AppModel) {
             }
         }
     }
+    RomePage(
+        model = model,
+        alive = wait == Wait.SettingUp,
+        title = when (wait) {
+            Wait.None -> R.string.no_rome_title
+            Wait.Stopped -> R.string.stopped_title
+            Wait.Updating -> R.string.rome_update_rome_updating
+            Wait.SettingUp -> R.string.setting_up_title
+            Wait.SetupFailed -> R.string.setup_failed_title
+        },
+        hint = when (wait) {
+            Wait.None -> R.string.no_rome_hint
+            Wait.Stopped -> R.string.stopped_hint
+            Wait.Updating -> R.string.rome_update_rome_updating_hint
+            Wait.SettingUp -> R.string.setting_up_hint
+            Wait.SetupFailed -> R.string.setup_failed_hint
+        },
+    ) {
+        when (wait) {
+            // It opens by itself: nothing to try again.
+            Wait.SettingUp -> Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) { CircularWavyProgressIndicator() }
+            Wait.SetupFailed -> Button(onClick = {
+                // Coming back from the dashboard looks the Rome up again.
+                model.cloudPageOpened()
+                openCloudPage(context, "dashboard")
+            }) { Text(stringResource(R.string.open_rome_cloud)) }
+            else -> Button(onClick = model::retry) { Text(stringResource(R.string.try_again)) }
+        }
+    }
+}
+
+/**
+ * Opening the Rome failed: it did not answer, Rome Cloud did not, or the sign-in was refused.
+ * Drawn as the pages above, with Try again and the account menu; a failure the network may
+ * explain says to check it, as iOS's "Could not reach your Rome" does.
+ */
+@Composable
+internal fun FailedPage(phase: Phase.Failed, model: AppModel) {
+    RomePage(
+        model = model,
+        alive = false,
+        title = errorText(phase.error),
+        hint = if (phase.error == null || phase.error == AuthError.Network) R.string.check_network_hint else null,
+    ) {
+        Button(onClick = model::retry) { Text(stringResource(R.string.try_again)) }
+    }
+}
+
+/** A page with no Rome open: the mascot, a title, a hint, its action, and the account menu in the corner. */
+@Composable
+private fun RomePage(model: AppModel, alive: Boolean, @StringRes title: Int, @StringRes hint: Int?, action: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Mascot(Modifier.width(96.dp), alive = wait == Wait.SettingUp, blinks = true)
+            Mascot(Modifier.width(96.dp), alive = alive, blinks = true)
             Spacer(Modifier.height(28.dp))
-            Text(
-                stringResource(
-                    when (wait) {
-                        Wait.None -> R.string.no_rome_title
-                        Wait.Stopped -> R.string.stopped_title
-                        Wait.Updating -> R.string.rome_update_rome_updating
-                        Wait.SettingUp -> R.string.setting_up_title
-                        Wait.SetupFailed -> R.string.setup_failed_title
-                    },
-                ),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(
-                    when (wait) {
-                        Wait.None -> R.string.no_rome_hint
-                        Wait.Stopped -> R.string.stopped_hint
-                        Wait.Updating -> R.string.rome_update_rome_updating_hint
-                        Wait.SettingUp -> R.string.setting_up_hint
-                        Wait.SetupFailed -> R.string.setup_failed_hint
-                    },
-                ),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 360.dp),
-            )
-            Spacer(Modifier.height(32.dp))
-            when (wait) {
-                // It opens by itself: nothing to try again.
-                Wait.SettingUp -> Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) { CircularWavyProgressIndicator() }
-                Wait.SetupFailed -> Button(onClick = {
-                    // Coming back from the dashboard looks the Rome up again.
-                    model.cloudPageOpened()
-                    openCloudPage(context, "dashboard")
-                }) { Text(stringResource(R.string.open_rome_cloud)) }
-                else -> Button(onClick = model::retry) { Text(stringResource(R.string.try_again)) }
+            Text(stringResource(title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            if (hint != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(hint),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 360.dp),
+                )
             }
+            Spacer(Modifier.height(32.dp))
+            action()
         }
         AccountMenu(model, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp))
     }
