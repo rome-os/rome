@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Logger } from "@rome-os/app-runtime";
 import { EventsRepo, MAX_PUBLISH_ATTEMPTS, publishRetryDelayMs } from "./events-repo.js";
 import { normalizeGithubPayload } from "./github-webhook.js";
@@ -94,9 +93,7 @@ export async function publishPendingEvents(
         name: event.topic,
         source: EVENT_SOURCE,
         payload,
-        // A retry after a lost response must identify the same delivery.
-        // Hash the outbox key as for mail, since raw ids can exceed 200 characters.
-        id: createHash("sha256").update(event.eventId).digest("hex"),
+        id: event.eventId,
       });
     } catch (err) {
       const failures = event.publishAttempts + 1;

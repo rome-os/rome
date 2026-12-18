@@ -49,7 +49,9 @@ export class EventsError extends Error {
 
 /** At least one character, and no control characters. */
 const NAME = /^[^\x00-\x1f\x7f]+$/;
-const MAX_ID = 200;
+const MAX_PUBLISHER = 200;
+/** A mailbox and a provider message id together can exceed 200 characters. */
+export const MAX_EVENT_ID = 4096;
 /** How long a topic remembers an event id. Services repeat a delivery for up to seven days. */
 const REPEAT_WINDOW_MS = 8 * 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
@@ -132,13 +134,13 @@ export class Events {
     checkName(topic, "topic");
     if (
       event.id !== undefined &&
-      (typeof event.id !== "string" || event.id.length < 1 || event.id.length > MAX_ID)
+      (typeof event.id !== "string" || event.id.length < 1 || event.id.length > MAX_EVENT_ID)
     ) {
-      throw new EventsError("invalid_event", `event id must be 1–${MAX_ID} characters`);
+      throw new EventsError("invalid_event", `event id must be 1–${MAX_EVENT_ID} characters`);
     }
     const { publisher } = event;
-    if (typeof publisher !== "string" || publisher.length < 1 || publisher.length > MAX_ID) {
-      throw new EventsError("invalid_event", `publisher must be 1–${MAX_ID} characters`);
+    if (typeof publisher !== "string" || publisher.length < 1 || publisher.length > MAX_PUBLISHER) {
+      throw new EventsError("invalid_event", `publisher must be 1–${MAX_PUBLISHER} characters`);
     }
     let data: EventData;
     try {

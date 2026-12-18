@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -292,9 +291,7 @@ describe("publishPendingEvents", () => {
       );
       await publishPendingEvents(harness.repo, run, silentLog(), () => at(600000));
       const ids = calls.filter((c) => c.args.name === topic).map((c) => c.args.id);
-      expect(ids).toHaveLength(2);
-      expect(ids[0]).toBe(createHash("sha256").update(eventId).digest("hex"));
-      expect(ids[1]).toBe(ids[0]);
+      expect(ids).toEqual([eventId, eventId]);
     }
     expect(new Set(calls.map((call) => call.args.id)).size).toBe(4);
   });
@@ -311,7 +308,7 @@ describe("publishPendingEvents", () => {
         name: "system:publish_event",
         args: {
           name: "provider:event:gmail.gmail_new_gmail_message",
-          id: createHash("sha256").update("evt-pub").digest("hex"),
+          id: "evt-pub",
           source: "connector",
           payload: { number: 42, _deliveryId: "evt-pub" },
         },
@@ -574,7 +571,7 @@ describe("processGithubWebhook", () => {
         name: "system:publish_event",
         args: {
           name: "provider:event:github.issues",
-          id: createHash("sha256").update("delivery-guid-2").digest("hex"),
+          id: "delivery-guid-2",
           source: "connector",
           payload: { action: "labeled" },
         },
