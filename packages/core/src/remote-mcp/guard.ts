@@ -12,28 +12,65 @@ import {
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
 
-export function remoteClient() {
-  return new Client(
-    { name: "Rome", version: "1.0" },
-    {
-      jsonSchemaValidator: {
-        // Compile only the called tool's schema. Unrelated tools can reuse a schema id.
-        getValidator<T>(schema: JsonSchemaType) {
-          const json = JSON.stringify(schema, (key, value) => {
-            if (
-              key === "patternProperties" ||
-              (key === "pattern" && typeof value === "string") ||
-              (key === "$async" && value)
-            )
-              throw new Error("Unsupported MCP schema");
-            return value;
-          });
-          if (Buffer.byteLength(json) > 32768) throw new Error("MCP output schema too large");
-          return (input: unknown) => new AjvJsonSchemaValidator().getValidator<T>(schema)(input);
-        },
-      },
-    },
+import { Ajv } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
+
+const prepared = new WeakMap<object, JsonSchemaValidator<unknown>>();
+export function prepare(schema: object) {
+  if (prepared.has(schema)) return;
+  const invalid = () => {
+    throw new Error("Unsupported MCP output schema");
+  };
+  if (Buffer.byteLength(JSON.stringify(schema)) > 32768) invalid();
+  function check(node: unknown) {
+    if (!node || typeof node !== "object") return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "properties") Object.values(value ?? {}).forEach(check);
+      else if (["items", "additionalProperties", "unevaluatedProperties"].includes(key))
+        check(value);
+      else if (["anyOf", "oneOf", "allOf", "prefixItems"].includes(key) && Array.isArray(value))
+        value.forEach(check);
+      else if (
+        !/^(type|description|title|default|examples|enum|const|required|minimum|maximum|minLength|maxLength|minItems|maxItems|format|multipleOf|exclusiveMinimum|exclusiveMaximum|minProperties|maxProperties)$/.test(
+          key,
+        )
+      )
+        invalid();
+    }
+  }
+  const { $id: _id, $schema, ...body } = schema as JsonSchemaType;
+  check(body);
+  const dialect = String($schema ?? "https://json-schema.org/draft/2020-12/schema").replace(
+    /#$/,
+    "",
   );
+  const Engine =
+    dialect === "https://json-schema.org/draft/2020-12/schema"
+      ? Ajv2020
+      : /^https?:\/\/json-schema.org\/draft-07\/schema$/.test(dialect)
+        ? Ajv
+        : invalid();
+  const opts = {
+    strictTypes: false,
+    strictTuples: false,
+    validateFormats: false,
+    ownProperties: true,
+  };
+  const ajv = new Engine(opts);
+  prepared.set(schema, new AjvJsonSchemaValidator(ajv).getValidator(body));
+}
+
+export function remoteClient() {
+  const jsonSchemaValidator = {
+    getValidator<T>(schema: JsonSchemaType) {
+      return (input: unknown) => {
+        prepare(schema);
+        return (prepared.get(schema) as JsonSchemaValidator<T>)(input);
+      };
+    },
+  };
+  return new Client({ name: "Rome", version: "1.0" }, { jsonSchemaValidator });
 }
 
 export function remoteTransport(
