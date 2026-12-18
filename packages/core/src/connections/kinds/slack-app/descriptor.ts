@@ -36,6 +36,7 @@ import type {
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
+  TalkReactions,
   Talker,
 } from "../../types.js";
 
@@ -106,6 +107,11 @@ function materialOf(material: unknown): SlackAppMaterial | null {
   }
   return { teamId: record.teamId, botUserId: record.botUserId, depositKey: record.depositKey };
 }
+
+/** What Slack, or the Worker, answers a reaction this workspace's app may
+ *  not make: a token approved before the app asked for `reactions:write`, or
+ *  a Worker that does not yet make Slack's reaction calls. */
+const REACTIONS_REFUSED = new Set(["missing_scope", "method_not_allowed"]);
 
 /** How often the setup asks the Worker whether Slack's approve screen was
  *  passed, and for how long: Rome Cloud's link lasts ten minutes. */
@@ -430,6 +436,37 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             }
           };
 
+          // Refused once, the app takes no reaction until its grant is built
+          // again, as when the workspace approves the app again, so a failure
+          // is said as a reply and the Concierge answers in words
+          // (docs/domains/chats.md#status).
+          let reactionsRefused = false;
+          const reacting = async (react: () => Promise<void>) => {
+            try {
+              await react();
+            } catch (error) {
+              if (isSlackCredentialError(error)) {
+                throw new CredentialRejected({ grant: "bot", cause: error });
+              }
+              if (error instanceof SlackApiError && REACTIONS_REFUSED.has(error.code)) {
+                if (!reactionsRefused) {
+                  log.warn(
+                    "Slack refused the app's reactions; taking none until it is approved again",
+                    { code: error.code },
+                  );
+                }
+                reactionsRefused = true;
+              }
+              throw error;
+            }
+          };
+          const reactions: TalkReactions = {
+            add: (chatId, messageId, emoji) =>
+              reacting(() => adapter.react(chatId, messageId, emoji)),
+            remove: (chatId, messageId, emoji) =>
+              reacting(() => adapter.unreact(chatId, messageId, emoji)),
+          };
+
           return {
             // Every message comes through the mailbox, read here and
             // delivered by Connections, which tells the mailbox only once
@@ -504,8 +541,9 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               },
             },
             // Slack offers a bot no typing indicator, so the app shows none.
-            // Nor does it react yet: the Slack gateway Worker does not make
-            // Slack's reaction calls (ZHA-234).
+            get reactions() {
+              return reactionsRefused ? undefined : reactions;
+            },
             directMessaging: {
               async chatFor(senderId) {
                 try {
