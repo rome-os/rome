@@ -175,6 +175,25 @@ describe("the servers Rome's Discord bot was added to", () => {
     section();
     expect(await screen.findByText("Couldn't load your servers.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    // With the servers unknown, the connection can still end.
+    expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
+  });
+
+  it("offers Disconnect Discord once removing a server failed", async () => {
+    answering({
+      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+      "DELETE /api/connections/discord-app/servers/5": () => new Response(null, { status: 502 }),
+    });
+    section();
+    fireEvent.click(
+      within(await cardOf("Ray's Lab")).getByRole("button", { name: "Remove Ray's Lab" }),
+    );
+    expect(screen.queryByRole("button", { name: "Disconnect Discord" })).toBeNull();
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }),
+    );
+    expect(await screen.findByText("Couldn't remove Ray's Lab. Try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
   });
 
   it("opens Discord's page for Add to server in a new tab", async () => {

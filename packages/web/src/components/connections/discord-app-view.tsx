@@ -80,6 +80,8 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  // Whether removing a server failed, which offers ending the whole connection.
+  const [removeFailed, setRemoveFailed] = useState(false);
   // The server whose Remove waits for the guardian to confirm it.
   const [confirming, setConfirming] = useState<DiscordServer | null>(null);
   const [reads, setReads] = useState(0);
@@ -141,6 +143,7 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
       await load();
     } catch {
       setActionError(t("channels.discordApp.removeFailed", { name: server.serverName }));
+      setRemoveFailed(true);
     } finally {
       setRemoving(null);
     }
@@ -207,8 +210,9 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
   }
 
   // Disconnecting the whole connection is offered only once no server is
-  // left, so it cannot be mistaken for removing one server.
-  const noServer = servers !== null && listed.length === 0 && !loadError;
+  // left, so it cannot be mistaken for removing one server; and when the
+  // servers cannot be read or removed, so the connection can still end.
+  const offersDisconnect = loadError || removeFailed || (servers !== null && listed.length === 0);
 
   return (
     <div className="flex flex-col gap-4">
@@ -220,7 +224,7 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
         {t("channels.discordApp.add")}
       </Button>
       {intro}
-      {noServer && (
+      {offersDisconnect && (
         <Button
           variant="ghost"
           size="sm"
