@@ -18,7 +18,8 @@ import type { ConnectionView } from "../api/routes/connections.js";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { mainChatIdOf } from "./main-chat.js";
 import type { ConciergeService, DigestTaskNotes } from "./service.js";
-import type { BusEvent, DeliveryConsumer } from "../events/deliveries.js";
+import type { Handler } from "../events/deliveries.js";
+import type { Event, EventData } from "../events/events.js";
 
 const repoTrigger = (type: string) => ({
   eventName: `provider:event:github.${type}`,
@@ -204,8 +205,6 @@ function setup(
     /** The guardian's language setting. */
     language?: string;
     collectMail?: ConciergeFollowingDeps["collectMail"];
-    /** The mail event types kept before this boot. */
-    mailTopics?: string[];
     firstParty?: boolean;
   } = {},
 ) {
@@ -237,7 +236,8 @@ function setup(
   /** The actions run that may wait for a worker. */
   const queued: string[] = [];
   /** The consumers registered for acknowledged deliveries, and the ones asked again. */
-  const consumers: DeliveryConsumer[] = [];
+  const topics = new Set<string>();
+  const consumers: Handler[] = [];
   const kicks: string[] = [];
   const omitted: [string, string[]][] = [];
   const turns: string[] = [];
@@ -317,12 +317,12 @@ function setup(
     ...(options.collectMail
       ? {
           deliveries: {
-            register: (consumer: DeliveryConsumer) => void consumers.push(consumer),
-            kick: (name: string) => void kicks.push(name),
+            add: (topic: string) => void topics.add(topic),
+            register: (consumer: Handler) => void consumers.push(consumer),
+            retryNow: () => void kicks.push("core:mail"),
           },
         }
       : {}),
-    mailTopics: options.mailTopics,
     actions: { register: (action) => void actions.push(action) },
     providers: () => [
       {
@@ -475,6 +475,7 @@ function setup(
     active,
     calls,
     queued,
+    topics,
     consumers,
     kicks,
     settings,
@@ -2666,14 +2667,14 @@ describe("always-on mail collector", () => {
     mail.collection = "mail";
     return { ...catalog, watch: [mail] };
   };
-  const mailEvent = (payload: Record<string, unknown>): BusEvent => ({
-    name: MAIL_EVENT,
-    source: "connector",
-    payload: { emailAddress: "me@example.com", messageId: String(payload.id), ...payload },
-    emittedAt: new Date().toISOString(),
+  const mailEvent = (payload: EventData): Event => ({
+    topic: MAIL_EVENT,
+    id: String(payload.id),
+    publisher: "connector",
+    data: { emailAddress: "me@example.com", messageId: String(payload.id), ...payload },
+    publishedAt: new Date(),
   });
-  const mailConsumer = (s: ReturnType<typeof setup>) =>
-    s.consumers.find((c) => c.name === "core:mail")!;
+  const mailConsumer = (s: ReturnType<typeof setup>) => s.consumers[0]!;
 
   it("takes mail without follows, stores it, and arms the watch, with no routine", async () => {
     const collected: string[] = [];
@@ -2695,9 +2696,9 @@ describe("always-on mail collector", () => {
     // The types read are kept, for mail published after a restart.
     expect(s.settings.get("mailCollectionTopics")).toEqual([MAIL_EVENT]);
     const event = mailEvent({ keep: true, id: "email", kind: "new_mail" });
-    expect(mailConsumer(s).takes(event)).toBe(true);
-    expect(mailConsumer(s).takes({ ...event, name: "provider:event:github.push" })).toBe(false);
-    expect(await mailConsumer(s).handle(event)).toBe("taken");
+    expect(s.topics.has(event.topic)).toBe(true);
+    expect(s.topics.has("provider:event:github.push")).toBe(false);
+    expect(await mailConsumer(s)(event)).toBe("taken");
     expect(collected).toEqual(["email"]);
     // Delivered outside any action, so the connection's reads may wait for a worker.
     expect(s.queued).toEqual(["connector:connector_watch_normalize"]);
@@ -2705,10 +2706,31 @@ describe("always-on mail collector", () => {
     s.stop();
   });
 
-  it("takes mail of the types kept before the sources are read", () => {
-    const s = setup({ catalog: mailCatalog(), mailTopics: [MAIL_EVENT], collectMail: () => "r" });
-    expect(mailConsumer(s).takes(mailEvent({ id: "early" }))).toBe(true);
-    s.stop();
+  it("defers catch-up only for the source missing a subscription until discovery succeeds", async () => {
+    const catalog = mailCatalog();
+    const other = structuredClone(catalog.watch[0]!);
+    other.service = "other";
+    const otherTopic = "provider:event:other.mail";
+    other.kinds[0]!.triggers[0]!.eventName = otherTopic;
+    catalog.watch.push(other);
+    const s = setup({ catalog, collectMail: () => "r" });
+    const add = rs.spyOn(s.topics, "add").mockImplementationOnce(() => {
+      throw new Error("Events stopped");
+    });
+    const ensured = () =>
+      s.calls.filter(([name]) => name === "connector_watch_ensure").map(([, args]) => args.source);
+    try {
+      await s.following().reconcile();
+      expect(add).toHaveBeenCalledWith(MAIL_EVENT);
+      expect(s.settings.get("mailCollectionTopics")).toEqual([otherTopic]);
+      expect(ensured()).toEqual(["other"]);
+      await s.following().reconcile();
+      expect(s.topics.has(MAIL_EVENT)).toBe(true);
+      expect(ensured()).toContain("google");
+    } finally {
+      add.mockRestore();
+      s.stop();
+    }
   });
 
   it("normalizes mail once, hands it to each follow, and keeps collecting after unfollow", async () => {
@@ -2741,15 +2763,15 @@ describe("always-on mail collector", () => {
     expect(s.routines.has("legacy-mail")).toBe(false);
     expect(s.kicks).toContain("core:mail");
     const before = s.calls.filter(([n]) => n === "connector_watch_normalize").length;
-    expect(
-      await mailConsumer(s).handle(mailEvent({ keep: true, id: "email", kind: "new_mail" })),
-    ).toBe("taken");
+    expect(await mailConsumer(s)(mailEvent({ keep: true, id: "email", kind: "new_mail" }))).toBe(
+      "taken",
+    );
     expect(s.calls.filter(([n]) => n === "connector_watch_normalize")).toHaveLength(before + 1);
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.triaged.flat()).toEqual(["email", "email"]);
     await s.following().unfollow("google", account);
     expect(
-      await mailConsumer(s).handle(mailEvent({ keep: true, id: "unfollowed", kind: "new_mail" })),
+      await mailConsumer(s)(mailEvent({ keep: true, id: "unfollowed", kind: "new_mail" })),
     ).toBe("taken");
     expect(collected).toEqual(["email", "unfollowed"]);
     s.stop();
@@ -2776,9 +2798,9 @@ describe("always-on mail collector", () => {
       })),
     };
     await s.following().reconcile();
-    expect(
-      await mailConsumer(s).handle(mailEvent({ keep: true, id: "unknown", kind: "new_mail" })),
-    ).toBe("taken");
+    expect(await mailConsumer(s)(mailEvent({ keep: true, id: "unknown", kind: "new_mail" }))).toBe(
+      "taken",
+    );
     expect(collected).toEqual(["me@example.com:unknown"]);
     s.stop();
   });
@@ -2795,7 +2817,7 @@ describe("always-on mail collector", () => {
     });
     await s.following().follow({ source: "google", target: account });
     await expect(
-      mailConsumer(s).handle(mailEvent({ keep: true, id: "not-stored", kind: "new_mail" })),
+      mailConsumer(s)(mailEvent({ keep: true, id: "not-stored", kind: "new_mail" })),
     ).rejects.toThrow("disk busy");
     await rs.advanceTimersByTimeAsync(5 * 60_000);
     expect(s.triaged.flat()).toEqual([]);
@@ -2805,8 +2827,7 @@ describe("always-on mail collector", () => {
 
   it("answers by what the connection says of the mail", async () => {
     const s = setup({ catalog: mailCatalog(), collectMail: () => "record" });
-    const handle = (payload: Record<string, unknown>) =>
-      mailConsumer(s).handle(mailEvent({ id: "m", ...payload }));
+    const handle = (payload: EventData) => mailConsumer(s)(mailEvent({ id: "m", ...payload }));
     // Dropped by the connection: spam, a draft, another mailbox's mail.
     expect(await handle({ keep: false })).toBe("rejected");
     // The sources had not been read: that read, too, may wait for a worker.
@@ -2829,11 +2850,35 @@ describe("always-on mail collector", () => {
     s.stop();
   });
 
+  it("keeps ID-only custom mail until reconnection supplies the account", async () => {
+    const catalog = mailCatalog();
+    const source = catalog.watch[0]!;
+    const account = source.account;
+    source.status = "not_connected";
+    delete source.account;
+    const s = setup({ catalog, collectMail: () => "record" });
+    try {
+      const event = mailEvent({ mailboxId: "stable", keep: true, id: "m", kind: "new_mail" });
+      delete event.data.emailAddress;
+      expect(await mailConsumer(s)(event)).toBe("not_yet");
+      expect(s.calls.some(([name]) => name === "connector_watch_normalize")).toBe(false);
+      source.status = "error";
+      await s.following().reconcile();
+      expect(await mailConsumer(s)(event)).toBe("not_yet");
+      source.status = "ready";
+      source.account = account;
+      await s.following().reconcile();
+      expect(await mailConsumer(s)(event)).toBe("taken");
+    } finally {
+      s.stop();
+    }
+  });
+
   it("holds mail while the mailbox is not connected, reading nothing", async () => {
     const catalog = mailCatalog();
     catalog.watch[0]!.status = "not_connected";
     const s = setup({ catalog, collectMail: () => "record" });
-    expect(await mailConsumer(s).handle(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
+    expect(await mailConsumer(s)(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
       "not_yet",
     );
     expect(s.calls.some(([n]) => n === "connector_watch_normalize")).toBe(false);
@@ -2842,7 +2887,7 @@ describe("always-on mail collector", () => {
 
   it("drops mail an earlier connection was owed", async () => {
     const s = setup({ catalog: mailCatalog(), collectMail: () => null });
-    expect(await mailConsumer(s).handle(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
+    expect(await mailConsumer(s)(mailEvent({ keep: true, id: "m", kind: "new_mail" }))).toBe(
       "rejected",
     );
     s.stop();
@@ -2870,7 +2915,7 @@ describe("always-on mail collector", () => {
     const s = setup({ catalog, firstParty: false, collectMail: () => "record" });
     await s.following().reconcile();
     expect(s.calls.some(([name]) => name === "connector_watch_ensure")).toBe(false);
-    expect(mailConsumer(s).takes(mailEvent({ id: "x" }))).toBe(false);
+    expect(s.topics.has(MAIL_EVENT)).toBe(false);
     await s.following().follow({ source: "google", target: account });
     expect(keys(s).some((key) => key?.startsWith("concierge-follow:google:"))).toBe(true);
     s.stop();

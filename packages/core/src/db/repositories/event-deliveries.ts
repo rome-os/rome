@@ -1,110 +1,105 @@
-import { and, asc, eq, lte, min, sql } from "drizzle-orm";
+import { and, eq, gt, notExists, notInArray, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../index.js";
-import { eventDeliveries } from "../schema.js";
+import { eventDeliveries as owed, events } from "../schema.js";
 
-export type EventDeliveryRow = typeof eventDeliveries.$inferSelect;
-export type EventDeliveryInput = Omit<EventDeliveryRow, "attempts" | "lastError">;
+const matches = (name: string, seq: number) => and(eq(owed.subscription, name), eq(owed.seq, seq));
 
-/**
- * Events owed to a consumer until it answers. Every call is synchronous, so
- * `insertAll` runs inside the publish that hands the event over.
- */
 export class EventDeliveriesRepository {
   constructor(private readonly db: DrizzleDb) {}
 
-  /** Stores every row in one transaction; a row a consumer already owes stays as it is. */
-  insertAll(rows: EventDeliveryInput[]): void {
-    if (rows.length === 0) return;
-    this.db.transaction((tx) => {
-      for (const row of rows) tx.insert(eventDeliveries).values(row).onConflictDoNothing().run();
-    });
+  topic(name: string) {
+    return this.db
+      .select({ topic: events.topic })
+      .from(owed)
+      .innerJoin(events, eq(events.seq, owed.seq))
+      .where(eq(owed.subscription, name))
+      .limit(1)
+      .get()?.topic;
   }
 
-  /** The oldest row of one consumer's key that is due at `now`. */
-  nextDue(consumer: string, deliveryKey: string, now: Date): EventDeliveryRow | undefined {
+  mailTopics() {
+    const prefix = "core:mail:";
     return this.db
-      .select()
-      .from(eventDeliveries)
+      .selectDistinct({ name: owed.subscription })
+      .from(owed)
+      .where(sql`${owed.subscription} GLOB 'core:mail:*'`)
+      .all()
+      .map((row) => row.name.slice(prefix.length));
+  }
+
+  pending(name: string, running: number[], limit: number) {
+    return this.db
+      .select({ seq: owed.seq, at: owed.nextAttemptAt, attempts: owed.attempts })
+      .from(owed)
       .where(
         and(
-          eq(eventDeliveries.consumer, consumer),
-          eq(eventDeliveries.deliveryKey, deliveryKey),
-          lte(eventDeliveries.nextAttemptAt, now),
+          eq(owed.subscription, name),
+          running.length ? notInArray(owed.seq, running) : undefined,
         ),
       )
-      .orderBy(asc(eventDeliveries.createdAt), asc(eventDeliveries.eventId))
-      .limit(1)
-      .get();
-  }
-
-  /** When the next row of one consumer's key is due, or null when it owes none. */
-  nextAttemptAt(consumer: string, deliveryKey: string): Date | null {
-    const row = this.db
-      .select({ at: min(eventDeliveries.nextAttemptAt) })
-      .from(eventDeliveries)
-      .where(
-        and(eq(eventDeliveries.consumer, consumer), eq(eventDeliveries.deliveryKey, deliveryKey)),
-      )
-      .get();
-    return row?.at ?? null;
-  }
-
-  /** Every consumer and key that owes at least one row. */
-  keys(): { consumer: string; deliveryKey: string }[] {
-    return this.db
-      .selectDistinct({
-        consumer: eventDeliveries.consumer,
-        deliveryKey: eventDeliveries.deliveryKey,
-      })
-      .from(eventDeliveries)
+      .orderBy(owed.nextAttemptAt, owed.seq)
+      .limit(limit)
       .all();
   }
 
-  delete(consumer: string, eventId: string): void {
-    this.db
-      .delete(eventDeliveries)
-      .where(and(eq(eventDeliveries.consumer, consumer), eq(eventDeliveries.eventId, eventId)))
-      .run();
+  event(seq: number) {
+    return this.db.select().from(events).where(eq(events.seq, seq)).get();
   }
 
-  retryAt(
-    consumer: string,
-    eventId: string,
-    change: { attempts: number; nextAttemptAt: Date; lastError: string | null },
-  ): void {
-    this.db
-      .update(eventDeliveries)
-      .set(change)
-      .where(and(eq(eventDeliveries.consumer, consumer), eq(eventDeliveries.eventId, eventId)))
-      .run();
+  /** Retry a busy database asynchronously so lock waits never stack up
+   * across concurrent answers. BEGIN IMMEDIATE takes the
+   * write lock before the final deadline check. No await may split this scope. */
+  private writeAnswer(
+    deadline: number,
+    write: (tx: Pick<DrizzleDb, "update" | "delete" | "select">) => void,
+  ) {
+    const previous = this.db.get<{ timeout: number }>(sql`PRAGMA busy_timeout`).timeout;
+    try {
+      this.db.get(sql`PRAGMA busy_timeout = 0`);
+      this.db.transaction(
+        (tx) => {
+          if (performance.now() < deadline) write(tx);
+        },
+        { behavior: "immediate" },
+      );
+    } finally {
+      this.db.get(sql.raw(`PRAGMA busy_timeout = ${previous}`));
+    }
   }
 
-  /** Holds every row of one consumer's key due before `until` until then. */
-  postpone(consumer: string, deliveryKey: string, until: Date): void {
-    this.db
-      .update(eventDeliveries)
-      .set({ nextAttemptAt: until })
-      .where(
-        and(
-          eq(eventDeliveries.consumer, consumer),
-          eq(eventDeliveries.deliveryKey, deliveryKey),
-          sql`${eventDeliveries.nextAttemptAt} < ${until.getTime()}`,
-        ),
-      )
-      .run();
+  finish(name: string, seq: number, deadline: number) {
+    this.writeAnswer(deadline, (tx) => {
+      if (!tx.delete(owed).where(matches(name, seq)).run().changes) return;
+      tx.update(events)
+        .set({ data: {} })
+        .where(
+          and(
+            eq(events.seq, seq),
+            notExists(tx.select({ seq: owed.seq }).from(owed).where(eq(owed.seq, seq))),
+          ),
+        )
+        .run();
+    });
   }
 
-  /** Makes every row of a consumer due at `now`, such as once its connection works again. */
-  dueNow(consumer: string, now: Date): void {
+  retry(
+    name: string,
+    seq: number,
+    attempts: number,
+    nextAttemptAt: Date,
+    lastError: string | null,
+    deadline: number,
+  ) {
+    this.writeAnswer(deadline, (tx) => {
+      tx.update(owed).set({ attempts, nextAttemptAt, lastError }).where(matches(name, seq)).run();
+    });
+  }
+
+  dueNow(name: string, now: Date) {
     this.db
-      .update(eventDeliveries)
+      .update(owed)
       .set({ nextAttemptAt: now })
-      .where(
-        and(
-          eq(eventDeliveries.consumer, consumer),
-          sql`${eventDeliveries.nextAttemptAt} > ${now.getTime()}`,
-        ),
-      )
+      .where(and(eq(owed.subscription, name), gt(owed.nextAttemptAt, now)))
       .run();
   }
 }

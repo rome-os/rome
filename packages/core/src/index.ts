@@ -374,7 +374,7 @@ import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
 import { EventService } from "./events/event-service.js";
-import { EventDeliveries } from "./events/deliveries.js";
+import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
 import { EventSources } from "./events/event-sources.js";
 import { RoutinesRepository } from "./db/repositories/routines.js";
@@ -1448,21 +1448,20 @@ async function main() {
         ),
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
   });
-  // Events core consumers must answer, stored as they are published and
-  // delivered until answered. Delivery starts once connections are loaded.
-  const eventDeliveries = new EventDeliveries(new EventDeliveriesRepository(db));
-  const eventService = new EventService(
-    events,
-    eventCatalog,
-    {
-      sources: eventSources,
-      run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
-    },
-    {
-      accept: (event) => eventDeliveries.accept(event),
-      inTransaction: (fn) => db.transaction(() => fn()),
-    },
-  );
+  const savedTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
+  const mailTopics = Array.isArray(savedTopics)
+    ? savedTopics.filter(
+        (topic): topic is string => typeof topic === "string" && /^[^\x00-\x1f\x7f]+$/.test(topic),
+      )
+    : [];
+  const mailSubscriptions = new MailSubscriptions(events, [
+    ...mailTopics,
+    ...new EventDeliveriesRepository(db).mailTopics(),
+  ]);
+  const eventService = new EventService(events, eventCatalog, {
+    sources: eventSources,
+    run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
+  });
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
     connections: connectionRegistry,
@@ -2319,14 +2318,11 @@ async function main() {
     stoppedChats: () => providerFailures.cards(),
   });
   registerSourceRecordActions(actionRegistry, sourceRecords, connectionRegistry);
-  const mailTopics = await settingsRepo.get<unknown>(MAIL_TOPICS_SETTING_KEY);
   startConciergeFollowing(concierge, {
     collectMail: (source, account, event, publishedAt) =>
       collectMailRecord(sourceRecords, connectionRegistry, source, account, event, publishedAt),
-    deliveries: eventDeliveries,
-    mailTopics: Array.isArray(mailTopics)
-      ? mailTopics.filter((topic): topic is string => typeof topic === "string")
-      : [],
+    deliveries: mailSubscriptions,
+    mailTopics,
     onCollectorReady: (reconcile) => {
       mailCollectionChanged = reconcile;
     },
@@ -3525,7 +3521,6 @@ async function main() {
   });
 
   await routineEngine.start();
-  eventDeliveries.start();
 
   favorDispatchRunner.start();
 
@@ -3816,10 +3811,14 @@ async function main() {
     shuttingDown = true;
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
+    // Stop accepting webhooks before Events stops dispatching to listeners.
+    const relayStopped = relayDrainer.stop().then(
+      () => shutdownLog.info("relay drainer stopped"),
+      (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
+    );
+    const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();
-    eventDeliveries.stop();
-    events.stop();
     shutdownLog.info("routine engine stopped");
     nodeDevices.close();
 
@@ -3836,18 +3835,15 @@ async function main() {
     stopGithubAppWatchRenewal();
     stopGmailWatchRenewal();
     stopOutlookWatchRenewal();
+
+    // Mail handlers still need the connection registry and action workers.
+    // Stop inbound chats before closing the model providers they can call.
+    await Promise.all([eventsStopped, relayStopped]);
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");
     } catch (err) {
       shutdownLog.error("error stopping connection registry", { error: err });
-    }
-
-    try {
-      await relayDrainer.stop();
-      shutdownLog.info("relay drainer stopped");
-    } catch (err) {
-      shutdownLog.error("error stopping relay drainer", { error: err });
     }
 
     stopInstanceHeartbeat();
@@ -3911,6 +3907,8 @@ async function main() {
 
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  // Draining must cover even the first handler for a saved backlog.
+  mailSubscriptions.start();
 }
 
 main().catch((err) => {

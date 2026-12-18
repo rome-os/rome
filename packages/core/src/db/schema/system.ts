@@ -1941,28 +1941,20 @@ export const events = sqliteTable(
   ],
 );
 
-// Events a consumer must acknowledge, one row per consumer that takes the
-// event, kept only until that consumer answers taken or rejected. A row here
-// outlives a restart and is delivered again until the consumer answers
-// (events/deliveries.ts).
 export const eventDeliveries = sqliteTable(
   "event_deliveries",
   {
-    consumer: text("consumer").notNull(),
-    eventId: text("event_id").notNull(),
-    topic: text("topic").notNull(),
-    source: text("source").notNull(),
-    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
-    emittedAt: text("emitted_at").notNull(),
-    // Rows that share a key are delivered one at a time, such as one mailbox's mail.
-    deliveryKey: text("delivery_key").notNull(),
+    subscription: text("subscription").notNull(),
+    seq: integer("seq")
+      .notNull()
+      .references(() => events.seq),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }).notNull(),
     lastError: text("last_error"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.consumer, t.eventId] }),
-    index("event_deliveries_due_idx").on(t.consumer, t.deliveryKey, t.nextAttemptAt),
+    primaryKey({ columns: [t.subscription, t.seq] }),
+    index("event_deliveries_due_idx").on(t.subscription, t.nextAttemptAt, t.seq),
+    index("event_deliveries_seq_idx").on(t.seq),
   ],
 );

@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, notExists } from "drizzle-orm";
 import type { DrizzleDb } from "../db/index.js";
-import { events as eventsTable } from "../db/schema.js";
+import { Subscription, messageOf } from "./deliveries.js";
+import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
+import { eventDeliveries, events as eventsTable } from "../db/schema.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("events");
@@ -15,7 +17,6 @@ export type EventData = { [k: string]: Json };
 export type NewEvent = {
   /** Leave it out for an event that is new each time it is published. */
   id?: string;
-  orderingKey?: string;
   /** Who publishes it: an app's id or the name of a part of Rome. Not checked. */
   publisher: string;
   /** Kept as JSON writes it: a `Date` becomes its string, an `undefined` field is left out. */
@@ -27,7 +28,6 @@ export type Event = {
   topic: string;
   publisher: string;
   publishedAt: Date;
-  orderingKey?: string;
   data: EventData;
 };
 
@@ -56,15 +56,6 @@ const PRUNE_EVERY_MS = 60 * 60_000;
 /** Seqs read per query when checking which publishes were committed. */
 const COMMITTED_CHUNK = 500;
 
-/** Never throws: a thrown value may have no usable string form. */
-function messageOf(error: unknown): string {
-  try {
-    return error instanceof Error ? String(error.message) : String(error);
-  } catch {
-    return "(error with no message)";
-  }
-}
-
 function checkName(name: string, what: string): void {
   if (!NAME.test(name)) throw new EventsError("invalid_name", `invalid ${what} name: ${name}`);
 }
@@ -78,6 +69,24 @@ function checkName(name: string, what: string): void {
  * one that took its seq relies on every publish going through this instance.
  */
 export class Events {
+  private readonly subscriptions = new Map<string, Subscription>();
+  private readonly repo: EventDeliveriesRepository;
+
+  subscribe(topic: string, name: string): Subscription {
+    checkName(topic, "topic");
+    checkName(name, "subscription");
+    if (this.stopped) throw new Error("Events stopped");
+    const current = this.subscriptions.get(name);
+    const previous = current?.topic ?? this.repo.topic(name);
+    if (previous !== undefined && previous !== topic)
+      throw new Error(`Subscription ${name} belongs to ${previous}`);
+    if (current) return current;
+    // A topic learned during a request must never retain the session of that request.
+    const subscription = new Subscription(name, topic, this.repo, () => this.now(), this.outside);
+    this.subscriptions.set(name, subscription);
+    return subscription;
+  }
+
   private readonly listeners = new Map<string, Set<Listener>>();
   /**
    * Publishes since the last flush, in publish order. One with no listeners
@@ -94,12 +103,14 @@ export class Events {
   private flushing = false;
   private readonly outside = AsyncLocalStorage.snapshot();
   private stopped = false;
+
   private readonly pruneTimer: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly db: DrizzleDb,
     private readonly options: { now?: () => number } = {},
   ) {
+    this.repo = new EventDeliveriesRepository(db);
     this.prune();
     this.pruneTimer = setInterval(() => this.prune(), PRUNE_EVERY_MS);
     this.pruneTimer.unref?.();
@@ -113,9 +124,11 @@ export class Events {
    * Keeps an event on a topic; answers "repeat", and keeps nothing, when the
    * topic had this id first published less than eight days ago. Inside a
    * caller's transaction it is kept, and reaches listeners, only when that
-   * commits. Throws an EventsError for a bad name, id, key, publisher or data.
+   * commits. Throws an EventsError for a bad name, id, publisher or data.
    */
   publish(topic: string, event: NewEvent): "kept" | "repeat" {
+    // Once dispatch stops, leave the producer free to retry this id after restart.
+    if (this.stopped) throw new Error("Events stopped");
     checkName(topic, "topic");
     if (
       event.id !== undefined &&
@@ -123,19 +136,7 @@ export class Events {
     ) {
       throw new EventsError("invalid_event", `event id must be 1–${MAX_ID} characters`);
     }
-    const { orderingKey, publisher } = event;
-    if (
-      orderingKey !== undefined &&
-      (typeof orderingKey !== "string" ||
-        orderingKey.length < 1 ||
-        orderingKey.length > MAX_ID ||
-        !NAME.test(orderingKey))
-    ) {
-      throw new EventsError(
-        "invalid_event",
-        `ordering key must be 1–${MAX_ID} characters with no control characters`,
-      );
-    }
+    const { publisher } = event;
     if (typeof publisher !== "string" || publisher.length < 1 || publisher.length > MAX_ID) {
       throw new EventsError("invalid_event", `publisher must be 1–${MAX_ID} characters`);
     }
@@ -153,6 +154,7 @@ export class Events {
     }
     const id = event.id ?? randomUUID();
     const at = new Date(this.now());
+    const subscribers = [...this.subscriptions.values()].filter((s) => s.topic === topic);
     const result = this.db.transaction((tx) => {
       const first = tx
         .select({ seq: eventsTable.seq })
@@ -167,22 +169,40 @@ export class Events {
         .limit(1)
         .get();
       if (first) return "repeat" as const;
-      return tx
+      const oversized =
+        subscribers.length > 0 && Buffer.byteLength(JSON.stringify(data)) > 256 * 1024;
+      const seq = tx
         .insert(eventsTable)
         .values({
           topic,
           eventId: id,
           publisher,
-          orderingKey: orderingKey ?? null,
-          // Data is kept only while a subscription owes the event, and none
-          // does yet. Listeners get it from memory.
-          data: {},
+          data: subscribers.length && !oversized ? data : {},
           publishedAt: at,
         })
         .returning({ seq: eventsTable.seq })
         .get().seq;
+      if (oversized) {
+        log.warn("event too large for subscriptions", {
+          topic,
+          seq,
+          subscriptions: subscribers.map((s) => s.name),
+        });
+        subscribers.length = 0;
+      }
+      for (const sub of subscribers) {
+        tx.insert(eventDeliveries)
+          .values({
+            subscription: sub.name,
+            seq,
+            nextAttemptAt: at,
+          })
+          .run();
+      }
+      return seq;
     });
     if (result === "repeat") return result;
+    for (const sub of subscribers) sub.wake();
     // Only listeners there at publish time get the event.
     const listeners = [...(this.listeners.get(topic) ?? [])];
     this.pending.push(
@@ -200,7 +220,6 @@ export class Events {
                 topic,
                 publisher,
                 publishedAt: at,
-                ...(orderingKey ? { orderingKey } : {}),
                 data,
               },
             },
@@ -307,9 +326,10 @@ export class Events {
   }
 
   /** Stops handing events on, also those already published. */
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.pruneTimer);
+    await Promise.all([...this.subscriptions.values()].map((s) => s.stop()));
   }
 
   /**
@@ -320,7 +340,17 @@ export class Events {
     try {
       this.db
         .delete(eventsTable)
-        .where(lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)))
+        .where(
+          and(
+            lt(eventsTable.publishedAt, new Date(this.now() - REPEAT_WINDOW_MS)),
+            notExists(
+              this.db
+                .select({ seq: eventDeliveries.seq })
+                .from(eventDeliveries)
+                .where(eq(eventDeliveries.seq, eventsTable.seq)),
+            ),
+          ),
+        )
         .run();
     } catch (error) {
       log.warn("events prune failed", { error: messageOf(error) });
