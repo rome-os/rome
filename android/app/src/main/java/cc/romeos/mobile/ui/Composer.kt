@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -200,9 +201,12 @@ fun Composer(
     var focused by remember { mutableStateOf(false) }
     // A new chat's blank page is for typing: the field takes the keyboard once the drawer has closed, as on iOS.
     val focus = remember { FocusRequester() }
+    // Once per page: back from a screen over it (Settings opened from the drawer), the drawer may still be open.
+    var autofocused by rememberSaveable(store.sessionId) { mutableStateOf(false) }
     LaunchedEffect(store) {
-        if (!store.blank) return@LaunchedEffect
+        if (!store.blank || autofocused) return@LaunchedEffect
         delay(350)
+        autofocused = true
         runCatching { focus.requestFocus() }
     }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)

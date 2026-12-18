@@ -550,7 +550,9 @@ class ChatStore(
         val focus = ThreadFocus(from, original, root, row, ThreadFocus.memory(messages, root, from))
         thread = focus
         publish { it }
-        return readThread(focus)
+        // The read runs in the store's scope: a screen over the chat (Settings) that takes it out of
+        // composition cancels only the wait, and the chain still fills in for when the chat comes back.
+        return scope.async { readThread(focus) }.await()
     }
 
     private suspend fun readThread(focus: ThreadFocus): String? {

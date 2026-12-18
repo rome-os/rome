@@ -120,6 +120,12 @@ class ThreadHandoff(val scope: SharedTransitionScope, private val main: LazyList
      * Moves the shared rows to the chain's list (`toLayer`) or back to the chat's, and waits
      * until they land. `paired`: `pair` ran at least a frame ago.
      */
+    /** The chain was open before its screen left composition: it shows again at once, without the handoff. */
+    suspend fun reshow() {
+        shown = true
+        layerAlpha.snapTo(1f)
+    }
+
     suspend fun move(toLayer: Boolean, paired: Boolean = false) {
         if (!paired) {
             pair()
@@ -133,6 +139,13 @@ class ThreadHandoff(val scope: SharedTransitionScope, private val main: LazyList
         }
         handing = false
     }
+}
+
+/** Where an open reply chain stands: its list, and whether it has opened (its handoff ran). */
+@Stable
+class ChainPlace(val anchor: String) {
+    val list = LazyListState()
+    var opened = false
 }
 
 /** A row both lists may draw: one live copy shows at a time, and it glides between them while a handoff runs. */
@@ -194,6 +207,8 @@ private suspend fun settle(list: LazyListState, key: String, gap: Int, at: Int) 
 @Composable
 fun ThreadLayer(
     view: ThreadView,
+    /** Where the chain stands, kept while a screen over the chat takes it out of composition. */
+    place: ChainPlace,
     handoff: ThreadHandoff,
     main: LazyListState,
     /** The chat's rows, which `main` draws. */
@@ -209,7 +224,7 @@ fun ThreadLayer(
     onClose: () -> Unit,
     row: @Composable (TranscriptRow) -> Unit,
 ) {
-    val list = rememberLazyListState()
+    val list = place.list
     val density = LocalDensity.current
     // The chain's own select mode; the chat's, under it, ends as the chain opens.
     val selection = remember { TextSelection() }
@@ -223,6 +238,11 @@ fun ThreadLayer(
         // the tapped row until the guardian scrolls, then the top row they read.
         var reading by remember(view.anchor) { mutableStateOf<Reading?>(null) }
         LaunchedEffect(view.anchor) {
+            // Back from a screen that covered the chat: the chain stands where it was left.
+            if (place.opened) {
+                handoff.reshow()
+                return@LaunchedEffect
+            }
             val index = view.rows.indexOfFirst { it.key == view.row }.takeIf { it >= 0 }
                 ?: view.rows.indexOfFirst { it.key.startsWith("${view.anchor}:") }.coerceAtLeast(0)
             val tapped = view.rows.getOrNull(index)
@@ -238,6 +258,7 @@ fun ThreadLayer(
             settle(list, tapped?.key ?: view.row, gap, at)
             reading = Reading(tapped?.key ?: view.row, at - gap)
             handoff.move(toLayer = true, paired = true)
+            place.opened = true
         }
         // The guardian's own scroll moves the reading row to the top row they see once it stops.
         val dragged by list.interactionSource.collectIsDraggedAsState()

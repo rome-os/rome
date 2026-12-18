@@ -18,8 +18,8 @@ class ScreenTest {
 
     private fun store(id: String, concierge: Boolean = true) = ChatStore(id, api, live, scope, concierge = concierge)
 
-    @Test fun noChatNoScreens() {
-        assertEquals(emptyList<Screen>(), Screen.stack(null, agentPage = true, task = store("t1", concierge = false)))
+    @Test fun noChatABlankPage() {
+        assertEquals(listOf<Screen>(Screen.Empty), Screen.stack(null, agentPage = true, task = store("t1", concierge = false)))
     }
 
     @Test fun theChatThenTheAgentPageThenATaskChat() {

@@ -22,14 +22,11 @@ sealed interface Screen {
     /** A page of the app's Settings: Settings itself, or a page it opened. */
     data class Settings(val page: SettingsPage) : Screen
 
-    /** Under Settings opened before any chat is on screen: a blank page they go back to. */
+    /** Before any chat is on screen: a blank page, which Settings opened then go back to. */
     data object Empty : Screen
 
     companion object {
-        /**
-         * The back stack the workspace's state stands for; empty before a chat opens, unless
-         * Settings are open then (a wide window's pinned list opens them), over a blank page.
-         */
+        /** The back stack the workspace's state stands for; a blank page at its foot before a chat opens. */
         fun stack(
             current: ChatStore?,
             agentPage: Boolean,
@@ -38,7 +35,7 @@ sealed interface Screen {
             settings: List<SettingsPage> = emptyList(),
         ): List<Screen> {
             val sheets = listOfNotNull(chatSettings?.let(::ChatSettings)) + settings.map(::Settings)
-            if (current == null) return if (sheets.isEmpty()) emptyList() else listOf(Empty) + sheets
+            if (current == null) return listOf(Empty) + sheets
             return listOfNotNull(Chat(current), Agent.takeIf { agentPage }, task?.let(::Task)) + sheets
         }
     }

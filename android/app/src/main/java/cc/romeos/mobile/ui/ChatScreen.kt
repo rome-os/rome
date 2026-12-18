@@ -141,7 +141,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) focusManager.clearFocus() }
     // The drawer is part of the chat's screen: a screen over it (Settings opened from it) goes
     // back first, and the drawer is still open under it.
-    BackHandler(enabled = drawer.isOpen && screens.lastOrNull() is Screen.Chat) { scope.launch { drawer.close() } }
+    BackHandler(enabled = drawer.isOpen && screens.size == 1) { scope.launch { drawer.close() } }
     // A connect's sign-in leaves for the browser and comes back while Settings are open.
     if (appSettings.isNotEmpty()) ConnectBrowserHost(workspace)
     val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
@@ -180,6 +180,11 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
             hold = drawerHold,
         )
     }
+    // On a phone the chat list slides out over the page at the foot of the stack (the chat, or the blank page
+    // before one opens), inside that page's screen, so a screen the drawer opens (Settings) comes in over it.
+    val phoneDrawer: @Composable (@Composable () -> Unit) -> Unit = { content ->
+        ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = !wide, drawerContent = { if (!wide) chatList(false) }) { content() }
+    }
     // How far the pinned list has slid in: the page gives up that much of its width.
     val reveal by animateFloatAsState(if (pinnedShown) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "list")
     // On a wide window Settings show as a card in the middle of the app; a tap beside it closes them.
@@ -215,7 +220,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                 // One shared transition scope over the screens: the Agent page grows out of the header's avatar.
                 // NavDisplay does not get it: it would make each screen a shared element, and a Settings page
                 // that moves into the wide window's card, a window of its own, cannot be measured against the app.
-                if (screens.isNotEmpty()) SharedTransitionLayout {
+                SharedTransitionLayout {
                     CompositionLocalProvider(LocalAgentZoom provides this) {
                         NavDisplay(
                             backStack = screens,
@@ -226,13 +231,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                 entry<Screen.Chat>(metadata = ScreenMotion.chat) { (current) ->
                                     val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                                     val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
-                                    // On a phone the chat list slides out over the chat, inside the chat's own screen,
-                                    // so a screen the drawer opens (Settings) comes in over the drawer too.
-                                    ModalNavigationDrawer(
-                                        drawerState = drawer,
-                                        gesturesEnabled = !wide,
-                                        drawerContent = { if (!wide) chatList(false) },
-                                    ) {
+                                    phoneDrawer {
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
@@ -292,7 +291,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                     AppSettingsPage(workspace, app, page)
                                 }
                                 entry<Screen.Empty>(metadata = ScreenMotion.chat) {
-                                    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {}
+                                    phoneDrawer { Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {} }
                                 }
                             },
                         )
@@ -400,6 +399,7 @@ fun ChatScreen(
                             if (thread == null && layer != null) {
                                 handoff.move(toLayer = false)
                                 layer = null
+                                kept.chainClosed()
                             }
                         }
                         Transcript(
@@ -419,6 +419,7 @@ fun ChatScreen(
                         layer?.let { view ->
                             ThreadLayer(
                                 view = view,
+                                place = kept.chain(view.anchor),
                                 handoff = handoff,
                                 main = list,
                                 chatRows = state.rows,
@@ -531,6 +532,15 @@ fun ChatScreen(
 /** What a chat's screen keeps while it is on the back stack but out of composition. */
 class ChatScreenModel : ViewModel() {
     var replyTo by mutableStateOf<Quote?>(null)
+
+    private var chain: ChainPlace? = null
+
+    /** The open reply chain's place, the same one while the chain on `anchor` stays open. */
+    fun chain(anchor: String): ChainPlace = chain?.takeIf { it.anchor == anchor } ?: ChainPlace(anchor).also { chain = it }
+
+    fun chainClosed() {
+        chain = null
+    }
 }
 
 /** Scrolls the list (newest at the bottom, laid out upward) to a message's first row. */

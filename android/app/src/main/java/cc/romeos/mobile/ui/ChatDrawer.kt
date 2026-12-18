@@ -110,11 +110,11 @@ fun ChatDrawer(
      * Where an archive, restore or delete runs: the shell's, so one the guardian confirmed
      * finishes even when the drawer leaves with the chat it slid out over.
      */
-    scope: CoroutineScope = rememberCoroutineScope(),
+    scope: CoroutineScope,
     /** Where the list stands; the shell's, so the next chat's drawer opens where this one was. */
-    list: LazyListState = rememberLazyListState(),
+    list: LazyListState,
     /** Which open chat stays out of Older; the shell's, so a screen that covers the chat and leaves does not decide again. */
-    hold: OpenHold = remember(workspace) { OpenHold() },
+    hold: OpenHold,
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
