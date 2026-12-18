@@ -5,11 +5,20 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -34,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +72,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -94,8 +105,8 @@ private const val FILE_BYTES = 80 * 1024 * 1024
 
 /**
  * The message field, drawn as on iOS: the reply it answers in a capsule above, then one
- * rounded glass field with the picked files, the text, + and Send. Send is faded until there
- * is something to send and turns into Stop while a turn runs and nothing is typed.
+ * rounded glass field with the picked files, the text, + and Send. Send's place shows only
+ * while it holds Send or Stop (see [SendPlace]), so an empty field gives the row to the text.
  */
 @Composable
 fun Composer(
@@ -139,6 +150,18 @@ fun Composer(
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
     var dictationBase by remember { mutableStateOf("") }
+    // Send's place (SendPlace): whether it took room as listening began, the last send until its
+    // turn's Stop shows, and the last tap on it.
+    var roomAtListen by remember { mutableStateOf(false) }
+    var sentAt by remember(store.sessionId) { mutableStateOf<Long?>(null) }
+    var lastTap by remember { mutableStateOf<SendPlace.Tap?>(null) }
+    val tapPlace: (SendPlace.Control, () -> Unit) -> Unit = { control, act ->
+        val now = SystemClock.uptimeMillis()
+        if (!SendPlace.dropsTap(control, now, lastTap)) {
+            lastTap = SendPlace.Tap(control, now)
+            act()
+        }
+    }
 
     val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
         scope.launch {
@@ -189,18 +212,32 @@ fun Composer(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
-    val compactInsets = 51.dp + 51.dp + if (workspace.voiceInput) 44.dp else 0.dp
+    val hasDraft = text.isNotBlank() || picked.isNotEmpty()
+    val listening = dictation != null
+    val holds = SendPlace.holds(hasDraft, running, listening)
+    val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
+    LaunchedEffect(running) { if (running) sentAt = null }
+    LaunchedEffect(sentAt) {
+        val sent = sentAt ?: return@LaunchedEffect
+        delay(SendPlace.STOP_WAIT_MS)
+        if (sentAt == sent) sentAt = null
+    }
+    // 44 dp for each control on the text's line: Send's place while it takes room, and voice
+    // input. With neither, the text runs to the edge, as on the left.
+    val controls = (if (placeRoom) 1 else 0) + (if (workspace.voiceInput) 1 else 0)
+    val compactTrailing = if (controls == 0) 18.dp else 7.dp + 44.dp * controls
+    val compactInsets = 51.dp + compactTrailing
     val multiline = remember(text, fieldWidth, compactInsets, textStyle) {
         val width = fieldWidth - with(density) { compactInsets.roundToPx() }
         text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
     }
-    val hasDraft = text.isNotBlank() || picked.isNotEmpty()
     // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
     val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || dictation != null
     val send = {
         dictation?.cancel()
         store.send(text, picked, replyTo)
+        sentAt = SystemClock.uptimeMillis()
         text = ""
         picked = emptyList()
         notice = null
@@ -221,7 +258,7 @@ fun Composer(
                 if (picked.isNotEmpty()) Thumbnails(picked) { file -> picked = picked - file }
                 // One field and one set of controls in every shape, so the field keeps its focus.
                 Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
-                    val trailing = if (rows) 18.dp else 51.dp + if (workspace.voiceInput) 44.dp else 0.dp
+                    val trailing by animateDpAsState(if (rows) 18.dp else compactTrailing, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "trailing")
                     BasicTextField(
                         value = field.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length)),
                         onValueChange = {
@@ -272,11 +309,11 @@ fun Composer(
                             ),
                         )
                     }
-                    Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp)) {
                         if (workspace.voiceInput) {
-                            val listening = dictation != null
                             val press = {
                                 val active = dictation
+                                if (active == null) roomAtListen = placeRoom
                                 when {
                                     active != null -> active.stop()
                                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> startDictation()
@@ -284,7 +321,9 @@ fun Composer(
                                 }
                             }
                             ComposerButton(
-                                onClick = press,
+                                // Folded, Send's place can have just left from under the finger:
+                                // the second tap of a double tap on it lands here.
+                                onClick = { if (placeRoom) press() else tapPlace(SendPlace.Control.Listen, press) },
                                 label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input),
                                 fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             ) {
@@ -295,29 +334,41 @@ fun Composer(
                                 }
                             }
                         }
-                        // Send's place: Stop while a turn runs and nothing is typed, else Send,
-                        // faded and off until there is something to send. iOS puts its voice
-                        // conversation there while the field is empty; Android has none, and an
-                        // empty place read as a missing Send.
-                        if (running && !hasDraft) {
-                            ComposerButton(
-                                onClick = store::stopTurn,
-                                label = stringResource(R.string.stop),
-                                fill = MaterialTheme.colorScheme.onSurface,
-                                enabled = !stopping,
-                                modifier = Modifier.alpha(if (stopping) 0.5f else 1f),
-                            ) {
-                                Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
-                            }
-                        } else {
-                            ComposerButton(
-                                onClick = send,
-                                label = stringResource(R.string.send),
-                                fill = MaterialTheme.colorScheme.primary,
-                                enabled = hasDraft,
-                                modifier = Modifier.alpha(if (hasDraft) 1f else 0.35f),
-                            ) {
-                                Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                        // Send's place: Stop while a turn runs and nothing is typed, else Send once
+                        // there is something to send. It slides in and out on Expressive's spatial
+                        // spring, and while it leaves it draws what it last held.
+                        var leaving by remember { mutableStateOf<SendPlace.Control?>(null) }
+                        SideEffect { if (placeRoom) leaving = holds }
+                        val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+                        val scale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+                        val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                        AnimatedVisibility(
+                            visible = placeRoom,
+                            enter = expandHorizontally(spatial, expandFrom = Alignment.Start) + scaleIn(scale, initialScale = 0.6f) + fadeIn(effects),
+                            exit = shrinkHorizontally(spatial, shrinkTowards = Alignment.Start) + scaleOut(scale, targetScale = 0.6f) + fadeOut(effects),
+                        ) {
+                            Box(Modifier.padding(start = if (workspace.voiceInput) 8.dp else 0.dp)) {
+                                when (if (placeRoom) holds else leaving) {
+                                    SendPlace.Control.Stop -> ComposerButton(
+                                        onClick = { tapPlace(SendPlace.Control.Stop, store::stopTurn) },
+                                        label = stringResource(R.string.stop),
+                                        fill = MaterialTheme.colorScheme.onSurface,
+                                        enabled = !stopping,
+                                        modifier = Modifier.alpha(if (stopping) 0.5f else 1f),
+                                    ) {
+                                        Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
+                                    }
+                                    SendPlace.Control.Send -> ComposerButton(
+                                        onClick = { tapPlace(SendPlace.Control.Send, send) },
+                                        label = stringResource(R.string.send),
+                                        fill = MaterialTheme.colorScheme.primary,
+                                        enabled = hasDraft,
+                                    ) {
+                                        Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                                    }
+                                    // Listening, or a send waiting for its Stop, keeps the room empty.
+                                    else -> Spacer(Modifier.size(36.dp))
+                                }
                             }
                         }
                     }
@@ -325,6 +376,55 @@ fun Composer(
             }
         }
     }
+}
+
+/**
+ * Send's place at the end of the message field's row, as on iOS and the web: it takes room only
+ * while it holds Send or Stop, so an empty field gives the row to the text and voice input sits
+ * at the edge, moving one place left as Send slides in. Android has no voice conversation, so
+ * this holds in every chat.
+ */
+internal object SendPlace {
+    /** What the place holds, and `Listen` for voice input's taps while the place is folded. */
+    enum class Control { Send, Stop, Listen }
+
+    class Tap(val control: Control, val atMs: Long)
+
+    /** How long a send keeps the place for its turn's Stop. */
+    const val STOP_WAIT_MS = 3_000L
+
+    /** How soon after a tap on the place a tap on what replaced it is dropped. */
+    const val DOUBLE_TAP_MS = 600L
+
+    /**
+     * Send once there is something to send, while listening too; otherwise Stop while a turn
+     * runs. While listening, the field's stop is voice input's, so an empty field holds nothing.
+     */
+    fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean): Control? = when {
+        hasDraft -> Control.Send
+        listening -> null
+        running -> Control.Stop
+        else -> null
+    }
+
+    /**
+     * Whether the place takes room. Only what it holds does. Listening keeps the room the place
+     * had when it began ([roomAtStart]), so voice input stays under the finger that stops it:
+     * words heard bring no Send into a folded place, and where Stop stood an empty place of the
+     * same size stays. A send keeps the room until its turn's Stop shows ([awaitingStop], at most
+     * [STOP_WAIT_MS]): a task chat marks its turn running only once the server has the message,
+     * and voice input would slide to the edge and back, with Stop landing under a tap meant for it.
+     */
+    fun takesRoom(holding: Control?, listening: Boolean, roomAtStart: Boolean, awaitingStop: Boolean = false): Boolean =
+        if (listening) roomAtStart else holding != null || awaitingStop
+
+    /**
+     * Whether a tap on [control] at [atMs] is the second tap of a double tap on the place: a
+     * different control there, this soon after the last tap. Send brings Stop, and Stop's turn
+     * ending folds the place under voice input.
+     */
+    fun dropsTap(control: Control, atMs: Long, last: Tap?): Boolean =
+        last != null && last.control != control && atMs - last.atMs < DOUBLE_TAP_MS
 }
 
 /** A 36 dp round control of the composer, on `fill`. */
