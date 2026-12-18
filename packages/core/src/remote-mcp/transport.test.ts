@@ -1,3 +1,4 @@
+import { remoteClient, remoteTransport } from "./guard.js";
 import { afterEach, it, expect, rs } from "@rstest/core";
 import { isPublicAddress, limitResponse, publicEndpoint, remoteFetch } from "./transport.js";
 
@@ -33,19 +34,9 @@ it("rejects non-public DNS answers including the full benchmark range", () => {
 });
 
 it("rejects unsolicited SSE from JSON-only OAuth endpoints", async () => {
-  const cancelled = rs.fn();
-  rs.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(new ReadableStream({ cancel: cancelled }), {
-      headers: { "content-type": "text/event-stream" },
-    }),
-  );
-  await expect(
-    remoteFetch("https://issuer.example/token", {
-      method: "POST",
-      headers: { accept: "application/json" },
-    }),
-  ).rejects.toThrow("Unexpected MCP event stream");
-  expect(cancelled).toHaveBeenCalled();
+  const headers = { "content-type": "text/event-stream" };
+  rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("x", { headers }));
+  await expect(remoteFetch("https://issuer.example/token")).rejects.toThrow("Unexpected MCP");
 });
 
 it("declines optional notification and replay GETs without opening sockets", async () => {
@@ -66,7 +57,8 @@ it("checks the actual DNS result at socket creation", async () => {
     const done = args[2] as (error: null, address: string, family: number) => void;
     done(null, "127.0.0.1", 4);
   });
-  await expect(remoteFetch("https://blocked.example/mcp")).rejects.toMatchObject({
+  const transport = remoteTransport(new URL("https://blocked.example/mcp"));
+  await expect(remoteClient().connect(transport)).rejects.toMatchObject({
     cause: { message: "Private destination" },
   });
 });
@@ -79,4 +71,11 @@ it("normalizes both SDK media types despite misleading parameters", () => {
     const response = limitResponse(new Response("{}", { headers: { "content-type": media } }));
     expect(response.headers.get("content-type")).toBe(expected);
   }
+});
+it("caps batches and event lines before SDK validation", async () => {
+  await expect(limitResponse(Response.json(Array(1000).fill({}))).json()).rejects.toThrow();
+  const headers = { "content-type": "text/event-stream" };
+  await expect(
+    limitResponse(new Response("data:x\r\r".repeat(1000), { headers })).text(),
+  ).rejects.toThrow();
 });

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { remoteFetch } from "./transport.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -10,11 +11,9 @@ import {
   isJSONRPCErrorResponse,
 } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
-
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import type { JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
+import type { JsonSchemaType, JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 
 const prepared = new WeakMap<object, JsonSchemaValidator<unknown>>();
 export function prepare(schema: object) {
@@ -26,20 +25,21 @@ export function prepare(schema: object) {
   function check(node: unknown) {
     if (!node || typeof node !== "object") return;
     for (const [key, value] of Object.entries(node)) {
-      if (key === "properties") Object.values(value ?? {}).forEach(check);
+      if (key.startsWith("x-")) Reflect.deleteProperty(node, key);
+      else if (key === "properties") Object.values(value ?? {}).forEach(check);
       else if (["items", "additionalProperties", "unevaluatedProperties"].includes(key))
         check(value);
       else if (["anyOf", "oneOf", "allOf", "prefixItems"].includes(key) && Array.isArray(value))
         value.forEach(check);
       else if (
-        !/^(type|description|title|default|examples|enum|const|required|minimum|maximum|minLength|maxLength|minItems|maxItems|format|multipleOf|exclusiveMinimum|exclusiveMaximum|minProperties|maxProperties)$/.test(
+        !/^(type|description|title|\$comment|readOnly|writeOnly|deprecated|uniqueItems|default|examples|enum|const|required|minimum|maximum|minLength|maxLength|minItems|maxItems|format|multipleOf|exclusiveMinimum|exclusiveMaximum|minProperties|maxProperties)$/.test(
           key,
         )
       )
         invalid();
     }
   }
-  const { $id: _id, $schema, ...body } = schema as JsonSchemaType;
+  const { $id: _id, $schema, ...body } = structuredClone(schema) as JsonSchemaType;
   check(body);
   const dialect = String($schema ?? "https://json-schema.org/draft/2020-12/schema").replace(
     /#$/,
@@ -51,12 +51,7 @@ export function prepare(schema: object) {
       : /^https?:\/\/json-schema.org\/draft-07\/schema$/.test(dialect)
         ? Ajv
         : invalid();
-  const opts = {
-    strictTypes: false,
-    strictTuples: false,
-    validateFormats: false,
-    ownProperties: true,
-  };
+  const opts = { strict: false, strictSchema: true, ownProperties: true, validateFormats: false };
   const ajv = new Engine(opts);
   prepared.set(schema, new AjvJsonSchemaValidator(ajv).getValidator(body));
 }
@@ -87,6 +82,10 @@ export function remoteTransport(
     },
   });
   // One transport covers discovery and at most one call. Both share the same budgets.
+  const origin = new AsyncLocalStorage<unknown>();
+  const send = transport.send.bind(transport);
+  transport.send = (m, opts) =>
+    origin.run(isJSONRPCRequest(m) ? m.id : undefined, () => send(m, opts));
   let requests = 4;
   let entries = 32000;
   function bounded(value: unknown, depth = 0): boolean {
@@ -103,7 +102,7 @@ export function remoteTransport(
     if (
       (isJSONRPCRequest(message) && --requests < 0) ||
       ((isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
-        typeof message.id !== "number") ||
+        message.id !== origin.getStore()) ||
       !bounded(message)
     ) {
       void transport.close();

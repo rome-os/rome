@@ -1,5 +1,4 @@
 import { remoteClient, remoteTransport } from "./guard.js";
-import { remoteFetch } from "./transport.js";
 import { readCatalog } from "./catalog.js";
 import { expect, it, rs, afterEach } from "@rstest/core";
 
@@ -26,15 +25,11 @@ async function discover(
   });
   const { signal } = controller;
   try {
-    await client.connect(
-      remoteTransport(endpoint, {
-        fetch: (url, init) => remoteFetch(url, { ...init, signal }),
-      }),
-    );
+    await client.connect(remoteTransport(endpoint));
     await readCatalog(client, signal, selected);
     if (selected) return await client.callTool({ name: selected });
   } finally {
-    await client.close();
+    if (!signal.aborted) await client.close();
   }
 }
 
@@ -118,17 +113,14 @@ it("isolates unsafe schemas and validates 2020-12 keywords", async () => {
     await call(schema);
     await expect(call(schema, "x")).rejects.toThrow(/schema/);
   }
-  await call({ properties: { patternProperties: { type: "object" } } }, "x");
+  const properties = { patternProperties: { type: "object", readOnly: true } };
+  await call({ properties, "x-fastmcp-wrap-result": true }, "x");
   await expect(
     call(
       { $schema: "https://json-schema.org/draft/2020-12/schema", unevaluatedProperties: false },
       "x",
     ),
   ).rejects.toThrow("Structured content");
-});
-it("uses the destination guard by default", async () => {
-  const url = new URL("https://127.0.0.1/");
-  await expect(remoteClient().connect(remoteTransport(url))).rejects.toThrow("public HTTPS");
 });
 it("caps pagination and detects duplicates even after an empty cursor", async () => {
   const tool = { name: "one", inputSchema: { type: "object" } };

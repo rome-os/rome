@@ -42,10 +42,7 @@ const dispatcher = new Agent({
 
 export async function remoteFetch(input: string | URL, init?: RequestInit) {
   if (!publicEndpoint(new URL(input))) throw new Error("Expected a public HTTPS endpoint");
-  const acceptsEvents = new Headers(init?.headers)
-    .get("accept")
-    ?.split(",")
-    .some((value) => value.trim().toLowerCase() === "text/event-stream");
+  const acceptsEvents = new Headers(init?.headers).get("accept")?.includes("text/event-stream");
   // The SDK reconnects even after a size violation. This client discovers
   // tools on demand and never subscribes to notifications or replays.
   if (init?.method === "GET" && acceptsEvents) return new Response(null, { status: 405 });
@@ -73,22 +70,29 @@ export function limitResponse(
   signal?: AbortSignal,
 ): Response {
   if (!response.body) return response;
+  const headers = new Headers(response.headers);
+  const type = headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (type) headers.set("content-type", type);
+  let lines = 512;
   const stream = response.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         remaining -= chunk.byteLength;
         if (remaining < 0) throw new Error("MCP response too large");
+        if (type === "text/event-stream")
+          for (const b of chunk)
+            if ((b === 10 || b === 13) && --lines < 0) throw new Error("Too many MCP event lines");
         controller.enqueue(chunk);
       },
     }),
     { signal },
   );
-  const headers = new Headers(response.headers);
-  const type = headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  if (type) headers.set("content-type", type);
-  return new Response(stream, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+  const limited = new Response(stream, { status: response.status, headers });
+  const json = limited.json.bind(limited);
+  limited.json = async () => {
+    const data = await json();
+    if (Array.isArray(data) && data.length > 16) throw new Error("MCP batch too large");
+    return data;
+  };
+  return limited;
 }
