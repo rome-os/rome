@@ -262,3 +262,19 @@ Removing volumes deletes Rome's data and the signer key.
   ```
 
   [DEVELOPMENT.md](../DEVELOPMENT.md#per-worktree-state) also covers the per-worktree state directory.
+
+## Share remote MCP tools with the agent
+
+Every person using the general Rome agent can run **all** tools on the configured servers, including tools that write or delete data. Choose trusted servers and credentials intended for shared use.
+
+1. Give Core a private JSON file with one entry per remote Streamable HTTP server. Use an absolute path, a regular file readable by the Core user and mode `0600`. Keep it outside the repository.
+2. Set `ROME_REMOTE_MCP_FILE` to that path in Core's environment. Restart Core to load the list or to apply changes. Leaving it unset starts with an empty list.
+3. Ask the agent to list the remote MCP tools. If a server needs a token, give its entry a `bearer` string containing only the token. Never paste it into chat.
+
+```json
+[
+  { "name": "docs", "url": "https://tools.example.org/mcp" }
+]
+```
+
+Use up to 16 unique names. Start with a letter and use up to 32 ASCII letters, digits, underscores or hyphens. Endpoints must use public HTTPS hostnames reachable over IPv4. Core refuses invalid configuration at startup without printing file contents.
