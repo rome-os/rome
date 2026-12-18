@@ -1,9 +1,32 @@
 import { Hono } from "hono";
+import { type VoiceTermsSetting, voiceTermsSettingUpdateSchema } from "@rome/api-types/voice-input";
 import type { ApiDeps } from "../deps.js";
 import { NO_VOICE_INPUT } from "../../voice-input/index.js";
+import { readVoiceTermsSend, saveVoiceTermsSend } from "../../voice-input/voice-terms.js";
 
-export function voiceInputRoutes(deps: Pick<ApiDeps, "voiceInput">): Hono {
+export function voiceInputRoutes(
+  deps: Pick<ApiDeps, "voiceInput">,
+  // Tests point it at a temp file.
+  termsFile?: string,
+): Hono {
   const app = new Hono();
   app.get("/voice-input", async (c) => c.json(await (deps.voiceInput ?? NO_VOICE_INPUT).info()));
+
+  // Settings' Voice terms switch: the `send` line of memory/voice-terms.md.
+  app.get("/voice-input/terms", async (c) => {
+    return c.json((await readVoiceTermsSend(termsFile)) satisfies VoiceTermsSetting);
+  });
+
+  app.put("/voice-input/terms", async (c) => {
+    const parsed = voiceTermsSettingUpdateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Send true or false" }, 400);
+    if (!(await saveVoiceTermsSend(parsed.data.send, termsFile))) {
+      return c.json(
+        { error: "voice-terms.md has invalid front matter. Fix it in Memory, then try again." },
+        409,
+      );
+    }
+    return c.json((await readVoiceTermsSend(termsFile)) satisfies VoiceTermsSetting);
+  });
   return app;
 }

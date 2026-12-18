@@ -1270,6 +1270,18 @@
       }
     }
   },
+  "voice": {
+    "title": "语音",
+    "terms": {
+      "title": "语音词表",
+      "description": "打开后，语音输入和语音对话会带上你的专有词表，识别更准。",
+      "toggleLabel": "使用语音词表",
+      "edit": "编辑",
+      "editLabel": "编辑语音词表",
+      "loadFailed": "无法读取语音词表设置。",
+      "saveFailed": "无法保存语音词表设置。"
+    }
+  },
   "easterEgg": {
     "closeLabel": "关闭高级彩蛋",
     "console": "控制台",

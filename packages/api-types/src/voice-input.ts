@@ -100,3 +100,18 @@ export const voiceInputServerMessageSchema = z.discriminatedUnion("type", [
   }),
 ]);
 export type VoiceInputServerMessage = z.infer<typeof voiceInputServerMessageSchema>;
+
+/**
+ * `GET` and `PUT /api/voice-input/terms`: whether dictation and voice
+ * conversations send the guardian's terms list (memory/voice-terms.md) to the
+ * transcription provider. `exists` is false until the file is created; a `PUT`
+ * creates it from Dream's template.
+ */
+export const voiceTermsSettingSchema = z.object({
+  send: z.boolean(),
+  exists: z.boolean(),
+});
+export type VoiceTermsSetting = z.infer<typeof voiceTermsSettingSchema>;
+
+export const voiceTermsSettingUpdateSchema = z.object({ send: z.boolean() });
+export type VoiceTermsSettingUpdate = z.infer<typeof voiceTermsSettingUpdateSchema>;

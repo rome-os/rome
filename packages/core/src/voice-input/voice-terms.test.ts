@@ -1,6 +1,8 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import {
   MAX_VOICE_TERMS,
@@ -8,6 +10,10 @@ import {
   MAX_VOICE_TERMS_CHARS,
   parseVoiceTerms,
   readVoiceTerms,
+  readVoiceTermsSend,
+  saveVoiceTermsSend,
+  VOICE_TERMS_TEMPLATE,
+  withVoiceTermsSend,
 } from "./voice-terms.js";
 
 const enabled = (body: string, send = "on") => `---\nsend: ${send}\n---\n${body}`;
@@ -139,6 +145,74 @@ describe("voice terms", () => {
       await rm(file);
       await mkdir(file);
       expect(await readVoiceTerms(file)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("voice terms switch", () => {
+  it("creates Dream's template, with send on or off", () => {
+    const dreamPrompt = readFileSync(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../../../../rome_apps/dream/src/agents/dream.yaml",
+      ),
+      "utf8",
+    );
+    const block = /```markdown\n(---\nsend: off[\s\S]*?)\n\s*```/.exec(
+      dreamPrompt.replace(/^ {2}/gm, ""),
+    )?.[1];
+    expect(`${block}\n`).toBe(VOICE_TERMS_TEMPLATE);
+    expect(withVoiceTermsSend(null, false)).toBe(VOICE_TERMS_TEMPLATE);
+    const on = withVoiceTermsSend(null, true);
+    expect(on?.startsWith("---\nsend: on\n---\n# Voice terms\n")).toBe(true);
+    expect(parseVoiceTerms(`${on}- Soniox`)).toEqual([]);
+    expect(parseVoiceTerms(on!.replace("## Mine\n", "## Mine\n- Soniox\n"))).toEqual(["Soniox"]);
+  });
+
+  it("changes only the send line", () => {
+    const file = "---\ntitle: mine\nsend: yes\n---\n# Voice terms\nsend: keep\n## Mine\n- Soniox\n";
+    expect(withVoiceTermsSend(file, false)).toBe(file.replace("send: yes", "send: off"));
+    expect(withVoiceTermsSend(file, true)).toBe(file.replace("send: yes", "send: on"));
+    expect(withVoiceTermsSend("---\r\nsend: off\r\n---\r\n## Mine\r\n", true)).toBe(
+      "---\r\nsend: on\r\n---\r\n## Mine\r\n",
+    );
+  });
+
+  it("adds a send line or front matter that is missing", () => {
+    expect(withVoiceTermsSend("---\ntitle: mine\n---\n## Mine\n", true)).toBe(
+      "---\nsend: on\ntitle: mine\n---\n## Mine\n",
+    );
+    expect(withVoiceTermsSend("---\n---\n## Mine\n", true)).toBe("---\nsend: on\n---\n## Mine\n");
+    expect(withVoiceTermsSend("## Mine\n- Soniox\n", true)).toBe(
+      "---\nsend: on\n---\n## Mine\n- Soniox\n",
+    );
+  });
+
+  it("refuses front matter it cannot read", () => {
+    expect(withVoiceTermsSend("---\nsend: on\n## Mine\n", false)).toBeNull();
+    expect(withVoiceTermsSend("---\ntitle: [\nsend: on\n---\n", false)).toBeNull();
+    expect(withVoiceTermsSend("---\nsend: on\nsend: off\n---\n", false)).toBeNull();
+  });
+
+  it("reads and saves the file", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    try {
+      expect(await readVoiceTermsSend(file)).toEqual({ send: false, exists: false });
+      expect(await saveVoiceTermsSend(true, file)).toBe(true);
+      expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: true });
+      expect(await readFile(file, "utf8")).toBe(
+        VOICE_TERMS_TEMPLATE.replace("send: off", "send: on"),
+      );
+      expect(await saveVoiceTermsSend(false, file)).toBe(true);
+      expect(await readFile(file, "utf8")).toBe(VOICE_TERMS_TEMPLATE);
+      const broken = "---\ntitle: [\nsend: on\n---\n";
+      await writeFile(file, broken);
+      expect(await readVoiceTermsSend(file)).toEqual({ send: false, exists: true });
+      expect(await saveVoiceTermsSend(false, file)).toBe(false);
+      expect(await readFile(file, "utf8")).toBe(broken);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

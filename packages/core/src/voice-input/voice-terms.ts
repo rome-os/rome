@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { createLogger } from "../logger.js";
@@ -11,27 +11,58 @@ export const MAX_VOICE_TERM_CHARS = 40;
 // Leaves room below the provider's context limit, including for CJK text.
 export const MAX_VOICE_TERMS_CHARS = 3_000;
 
-/** Returns only opted-in, filtered terms, with Mine before Learned. Invalid files yield no terms. */
-export function parseVoiceTerms(markdown: string): string[] {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  if (lines[0] !== "---") return [];
+/**
+ * The file Dream creates, from the template in rome_apps/dream/src/agents/dream.yaml.
+ * Settings creates the same file when the guardian turns the terms on before Dream has.
+ */
+export const VOICE_TERMS_TEMPLATE = `---
+send: off
+---
+# Voice terms
+
+These names and terms help dictation and voice conversations spell what you say correctly.
+Rome sends the list to the transcription provider only while \`send\` above is \`on\`, \`true\`,
+or \`yes\`.
+
+Dream builds Learned from memory and from your own messages in dashboard chats, and
+updates it each time it runs. Dream does not change Mine, Never, or \`send\`. Put each term
+on its own line starting with \`- \`: under Mine to add it, or under Never to keep it from
+being sent.
+
+## Mine
+
+## Learned
+
+## Never
+`;
+
+/** Whether the front matter opts in. Missing, invalid or any other value is off. */
+function sendOn(lines: string[]): boolean {
+  if (lines[0] !== "---") return false;
   const end = lines.indexOf("---", 1);
   if (end === -1) {
     log.warn("malformed voice terms; continuing without terms");
-    return [];
+    return false;
   }
   try {
     const document = parseDocument(lines.slice(1, end).join("\n"));
     if (document.errors.length || document.warnings.length || !isMap(document.contents)) {
       log.warn("malformed voice terms; continuing without terms");
-      return [];
+      return false;
     }
     const send = document.get("send");
-    if (send !== true && (typeof send !== "string" || !/^(on|true|yes)$/i.test(send))) return [];
+    return send === true || (typeof send === "string" && /^(on|true|yes)$/i.test(send));
   } catch {
     log.warn("malformed voice terms; continuing without terms");
-    return [];
+    return false;
   }
+}
+
+/** Returns only opted-in, filtered terms, with Mine before Learned. Invalid files yield no terms. */
+export function parseVoiceTerms(markdown: string): string[] {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  if (!sendOn(lines)) return [];
+  const end = lines.indexOf("---", 1);
 
   const sections: Record<string, string[]> = { mine: [], learned: [], never: [] };
   let section: string | undefined;
@@ -65,10 +96,10 @@ export function parseVoiceTerms(markdown: string): string[] {
   return terms;
 }
 
+const voiceTermsFile = () => path.join(getProfileMemoryDir(), "voice-terms.md");
+
 /** Reads once per listening session. Missing or unreadable files never block dictation. */
-export async function readVoiceTerms(
-  file = path.join(getProfileMemoryDir(), "voice-terms.md"),
-): Promise<string[]> {
+export async function readVoiceTerms(file = voiceTermsFile()): Promise<string[]> {
   try {
     return parseVoiceTerms(await readFile(file, "utf8"));
   } catch {
@@ -76,4 +107,58 @@ export async function readVoiceTerms(
     log.warn("could not read voice terms; continuing without terms");
     return [];
   }
+}
+
+/**
+ * The file with its `send` line set to `on` or `off`, or the template with it
+ * when there is no file. Only that line changes. Null when the front matter is
+ * not valid YAML, which the guardian must fix first.
+ */
+export function withVoiceTermsSend(markdown: string | null, send: boolean): string | null {
+  const value = `send: ${send ? "on" : "off"}`;
+  if (markdown === null) return VOICE_TERMS_TEMPLATE.replace("send: off", value);
+  const lines = markdown.split("\n");
+  // Each line keeps its own ending, so a CRLF file stays CRLF.
+  const bare = lines.map((line) => line.replace(/\r$/, ""));
+  if (bare[0] !== "---") {
+    const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+    return ["---", value, "---", markdown].join(eol);
+  }
+  const end = bare.indexOf("---", 1);
+  if (end === -1) return null;
+  const at = bare.slice(1, end).findIndex((line) => /^send\s*:/.test(line));
+  const ending = lines[0].endsWith("\r") ? "\r" : "";
+  if (at === -1) lines.splice(1, 0, value + ending);
+  else lines[at + 1] = value + (lines[at + 1].endsWith("\r") ? "\r" : "");
+  const next = lines.slice(1, at === -1 ? end + 1 : end).join("\n");
+  const document = parseDocument(next);
+  if (document.errors.length || document.warnings.length || !isMap(document.contents)) return null;
+  return lines.join("\n");
+}
+
+/** Whether the guardian has turned the terms on, and whether the file exists yet. */
+export async function readVoiceTermsSend(
+  file = voiceTermsFile(),
+): Promise<{ send: boolean; exists: boolean }> {
+  const markdown = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (markdown === null) return { send: false, exists: false };
+  return { send: sendOn(markdown.replace(/\r\n/g, "\n").split("\n")), exists: true };
+}
+
+/**
+ * Sets the `send` line, creating the file from the template when there is none.
+ * False when the front matter is invalid, leaving the file unchanged.
+ */
+export async function saveVoiceTermsSend(send: boolean, file = voiceTermsFile()): Promise<boolean> {
+  const markdown = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  const next = withVoiceTermsSend(markdown, send);
+  if (next === null) return false;
+  if (next !== markdown) await writeFile(file, next);
+  return true;
 }
