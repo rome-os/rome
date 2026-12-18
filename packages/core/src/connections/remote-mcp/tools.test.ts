@@ -7,17 +7,18 @@ function fixture() {
   let duringCall = () => {};
   let description = "Create a note";
   let loseReply = false;
+  let token = "secret";
   const servers = new Map<string, McpEndpoint>();
   let lifetime = new AbortController();
   let epoch = 0;
   const connect = (endpoint: { name: string; url: string; bearer: string }) => {
     lifetime = new AbortController();
     servers.set(endpoint.name, {
-      name: endpoint.name,
+      auth: "bearer",
       url: endpoint.url,
       signal: lifetime.signal,
       grantEpoch: String(++epoch),
-      authorize: async () => endpoint.bearer,
+      authorize: async () => token,
     });
   };
   const disconnect = (name: string) => {
@@ -27,10 +28,14 @@ function fixture() {
   let extra: object[] = [];
   let fields: object = {};
   let reject = false;
+  let output: object | undefined;
   const tools = new RemoteMcpTools(servers, async (url, init) => {
     if (init?.method === "DELETE") closed.push(new Headers(init.headers).get("mcp-session-id")!);
     if (init?.method !== "POST") return new Response(null, { status: 405 });
-    if (new Headers(init.headers).get("authorization") !== "Bearer secret")
+    if (
+      servers.get("notes")?.auth !== "anonymous" &&
+      new Headers(init.headers).get("authorization") !== "Bearer " + token
+    )
       return new Response(null, { status: 401 });
     const { id, method, params } = JSON.parse(String(init.body));
     if (id === undefined) return new Response(null, { status: 202 });
@@ -48,8 +53,8 @@ function fixture() {
           {
             name: "create",
             description,
-            ...fields,
             inputSchema: { type: "object", properties: { text: { type: "string" } } },
+            ...fields,
           },
           ...extra,
         ],
@@ -60,7 +65,7 @@ function fixture() {
       writes.push(new URL(url).hostname + " " + params.arguments.text);
       duringCall();
       if (loseReply) throw new Error("reply lost");
-      return reply({ content: [{ type: "text", text: "created" }] });
+      return reply(output ?? { content: [{ type: "text", text: "created" }] });
     }
     throw new Error("unexpected method");
   });
@@ -68,6 +73,13 @@ function fixture() {
   connect(server);
   return {
     tools,
+    renew: () => {
+      token = "refreshed";
+    },
+    servers,
+    respond: (value: object) => {
+      output = value;
+    },
     connect,
     disconnect,
     add: () => {
@@ -165,4 +177,58 @@ it("distinguishes unsupported tasks, incomplete results and rejected calls", asy
   expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
   reject();
   expect(await run()).toMatchObject({ error: expect.stringContaining("rejected") });
+});
+
+it("expires selections when replacing an endpoint with the same grant", async () => {
+  const { tools, servers, writes } = fixture();
+  const first = (await tools.list()).tools[0]!;
+  servers.set("notes", {
+    ...servers.get("notes")!,
+    signal: new AbortController().signal,
+    url: "https://other.example/mcp",
+  });
+  expect(await tools.run(first, {})).toHaveProperty("error");
+  expect(writes).toHaveLength(0);
+});
+it("checks schema changes before sending", async () => {
+  const { tools, alter, writes } = fixture();
+  const first = (await tools.list()).tools[0]!;
+  alter({ inputSchema: { type: "object", properties: { text: { type: "number" } } } });
+  expect(await tools.run(first, {})).toHaveProperty("error");
+  expect(writes).toHaveLength(0);
+});
+it("checks raw results and the declared receipt type", async () => {
+  const { tools, alter, respond } = fixture();
+  const run = async () => tools.run((await tools.list()).tools[0]!, {});
+  respond({});
+  expect(await run()).toHaveProperty("error");
+  alter({ outputSchema: { type: "object", properties: { receipt: { type: "string" } } } });
+  respond({ content: [], structuredContent: { receipt: 1 } });
+  expect(await run()).toHaveProperty("error");
+  respond({ content: [], structuredContent: { receipt: "ok" } });
+  expect(await run()).toMatchObject({ isError: false });
+});
+
+it("does not transfer anonymous selections when a server is re-added", async () => {
+  const { tools, servers, writes, server } = fixture();
+  const add = () =>
+    servers.set("notes", {
+      auth: "anonymous",
+      url: server.url,
+      signal: new AbortController().signal,
+    });
+  add();
+  const first = (await tools.list()).tools[0]!;
+  expect(await tools.inspect(first)).toHaveProperty("inputSchema");
+  add();
+  expect(await tools.run(first, {})).toHaveProperty("error");
+  expect(writes).toHaveLength(0);
+});
+
+it("uses a renewed credential without invalidating the selection", async () => {
+  const { tools, renew, writes } = fixture();
+  const first = (await tools.list()).tools[0]!;
+  renew();
+  expect(await tools.run(first, { text: "one" })).toMatchObject({ isError: false });
+  expect(writes).toEqual(["notes.example one"]);
 });

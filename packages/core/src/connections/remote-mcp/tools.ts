@@ -1,29 +1,80 @@
-import { createHash } from "node:crypto";
+import { Worker } from "node:worker_threads";
+import { createRequire } from "node:module";
+import { z } from "zod";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { readCatalog } from "../../remote-mcp/catalog.js";
 import { remoteFetch } from "../../remote-mcp/transport.js";
 
-export type McpEndpoint = {
-  name: string;
-  url: string;
-  grantEpoch: string;
-  signal: AbortSignal;
-  authorize(signal: AbortSignal): Promise<string | undefined>;
-};
+export type McpEndpoint = Readonly<
+  { url: string; signal: AbortSignal } & (
+    | { auth: "anonymous" }
+    | {
+        auth: "bearer" | "oauth";
+        grantEpoch: string;
+        authorize(signal: AbortSignal): Promise<string>;
+      }
+  )
+>;
+const generations = new WeakMap<McpEndpoint, string>();
+function generation(endpoint: McpEndpoint) {
+  const current = generations.get(endpoint) ?? randomUUID();
+  generations.set(endpoint, current);
+  return current;
+}
+
+async function validOutput(schema: object, output: object) {
+  const ajv = createRequire(import.meta.url).resolve("ajv/dist/2020.js");
+  const worker = new Worker(
+    `
+ const {workerData:{ajv,schema,output},parentPort}=require("node:worker_threads");
+ const Ajv=require(ajv);
+ const validate=new Ajv({strict:false,ownProperties:true,logger:false}).compile(schema);
+ parentPort.postMessage(validate(output)===true);
+ `,
+    {
+      eval: true,
+      workerData: { ajv, schema, output },
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: 48, maxYoungGenerationSizeMb: 8 },
+    },
+  );
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 1500);
+      worker.once("message", (value) => resolve(value === true));
+      worker.once("error", () => resolve(false));
+      worker.once("exit", () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+  } finally {
+    await worker.terminate();
+  }
+}
 export type Selection = { server: string; tool: string; revision: string };
 
-function revisions(connection: McpEndpoint, tools: Tool[]) {
+function revisions(name: string, connection: McpEndpoint, tools: Tool[]) {
   const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const canonical = JSON.stringify([connection.name, connection.grantEpoch, sorted], (_, value) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((key) => [key, value[key]]),
-        )
-      : value,
+  const canonical = JSON.stringify(
+    [
+      name,
+      generation(connection),
+      connection.auth,
+      connection.auth === "anonymous" ? null : connection.grantEpoch,
+      sorted,
+    ],
+    (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((key) => [key, value[key]]),
+          )
+        : value,
   );
   const digest = createHash("sha256").update(canonical).digest();
   return (tool: Tool) =>
@@ -52,7 +103,9 @@ export class RemoteMcpTools {
   ) {
     const lifetime = new AbortController();
     let signal = AbortSignal.any([server.signal, lifetime.signal, AbortSignal.timeout(45000)]);
-    const bearer = await server.authorize(signal);
+    const bearer = server.auth === "anonymous" ? undefined : await server.authorize(signal);
+    if (server.auth !== "anonymous" && !/^[!-~]{1,8192}$/.test(bearer ?? ""))
+      throw new Error("Missing or invalid credential");
     signal.throwIfAborted();
     const client = new Client({ name: "Rome", version: "1.0" });
     const transport = new StreamableHTTPClientTransport(new URL(server.url), {
@@ -87,12 +140,12 @@ export class RemoteMcpTools {
 
   async list() {
     const catalogs = await Promise.all(
-      [...this.servers.values()].map(async (server) => {
+      [...this.servers].map(async ([name, server]) => {
         try {
           const entries = await this.withCatalog(server, async (tools) => {
-            const revision = revisions(server, tools);
+            const revision = revisions(name, server, tools);
             return tools.map((tool) => ({
-              server: server.name,
+              server: name,
               tool: tool.name,
               revision: revision(tool),
               ...(tool.execution?.taskSupport === "required"
@@ -101,18 +154,18 @@ export class RemoteMcpTools {
               description: tool.description?.slice(0, 240),
             }));
           });
-          return { server, entries };
+          return { name, server, entries };
         } catch {
-          return { server, entries: undefined };
+          return { name, server, entries: undefined };
         }
       }),
     );
     const current = catalogs.filter(
-      ({ server }) => this.servers.get(server.name) === server && !server.signal.aborted,
+      ({ name, server }) => this.servers.get(name) === server && !server.signal.aborted,
     );
     return {
       tools: current.flatMap((c) => c.entries ?? []),
-      unavailable: current.filter((c) => !c.entries).map((c) => c.server.name),
+      unavailable: current.filter((c) => !c.entries).map((c) => c.name),
     };
   }
 
@@ -128,12 +181,24 @@ export class RemoteMcpTools {
       selection,
       async (tool, client, signal) => {
         try {
-          const result = await client.callTool({ name: tool.name, arguments: args }, undefined, {
-            signal,
-            timeout: 30000,
-          });
+          const raw = await client.request(
+            { method: "tools/call", params: { name: tool.name, arguments: args } },
+            z.unknown(),
+            {
+              signal,
+              timeout: 30000,
+            },
+          );
           signal.throwIfAborted();
-          if (tool.outputSchema && !result.isError && !result.structuredContent) return unknown;
+          if (!raw || typeof raw !== "object" || !Object.hasOwn(raw, "content")) return unknown;
+          const result = CallToolResultSchema.parse(raw);
+          if (
+            tool.outputSchema &&
+            !result.isError &&
+            (!result.structuredContent ||
+              !(await validOutput(tool.outputSchema, result.structuredContent)))
+          )
+            return unknown;
           return {
             isError: result.isError === true,
             content: result.content,
@@ -163,9 +228,9 @@ export class RemoteMcpTools {
       const result = await this.withCatalog(server, async (tools, client, signal) => {
         const tool = tools.find((entry) => entry.name === selection.tool);
         if (
-          this.servers.get(server.name) !== server ||
+          this.servers.get(selection.server) !== server ||
           !tool ||
-          revisions(server, tools)(tool) !== selection.revision
+          revisions(selection.server, server, tools)(tool) !== selection.revision
         )
           return stale;
         if (invoke && tool.execution?.taskSupport === "required")
@@ -173,7 +238,7 @@ export class RemoteMcpTools {
         dispatched = invoke;
         return use(tool, client, signal);
       });
-      if (this.servers.get(server.name) === server && !server.signal.aborted) return result;
+      if (this.servers.get(selection.server) === server && !server.signal.aborted) return result;
     } catch {
       // Only a call already handed to the SDK can have changed remote data.
     }
