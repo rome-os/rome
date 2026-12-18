@@ -14,6 +14,8 @@ import {
   readVoiceTermsSend,
   replaceIfUnchanged,
   saveVoiceTermsSend,
+  turnVoiceTermsOnOnce,
+  VOICE_TERMS_ON_DONE_KEY,
   VOICE_TERMS_TEMPLATE,
   withVoiceTermsSend,
 } from "./voice-terms.js";
@@ -162,15 +164,18 @@ describe("voice terms switch", () => {
       ),
       "utf8",
     );
-    const block = /```markdown\n(---\nsend: off[\s\S]*?)\n\s*```/.exec(
+    const block = /```markdown\n(---\nsend: on[\s\S]*?)\n\s*```/.exec(
       dreamPrompt.replace(/^ {2}/gm, ""),
     )?.[1];
     expect(`${block}\n`).toBe(VOICE_TERMS_TEMPLATE);
-    expect(withVoiceTermsSend(null, false)).toBe(VOICE_TERMS_TEMPLATE);
-    const on = withVoiceTermsSend(null, true);
-    expect(on?.startsWith("---\nsend: on\n---\n# Voice terms\n")).toBe(true);
-    expect(parseVoiceTerms(`${on}- Soniox`)).toEqual([]);
-    expect(parseVoiceTerms(on!.replace("## Mine\n", "## Mine\n- Soniox\n"))).toEqual(["Soniox"]);
+    expect(withVoiceTermsSend(null, true)).toBe(VOICE_TERMS_TEMPLATE);
+    expect(parseVoiceTerms(`${VOICE_TERMS_TEMPLATE}- Soniox`)).toEqual([]);
+    expect(
+      parseVoiceTerms(VOICE_TERMS_TEMPLATE.replace("## Mine\n", "## Mine\n- Soniox\n")),
+    ).toEqual(["Soniox"]);
+    const off = withVoiceTermsSend(null, false);
+    expect(off).toBe(VOICE_TERMS_TEMPLATE.replace("send: on", "send: off"));
+    expect(parseVoiceTerms(off!.replace("## Mine\n", "## Mine\n- Soniox\n"))).toEqual([]);
   });
 
   it("changes only the send line", () => {
@@ -232,14 +237,14 @@ describe("voice terms switch", () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
     const file = path.join(dir, "voice-terms.md");
     try {
-      expect(await readVoiceTermsSend(file)).toEqual({ send: false, exists: false });
+      expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: false });
       expect(await saveVoiceTermsSend(true, file)).toBe(true);
       expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: true });
-      expect(await readFile(file, "utf8")).toBe(
-        VOICE_TERMS_TEMPLATE.replace("send: off", "send: on"),
-      );
-      expect(await saveVoiceTermsSend(false, file)).toBe(true);
       expect(await readFile(file, "utf8")).toBe(VOICE_TERMS_TEMPLATE);
+      expect(await saveVoiceTermsSend(false, file)).toBe(true);
+      expect(await readFile(file, "utf8")).toBe(
+        VOICE_TERMS_TEMPLATE.replace("send: on", "send: off"),
+      );
       const broken = "---\ntitle: [\nsend: on\n---\n";
       await writeFile(file, broken);
       expect(await readVoiceTermsSend(file)).toEqual({ send: false, exists: true });
@@ -315,17 +320,102 @@ describe("voice terms switch", () => {
     }
   });
 
-  it("creates the file off only when there is none", async () => {
+  it("creates the file on only when there is none", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
     const file = path.join(dir, "voice-terms.md");
     try {
       await createVoiceTermsFile(file);
       expect(await readFile(file, "utf8")).toBe(VOICE_TERMS_TEMPLATE);
-      const on = "---\nsend: on\n---\n## Mine\n- Soniox\n";
-      await writeFile(file, on);
+      const off = "---\nsend: off\n---\n## Mine\n- Soniox\n";
+      await writeFile(file, off);
       await createVoiceTermsFile(file);
-      expect(await readFile(file, "utf8")).toBe(on);
+      expect(await readFile(file, "utf8")).toBe(off);
       expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("turning voice terms on once", () => {
+  const memorySettings = () => {
+    const stored = new Map<string, unknown>();
+    return {
+      stored,
+      get: async <T>(key: string) => (stored.has(key) ? (stored.get(key) as T) : null),
+      set: async (key: string, value: unknown) => {
+        stored.set(key, value);
+      },
+    };
+  };
+  const body = "# Voice terms\n## Mine\n- Soniox\n## Learned\n- Paraformer\n## Never\n- Secret\n";
+
+  it("turns a list that is off on, keeping every term, and never again", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    const settings = memorySettings();
+    try {
+      await writeFile(file, `---\nsend: off\n---\n${body}`);
+      await turnVoiceTermsOnOnce(settings, file);
+      expect(await readFile(file, "utf8")).toBe(`---\nsend: on\n---\n${body}`);
+      expect(settings.stored.get(VOICE_TERMS_ON_DONE_KEY)).toBe(true);
+      // The guardian turns it off again: it stays off.
+      expect(await saveVoiceTermsSend(false, file)).toBe(true);
+      await turnVoiceTermsOnOnce(settings, file);
+      expect(await readFile(file, "utf8")).toBe(`---\nsend: off\n---\n${body}`);
+      expect((await readdir(dir)).sort()).toEqual(["voice-terms.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("records the run when there is no file, and leaves one made later alone", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    const settings = memorySettings();
+    try {
+      await turnVoiceTermsOnOnce(settings, file);
+      expect(settings.stored.get(VOICE_TERMS_ON_DONE_KEY)).toBe(true);
+      await expect(readFile(file, "utf8")).rejects.toThrow();
+      await writeFile(file, `---\nsend: off\n---\n${body}`);
+      await turnVoiceTermsOnOnce(settings, file);
+      expect(await readFile(file, "utf8")).toBe(`---\nsend: off\n---\n${body}`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a file it cannot read the front matter of, and one already on", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    try {
+      for (const kept of [
+        `---\ntitle: [\nsend: off\n---\n${body}`,
+        `---\nsend: yes\n---\n${body}`,
+      ]) {
+        const settings = memorySettings();
+        await writeFile(file, kept);
+        await turnVoiceTermsOnOnce(settings, file);
+        expect(await readFile(file, "utf8")).toBe(kept);
+        expect(settings.stored.get(VOICE_TERMS_ON_DONE_KEY)).toBe(true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("tries again at the next start when the file cannot be read", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voice-terms-"));
+    const file = path.join(dir, "voice-terms.md");
+    const settings = memorySettings();
+    try {
+      await mkdir(file);
+      await turnVoiceTermsOnOnce(settings, file);
+      expect(settings.stored.has(VOICE_TERMS_ON_DONE_KEY)).toBe(false);
+      await rm(file, { recursive: true });
+      await writeFile(file, `---\nsend: off\n---\n${body}`);
+      await turnVoiceTermsOnOnce(settings, file);
+      expect(await readVoiceTermsSend(file)).toEqual({ send: true, exists: true });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

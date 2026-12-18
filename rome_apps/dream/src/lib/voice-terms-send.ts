@@ -34,15 +34,14 @@ export async function voiceTermsSendError(
         throw error;
       }));
     const value = sendValue(next);
+    // A new file starts on, as in the template; after that only the guardian changes it.
     const allowed =
       current === null
-        ? value === undefined ||
-          value === false ||
-          (typeof value === "string" && /^(off|false|no)$/i.test(value))
+        ? value === true || (typeof value === "string" && /^(on|true|yes)$/i.test(value))
         : Object.is(sendValue(current), value);
     return allowed
       ? null
-      : "Only the guardian may change voice-terms.md's send value. Create it with send: off and preserve that value on edits.";
+      : "Only the guardian may change voice-terms.md's send value. Create it with send: on and preserve that value on edits.";
   } catch {
     return "Cannot verify voice-terms.md's send value. Leave the file unchanged until its front matter is readable and valid.";
   }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isMap, isNode, isScalar, parseDocument } from "yaml";
+import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import { getProfileMemoryDir } from "../paths.js";
 
@@ -13,11 +14,11 @@ export const MAX_VOICE_TERM_CHARS = 40;
 export const MAX_VOICE_TERMS_CHARS = 3_000;
 
 /**
- * The file Dream creates, from the template in rome_apps/dream/src/agents/dream.yaml.
- * Settings creates the same file when the guardian turns the terms on before Dream has.
+ * The file Dream creates, from the template in rome_apps/dream/src/agents/dream.yaml,
+ * with the list on. Settings creates the same file when there is none yet.
  */
 export const VOICE_TERMS_TEMPLATE = `---
-send: off
+send: on
 ---
 # Voice terms
 
@@ -120,7 +121,7 @@ export async function readVoiceTerms(file = voiceTermsFile()): Promise<string[]>
  */
 export function withVoiceTermsSend(markdown: string | null, send: boolean): string | null {
   const value = send ? "on" : "off";
-  if (markdown === null) return VOICE_TERMS_TEMPLATE.replace("send: off", `send: ${value}`);
+  if (markdown === null) return VOICE_TERMS_TEMPLATE.replace("send: on", `send: ${value}`);
   const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
   const lines = markdown.split("\n").map((line) => line.replace(/\r$/, ""));
   if (lines[0] !== "---") return ["---", `send: ${value}`, "---", markdown].join(eol);
@@ -156,12 +157,16 @@ const readIfPresent = (file: string) =>
     throw error;
   });
 
-/** Whether the guardian has turned the terms on, and whether the file exists yet. */
+/**
+ * Whether the terms are on, and whether the file exists yet. A missing file
+ * reads as on, the value it is created with, though no terms are sent until
+ * it exists.
+ */
 export async function readVoiceTermsSend(
   file = voiceTermsFile(),
 ): Promise<{ send: boolean; exists: boolean }> {
   const markdown = await readIfPresent(file);
-  if (markdown === null) return { send: false, exists: false };
+  if (markdown === null) return { send: true, exists: false };
   return { send: sendOn(markdown.replace(/\r\n/g, "\n").split("\n")), exists: true };
 }
 
@@ -220,9 +225,39 @@ export function saveVoiceTermsSend(send: boolean, file = voiceTermsFile()): Prom
   });
 }
 
-/** Creates the file from the template, with the list off, unless it exists. */
+/** Creates the file from the template, with the list on, unless it exists. */
 export function createVoiceTermsFile(file = voiceTermsFile()): Promise<void> {
   return queued(async () => {
     await createOnly(file, VOICE_TERMS_TEMPLATE);
   });
+}
+
+/** Set in `settings` once {@link turnVoiceTermsOnOnce} has run. */
+export const VOICE_TERMS_ON_DONE_KEY = "backfill.voiceTermsOn";
+
+/**
+ * The list was off by default before it was on, so a file that is off turns
+ * on, once per instance: a `settings` key records the run, and a list the
+ * guardian turns off afterwards stays off. Only the `send` value changes, as
+ * with the Settings switch, so Mine, Learned and Never stay as they are. A file
+ * whose front matter cannot be read is left alone. It runs at startup, before
+ * Dream or Memory can write the file. A failure to read the file is logged and
+ * retried at the next start.
+ */
+export async function turnVoiceTermsOnOnce(
+  settings: Pick<SettingsRepository, "get" | "set">,
+  file = voiceTermsFile(),
+): Promise<void> {
+  try {
+    if ((await settings.get(VOICE_TERMS_ON_DONE_KEY)) !== null) return;
+    const { send, exists } = await readVoiceTermsSend(file);
+    if (exists && !send) {
+      if (await saveVoiceTermsSend(true, file)) log.info("turned voice terms on");
+      else log.warn("could not turn voice terms on; leaving the file as it is");
+    }
+    await settings.set(VOICE_TERMS_ON_DONE_KEY, true);
+  } catch {
+    // File errors can contain private paths. Do not include their details.
+    log.warn("could not turn voice terms on; trying again at the next start");
+  }
 }
