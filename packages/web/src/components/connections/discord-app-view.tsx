@@ -215,7 +215,7 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
       {actionError && <p className="text-aux text-destructive-fg">{actionError}</p>}
       <Button className="self-start" onClick={() => void addToServer()} disabled={adding}>
         <Plus data-icon="inline-start" aria-hidden />
-        {t("channels.discordApp.add")}
+        {listed.length > 0 ? t("channels.discordApp.addAnother") : t("channels.discordApp.add")}
       </Button>
       {intro}
       {/* Ends the whole connection, so it stays quiet at the very end. */}
