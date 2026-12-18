@@ -76,10 +76,6 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ConciergeChat
-import cc.romeos.mobile.net.Http
-import coil3.ImageLoader
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -95,12 +91,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
 fun ChatShell(workspace: Workspace, app: AppModel) {
-    // Pictures in replies load with the open Rome's session (ImageAuth).
-    setSingletonImageLoaderFactory { context ->
-        ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { Http.pictures })) }
-            .build()
-    }
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val store by workspace.current.collectAsStateWithLifecycle()
     val task by workspace.task.collectAsStateWithLifecycle()
@@ -424,6 +414,8 @@ fun ChatScreen(
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = top + 4.dp, end = side),
                     )
                 }
+                // A failed action's notice slides down under the header for a few seconds.
+                ChatNoticeBanner(state.notice, Modifier.align(Alignment.TopCenter).padding(top = top + 8.dp, start = side, end = side))
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
                 SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }
@@ -435,7 +427,8 @@ fun ChatScreen(
                             store = store,
                             workspace = workspace,
                             running = state.running,
-                            loaded = state.loaded,
+                            stopping = state.stopping,
+                            loaded = state.readOnce,
                             replyTo = replyTo,
                             inThread = layer != null,
                             onCancelReply = { replyTo = null },
@@ -596,11 +589,9 @@ private fun TranscriptRowView(
             onReport = { store.beginReport(row.messageId, row.text) },
             parseNow = parseNow,
         )
-        is TranscriptRow.Error -> Line(
-            text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
-            warning = true,
-        )
-        is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
+        is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)
+        is TranscriptRow.Notice -> NoticeLine(row.switch)
+        is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web))
         is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
@@ -612,7 +603,7 @@ private fun TranscriptRowView(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
-    TranscriptRow.UnreadDivider -> 14.dp
+    TranscriptRow.UnreadDivider, is TranscriptRow.Notice -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

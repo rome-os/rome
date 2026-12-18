@@ -49,7 +49,7 @@ class TranscriptTest {
         assertEquals("Send it", approval.title)
         assertEquals(listOf("To" to "Ann"), approval.fields)
         assertEquals(Row.WebOnly("a1:3"), rows[4])
-        assertEquals(Row.Error("a1:4", "boom"), rows[5])
+        assertEquals(Row.Error("a1:4", TurnError("boom")), rows[5])
     }
 
     @Test fun anApprovalWithoutATitleIsNamedByItsAction() {
@@ -130,13 +130,41 @@ class TranscriptTest {
     }
 
     @Test fun aTurnThatFailedMidRunShowsItsTraceOnce() {
-        val failed = TraceSummary(turnStatus = "error", terminalError = "limit")
+        val failed = TraceSummary(turnStatus = "error", terminalError = "limit", terminalErrorCode = "usage_limit", terminalErrorProvider = "openai")
         val alone = rows(listOf(msg("u1", "user", text("hi")), msg("tr", "trace", "[]", trace = failed)))
-        assertEquals(Row.Error("failed-tr", "limit"), alone.last())
+        assertEquals(Row.Error("failed-tr", TurnError("limit", "usage_limit", "openai", didntFinish = true)), alone.last())
         val withStoredError = rows(
             listOf(msg("u1", "user", text("hi")), msg("e1", "assistant", """[{"type":"error","error":"limit"}]"""), msg("tr", "trace", "[]", trace = failed)),
         )
         assertEquals(1, withStoredError.count { it is Row.Error })
+    }
+
+    @Test fun aFailedTurnALaterReplyRecoveredFromShowsNoLine() {
+        val failed = TraceSummary(turnStatus = "error", terminalError = "boom")
+        val out = rows(
+            listOf(
+                msg("u1", "user", text("hi")),
+                msg("tr", "trace", "[]", trace = failed),
+                msg("u2", "user", text("again"), turn = "t2"),
+                msg("a2", "assistant", text("done"), turn = "t2"),
+            ),
+        )
+        assertTrue(out.none { it is Row.Error })
+    }
+
+    @Test fun aModelSwitchDrawsALineAndHidesTheErrorBeforeIt() {
+        val out = rows(
+            listOf(
+                msg("u1", "user", text("hi")),
+                msg("e1", "assistant", """[{"type":"error","error":"quota","provider":"anthropic","reason":"quota_exhausted"}]"""),
+                msg("s1", "assistant", """[{"type":"quota_switch","from":"anthropic","to":"openai","model":"gpt-5.5"}]"""),
+            ),
+        )
+        assertTrue(out.none { it is Row.Error })
+        assertEquals(Row.Notice("s1:0", ModelSwitch.QuotaRanOut("Claude", "Codex")), out.last())
+        // With no switch after it, the stored error stays.
+        val alone = rows(listOf(msg("e1", "assistant", """[{"type":"error","error":"quota","provider":"anthropic","reason":"quota_exhausted"}]""")))
+        assertEquals(TurnError.Kind.Limit, (alone.single() as Row.Error).error.kind)
     }
 
     @Test fun automatedMessagesDrawNothingInAChat() {
@@ -214,6 +242,22 @@ class TranscriptTest {
         val page = listOf(msg("x", "user", text("x")))
         assertTrue(Transcript.mergeLatest(held, page, pageHasOlder = true).restarted)
         assertEquals(listOf("x", "a"), Transcript.mergeLatest(held, page, pageHasOlder = false).messages.map { it.id })
+    }
+
+    @Test fun aPageOverTheKeptCopyDropsWhatTheServerNoLongerHas() {
+        val a = msg("a", "user", text("a"))
+        val b = msg("b", "assistant", text("b"))
+        val deleted = msg("deleted", "assistant", text("gone"))
+        val c = msg("c", "assistant", text("c"))
+        val live = msg("live", "assistant", text("came while it read"))
+        val kept = setOf("a", "b", "deleted")
+        // Kept above the page's first message while older history remains: it stays. A live message stays too.
+        val merged = Transcript.mergeLatest(listOf(a, b, deleted, live), listOf(b, c), pageHasOlder = true, dropping = kept)
+        assertEquals(listOf("a", "b", "c", "live"), merged.messages.map { it.id })
+        // The page holds the whole history: a kept message above it that it does not list was deleted.
+        assertEquals(listOf("b"), Transcript.mergeLatest(listOf(deleted, b), listOf(b), pageHasOlder = false, dropping = setOf("deleted", "b")).messages.map { it.id })
+        // A page sharing nothing, with nothing older: the page, and the live message.
+        assertEquals(listOf("x", "live"), Transcript.mergeLatest(listOf(a, live), listOf(msg("x", "user", text("x"))), pageHasOlder = false, dropping = setOf("a")).messages.map { it.id })
     }
 
     @Test fun liveAndOlderMerges() {
