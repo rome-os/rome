@@ -49,6 +49,8 @@ export const connectionInput = z.object({
 });
 type Input = z.infer<typeof connectionInput>;
 
+export class IssuerRequired extends Error {}
+
 class Grant implements OAuthClientProvider {
   private client?: OAuthClientInformationMixed;
   private token?: OAuthTokens;
@@ -71,6 +73,14 @@ class Grant implements OAuthClientProvider {
         metadata.token_endpoint !== this.discovery.authorizationServerMetadata?.token_endpoint)
     )
       throw new Error("OAuth destination changed");
+    if (
+      this.manual &&
+      !(
+        "authorization_response_iss_parameter_supported" in metadata &&
+        metadata.authorization_response_iss_parameter_supported === true
+      )
+    )
+      throw new IssuerRequired();
     this.discovery ??= structuredClone(state);
   }
   discoveryState() {
@@ -379,16 +389,8 @@ export class RemoteMcp {
             JSON.parse(init.body).method === "tools/call";
           // A successful list request resets the SDK's own 401 retry guard.
           if (dispatch && ++call.attempts > 2) throw new UnauthorizedError();
-          if (dispatch && server.client) {
-            const fresh = await this.readCatalog(server, server.client);
-            const previous = new Map(server.tools.map((t) => [t.name, t]));
-            const same =
-              fresh.length === previous.size &&
-              fresh.every((t) => isDeepStrictEqual(t, previous.get(t.name)));
-            if (server.id === call.id && !same) {
-              this.rotate(server);
-              server.tools = fresh;
-            }
+          if (dispatch && call.attempts > 1 && server.client) {
+            await this.validateCatalog(server, server.client, call.id);
             // listTools can rotate the OAuth token after the SDK has
             // already built the headers for the outer call.
             const token = server.grant?.tokens();
@@ -426,8 +428,9 @@ export class RemoteMcp {
         // Stop the optional stream here. Only serialized calls refresh OAuth.
         if (init?.method === "GET" && response.status === 401) {
           void response.body?.cancel().catch(() => {});
-          this.withdraw(server);
-          throw new InvocationExpired("Notification stream unauthorized");
+          // A public catalog can require OAuth only on the first call.
+          // Treat an unavailable optional stream as unsupported.
+          return new Response(null, { status: 405 });
         }
         return response;
       } catch (error) {
@@ -437,8 +440,24 @@ export class RemoteMcp {
     };
   }
 
+  private async validateCatalog(server: Connection, client: Client, id: string) {
+    const fresh = await this.readCatalog(server, client);
+    const previous = new Map(server.tools.map((t) => [t.name, t]));
+    const same =
+      fresh.length === previous.size &&
+      fresh.every((t) => isDeepStrictEqual(t, previous.get(t.name)));
+    if (server.id === id && !same) {
+      this.rotate(server);
+      server.tools = fresh;
+    }
+    if (server.id !== id) throw new InvocationExpired("Catalog changed");
+  }
+
   private async readCatalog(server: Connection, client: Client) {
-    const tools = await readCatalog(client, server.abort.signal);
+    const tools = await readCatalog(
+      client,
+      this.invocation.getStore()?.signal ?? server.abort.signal,
+    );
     if (this.servers.get(server.id) !== server) throw new Error("Cannot attach tools");
     return tools;
   }
@@ -569,12 +588,25 @@ export class RemoteMcp {
         throw new InvocationExpired("MCP invocation expired");
       const result = await this.invocation.run(
         { ...caller, id, signal, deadline, attempts: 0 },
-        () =>
-          client.callTool({ name: toolName, arguments: args }, undefined, {
-            // The SDK retains listeners even after success. Only cancel our
-            // transport fetches in finally and let the SDK own its timeout.
-            timeout: remaining,
-          }),
+        async () => {
+          await this.validateCatalog(server, client, id);
+          const timeout = Math.floor(deadline - performance.now());
+          if (timeout <= 0 || signal.aborted || !caller.live())
+            throw new InvocationExpired("Call expired");
+          // SDK 1.29 retains response handlers on send rejection. Cancel
+          // only rejected requests, after stopping their transport.
+          const request = new AbortController();
+          try {
+            return await client.callTool({ name: toolName, arguments: args }, undefined, {
+              timeout,
+              signal: request.signal,
+            });
+          } catch (error) {
+            lifetime.abort();
+            request.abort();
+            throw error;
+          }
+        },
       );
       if (
         !(await this.canUse(caller.actor)) ||

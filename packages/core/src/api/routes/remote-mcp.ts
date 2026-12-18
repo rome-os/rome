@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Hono } from "hono";
 import { enteredPerson } from "../../access/require-entry.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
-import { connectionInput, type RemoteMcp } from "../../remote-mcp/index.js";
+import { IssuerRequired, connectionInput, type RemoteMcp } from "../../remote-mcp/index.js";
 
 export function remoteMcpRoutes(mcp: RemoteMcp) {
   const app = new Hono();
@@ -17,6 +17,7 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
       (c.req.method !== "GET" && !isSameOriginMutationRequest(c.req.raw))
     )
       return c.json({ error: "Forbidden" }, 403);
+    c.header("Cache-Control", "private, no-store");
     return next();
   });
   app.get("/", (c) => c.json(mcp.list()));
@@ -33,7 +34,8 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
           enteredPerson(c),
         ),
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof IssuerRequired) return c.json({ error: "issuer_required" }, 422);
       return c.json({ error: "MCP connection failed" }, 422);
     }
   });
@@ -47,9 +49,21 @@ export function remoteMcpRoutes(mcp: RemoteMcp) {
       c.req.query("iss"),
       c.req.param("issuerPath"),
     );
-    if (c.req.header("accept")?.includes("text/html")) return c.redirect("/settings/mcp", 303);
+    if (c.req.header("accept")?.includes("text/html"))
+      return c.redirect(ok ? "/api/remote-mcp/authorized" : "/api/remote-mcp/denied", 303);
     return c.json({ ok }, ok ? 200 : 400);
   });
+  // Strip OAuth parameters from browser history before showing the outcome.
+  app.get("/authorized", (c) =>
+    c.html(
+      '<!doctype html><title>Rome</title><p>Authorization complete.</p><a href="/settings/mcp">Return to Rome Settings</a>',
+    ),
+  );
+  app.get("/denied", (c) =>
+    c.html(
+      '<!doctype html><title>Rome</title><p>Authorization failed. Reconnect in Settings to try again.</p><a href="/settings/mcp">Return to Rome Settings</a>',
+    ),
+  );
   app.post("/:id/reconnect", async (c) => {
     try {
       if (!(await mcp.reconnect(c.req.param("id"))))
