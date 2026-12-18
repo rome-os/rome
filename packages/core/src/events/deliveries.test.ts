@@ -1,13 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { EventDeliveriesRepository } from "../db/repositories/event-deliveries.js";
 import { eventDeliveries, events as eventsTable } from "../db/schema.js";
-import { createTestDb, type TestDb } from "../test/db.js";
+import { createTestDbFile, createTestDb, type TestDb } from "../test/db.js";
 import { Events } from "./events.js";
 import { retryDelayMs, type DeliveryAnswer } from "./deliveries.js";
 import { MailSubscriptions } from "../concierge/mail-subscriptions.js";
@@ -21,6 +23,7 @@ function deferred<T>() {
 }
 
 const topic = "provider:event:google.gmail_new_message";
+const wallTime = Date.now;
 const day = 86400000;
 const settle = () => rs.advanceTimersByTimeAsync(10);
 
@@ -72,6 +75,66 @@ describe("subscriptions", () => {
     publish("one");
     publish("two");
     expect(repo.mailTopics()).toEqual([topic]);
+  });
+
+  it("updates only future retries, including delayed rows behind a head", () => {
+    const sub = events.subscribe(topic, "sub");
+    publish("one", "a");
+    publish("two", "a");
+    test.db.run(
+      sql.raw(
+        "CREATE TRIGGER unchanged BEFORE UPDATE ON event_deliveries WHEN OLD.seq=1 BEGIN SELECT RAISE(ABORT,'already due'); END",
+      ),
+    );
+    test.db.run(
+      sql.raw("UPDATE event_deliveries SET next_attempt_at=next_attempt_at+50000 WHERE seq=2"),
+    );
+    sub.retryNow();
+    expect(owed().map((r) => r.nextAttemptAt.getTime())).toEqual([Date.now(), Date.now()]);
+  });
+
+  it.each([
+    "taken",
+    "not_yet",
+  ] as const)("bounds lock waits for %s while draining and restores the connection timeout", async (answer) => {
+    const folder = mkdtempSync(join(tmpdir(), "rome-lock-"));
+    const open = createTestDbFile(join(folder, "db.sqlite"));
+    const first = open();
+    const writer = open();
+    const bus = new Events(first.db);
+    const gate = deferred<DeliveryAnswer>();
+    const clock = rs.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      first.sqlite.pragma("busy_timeout=1200");
+      bus.subscribe(topic, "sub").attach(() => gate.promise);
+      bus.publish(topic, { id: "mail", publisher: "connector", data: {} });
+      await settle();
+      writer.sqlite.exec("BEGIN IMMEDIATE");
+      const done = bus.stop();
+      clock.mockReturnValue(29_900);
+      const start = wallTime();
+      gate.resolve(answer);
+      await settle();
+      const elapsed = wallTime() - start;
+      expect(first.sqlite.pragma("busy_timeout", { simple: true })).toBe(1200);
+      clock.mockReturnValue(30_001);
+      writer.sqlite.exec("ROLLBACK");
+      await rs.advanceTimersByTimeAsync(30001);
+      await done;
+      expect(
+        first.db
+          .select()
+          .from(eventDeliveries)
+          .all()
+          .map((row) => row.attempts),
+      ).toEqual([0]);
+      expect(elapsed).toBeLessThan(600);
+    } finally {
+      clock.mockRestore();
+      writer.close();
+      first.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("keeps one payload until the last answer and never replays older events", async () => {

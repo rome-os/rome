@@ -167,9 +167,9 @@ export class Subscription {
       try {
         if (retryAt) {
           const at = generation === this.retries ? retryAt : new Date(this.now());
-          this.repo.retry(this.name, seq, attempts + 1, at, error);
+          this.repo.retry(this.name, seq, attempts + 1, at, error, this.stopDeadline);
         } else {
-          this.repo.finish(this.name, seq);
+          this.repo.finish(this.name, seq, this.stopDeadline);
           this.warned.delete(seq);
         }
         return;

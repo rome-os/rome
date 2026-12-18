@@ -30,6 +30,12 @@ test("container shutdown leaves time for the daemon and its final telemetry flus
     const seconds = Number(service.match(/^    stop_grace_period: (\d+)s$/m)?.[1]);
     assert.ok(seconds * 1000 > downMs, path);
   }
+  const quickstart = await readFile(join(root, "scripts/quickstart-docker.sh"), "utf8");
+  assert.match(quickstart, /--stop-timeout 60\b/);
+  assert.match(
+    quickstart,
+    /docker stop -t 60 "\$container_name"[^\n]*\n +docker rm "\$container_name"/,
+  );
   const smoke = await readFile(join(root, "scripts/docker/entrypoint-smoke.mts"), "utf8");
   assert.ok(Number(smoke.match(/const STOP_GRACE_S = (\d+)/)?.[1]) * 1000 > downMs);
 });
