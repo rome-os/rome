@@ -55,3 +55,13 @@ export function checkGate(gateName: string, unitId: string, email?: string): Pro
   if (forced !== undefined) return Promise.resolve(forced);
   return active.checkGate(gateName, unitId, email);
 }
+
+/** For account allowlists, a global override may disable access but never grant it. */
+export function checkAccountGate(
+  gateName: string,
+  accountId: string,
+  email: string,
+): Promise<boolean> {
+  if (overrides.get(gateName) === false) return Promise.resolve(false);
+  return active.checkGate(gateName, accountId, email);
+}

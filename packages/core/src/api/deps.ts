@@ -1,3 +1,4 @@
+import type { RemoteMcp } from "../remote-mcp/index.js";
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { ConnectOrigins } from "../connections/connect-origins.js";
 import type { ConnectionSuggestions } from "../concierge/suggestions.js";
@@ -117,6 +118,7 @@ export interface ApiConfig {
  * exception is `appsRoot`, a genuine config override rather than a service.
  */
 export interface ApiDeps {
+  remoteMcp?: RemoteMcp;
   agentNameEvents?: AgentNameEvents;
   /** The Concierge feature. Absent ⇒ its routes answer 404. */
   concierge?: ConciergeService;

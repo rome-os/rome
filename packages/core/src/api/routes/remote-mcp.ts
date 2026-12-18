@@ -1,0 +1,52 @@
+import { z } from "zod";
+import { Hono } from "hono";
+import { enteredPerson } from "../../access/require-entry.js";
+import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
+import { connectionInput, type RemoteMcp } from "../../remote-mcp/index.js";
+
+export function remoteMcpRoutes(mcp: RemoteMcp) {
+  const app = new Hono();
+  app.get("/access", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ enabled: await mcp.canUse(enteredPerson(c)) });
+  });
+  app.use("*", async (c, next) => {
+    const actor = enteredPerson(c);
+    if (
+      !(await mcp.canUse(actor)) ||
+      (c.req.method !== "GET" && !isSameOriginMutationRequest(c.req.raw))
+    )
+      return c.json({ error: "Forbidden" }, 403);
+    return next();
+  });
+  app.get("/", (c) => c.json(mcp.list()));
+  app.post("/", async (c) => {
+    const input = connectionInput.safeParse(await c.req.json().catch(() => null));
+    const origin = c.req.header("origin");
+    if (!input.success || !origin || origin === "null")
+      return c.json({ error: "Invalid MCP settings" }, 400);
+    try {
+      return c.json(await mcp.add(input.data, new URL("/api/remote-mcp/callback", origin).href));
+    } catch {
+      return c.json({ error: "MCP connection failed" }, 422);
+    }
+  });
+  app.get("/callback", async (c) => {
+    c.header("Referrer-Policy", "no-referrer");
+    const ok = await mcp.finish(c.req.query("state") ?? "", c.req.query("code"));
+    if (c.req.header("accept")?.includes("text/html")) return c.redirect("/settings/mcp", 303);
+    return c.json({ ok }, ok ? 200 : 400);
+  });
+  app.post("/:name/call", async (c) => {
+    const body = z
+      .object({ tool: z.string(), args: z.record(z.string(), z.unknown()) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Invalid arguments" }, 400);
+    return c.json(await mcp.call(c.req.param("name"), body.data.tool, body.data.args));
+  });
+  app.delete("/:name", async (c) => {
+    await mcp.remove(c.req.param("name"));
+    return c.body(null, 204);
+  });
+  return app;
+}

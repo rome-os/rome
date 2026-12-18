@@ -1,0 +1,323 @@
+import { checkAccountGate } from "@rome-os/libs/feature-flags";
+import type { SessionActor } from "../access/session-actor.js";
+import { randomUUID } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import type {
+  OAuthClientInformationMixed,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { RomeTool } from "../agent/index.js";
+import type { SessionToolContext } from "../core/session-tools.js";
+import { publicEndpoint, remoteFetch } from "./transport.js";
+
+export const connectionInput = z.object({
+  name: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,19}$/),
+  url: z
+    .string()
+    .url()
+    .refine((value) => {
+      try {
+        return publicEndpoint(new URL(value));
+      } catch {
+        return false;
+      }
+    }),
+  auth: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("none") }),
+    z.object({ kind: z.literal("bearer"), token: z.string().regex(/^[!-~]{1,8192}$/) }),
+    z.object({ kind: z.literal("oauth"), clientId: z.string().trim().min(1).optional() }),
+  ]),
+});
+type Input = z.infer<typeof connectionInput>;
+
+class Grant implements OAuthClientProvider {
+  private client?: OAuthClientInformationMixed;
+  private token?: OAuthTokens;
+  private verifier = "";
+  readonly nonce = randomUUID();
+  readonly expires = Date.now() + 600000;
+  authorize?: string;
+  constructor(
+    readonly redirectUrl: string,
+    clientId?: string,
+  ) {
+    if (clientId) this.client = { client_id: clientId };
+  }
+  get clientMetadata() {
+    return {
+      client_name: "Rome",
+      redirect_uris: [this.redirectUrl],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+  }
+  state() {
+    return this.nonce;
+  }
+  clientInformation() {
+    return this.client;
+  }
+  saveClientInformation(client: OAuthClientInformationMixed) {
+    this.client = client;
+  }
+  tokens() {
+    return this.token;
+  }
+  saveTokens(value: OAuthTokens) {
+    this.token = value;
+  }
+  codeVerifier() {
+    return this.verifier;
+  }
+  saveCodeVerifier(value: string) {
+    this.verifier = value;
+  }
+  redirectToAuthorization(url: URL) {
+    if (!publicEndpoint(url)) throw new Error("Invalid authorization endpoint");
+    this.authorize = url.href;
+  }
+}
+
+type Connection = {
+  input: Input;
+  grant?: Grant;
+  client?: Client;
+  tools: Tool[];
+  status: "connecting" | "authorizing" | "ready" | "failed";
+};
+
+export class RemoteMcp {
+  private revision = 1;
+  revisionFor(name: string) {
+    return ["core:main", "core:concierge"].includes(name) ? this.revision : 0;
+  }
+  private servers = new Map<string, Connection>();
+  constructor(
+    private readonly seat: () => Promise<
+      { accountId: string | null; email: string | null } | undefined
+    >,
+    private readonly guardianChat: (key: string) => Promise<boolean>,
+    private readonly request = remoteFetch,
+  ) {}
+
+  private async allowedSeat(actor?: SessionActor): Promise<boolean> {
+    try {
+      const seat = await this.seat();
+      const email = seat?.email?.trim().toLowerCase();
+      if (!seat?.accountId || !email) return false;
+      if (
+        actor &&
+        (actor.kind !== "guardian" ||
+          actor.accountId !== seat.accountId ||
+          actor.email?.trim().toLowerCase() !== email)
+      )
+        return false;
+      return await checkAccountGate("rome_remote_mcp", seat.accountId, email);
+    } catch {
+      return false;
+    }
+  }
+
+  async canUse(actor: SessionActor | undefined): Promise<boolean> {
+    return (
+      actor?.kind === "guardian" &&
+      actor.via === "cookie" &&
+      actor.cloudLogin === true &&
+      this.allowedSeat(actor)
+    );
+  }
+
+  list() {
+    return Array.from(this.servers.values(), (server) => {
+      const { input, tools, grant } = server;
+      if (server.status === "authorizing" && grant && grant.expires < Date.now())
+        server.status = "failed";
+      return {
+        authorize: server.status === "authorizing" ? grant?.authorize : undefined,
+        name: input.name,
+        host: new URL(input.url).host,
+        auth: input.auth.kind,
+        status: server.status,
+        tools: tools.map((t) => t.name),
+        descriptions: tools.map((t) => t.description ?? ""),
+        schemas: tools.map((t) => t.inputSchema),
+      };
+    });
+  }
+
+  async add(input: Input, redirectUrl: string) {
+    if (this.servers.has(input.name) || this.servers.size >= 12)
+      throw new Error("Name unavailable");
+    const server: Connection = { input, tools: [], status: "connecting" };
+    this.servers.set(input.name, server);
+    try {
+      if (input.auth.kind === "oauth") {
+        const grant = new Grant(redirectUrl, input.auth.clientId);
+        server.grant = grant;
+        await auth(grant, { serverUrl: input.url, fetchFn: this.request });
+        if (!grant.authorize) throw new Error("No authorization URL");
+        server.status = "authorizing";
+        return {};
+      }
+      await this.connect(server);
+      return {};
+    } catch (error) {
+      if (this.servers.get(input.name) === server) this.servers.delete(input.name);
+      throw error;
+    }
+  }
+
+  async finish(state: string, code?: string) {
+    const server = [...this.servers.values()].find(
+      (s) => s.status === "authorizing" && s.grant?.nonce === state,
+    );
+    if (!server?.grant) return false;
+    server.status = "connecting";
+    try {
+      if (!code || server.grant.expires < Date.now()) throw new Error("Authorization expired");
+      const result = await auth(server.grant, {
+        serverUrl: server.input.url,
+        authorizationCode: code,
+        fetchFn: this.request,
+      });
+      if (result !== "AUTHORIZED") throw new Error("Authorization incomplete");
+      await this.connect(server);
+      return true;
+    } catch {
+      server.status = "failed";
+      return false;
+    }
+  }
+
+  private async connect(server: Connection) {
+    const { input, grant } = server;
+    const client = new Client({ name: "Rome", version: "1.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(input.url), {
+      fetch: this.request,
+      authProvider: grant,
+      requestInit:
+        input.auth.kind === "bearer"
+          ? { headers: { Authorization: "Bearer " + input.auth.token } }
+          : undefined,
+    });
+    try {
+      await client.connect(transport, { timeout: 15000 });
+      const tools: Tool[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const result = await client.listTools({ cursor }, { timeout: 15000 });
+        tools.push(...result.tools);
+        cursor = result.nextCursor;
+        if (!cursor) break;
+      }
+      if (cursor || tools.length > 128 || this.servers.get(input.name) !== server)
+        throw new Error("Cannot attach tools");
+      server.tools = tools;
+      server.client = client;
+      server.status = "ready";
+      this.revision++;
+      client.onclose = () => {
+        if (this.servers.get(input.name) === server) this.revision++;
+        server.status = "failed";
+      };
+    } catch (error) {
+      await client.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  async remove(name: string) {
+    const server = this.servers.get(name);
+    if (server?.status === "ready") this.revision++;
+    this.servers.delete(name);
+    await server?.client?.close();
+  }
+
+  async call(
+    name: string,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<Awaited<ReturnType<RomeTool["handler"]>>> {
+    const server = this.servers.get(name);
+    if (
+      !server?.client ||
+      server.status !== "ready" ||
+      !server.tools.some((t) => t.name === toolName)
+    )
+      return { isError: true, content: [{ type: "text", text: "MCP tool unavailable" }] };
+    const client = server.client;
+    try {
+      const result = await client.callTool({ name: toolName, arguments: args }, undefined, {
+        timeout: 30000,
+      });
+      return {
+        isError: result.isError === true,
+        content: [
+          {
+            type: "text",
+            text: (Array.isArray(result.content) &&
+            result.content.length &&
+            result.content.every((item) => item.type === "text")
+              ? result.content.map((item) => item.text).join("\n")
+              : JSON.stringify(result.structuredContent ?? result.content ?? [])
+            ).slice(0, 50000),
+          },
+        ],
+      };
+    } catch {
+      return {
+        isError: true,
+        content: [{ type: "text", text: "MCP call failed. Check the connection in Settings." }],
+      };
+    }
+  }
+
+  async tools(
+    context: Pick<
+      SessionToolContext,
+      "agentName" | "channelThreadKey" | "isSubagent" | "getTurnActor"
+    >,
+  ): Promise<RomeTool[]> {
+    if (context.isSubagent || !this.revisionFor(context.agentName)) return [];
+    // Providers can open before a turn. Recheck the actual caller on every invocation.
+    if (
+      !this.servers.size ||
+      !(await this.guardianChat(context.channelThreadKey)) ||
+      !(await this.allowedSeat())
+    )
+      return [];
+    return [...this.servers.values()].flatMap((server) => {
+      const { input, client } = server;
+      if (!client || server.status !== "ready") return [];
+      return server.tools.map(
+        (tool, index): RomeTool => ({
+          name: (
+            "mcp_" +
+            input.name +
+            "_" +
+            index +
+            "_" +
+            tool.name.replace(/[^a-zA-Z0-9_-]/g, "_")
+          ).slice(0, 60),
+          description: tool.description || tool.name,
+          inputSchema: tool.inputSchema,
+          handler: async (args) => {
+            const actor = context.getTurnActor?.();
+            if (
+              !(await this.canUse(actor)) ||
+              this.servers.get(input.name) !== server ||
+              server.status !== "ready"
+            )
+              return { isError: true, content: [{ type: "text", text: "MCP access unavailable" }] };
+            return this.call(input.name, tool.name, args);
+          },
+        }),
+      );
+    });
+  }
+}

@@ -39,6 +39,8 @@ export type SessionActor =
       userId: string;
       /** Rome Cloud account the seat is bound to, when cloud-bound. */
       accountId?: string;
+      /** Signed Cloud login for the currently bound seat. Local logins never inherit it. */
+      cloudLogin?: true;
       /** Email of the bound cloud account, when known. */
       email?: string;
       /** How guardianship was proven: a browser session cookie, a trusted
@@ -104,7 +106,7 @@ export function upgradeActorMaterial(req: IncomingMessage): SessionActorMaterial
  */
 export async function enrichGuardianActor(
   db: DrizzleDb,
-  session: Pick<Extract<SessionActor, { kind: "guardian" }>, "userId" | "via">,
+  session: Pick<Extract<SessionActor, { kind: "guardian" }>, "userId" | "via" | "cloudLogin">,
 ): Promise<SessionActor> {
   const [seat] = await db
     .select({
@@ -119,6 +121,9 @@ export async function enrichGuardianActor(
     userId: seat?.userId ?? session.userId,
     ...(seat?.accountId ? { accountId: seat.accountId } : {}),
     ...(seat?.email ? { email: seat.email } : {}),
+    ...(session.cloudLogin && session.userId === seat?.accountId
+      ? { cloudLogin: true as const }
+      : {}),
     via: session.via,
   };
 }
@@ -134,7 +139,7 @@ export async function readSessionActor(
   db: DrizzleDb,
 ): Promise<SessionActor> {
   const guardian = await resolveGuardianSessionFromMaterial(material, db);
-  if (guardian) return { kind: "guardian", userId: guardian.userId, via: guardian.via };
+  if (guardian) return { kind: "guardian", ...guardian };
 
   const visitor = material.visitorToken ? verifyVisitorSession(material.visitorToken) : null;
   if (visitor) return { kind: "visitor", accountId: visitor.accountId, email: visitor.email };

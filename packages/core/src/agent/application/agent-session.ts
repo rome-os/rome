@@ -402,6 +402,7 @@ interface ManagerDeps {
   defer: Pick<DeferTool, "schedule">;
   /** Where each session's own tools come from. */
   sessionTools: SessionTools;
+  sessionToolsRevision?: (agentName: string) => number;
   /** The MCP servers found on the network, served to an agent whose
    *  definition asks for network discovery. */
   networkMcpServers: () => Record<string, McpServerConfig>;
@@ -553,6 +554,7 @@ async function waitUntilQuiescent(session: AgentSessionImpl, timeoutMs?: number)
 export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}): Sessions {
   const { log } = deps;
   const sessions = new Map<string, AgentSessionImpl>();
+  const toolRevisions = new WeakMap<AgentSessionImpl, number>();
   const acquireLocks = new Map<string, Promise<AgentSessionImpl>>();
   const keepAlive = options.keepAliveAcrossTurns === true;
   const idleTtlMs = options.idleTtlMs ?? 30 * 60 * 1000;
@@ -800,7 +802,11 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         await waitUntilQuiescent(existing);
         await existing.close("idle");
         reopen = true;
-      } else if (explicitResume && !keepAlive && existingIsQuiescent) {
+      } else if (
+        existingIsQuiescent &&
+        ((explicitResume && !keepAlive) ||
+          toolRevisions.get(existing) !== deps.sessionToolsRevision?.(key.agentName))
+      ) {
         await existing.close("idle");
       } else {
         // Provider/model changes are resolved at the serialized turn boundary.
@@ -832,6 +838,7 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     }
     recordAcquire(reopen ? "reopen" : "cold");
     const promise = (async () => {
+      const revision = deps.sessionToolsRevision?.(key.agentName);
       const sess = await openSession(deps, key, init ?? {}, {
         keepAlive,
         onClosed: onSessionClosed,
@@ -849,6 +856,7 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         await sess.close("shutdown").catch(() => undefined);
         throw new Error("Agent sessions are shut down");
       }
+      if (revision !== undefined) toolRevisions.set(sess, revision);
       sessions.set(k, sess);
       return sess;
     })();

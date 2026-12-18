@@ -11,7 +11,7 @@ import {
   startUsageLimitContinuation,
   usageLimitContinuationTakes,
 } from "./webchat/usage-limit-continuation.js";
-import { webchatSessionKey } from "./core/agent-session-key.js";
+import { webchatConversationOfKey, webchatSessionKey } from "./core/agent-session-key.js";
 import { createChatProviders, type ChatProviders } from "./webchat/chat-providers.js";
 import { createProviderFailures } from "./webchat/provider-failures.js";
 import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
@@ -41,6 +41,7 @@ import { dirname, join } from "node:path";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { loadConfig } from "./config.js";
+import { RemoteMcp } from "./remote-mcp/index.js";
 import { createVoiceInputSource } from "./voice-input/index.js";
 import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
@@ -1743,6 +1744,22 @@ async function main() {
     channelSurface,
     connectionKindOfChannel,
   });
+  const remoteMcp = new RemoteMcp(
+    async () =>
+      (
+        await db
+          .select({ accountId: guardianAuth.accountId, email: guardianAuth.email })
+          .from(guardianAuth)
+          .limit(1)
+      )[0],
+    async (key) => {
+      const id = webchatConversationOfKey(key);
+      return (
+        !!id &&
+        (await ownerOfChat((chatId) => webchatRepo.getSession(chatId), id)) === GUARDIAN_OWNER
+      );
+    },
+  );
   const agentSessionManager = createSessions(
     {
       agentLoader,
@@ -1755,6 +1772,7 @@ async function main() {
       systemPrompts,
       modelResolver,
       networkMcpServers: () => capabilityDiscovery.getCdpMcpServers(),
+      sessionToolsRevision: (name) => remoteMcp.revisionFor(name),
       skillCatalog,
       turnLifecycle: inOneHookChain(turnListeners),
       readAnswerShape,
@@ -1812,7 +1830,10 @@ async function main() {
         actionEngine,
         webchatRepo,
         eventSources,
-        sessionTools: (context) => buildConciergeTools(concierge, context),
+        sessionTools: async (context) => [
+          ...(await buildConciergeTools(concierge, context)),
+          ...(await remoteMcp.tools(context)),
+        ],
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
         // A repeating check fires in its owner's zone, as their task schedules
@@ -3380,6 +3401,7 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
+      remoteMcp,
       agentNameEvents,
       personalData: personalDataRepo,
       deviceConnections: deviceConnectionsRepo,

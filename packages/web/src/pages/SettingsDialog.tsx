@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { fetchJson } from "@/lib/fetch-json";
 import { Dialog, DialogTitle } from "@/components/ui/dialog";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { SettingsBackContext } from "@/hooks/use-settings-back";
@@ -7,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { settingsMenuTabs, normalizeTab, TABS, tabToSlug } from "./SettingsTabPage";
 import "./settings-flat.css";
 
@@ -30,6 +32,20 @@ export default function SettingsDialog({
   const section = useRef<HTMLDivElement>(null);
   const back = useRef<(() => void)[]>([]);
   const activeTab = normalizeTab(activeSlug);
+  const access = useQuery({
+    queryKey: ["remote-mcp-access"],
+    queryFn: ({ signal }) =>
+      fetchJson<{ enabled: boolean }>("/api/remote-mcp/access", {
+        signal,
+        fallback: t("mcp.error"),
+      }),
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: "always",
+  });
+  const mcpEnabled = access.isSuccess && access.data.enabled === true;
   useDocumentTitle([activeTab ? t(`tabs.${activeTab}` as const) : null, t("page.title")], "dialog");
 
   return (
@@ -55,26 +71,28 @@ export default function SettingsDialog({
         <DialogTitle className="px-2 pt-1 text-section">{t("page.title")}</DialogTitle>
         <nav aria-label={t("page.title")} className="overflow-x-auto">
           <ul className="flex gap-1 sm:flex-col">
-            {settingsMenuTabs().map((tab) => {
-              const slug = tabToSlug(tab);
-              const active = slug === activeSlug;
-              return (
-                <li key={tab}>
-                  <Link
-                    to={`/settings/${slug}`}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "flex h-8 items-center rounded-8 px-2 text-ui whitespace-nowrap transition-colors duration-150",
-                      active
-                        ? "bg-accent text-foreground"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                    )}
-                  >
-                    {t(`tabs.${tab}` as const)}
-                  </Link>
-                </li>
-              );
-            })}
+            {settingsMenuTabs()
+              .filter((tab) => tab !== "MCP" || mcpEnabled)
+              .map((tab) => {
+                const slug = tabToSlug(tab);
+                const active = slug === activeSlug;
+                return (
+                  <li key={tab}>
+                    <Link
+                      to={`/settings/${slug}`}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "flex h-8 items-center rounded-8 px-2 text-ui whitespace-nowrap transition-colors duration-150",
+                        active
+                          ? "bg-accent text-foreground"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                    >
+                      {t(`tabs.${tab}` as const)}
+                    </Link>
+                  </li>
+                );
+              })}
           </ul>
         </nav>
       </div>
@@ -87,7 +105,15 @@ export default function SettingsDialog({
         viewportProps={{ tabIndex: -1 }}
         viewportClassName="sm:[&>div>[data-slot=page]]:pt-0"
       >
-        <SettingsBackContext.Provider value={back}>{children}</SettingsBackContext.Provider>
+        <SettingsBackContext.Provider value={back}>
+          {activeTab === "MCP" && !mcpEnabled ? (
+            access.isPending ? null : (
+              <Navigate to="/settings/general" replace />
+            )
+          ) : (
+            children
+          )}
+        </SettingsBackContext.Provider>
       </ScrollArea>
       <IconButton
         label={t("common.close")}
