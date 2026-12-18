@@ -412,9 +412,26 @@ class InstanceApi(
         call("/chat/turns/${seg(turnId)}/interrupt", "POST")
     }
 
-    /** The chat's read mark, `lastSeenActivityAt`: an ISO time, or null when the chat was never read. */
-    suspend fun readMark(sessionId: String): String? =
-        ((RomeJson.parseToJsonElement(call("/chat/sessions/${seg(sessionId)}")) as? JsonObject)?.get("lastSeenActivityAt") as? JsonPrimitive)?.contentOrNull
+    /** One chat as the server shows it: its read mark, and whether it follows the default provider. */
+    suspend fun chatSession(sessionId: String): ChatSession =
+        RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}"))
+
+    /** "Back to default": a pinned chat follows the default again from its next turn. */
+    suspend fun followDefault(sessionId: String): ChatSession =
+        RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/model/follow-default", "POST"))
+
+    /**
+     * A provider failure card's switch (`change` as the web sends it): the chat moves and the
+     * stopped turn runs again. True when the option no longer worked and the server wrote a fresh card.
+     */
+    suspend fun switchProviderFailure(messageId: String, change: JsonObject): Boolean =
+        ((RomeJson.parseToJsonElement(call("/ai-tools/provider-failures/${seg(messageId)}/switch", "POST", change)) as? JsonObject)
+            ?.get("refreshed") as? JsonPrimitive)?.contentOrNull == "true"
+
+    /** A provider failure card's Retry or Continue: the stopped turn runs again where it ran. */
+    suspend fun continueProviderFailure(messageId: String) {
+        call("/ai-tools/provider-failures/${seg(messageId)}/continue", "POST")
+    }
 
     suspend fun markRead(sessionId: String) {
         call("/chat/sessions/${seg(sessionId)}/read", "POST")

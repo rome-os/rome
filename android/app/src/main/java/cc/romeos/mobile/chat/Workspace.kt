@@ -5,6 +5,7 @@ import cc.romeos.mobile.agent.OutputsStore
 import cc.romeos.mobile.agent.TaskLinkStore
 import cc.romeos.mobile.agent.TaskListStore
 import cc.romeos.mobile.net.AccountIdentity
+import cc.romeos.mobile.net.AiAccount
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.ConciergeChatWork
@@ -403,6 +404,20 @@ class Workspace(
         setSettings(listOf(SettingsPage.Main))
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
         aiModel.refreshSoon()
+    }
+
+    /**
+     * A failure card's Log in: Settings opens on the account's login page, over AI Tools, where
+     * Android logs in (iOS opens a login sheet). Rome credits, which have no login, open AI Tools.
+     */
+    fun openAiLogin(provider: String) {
+        openSettings()
+        openSettingsPage(SettingsPage.AiTools)
+        when (AiAccount.of(provider)) {
+            AiAccount.ChatGpt -> openSettingsPage(SettingsPage.ChatGptLogin)
+            AiAccount.Claude -> openSettingsPage(SettingsPage.ClaudeLogin)
+            null -> Unit
+        }
     }
 
     fun openSettingsPage(page: SettingsPage) {

@@ -727,6 +727,48 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aPinnedChatEndsWithItsHintAndBackToDefaultClearsIt() {
+        val pinned = """{"id":"c1","followsDefault":false,"pinnedModel":{"by":"kept","providerId":"openai"}}"""
+        answer("/api/chat/sessions/c1", json(pinned))
+        answer("/api/chat/sessions/c1/model/follow-default", json("{}", 500), json("""{"id":"c1","followsDefault":true,"pinnedModel":null}"""))
+        val store = store()
+        store.start()
+        waitFor { store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        // An empty chat still shows its blank page, with the hint under it.
+        assertTrue(BlankChat.shows(store.state.value, concierge = true))
+
+        // A failed Back to default says so, and the hint stays.
+        store.followDefault()
+        waitFor { store.state.value.notice == ChatNotice.FollowDefaultFailed }
+        assertTrue(store.state.value.rows.last() is Row.PinnedHint)
+        store.followDefault()
+        waitFor { store.state.value.rows.none { it is Row.PinnedHint } }
+        assertFalse(store.state.value.followingDefault)
+        store.stop()
+    }
+
+    @Test fun aFailureCardsButtonGoesToTheServerByItsMessage() {
+        answer("/api/ai-tools/provider-failures/m1/continue", json("{}", 409))
+        answer("/api/ai-tools/provider-failures/m1/switch", json("""{"ok":true}"""))
+        val store = store()
+        store.failurePendingLimit = 200
+        store.start()
+        waitFor { store.state.value.loaded }
+        // Retry fails: the card says so and its buttons come back.
+        store.pressFailure(FailureAction.Retry, "m1")
+        waitFor { store.state.value.failureErrors["m1"] == FailureAction.Retry }
+        assertFalse("m1" in store.state.value.failurePending)
+        // A switch goes through: the card waits for the server to settle it, then its buttons come back.
+        store.pressFailure(FailureAction.SwitchTo("openai"), "m1")
+        assertTrue("m1" in store.state.value.failurePending)
+        assertNull(store.state.value.failureErrors["m1"])
+        waitFor { requests.any { it.url.encodedPath == "/api/ai-tools/provider-failures/m1/switch" } }
+        val sent = requests.last { it.url.encodedPath == "/api/ai-tools/provider-failures/m1/switch" }
+        assertEquals("""{"kind":"provider","provider":"openai","makeDefault":false}""", sent.body?.utf8())
+        waitFor { "m1" !in store.state.value.failurePending }
+        store.stop()
+    }
+
     @Test fun aFailedSendComesBackAsTheDraftOnceItsBubbleLeaves() = runBlocking {
         answer("/api/chat/sessions/c1/turns", json("{}", 500))
         val drafts = drafts()

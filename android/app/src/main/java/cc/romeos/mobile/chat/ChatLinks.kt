@@ -69,6 +69,14 @@ object TaskLinks {
         return strictDecode(href.substring(PREFIX.length))?.takeIf { it.isNotEmpty() }
     }
 
+    /** The href of a link to a task chat: its id percent-encoded as UTF-8 after [PREFIX], as iOS's `TaskLink.url` writes it. */
+    fun href(chatId: String): String = PREFIX + buildString {
+        for (byte in chatId.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            if (c.toChar().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-._~" }) append(c.toChar()) else append("%%%02X".format(c))
+        }
+    }
+
     /** The task chats a Markdown text links to. */
     fun ids(text: String): Set<String> {
         if (PREFIX !in text) return emptySet()

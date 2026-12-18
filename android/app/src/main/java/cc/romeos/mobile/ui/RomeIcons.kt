@@ -61,6 +61,7 @@ object RomeIcons {
     val Page @Composable get() = icon(R.drawable.ic_web)
     val Pick @Composable get() = icon(R.drawable.ic_square_mouse_pointer)
     val Paid @Composable get() = icon(R.drawable.ic_paid)
+    val PauseCircle @Composable get() = icon(R.drawable.ic_pause_circle)
     val PersonRemove @Composable get() = icon(R.drawable.ic_person_remove)
     val Photo @Composable get() = icon(R.drawable.ic_image)
     val Pin @Composable get() = icon(R.drawable.ic_keep)
