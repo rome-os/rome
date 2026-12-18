@@ -113,6 +113,8 @@ fun ChatDrawer(
     scope: CoroutineScope = rememberCoroutineScope(),
     /** Where the list stands; the shell's, so the next chat's drawer opens where this one was. */
     list: LazyListState = rememberLazyListState(),
+    /** Which open chat stays out of Older; the shell's, so a screen that covers the chat and leaves does not decide again. */
+    hold: OpenHold = remember(workspace) { OpenHold() },
 ) {
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
@@ -122,7 +124,6 @@ fun ChatDrawer(
     var folded by remember(fold) { mutableStateOf(fold.folded) }
     var olderOpen by remember(fold) { mutableStateOf(fold.olderOpen) }
     var archivedOpen by remember(fold) { mutableStateOf(fold.archivedOpen) }
-    val hold = remember(workspace) { OpenHold() }
     val retire = remember(workspace) { Retire(workspace) }
 
     LaunchedEffect(open) { if (open) workspace.refreshArchived() }
@@ -249,7 +250,7 @@ private fun DrawerContainer(pinned: Boolean, color: Color, content: @Composable 
  * never drops it into Older under the finger, as on iOS. Decided once, when the chat is first
  * found in the list.
  */
-private class OpenHold {
+class OpenHold {
     private var decidedFor: String? = null
     private var held: String? = null
 

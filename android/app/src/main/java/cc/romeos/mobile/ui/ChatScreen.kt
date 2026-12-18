@@ -55,7 +55,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -115,6 +117,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
     // The drawer is drawn inside the chat's screen, which a newly opened chat replaces: where its
     // list stands lives here, so the next chat's drawer opens where the last one was.
     val drawerList = remember(workspace) { LazyListState() }
+    val drawerHold = remember(workspace) { OpenHold() }
     val scope = rememberCoroutineScope()
     // A chat's Settings, over the chat while open; the workspace keeps them and their edits.
     val chatSettings by workspace.chatSettings.collectAsStateWithLifecycle()
@@ -174,6 +177,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
             // An archive or delete the guardian confirmed finishes after the chat it was made over leaves.
             scope = scope,
             list = drawerList,
+            hold = drawerHold,
         )
     }
     // How far the pinned list has slid in: the page gives up that much of its width.
@@ -287,6 +291,9 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                 entry<Screen.Settings>(metadata = Sheet.page) { (page) ->
                                     AppSettingsPage(workspace, app, page)
                                 }
+                                entry<Screen.Empty>(metadata = ScreenMotion.chat) {
+                                    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {}
+                                }
                             },
                         )
                     }
@@ -325,7 +332,10 @@ fun ChatScreen(
     val place = rememberTranscriptPlace()
     val list = place.list
     val scope = rememberCoroutineScope()
-    var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
+    // The message a reply goes to, kept by this screen's place on the back stack while a screen over
+    // it (Settings, a task chat) takes it out of composition: a quote alone is no draft to keep.
+    val kept = viewModel { ChatScreenModel() }
+    var replyTo by kept::replyTo
     val scroll = rememberTranscriptScroll(place)
     // A reply or card that arrives while the guardian reads above the newest rows puts a dot on the button.
     LaunchedEffect(store, scroll) { store.state.map { it.arrivals }.distinctUntilChanged().collect(scroll::arrivals) }
@@ -516,6 +526,11 @@ fun ChatScreen(
             header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
         }
     }
+}
+
+/** What a chat's screen keeps while it is on the back stack but out of composition. */
+class ChatScreenModel : ViewModel() {
+    var replyTo by mutableStateOf<Quote?>(null)
 }
 
 /** Scrolls the list (newest at the bottom, laid out upward) to a message's first row. */
