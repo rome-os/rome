@@ -491,7 +491,10 @@ export function startConciergeEvents(
       }
     }
     if (!sayInChat) return false;
-    await sayInChat(chat, { text: HANDLED_NOTICE, replyTo: key, turnId });
+    // The message is named by the platform's id; a reply quotes it by its key.
+    const { replyKeyOf } = service.deps;
+    const replyTo = replyKeyOf ? (replyKeyOf(chat.id, key) ?? undefined) : key;
+    await sayInChat(chat, { text: HANDLED_NOTICE, ...(replyTo ? { replyTo } : {}), turnId });
     return true;
   };
 

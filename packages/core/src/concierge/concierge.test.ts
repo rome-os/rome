@@ -1382,6 +1382,9 @@ describe("Concierge tools", () => {
         reacted.push([messageId, emoji]);
       };
       s.deps.takesReaction = () => false;
+      // As in a Telegram basic group, a reply quotes the message by a key
+      // other than the platform's id.
+      s.deps.replyKeyOf = (_chatId, platformMessageId) => `rome_bot:${platformMessageId}`;
       const said: unknown[] = [];
       s.deps.sayInChat = async (chat, message) => {
         said.push([chat.threadId, message.text, message.replyTo, message.turnId]);
@@ -1403,7 +1406,7 @@ describe("Concierge tools", () => {
         threadContext: { channel: "discord_app", threadId: "900" },
       });
       await rs.waitFor(() =>
-        expect(said).toEqual([["900", "✅", "800000000000000005", "c-quiet-slack"]]),
+        expect(said).toEqual([["900", "✅", "rome_bot:800000000000000005", "c-quiet-slack"]]),
       );
       expect(reacted).toEqual([]);
       // Said, the message is answered: no second ✅ follows.

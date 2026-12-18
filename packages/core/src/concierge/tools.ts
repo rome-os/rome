@@ -451,7 +451,7 @@ export async function buildConciergeTools(
   // chat, and a tool that needs a card answers that this chat shows none.
   const onConnection = isConciergeOnConnection(context.agentName, context.getThreadContext());
   // Whether this session's chat takes a reaction: every dashboard chat does,
-  // and a chat on a connection does where its account takes one as the
+  // and a chat on a connection does unless its account offers none as the
   // session opens. A live session keeps the tools it opened with.
   const reacts =
     !onConnection ||
