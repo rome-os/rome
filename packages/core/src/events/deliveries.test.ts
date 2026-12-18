@@ -402,6 +402,28 @@ describe("subscriptions", () => {
     expect(publish("late")).toBe("kept");
   });
 
+  it("bounds parked metadata and drains overflow without blocking another mailbox", async () => {
+    const sub = events.subscribe(topic, "bounded");
+    const gate = deferred<DeliveryAnswer>();
+    const seen = new Set<string>();
+    sub.attach(
+      (e) => {
+        seen.add(e.id);
+        return e.id === "0" ? gate.promise : "taken";
+      },
+      (e) => String(e.data.emailAddress),
+    );
+    for (let i = 0; i < 300; i++) publish(String(i), "a");
+    publish("other", "b");
+    await rs.advanceTimersByTimeAsync(30);
+    expect([...seen]).toEqual(["0", "other"]);
+    expect(sub["parked"].get("a")?.size).toBeLessThanOrEqual(256);
+    gate.resolve("taken");
+    await rs.advanceTimersByTimeAsync(500);
+    expect(seen.size).toBe(301);
+    expect(owed()).toEqual([]);
+  });
+
   it("scans past a full batch for a different mailbox", async () => {
     const mail = new MailSubscriptions(events, []);
     const gate = deferred<DeliveryAnswer>();

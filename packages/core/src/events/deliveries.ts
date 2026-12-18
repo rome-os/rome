@@ -5,6 +5,7 @@ import type { Event, EventData } from "./events.js";
 const log = createLogger("event-deliveries");
 const HOUR = 3_600_000;
 const MAX_RUNNING = 10;
+const MAX_PARKED_PER_GROUP = 256;
 const DRAIN_MS = 30_000;
 
 /** Never throws: a thrown value may have no usable string form. */
@@ -30,6 +31,7 @@ export class Subscription {
   // Everything due through this cursor is running, finished or parked by group.
   // SQLite remains authoritative across a retry reset, reattach or restart.
   private cursor?: { at: Date; seq: number };
+  private readonly overflow = new Set<string>();
   private readonly parked = new Map<string, Map<number, number>>();
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
@@ -64,6 +66,7 @@ export class Subscription {
   private rewind() {
     this.cursor = undefined;
     this.parked.clear();
+    this.overflow.clear();
   }
 
   retryNow() {
@@ -145,8 +148,14 @@ export class Subscription {
         if (group !== undefined) {
           if (this.active.has(group)) {
             const queue = this.parked.get(group) ?? new Map<number, number>();
-            queue.set(seq, attempts);
-            this.parked.set(group, queue);
+            // Keep scanning for other groups. Excess rows stay solely in SQLite
+            // until this group's buffered work has run.
+            if (queue.size >= MAX_PARKED_PER_GROUP || this.overflow.has(group)) {
+              this.overflow.add(group);
+            } else {
+              queue.set(seq, attempts);
+              this.parked.set(group, queue);
+            }
             continue;
           }
           const queue = this.parked.get(group);
@@ -173,6 +182,10 @@ export class Subscription {
             },
           );
         this.running.set(seq, work);
+        if (group !== undefined && !this.parked.has(group) && this.overflow.has(group)) {
+          this.rewind();
+          return this.wake();
+        }
         if (this.running.size >= MAX_RUNNING) return;
       }
       if (token.group && pending.length === limit) this.wake();

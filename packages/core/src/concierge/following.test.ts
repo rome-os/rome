@@ -2850,6 +2850,27 @@ describe("always-on mail collector", () => {
     s.stop();
   });
 
+  it("keeps ID-only custom mail until reconnection supplies the account", async () => {
+    const catalog = mailCatalog();
+    const source = catalog.watch[0]!;
+    const account = source.account;
+    source.status = "not_connected";
+    delete source.account;
+    const s = setup({ catalog, collectMail: () => "record" });
+    try {
+      const event = mailEvent({ mailboxId: "stable", keep: true, id: "m", kind: "new_mail" });
+      delete event.data.emailAddress;
+      expect(await mailConsumer(s)(event)).toBe("not_yet");
+      expect(s.calls.some(([name]) => name === "connector_watch_normalize")).toBe(false);
+      source.status = "ready";
+      source.account = account;
+      await s.following().reconcile();
+      expect(await mailConsumer(s)(event)).toBe("taken");
+    } finally {
+      s.stop();
+    }
+  });
+
   it("holds mail while the mailbox is not connected, reading nothing", async () => {
     const catalog = mailCatalog();
     catalog.watch[0]!.status = "not_connected";

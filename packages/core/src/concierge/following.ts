@@ -2251,11 +2251,11 @@ export function startConciergeFollowing(
     const source = (await read(false)) ?? (await read(true));
     // Also when the provider did not answer: the event waits for it.
     if (!source) throw new Error(`No mail source reads ${event.topic} now`);
-    const account = source.account ?? mailboxOf(event);
-    if (!account) return "rejected";
     // Not connected: the mail waits without reading anything, and a
     // connection change asks again (reconcile's kick).
     if (source.status === "not_connected") return "not_yet";
+    const account = source.account ?? mailboxOf(event);
+    if (!account) return "rejected";
     // A read that fails throws out of the connection's action, or answers an error.
     const outcome = await run(
       source.provider,
