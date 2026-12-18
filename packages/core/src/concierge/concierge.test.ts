@@ -1451,6 +1451,71 @@ describe("Concierge tools", () => {
       expect(await s.taskRepo.unansweredOf(chatId, "c-waiting")).toEqual(["800000000000000010"]);
     });
 
+    it("shows a queued turn working once it starts, after the turn before it ended", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      s.deps.webchatRepo.chatOfSession = (async () => ({ id: chatId })) as never;
+      s.deps.reactInChat = async () => {};
+      s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-before",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000011",
+      });
+      const next = s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-after",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000012",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await s.finish({
+        turnId: "c-before",
+        agentName: CONCIERGE_AGENT_ID,
+        chatId,
+        text: "done",
+        threadContext: { channel: "discord_app", threadId: "900" },
+      });
+      next?.event({ type: "turn_start" });
+      next?.event({ type: "tool_use", tool: "web_search", id: "t1" });
+      next?.event({ type: "tool_use", tool: "web_search", id: "t2" });
+      await rs.waitFor(async () =>
+        expect(
+          (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000012"])).get(
+            "800000000000000012",
+          ),
+        ).toBe("working"),
+      );
+    });
+
+    it("settles the message of a turn stopped while it waited, as stopped", async () => {
+      const s = setup();
+      const chatId = await connectionChat(s);
+      const watch = s.service.observeConnectionTurn({
+        agentName: CONCIERGE_AGENT_ID,
+        turnId: "c-cancelled",
+        channel: "discord_app",
+        chatId,
+        messageKey: "800000000000000013",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Stopped before it started: its stream ends, and no turn end is told.
+      watch?.event({ type: "turn_start" });
+      watch?.event({ type: "result" });
+      watch?.event({ type: "turn_end", status: "interrupted" } as never);
+      watch?.end();
+      await rs.waitFor(async () =>
+        expect(await s.taskRepo.unansweredOf(chatId, "c-cancelled")).toEqual([]),
+      );
+      expect(
+        (await s.service.deps.tasks.messageStatusesOf(chatId, ["800000000000000013"])).get(
+          "800000000000000013",
+        ),
+      ).toBeUndefined();
+    });
+
     it("fails a message whose turn could not open its session", async () => {
       const s = setup();
       const chatId = await connectionChat(s);

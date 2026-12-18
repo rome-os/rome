@@ -2460,15 +2460,36 @@ export class ConciergeService {
         error: error instanceof Error ? error.message : String(error),
       }),
     );
+    let ending: string | undefined;
     return {
       event: (msg) => {
-        if (msg.type === "tool_use" && msg.tool && msg.id) {
+        if (msg.type === "turn_start") {
+          // A turn queued behind another starts now: the end of the one
+          // before it let go of the chat's working triggers.
+          this.messageStatus.taken(chatId, messageKey, turnId);
+        } else if (msg.type === "tool_use" && msg.tool && msg.id) {
           void this.messageStatus.toolCalled(chatId, turnId, msg.tool, msg.id);
         } else if (msg.type === "tool_result" && msg.toolUseId) {
           this.messageStatus.toolEnded(chatId, turnId, msg.toolUseId);
+        } else if (msg.type === "turn_end") {
+          ending = (msg as { status?: string }).status;
         }
       },
-      end: () => {},
+      end: () => {
+        // A turn stopped while it waited behind another never started, so no
+        // turn end settles its message: it settles here, as stopped. A turn
+        // on a connection is never handed on, its messages queue after.
+        if (ending !== "interrupted") return;
+        this.messageStatus.turnEnded(chatId, turnId);
+        void this.deps.tasks.repo
+          .answerTurn(chatId, turnId, new Date(), { stopped: true })
+          .catch((error: unknown) =>
+            log.warn("failed to settle a stopped turn's message", {
+              chatId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+      },
     };
   }
 
