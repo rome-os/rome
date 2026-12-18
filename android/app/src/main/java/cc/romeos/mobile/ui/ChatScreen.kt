@@ -1,6 +1,7 @@
 package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -149,6 +150,12 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val webs = remember(workspace, context) { AppWebs(context, workspace) }
     DisposableEffect(webs) { onDispose { webs.releaseAll() } }
     LaunchedEffect(webs, pages) { webs.sweep() }
+    // A connect card's sign-in opens in a Custom Tab over the app, which the app takes back once the service works.
+    val host = LocalActivity.current
+    DisposableEffect(workspace, host) {
+        workspace.cards.browser = host?.let(::tabBrowser)
+        onDispose { workspace.cards.browser = null }
+    }
     val fold = LocalFold.current
     val wide = fold != null || LocalWide.current
     val drawer = remember(wide) { AnchoredDraggableState(DrawerValue.Closed) }
@@ -771,6 +778,8 @@ private fun TranscriptRowView(
         // An archived chat reads only: no Back to default.
         is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
+        is TranscriptRow.Connect -> Box(card) { ConnectCard(row, workspace) }
+        is TranscriptRow.AiTools -> Box(card) { AiToolsCard(row, workspace, store) }
         is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
         is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store, ::openOnWeb) }

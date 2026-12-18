@@ -188,8 +188,12 @@ private fun statusWords(status: ConnectionStatus?): String = stringResource(
  * tile; the name's initial when the service has none or it fails.
  */
 @Composable
-private fun ConnectorMark(workspace: Workspace, kind: ConnectionKind, size: Dp) {
-    val path = (if (isSystemInDarkTheme()) kind.iconDarkUrl ?: kind.iconUrl else kind.iconUrl)
+private fun ConnectorMark(workspace: Workspace, kind: ConnectionKind, size: Dp) = ServiceMark(workspace, kind.name, kind.iconUrl, kind.iconDarkUrl, size)
+
+/** A service's mark by its name and pictures, as Connections and a chat's connect card draw it. */
+@Composable
+internal fun ServiceMark(workspace: Workspace, name: String, iconUrl: String?, iconDarkUrl: String?, size: Dp) {
+    val path = (if (isSystemInDarkTheme()) iconDarkUrl ?: iconUrl else iconUrl)
     val url = remember(path) { path?.let(workspace.connections::webUrl) }
     var failed by remember(url) { mutableStateOf(false) }
     val shape = RoundedCornerShape(size * 0.27f)
@@ -203,7 +207,7 @@ private fun ConnectorMark(workspace: Workspace, kind: ConnectionKind, size: Dp) 
                     .background(surfaceColors().elevated)
                     .border(1.dp, surfaceColors().hair, shape),
             ) {
-                Text(kind.name.trim().take(1).uppercase(), fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(name.trim().take(1).uppercase(), fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             AsyncImage(model = url, contentDescription = null, onError = { failed = true }, modifier = Modifier.size(size))

@@ -48,7 +48,7 @@ class TranscriptTest {
         val approval = (rows[3] as Row.Approval).part
         assertEquals("Send it", approval.title)
         assertEquals(listOf("To" to "Ann"), approval.fields)
-        assertEquals(Row.WebOnly("a1:3"), rows[4])
+        assertEquals(Row.Connect("a1:3", ConnectCardPart("x", "x", connect = ConnectEntry.Dashboard), "c1"), rows[4])
         assertEquals(Row.Error("a1:4", TurnError("boom")), rows[5])
     }
 
@@ -147,6 +147,32 @@ class TranscriptTest {
         assertEquals(listOf<Row>(Row.WebOnly("a1:0")), rows(listOf(msg("a1", "assistant", location))))
         val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",$ui}}]"""
         assertTrue(rows(listOf(msg("a2", "assistant", connect))).single() is Row.Widget)
+    }
+
+    @Test fun aConnectCardReadsItsServiceAndEntry() {
+        val card = """[{"type":"connect_card","service":"github","label":"GitHub","iconUrl":"/api/icons/gh.png","iconDarkUrl":"/api/icons/gh-dark.png",
+            "connect":{"kind":"rome_oauth","url":"/api/oauth/github/start","available":true}}]"""
+        val row = rows(listOf(msg("a1", "assistant", card))).single() as Row.Connect
+        assertEquals(ConnectCardPart("github", "GitHub", "/api/icons/gh.png", "/api/icons/gh-dark.png", ConnectEntry.RomeOAuth("/api/oauth/github/start", true, null)), row.part)
+        val composio = """[{"type":"connect_card","service":"notion","label":"Notion",
+            "connect":{"kind":"composio","path":"/api/apps/connector/connect","body":{"toolkit":"notion"},"needsLogin":true,"login":{"path":"/api/apps/connector/login/start"}}}]"""
+        val entry = (rows(listOf(msg("a2", "assistant", composio))).single() as Row.Connect).part.connect as ConnectEntry.Composio
+        assertEquals("POST", entry.method)
+        assertEquals("POST" to "/api/apps/connector/login/start", entry.login)
+        assertTrue(entry.needsLogin)
+        // A card without a service draws nothing.
+        assertTrue(rows(listOf(msg("a3", "assistant", """[{"type":"connect_card","service":""}]"""))).isEmpty())
+    }
+
+    @Test fun theAiCardIsDoneOnceAnswered() {
+        val card = """{"type":"pending_interaction","toolUseId":"tu1","appId":"core","render":{"kind":"inline","componentId":"ai-tools-card","builtin":true}}"""
+        assertEquals(listOf<Row>(Row.AiTools("a1:0", "tu1", "c1", done = false)), rows(listOf(msg("a1", "assistant", "[$card]"))))
+        val answer = """[{"type":"interaction_result","toolUseId":"tu1","messageId":"a1","output":{"connected":true}}]"""
+        val answered = rows(listOf(msg("a1", "assistant", "[$card]"), msg("u1", "user", answer, turn = "t2")))
+        assertEquals(listOf<Row>(Row.AiTools("a1:0", "tu1", "c1", done = true)), answered)
+        // Another built-in component stays on the web.
+        val other = """[{"type":"pending_interaction","toolUseId":"tu2","appId":"core","render":{"componentId":"something-new"}}]"""
+        assertEquals(listOf<Row>(Row.WebOnly("a2:0")), rows(listOf(msg("a2", "assistant", other))))
     }
 
     @Test fun aShowCardIsADrawnCard() {
