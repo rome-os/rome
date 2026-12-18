@@ -701,7 +701,9 @@
       "removeNamed": "移除 {{name}}",
       "removeConfirmTitle": "要把 Rome 从 {{name}} 移除吗？",
       "removeConfirmBody": "Rome 不再在这个服务器里回复。私信 Rome 不受影响。",
-      "disconnect": "断开 Discord"
+      "disconnect": "断开 Discord",
+      "disconnectConfirmTitle": "要断开 Discord 吗？",
+      "disconnectConfirmBody": "Rome 会退出全部服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。"
     },
     "community": {
       "trust": {

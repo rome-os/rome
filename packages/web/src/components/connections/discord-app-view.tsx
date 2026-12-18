@@ -67,21 +67,21 @@ export async function openDiscordPage(
 /**
  * The page of Rome's working Discord bot: one card per server it was added
  * to, each with Remove and whether everyone there can use Rome, then Add to
- * server; then what the connection lets the agent do. Removing the last
- * server keeps the connection, so direct messages still reach Rome, and only
- * then a quiet Disconnect Discord offers to end the whole connection. Adding happens
- * on Discord's own page, in a new tab; the list reads again when the
- * guardian comes back to this one.
+ * server; then what the connection lets the agent do; last a quiet
+ * Disconnect Discord, which ends the whole connection once confirmed.
+ * Removing the last server keeps the connection, so direct messages still
+ * reach Rome. Adding happens on Discord's own page, in a new tab; the list
+ * reads again when the guardian comes back to this one.
  */
-export function DiscordAppView({ intro, onDisconnect, disconnecting }: ConnectedViewProps) {
+export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedViewProps) {
   const { t } = useTranslation("settings");
   const [servers, setServers] = useState<DiscordServer[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  // Whether removing a server failed, which offers ending the whole connection.
-  const [removeFailed, setRemoveFailed] = useState(false);
+  // Whether Disconnect Discord waits for the guardian to confirm it.
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   // The server whose Remove waits for the guardian to confirm it.
   const [confirming, setConfirming] = useState<DiscordServer | null>(null);
   const [reads, setReads] = useState(0);
@@ -140,11 +140,9 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
         method: "DELETE",
       });
       if (!response.ok) throw new Error();
-      setRemoveFailed(false);
       await load();
     } catch {
       setActionError(t("channels.discordApp.removeFailed", { name: server.serverName }));
-      setRemoveFailed(true);
     } finally {
       setRemoving(null);
     }
@@ -210,11 +208,6 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
     });
   }
 
-  // Disconnecting the whole connection is offered only once no server is
-  // left, so it cannot be mistaken for removing one server; and when the
-  // servers cannot be read or removed, so the connection can still end.
-  const offersDisconnect = loadError || removeFailed || (servers !== null && listed.length === 0);
-
   return (
     <div className="flex flex-col gap-4">
       {cards}
@@ -225,17 +218,28 @@ export function DiscordAppView({ intro, onDisconnect, disconnecting }: Connected
         {t("channels.discordApp.add")}
       </Button>
       {intro}
-      {offersDisconnect && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2 self-start text-muted-foreground"
-          onClick={onDisconnect}
-          disabled={disconnecting}
-        >
-          {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
-        </Button>
-      )}
+      {/* Ends the whole connection, so it stays quiet at the very end. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="-ml-2 self-start text-muted-foreground"
+        onClick={() => setConfirmingDisconnect(true)}
+        disabled={disconnecting}
+      >
+        {disconnecting ? t("common.disconnecting") : t("channels.discordApp.disconnect")}
+      </Button>
+      <RomeConfirmDialog
+        open={confirmingDisconnect}
+        destructive
+        title={t("channels.discordApp.disconnectConfirmTitle")}
+        description={t("channels.discordApp.disconnectConfirmBody")}
+        confirmLabel={t("common.disconnect")}
+        onCancel={() => setConfirmingDisconnect(false)}
+        onConfirm={() => {
+          setConfirmingDisconnect(false);
+          disconnect();
+        }}
+      />
       <RomeConfirmDialog
         open={confirming !== null}
         destructive

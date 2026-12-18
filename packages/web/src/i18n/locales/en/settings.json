@@ -701,7 +701,9 @@
       "removeNamed": "Remove {{name}}",
       "removeConfirmTitle": "Remove Rome from {{name}}?",
       "removeConfirmBody": "Rome stops answering in this server. Direct messages to Rome keep working.",
-      "disconnect": "Disconnect Discord"
+      "disconnect": "Disconnect Discord",
+      "disconnectConfirmTitle": "Disconnect Discord?",
+      "disconnectConfirmBody": "Rome leaves all of its servers and stops answering there, and direct messages to Rome on Discord stop too. If you connect it again, it starts with no chats."
     },
     "community": {
       "trust": {

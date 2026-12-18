@@ -44,7 +44,7 @@ function answering(handlers: Record<string, () => Response>) {
   return calls;
 }
 
-const section = (onDisconnect = () => {}) =>
+const section = (disconnect = () => {}) =>
   render(
     <DiscordAppView
       slot={{
@@ -59,8 +59,8 @@ const section = (onDisconnect = () => {}) =>
         link: null,
       }}
       intro={<p>What it lets the agent do</p>}
-      onDisconnect={onDisconnect}
-      disconnect={() => {}}
+      onDisconnect={() => {}}
+      disconnect={disconnect}
       disconnecting={false}
     />,
   );
@@ -103,7 +103,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
 }
 
 describe("the servers Rome's Discord bot was added to", () => {
-  it("draws one card per server and Add to server, then what it lets the agent do, and no Disconnect Discord", async () => {
+  it("draws one card per server and Add to server, then what it lets the agent do, and Disconnect Discord last", async () => {
     const calls = answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
@@ -117,8 +117,9 @@ describe("the servers Rome's Discord bot was added to", () => {
     const intro = screen.getByText("This connection lets your agent");
     expect(before(card, add)).toBe(true);
     expect(before(add, intro)).toBe(true);
-    // With a server left, nothing on the page ends the whole connection.
-    expect(screen.queryByRole("button", { name: "Disconnect Discord" })).toBeNull();
+    // Ending the whole connection is always there, last.
+    const disconnect = screen.getByRole("button", { name: "Disconnect Discord" });
+    expect(before(intro, disconnect)).toBe(true);
     expect(screen.queryByText("Your account")).toBeNull();
     expect(calls).not.toContain("GET /api/connections/discord-app/team");
   });
@@ -159,13 +160,28 @@ describe("the servers Rome's Discord bot was added to", () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json({ servers: [], users: [] }),
     });
-    const onDisconnect = rs.fn();
-    section(onDisconnect);
+    const disconnect = rs.fn();
+    section(disconnect);
     expect(await screen.findByText(/Add Rome to a server to @mention it/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
-    expect(onDisconnect).not.toHaveBeenCalled();
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it("disconnects Discord only once the guardian confirms that the bot leaves every server", async () => {
+    answering({
+      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+    });
+    const disconnect = rs.fn();
+    section(disconnect);
+    await cardOf("Ray's Lab");
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Discord" }));
-    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Disconnect Discord?")).toBeTruthy();
+    expect(within(dialog).getByText(/leaves all of its servers/)).toBeTruthy();
+    expect(within(dialog).getByText(/direct messages to Rome on Discord stop too/)).toBeTruthy();
+    expect(disconnect).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
   it("says when the list cannot be read, with a way to try again", async () => {
@@ -175,58 +191,7 @@ describe("the servers Rome's Discord bot was added to", () => {
     section();
     expect(await screen.findByText("Couldn't load your servers.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-    // With the servers unknown, the connection can still end.
     expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
-  });
-
-  it("offers Disconnect Discord once removing a server failed", async () => {
-    answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
-      "DELETE /api/connections/discord-app/servers/5": () => new Response(null, { status: 502 }),
-    });
-    section();
-    fireEvent.click(
-      within(await cardOf("Ray's Lab")).getByRole("button", { name: "Remove Ray's Lab" }),
-    );
-    expect(screen.queryByRole("button", { name: "Disconnect Discord" })).toBeNull();
-    fireEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }),
-    );
-    expect(await screen.findByText("Couldn't remove Ray's Lab. Try again.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
-  });
-
-  it("hides Disconnect Discord again once a Remove that failed goes through", async () => {
-    let refuse = true;
-    const servers = () =>
-      Response.json({
-        servers: [
-          ...LISTED.servers,
-          { serverId: "6", serverName: "Weekend Hikes", serverIcon: null, createdAt: 3 },
-        ].filter((server) => refuse || server.serverId !== "5"),
-        users: [],
-      });
-    answering({
-      "GET /api/connections/discord-app/servers": servers,
-      "DELETE /api/connections/discord-app/servers/5": () =>
-        refuse ? new Response(null, { status: 502 }) : Response.json({ removed: true, left: true }),
-    });
-    section();
-    const removeRaysLab = async () => {
-      fireEvent.click(
-        within(await cardOf("Ray's Lab")).getByRole("button", { name: "Remove Ray's Lab" }),
-      );
-      fireEvent.click(
-        within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }),
-      );
-    };
-    await removeRaysLab();
-    expect(await screen.findByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
-    refuse = false;
-    await removeRaysLab();
-    await waitFor(() => expect(screen.queryByText("Ray's Lab")).toBeNull());
-    expect(screen.getByText("Weekend Hikes")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Disconnect Discord" })).toBeNull();
   });
 
   it("opens Discord's page for Add to server in a new tab", async () => {
