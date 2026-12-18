@@ -115,6 +115,11 @@ describe("a chat on a connection on the chat routes", () => {
       unread: false,
     });
     expect(mark).not.toHaveBeenCalled();
+    // Nor does any other answer about it, such as its pin's.
+    await deps.webchatRepo.addBackendMessage(chatId, "turn-1", [{ type: "text", content: "Hi." }]);
+    await expect(
+      (await request(guardian, at("/pin"), json("PATCH", { pinned: true }))).json(),
+    ).resolves.toMatchObject({ lastSeenActivityAt: null, unread: false });
   });
 
   it("reads as a topic chat, a channel and a platform thread in it alike", async () => {

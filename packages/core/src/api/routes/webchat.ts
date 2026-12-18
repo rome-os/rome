@@ -3497,9 +3497,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ? {
             name: onConnection.chat.name,
             connection: connectionOf(onConnection.chat),
-            // No read mark, so no client draws a "New messages" line in it.
-            lastSeenActivityAt: null,
-            unread: false,
             // Whether the caller keeps the chat: its pin.
             // Its Settings are anyone's who opens them (`canChange`).
             canChangeSettings: onConnection.chat.owner === (await currentChatOwner()),
