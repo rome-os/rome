@@ -82,6 +82,20 @@ class NewTopicStartTest {
     private val website = WorkingFolder.project("website")
     private val mac = WorkingFolder.device("mac-1", "MacBook", "/Users/ada/rome")
 
+    @Test fun aNewTopicChatIsInWhatTheNextLaunchShows() = runBlocking {
+        val transcripts = TranscriptCache(File(dir, "Transcripts"), "rome", scope)
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+        val space = Workspace("Test", api, scope, drafts = drafts(), transcripts = transcripts)
+        space.load()
+        space.newChat()
+        space.current.value!!.send("Plan the trip")
+        waitFor { sendsTo("topic-1").isNotEmpty() }
+        // No read of the chat list since: the launch record has it all the same.
+        TranscriptCache.settle()
+        assertEquals(listOf("main", "topic-1"), TranscriptCache(File(dir, "Transcripts"), "rome", scope).launch()!!.chats.map { it.id })
+        space.close()
+    }
+
     @Test fun aBlankTopicChatStartsInItsPickedFoldersAndAppThenForgetsThem() = runBlocking {
         val space = workspace()
         space.load()
@@ -152,6 +166,8 @@ class NewTopicStartTest {
         space.close()
         // Opened again, as after a restart: the blank page still has them.
         val again = workspace(drafts())
+        // As every open does: what the phone kept first, then the reads.
+        again.restore()
         again.load()
         assertEquals(listOf(website), again.newFolders.value)
         again.close()

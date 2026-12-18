@@ -34,8 +34,6 @@ class Workspace(
     val name: String,
     val api: InstanceApi,
     private val scope: CoroutineScope,
-    /** Whether this Rome takes dictation: the composer shows its microphone. */
-    val voiceInput: Boolean = false,
     /** Something covers the chats from the start (the Rome's update check): nothing is read until [cover] lifts it. */
     covered: Boolean = false,
     /** Each chat's draft, kept on this phone. */
@@ -44,6 +42,10 @@ class Workspace(
     private val transcripts: TranscriptCache? = null,
 ) {
     val live = LiveEvents(api, scope)
+
+    private val _voiceInput = MutableStateFlow(false)
+    /** Whether this Rome takes dictation: the composer shows its microphone. */
+    val voiceInput: StateFlow<Boolean> = _voiceInput.asStateFlow()
 
     private val _chats = MutableStateFlow<List<ConciergeChat>>(emptyList())
     /** The main Chat first, then the topic chats in the order Rome lists them, pinned first. */
@@ -123,13 +125,36 @@ class Workspace(
     private val _outputs = MutableStateFlow<OutputsStore?>(null)
     val outputs: StateFlow<OutputsStore?> = _outputs.asStateFlow()
 
+    /**
+     * Shows what this phone kept from the Rome's last open (its chats, its agent's name, whether it
+     * takes dictation), before anything is read. Returns the main Chat's id; null when nothing was kept.
+     */
+    suspend fun restore(): String? {
+        // The folders a new topic chat's blank page picked, before a first send can start one.
+        drafts?.newTopicFolders()?.let { if (_newFolders.value.isEmpty()) _newFolders.value = it }
+        val kept = transcripts?.launch() ?: return null
+        restored = true
+        if (_chats.value.isEmpty()) setChats(kept.chats)
+        if (_agentName.value == null) _agentName.value = kept.agentName
+        _voiceInput.value = kept.voiceInput
+        return kept.mainChat
+    }
+
+    /** The chats were read from the server at least once. */
+    private var loaded = false
+
+    /** The chats shown came from what the phone kept, before any read. */
+    private var restored = false
+
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
-        setChats(api.conciergeChats())
-        _chats.value.firstOrNull { it.main }?.let { main ->
-            transcripts?.setMainChat(main.id)
-            if (_current.value == null) open(main.id)
-        }
+        val chats = api.conciergeChats()
+        // Closed while it read (another Rome opened, a sign-out): nothing starts.
+        if (closed) return
+        setChats(chats)
+        loaded = true
+        keepLaunch()
+        if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
         live.subscribe(LiveTopic.STATUS) { event ->
             when (event) {
                 // A chat started or stopped: a task card's state may have changed. A turn that ended
@@ -139,7 +164,10 @@ class Workspace(
                     readSessions()
                     if (!event.running && event.sessionId != _current.value?.sessionId && _chats.value.any { it.id == event.sessionId }) refreshChats()
                 }
-                is LiveEvent.AgentName -> _agentName.value = event.name
+                is LiveEvent.AgentName -> {
+                    _agentName.value = event.name
+                    keepLaunch()
+                }
                 LiveEvent.Reconnected -> {
                     readSessions()
                     readAgentName()
@@ -152,13 +180,33 @@ class Workspace(
         }
         readSessions()
         readAgentName()
+        readVoiceInput()
         refreshArchived()
         scope.launch { runCatching { api.account() }.onSuccess { _account.value = it } }
-        drafts?.newTopicFolders()?.let { if (_newFolders.value.isEmpty()) _newFolders.value = it }
     }
 
     /** Reads the chat list again; returns the read. */
-    fun refreshChats(): Job = scope.launch { runCatching { setChats(api.conciergeChats()) } }
+    fun refreshChats(): Job = scope.launch {
+        runCatching { api.conciergeChats() }.onSuccess {
+            setChats(it)
+            keepLaunch()
+        }
+    }
+
+    private fun readVoiceInput() {
+        scope.launch {
+            runCatching { api.voiceInput().available }.onSuccess {
+                _voiceInput.value = it
+                keepLaunch()
+            }
+        }
+    }
+
+    /** Keeps what was read, for the next launch to show before it reads again. Only a workspace that showed chats keeps. */
+    private fun keepLaunch() {
+        if (!loaded && !restored) return
+        transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value))
+    }
 
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
@@ -201,6 +249,8 @@ class Workspace(
         if (folders.isNotEmpty() && _newFolders.value == folders) pickNewFolders(emptyList())
         if (_newApp.value == app) _newApp.value = null
         setChats(TopicList.added(_chats.value, chat))
+        // The next launch, offline too, lists it.
+        keepLaunch()
         val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts)
         if (_current.value === blank) show(store, empty = true)
         return store
@@ -446,8 +496,15 @@ class Workspace(
     }
 
     /** What archiving or deleting a topic chat would move or stop; null when it cannot be read within 3 s, and then it moves. */
-    suspend fun topicWork(chatId: String): ConciergeChatWork? =
-        withTimeoutOrNull(3_000) { runCatching { api.chatWork(chatId) }.getOrNull() }
+    suspend fun topicWork(chatId: String): ConciergeChatWork? {
+        // The clock starts once the Rome may be asked: a preview's session waits for its open.
+        try {
+            api.session.ready()
+        } catch (_: java.io.IOException) {
+            return null
+        }
+        return withTimeoutOrNull(3_000) { runCatching { api.chatWork(chatId) }.getOrNull() }
+    }
 
     /** Archives a topic chat; it leaves the list for Archived. Returns whether the server took it. */
     suspend fun archiveTopic(chatId: String, stoppingWork: Boolean): Boolean {
@@ -480,10 +537,15 @@ class Workspace(
     /** A topic chat archived or deleted: it leaves the list, and when it is on screen, the main Chat shows. */
     private fun dropTopic(chatId: String) {
         _chats.value = _chats.value.filter { it.id != chatId }
+        // The next launch, offline too, no longer lists it.
+        keepLaunch()
         if (_current.value?.sessionId == chatId) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
     }
 
+    private var closed = false
+
     fun close() {
+        closed = true
         _chatGptLogin.value?.cancel()
         _claudeLogin.value?.stop()
         connections.stop()
@@ -498,7 +560,12 @@ class Workspace(
     }
 
     private fun readAgentName() {
-        scope.launch { runCatching { api.agentName() }.onSuccess { _agentName.value = it } }
+        scope.launch {
+            runCatching { api.agentName() }.onSuccess {
+                _agentName.value = it
+                keepLaunch()
+            }
+        }
     }
 
     /** Keeps the newest activity of a chat: an older event arriving late changes nothing. */

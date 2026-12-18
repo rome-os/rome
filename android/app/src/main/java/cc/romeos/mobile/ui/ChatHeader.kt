@@ -130,6 +130,8 @@ fun FloatingChatHeader(
     menuDot: Boolean = false,
     /** The chat's Settings, in the overflow menu; null while the chat has none to show (a blank new chat). */
     onSettings: (() -> Unit)? = null,
+    /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
+    opening: Boolean = false,
 ) {
     val page = MaterialTheme.colorScheme.background
     Box(
@@ -153,8 +155,12 @@ fun FloatingChatHeader(
                 val label = stringResource(R.string.open_menu)
                 val unread = stringResource(R.string.unread_elsewhere)
                 GlassCircleButton(onClick = onMenu, label = if (menuDot) "$label, $unread" else label) {
-                    BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
-                        Icon(RomeIcons.Menu, contentDescription = null)
+                    if (opening) {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        BadgedBox(badge = { if (menuDot) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
+                            Icon(RomeIcons.Menu, contentDescription = null)
+                        }
                     }
                 }
             }

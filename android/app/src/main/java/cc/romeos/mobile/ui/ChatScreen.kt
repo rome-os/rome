@@ -91,6 +91,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 /** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
 fun ChatShell(workspace: Workspace, app: AppModel) {
+    // What this phone kept, shown while the Rome opens: readable, its requests waiting for the open.
+    val opening = app.preview.collectAsStateWithLifecycle().value === workspace
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val store by workspace.current.collectAsStateWithLifecycle()
     val task by workspace.task.collectAsStateWithLifecycle()
@@ -214,6 +216,7 @@ fun ChatShell(workspace: Workspace, app: AppModel) {
                                                     modifier = modifier,
                                                     menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
                                                     onSettings = if (current.blank || chat?.archived == true) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                    opening = opening,
                                                 )
                                             },
                                             // Once, over the composer of the chat in front: a background upgrade just landed.

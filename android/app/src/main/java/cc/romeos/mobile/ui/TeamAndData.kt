@@ -181,7 +181,7 @@ internal fun AiDataPage(workspace: Workspace) {
  * iOS's card is not here.
  */
 @Composable
-internal fun AiDataSharingBody(workspace: Workspace, voice: Boolean = workspace.voiceInput) {
+internal fun AiDataSharingBody(workspace: Workspace, voice: Boolean = workspace.voiceInput.collectAsStateWithLifecycle().value) {
     val ai by workspace.aiModel.state.collectAsStateWithLifecycle()
     var voiceInfo by remember { mutableStateOf<VoiceInputInfo?>(null) }
     val context = LocalContext.current

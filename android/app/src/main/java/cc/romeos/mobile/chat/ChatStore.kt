@@ -243,6 +243,12 @@ class ChatStore(
         openFetched = false
         openedThrough = Long.MIN_VALUE
         openRead = scope.launch {
+            // The wait starts once the Rome may be asked: a preview's session holds requests until its open.
+            try {
+                api.session.ready()
+            } catch (_: java.io.IOException) {
+                // Not opened after all: the read below fails as offline.
+            }
             val mark = withTimeoutOrNull(readMarkWait) { runCatching { api.readMark(sessionId) }.getOrNull() }
             openMark = mark?.let(UnreadAtOpen::second)
             settleUnread()
@@ -745,6 +751,8 @@ class ChatStore(
 
     private fun markRead() {
         if (readsHeld || blank) return
+        // A Concierge chat is read only while it is open: a page landing after it closed marks nothing.
+        if (concierge && openRead == null) return
         // A read before the open's read mark is known would erase it.
         val waiting = openRead
         scope.launch {

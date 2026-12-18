@@ -63,20 +63,25 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
     CompositionLocalProvider(LocalWide provides windowIsWide()) {
         Box(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                when (val current = phase) {
+                // The Rome open, or, while it opens, what this phone kept of it: one place, so the
+                // preview becomes the open Rome with its scroll, drafts and chat on screen as they are.
+                val preview by model.preview.collectAsStateWithLifecycle()
+                val shown = (phase as? Phase.Ready)?.workspace ?: preview?.takeIf { phase == Phase.Starting || phase == Phase.Connecting }
+                if (shown != null) {
+                    // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
+                    val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
+                    AnimatedContent(targetState = agreed, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "ai-consent") { given ->
+                        if (given) PictureViewerHost { ChatShell(shown, app = model) } else AiConsentPage(shown, model)
+                    }
+                } else when (val current = phase) {
                     Phase.Starting, Phase.Connecting -> Opening()
                     is Phase.SignedOut -> SignIn(error = current.error, busy = false, onSignIn = onSignIn)
                     Phase.SigningIn -> SignIn(error = null, busy = true, onSignIn = onSignIn)
                     is Phase.Choosing -> Instances(current, onOpen = model::open, onSignOut = model::signOut)
                     is Phase.NoRome -> NoRomePage(current, model)
                     is Phase.Failed -> Notice(title = errorText(current.error), detail = null, onRetry = model::retry, onSignOut = model::signOut)
-                    is Phase.Ready -> {
-                        // Before Chat, once per account: nothing reaches the AI companies until the guardian agrees.
-                        val agreed by model.aiConsent.given.collectAsStateWithLifecycle()
-                        AnimatedContent(targetState = agreed, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "ai-consent") { shown ->
-                            if (shown) PictureViewerHost { ChatShell(current.workspace, app = model) } else AiConsentPage(current.workspace, model)
-                        }
-                    }
+                    // Drawn above, as `shown`.
+                    is Phase.Ready -> Unit
                 }
             }
             // The Rome's update page: over everything, with no way past it but updating (or switching Rome, or signing out).

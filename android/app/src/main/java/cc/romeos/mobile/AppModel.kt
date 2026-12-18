@@ -16,6 +16,7 @@ import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.TranscriptCache
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.CloudInstance
 import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
@@ -36,11 +37,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,10 +112,30 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val _phase = MutableStateFlow<Phase>(Phase.Starting)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
-    /** The last Rome opened; the next start opens it again. */
+    /** The last Rome opened; the next start opens it again, and shows what was kept of it meanwhile. */
+    private val lastOpened = LastInstance(store)
     private var lastInstanceId: String?
-        get() = store.get(KEY_LAST_INSTANCE)
-        set(value) = store.set(KEY_LAST_INSTANCE, value)
+        get() = lastOpened.id
+        set(value) {
+            lastOpened.id = value
+        }
+
+    private val _preview = MutableStateFlow<Workspace?>(null)
+    /**
+     * What was kept of the Rome opened last, shown while the open runs (Starting, Connecting): the
+     * chats, their messages and drafts read and written on the phone, and every request to the
+     * Rome held by its session until the open picks this Rome ([start]) or drops it.
+     */
+    val preview: StateFlow<Workspace?> = _preview.asStateFlow()
+
+    /** The Rome the preview shows, by id. */
+    private var previewOf: String? = null
+
+    /** The app is in front: an open retried while a preview shows waits for it. */
+    private val front = MutableStateFlow(true)
+
+    /** Failed opens in a row while a preview shows; the next retry waits longer. */
+    private var retries = 0
 
     /** Each chat's draft, by Rome; never backed up. Restored pictures are copied to `draftPictures` to be drawn. */
     private val draftRoot = File(application.noBackupFilesDir, "Drafts")
@@ -205,7 +228,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .collect { covered -> (_phase.value as? Phase.Ready)?.workspace?.cover(covered) }
         }
-        if (auth.hasCredential) loadInstances() else _phase.value = Phase.SignedOut()
+        // The preview goes once the open decides on anything but its Rome.
+        viewModelScope.launch {
+            _phase.collect { phase ->
+                val held = _preview.value ?: return@collect
+                if (phase == Phase.Starting || phase == Phase.Connecting) return@collect
+                if (phase is Phase.Ready && phase.workspace === held) _preview.value = null else dropPreview()
+            }
+        }
+        if (auth.hasCredential) {
+            // The preview first (a disk read), so the open knows it shows one when it fails offline.
+            viewModelScope.launch {
+                showPreview()
+                // Unless something else opened meanwhile (a sign-in's callback, a debug build's local Rome).
+                if (_phase.value == Phase.Starting) loadInstances()
+            }
+        } else {
+            _phase.value = Phase.SignedOut()
+        }
         update?.checkAtStart()
     }
 
@@ -230,6 +270,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // A new sign-in may be another account's: nothing of the last one stays. That
                 // includes the AI data consent, as on iOS: a sign-in Rome Cloud ended with a 401
                 // never went through signOut().
+                dropPreview()
+                lastOpened.forget()
                 forgetAccountFiles()
                 aiConsent.forget()
                 loadInstances()
@@ -253,6 +295,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // The consent was this account's: the next one agrees again.
         aiConsent.forget()
         local = null
+        // Its writes land before the wipe; and at once, not with the store's wipe after Rome Cloud answers.
+        dropPreview()
+        lastOpened.forget()
         forgetAccountFiles()
         _phase.value = Phase.SignedOut()
         viewModelScope.launch { auth.signOut() }
@@ -287,6 +332,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             val instances = try {
                 auth.listInstances()
             } catch (e: AuthException) {
+                if (e.error == AuthError.Network && retryOpen()) return@opening
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
                 return@opening
             }
@@ -312,12 +358,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Opens a Rome from Rome Cloud's list, or shows what the account waits on. */
     private fun take(instances: List<CloudInstance>) {
+        // The Rome opened last moved to another address: what was kept and typed for it (in the
+        // preview too, which closes first, so its writes land) goes along, before the sweep.
+        val record = lastOpened.record
+        val moved = record?.let { old -> instances.firstOrNull { it.id == old.id && hostOf(it.origin) != hostOf(old.origin) } }
+        if (record != null && moved != null) {
+            dropPreview()
+            DraftStore.moveInstance(draftRoot, draftsOf(record), draftsOf(moved))
+            TranscriptCache.moveInstance(transcriptRoot, draftsOf(record), draftsOf(moved))
+        }
         // Drafts of a Rome that is gone go with it.
         val hosts = instances.mapNotNull { hostOf(it.origin) }.toSet()
         DraftStore.removeInstances(draftRoot, keeping = hosts)
         TranscriptCache.removeInstances(transcriptRoot, keeping = hosts)
         // Down for the upgrade this phone started: its wait shows, and it opens once it runs.
-        instances.firstOrNull { it.id == lastInstanceId && !it.isRunning }?.let { if (waitForUpgrade(it)) return }
+        LastInstance.upgrading(instances, lastInstanceId)?.let { if (waitForUpgrade(it)) return }
         val running = instances.filter { it.isRunning && !it.isVisitor }
         val last = running.firstOrNull { it.id == lastInstanceId }
         when {
@@ -342,19 +397,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         opening {
             try {
                 val session = auth.session(instance)
-                val instanceSession = InstanceSession(instance.origin, session.token) {
-                    try {
-                        auth.session(instance, forceRefresh = true).token
-                    } catch (e: AuthException) {
-                        if (e.error == AuthError.CloudUnauthorized) withContext(Dispatchers.Main) { signOut() }
-                        null
-                    }
-                }
+                // The next launch shows what was kept of it from this record while it opens.
+                lastOpened.record = instance
                 reopen = { open(instance, keepUpdate = true) }
-                start(instance.name, instanceSession, drafts = hostOf(instance.origin) ?: instance.id, instanceId = instance.id)
+                start(instance.name, instanceSession(instance, session.token), drafts = draftsOf(instance), instanceId = instance.id)
             } catch (e: AuthException) {
                 // Mid-upgrade the Rome is down for a while: wait for it, and open it once it runs.
                 if (e.error == AuthError.InstanceNotReady && waitForUpgrade(instance)) return@opening
+                if (e.error == AuthError.Network && retryOpen()) return@opening
                 _phase.value = if (e.error == AuthError.CloudUnauthorized) Phase.SignedOut(e.error) else Phase.Failed(e.error)
             }
         }
@@ -363,7 +413,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Waits for `instance`, down for an upgrade this phone started; false when none is pending. */
     private fun waitForUpgrade(instance: CloudInstance): Boolean {
         val waiting = romeUpdate.waitWithoutInstance(instance.id) {
-            val running = runCatching { auth.listInstances() }.getOrNull()?.firstOrNull { it.id == instance.id && it.isRunning }
+            val running = runCatching { auth.listInstances() }.getOrNull()?.let { LastInstance.backFromUpgrade(it, instance.id) }
             // Single-flight: only from the waiting screen, and the next tick waits for this open,
             // session exchange included, so a slow Rome is never opened twice.
             if (running != null && romeUpdate.waitingInstanceId == instance.id && _phase.value is Phase.NoRome) {
@@ -417,23 +467,107 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // Workspace
 
-    /** `drafts`: the name the Rome's drafts and kept messages are kept under. `instanceId`: the name its update is kept under. */
-    private suspend fun start(name: String, session: InstanceSession, drafts: String, instanceId: String) {
-        closeWorkspace()
-        ImageAuth.session = session
+    /**
+     * `instance`'s session from `token`; a 401 asks Rome Cloud for a new one, and one Rome Cloud
+     * refuses signs out. `held`: a preview's, whose requests wait for [InstanceSession.open].
+     */
+    private fun instanceSession(instance: CloudInstance, token: String, held: Boolean = false) = InstanceSession(instance.origin, token, held = held) {
+        try {
+            auth.session(instance, forceRefresh = true).token
+        } catch (e: AuthException) {
+            if (e.error == AuthError.CloudUnauthorized) withContext(Dispatchers.Main) { signOut() }
+            null
+        }
+    }
+
+    private fun draftsOf(instance: CloudInstance) = hostOf(instance.origin) ?: instance.id
+
+    /** A Rome's workspace, with its drafts and kept chats. `drafts`: the name they are kept under. */
+    private fun newWorkspace(name: String, session: InstanceSession, drafts: String): Workspace {
         // The language the app's own strings resolved to, which a Traditional Chinese phone, with
         // no strings of its own, sees as English.
         val app = getApplication<Application>()
         val api = InstanceApi(session, language = { app.getString(R.string.instance_language) })
-        // The release is checked while Chat loads: a Rome below the app's minimum gets the update
-        // page instead of Chat, one only behind gets the drawer's row. A slow check holds the app
-        // only briefly: the page covers Chat when the answer comes.
-        viewModelScope.launch { romeUpdate.attach(api, instanceId) }
-        val voice = runCatching { api.voiceInput().available }.getOrDefault(false)
         val draftStore = DraftStore(draftRoot, drafts, viewModelScope, draftPictures)
         val transcripts = TranscriptCache(transcriptRoot, drafts, viewModelScope)
         // Nothing is marked read until the check says whether the update page covers Chat.
-        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice, drafts = draftStore, transcripts = transcripts, covered = true)
+        return Workspace(name, api, viewModelScope, drafts = draftStore, transcripts = transcripts, covered = true)
+    }
+
+    /**
+     * At launch, what was kept of the Rome opened last shows while the open runs: its chats and
+     * their kept messages, drafts and pictures in the cache, read and written on the phone. Its
+     * session is held: whatever it asks of the Rome waits, and goes once the open picks this Rome.
+     */
+    private suspend fun showPreview() {
+        val instance = lastOpened.cached() ?: return
+        val session = instanceSession(instance, token = "", held = true)
+        val workspace = newWorkspace(instance.name, session, draftsOf(instance))
+        val main = workspace.restore()
+        if (main != null) {
+            workspace.open(main)
+            // Only the disk is waited on, so the first frame has the chat's rows.
+            workspace.current.value?.cachedShown()
+        }
+        // Nothing kept, or the app went past the launch meanwhile (a sign-in callback, a local Rome).
+        if (main == null || _phase.value != Phase.Starting) {
+            workspace.close()
+            session.drop()
+            return
+        }
+        ImageAuth.session = session
+        previewOf = instance.id
+        _preview.value = workspace
+    }
+
+    /**
+     * The preview goes: the open picked another Rome, or something else to show. Its drafts are
+     * written first; then what waited for the Rome fails, and a send among it comes back as an
+     * unsent draft the next time its chat opens.
+     */
+    private fun dropPreview() {
+        val held = _preview.value ?: return
+        _preview.value = null
+        held.close()
+        held.api.session.drop()
+        if (ImageAuth.session === held.api.session) ImageAuth.session = null
+    }
+
+    /**
+     * Offline (or Rome Cloud busy) while a preview shows: no page changes, and the open is tried
+     * again a little later each time, once the app is in front. False with no preview: the error shows.
+     */
+    private fun retryOpen(): Boolean {
+        if (_preview.value == null) return false
+        val wait = RETRY_MILLIS[minOf(retries++, RETRY_MILLIS.lastIndex)]
+        opening {
+            delay(wait)
+            front.first { it }
+            loadInstances()
+        }
+        return true
+    }
+
+    /**
+     * Starts the Rome's workspace, and shows it. The preview of the same Rome is that workspace: its
+     * session opens, and what it held goes. `drafts`: the name the Rome's drafts and kept messages
+     * are kept under. `instanceId`: the name its update is kept under.
+     */
+    private suspend fun start(name: String, session: InstanceSession, drafts: String, instanceId: String) {
+        val held = _preview.value?.takeIf { previewOf == instanceId && it.api.session.origin == session.origin }
+        val workspace = if (held != null) {
+            held.api.session.open(session.token)
+            held
+        } else {
+            closeWorkspace()
+            dropPreview()
+            ImageAuth.session = session
+            newWorkspace(name, session, drafts).also { it.restore() }
+        }
+        // The release is checked while Chat loads: a Rome below the app's minimum gets the update
+        // page instead of Chat, one only behind gets the drawer's row. A slow check holds the app
+        // only briefly: the page covers Chat when the answer comes.
+        viewModelScope.launch { romeUpdate.attach(workspace.api, instanceId) }
         starting = workspace
         var shown = false
         try {
@@ -442,11 +576,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // Replaced meanwhile (a sign-out, another Rome, a reopen): this one never shows.
             currentCoroutineContext().ensureActive()
             workspace.cover(romeUpdate.status.value.blocking || !aiConsent.given.value)
+            retries = 0
             _phase.value = Phase.Ready(workspace)
             shown = true
             syncLanguage()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            // The Rome did not answer while its preview shows: tried again, the preview kept.
+            if (workspace === held && (e !is ApiException || e.status >= 500) && retryOpen()) {
+                shown = true
+                return
+            }
             // Restarting into the upgrade this phone started: it opens again once the upgrade lands.
             _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(Phase.NoRome.Wait.Updating) else Phase.Failed(null)
         } finally {
@@ -456,7 +596,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun foreground(on: Boolean) {
-        (_phase.value as? Phase.Ready)?.workspace?.foreground(on)
+        front.value = on
+        ((_phase.value as? Phase.Ready)?.workspace ?: _preview.value)?.foreground(on)
         if (!on) return
         update?.foreground()
         syncLanguage()
@@ -523,7 +664,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun hostOf(origin: String): String? = origin.toHttpUrlOrNull()?.host
 
     private companion object {
-        const val KEY_LAST_INSTANCE = "app.lastInstance"
+        /** How long an open waits before it tries again, offline while a preview shows: longer each time. */
+        val RETRY_MILLIS = longArrayOf(2_000, 4_000, 8_000, 16_000, 30_000)
         /** How long opening a Rome waits for the update check before Chat shows. */
         const val UPDATE_CHECK_HOLD_MILLIS = 1_000L
     }

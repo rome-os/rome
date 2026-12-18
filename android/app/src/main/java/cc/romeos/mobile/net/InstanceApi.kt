@@ -6,7 +6,9 @@ import cc.romeos.mobile.romeupdate.UpgradeStarted
 import cc.romeos.mobile.settings.LanguageSync
 import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -37,14 +40,46 @@ class ApiException(val status: Int, val body: String) : IOException("HTTP $statu
  * How the app reaches one instance: its origin, and the session cookie that
  * signs each request in. `renew` gets a fresh session after a 401 and says
  * whether it did; the request then runs once more.
+ *
+ * `held`: the launch shows what was kept of the Rome before its open has
+ * decided on it. Every request to the Rome (API, socket, pictures) waits at
+ * [gate] until [open] gives it the open's session, and fails if the Rome is
+ * not opened after all ([drop]). Nothing leaves the phone before.
  */
 class InstanceSession(
     val origin: String,
     @Volatile var token: String,
     val cookieName: String = GUARDIAN_COOKIE,
+    held: Boolean = false,
     val renew: suspend () -> String?,
 ) {
     private val renewing = Mutex()
+    private val opened = CompletableDeferred<Unit>().also { if (!held) it.complete(Unit) }
+    /** Requests pass [gate] untouched: the session was never held, or it opened. */
+    @Volatile private var free = !held
+
+    /** Returns once requests may go; throws when the Rome was not opened after all. */
+    suspend fun ready() = opened.await()
+
+    /** The open picked this Rome: what waits goes, signed with `token`. */
+    fun open(token: String) {
+        this.token = token
+        if (opened.complete(Unit)) free = true
+    }
+
+    /** The open picked something else: what waits fails, and nothing more goes. */
+    fun drop() {
+        opened.completeExceptionally(IOException("The Rome was not opened"))
+    }
+
+    /** Holds a request until [open], then signs it again with the session's token. */
+    val gate = Interceptor { chain ->
+        if (free) return@Interceptor chain.proceed(chain.request())
+        // Throws (an IOException, so the call fails as offline) once the session was dropped.
+        runBlocking { opened.await() }
+        val request = chain.request()
+        chain.proceed(if (request.header("Cookie") != null) request.newBuilder().header("Cookie", "$cookieName=$token").build() else request)
+    }
 
     /** A fresh token after `stale` was refused, shared by every request that saw the 401. */
     suspend fun renewed(stale: String): String? = renewing.withLock {
@@ -65,11 +100,14 @@ class InstanceSession(
  */
 class InstanceApi(
     val session: InstanceSession,
-    val http: OkHttpClient = Http.client,
+    client: OkHttpClient = Http.client,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
+
+    /** Every request to the Rome, the live socket's too, waits for a held session to open. */
+    val http: OkHttpClient = client.newBuilder().addInterceptor(session.gate).build()
 
     fun signed(builder: Request.Builder, token: String = session.token): Request.Builder =
         builder
