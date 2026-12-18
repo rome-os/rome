@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ElementPick
+import cc.romeos.mobile.chat.LinkTargets
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.chat.Position
@@ -223,7 +224,8 @@ fun AgentBubble(
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
     val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
-    val content = ImageAuth.absolute(row.text)
+    val absolute = ImageAuth.absolute(row.text)
+    val content = remember(absolute) { LinkTargets.prepare(absolute) }
     val openViewer = LocalPictureViewer.current
     val selection = LocalTextSelection.current
     val selecting = selection.isSelecting(row.key, row.text)

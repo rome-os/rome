@@ -902,6 +902,11 @@ final class DemoBackend: RomeBackend {
         }
     }
 
+    func grantVault(_ request: VaultGrant, pin: String) async throws {
+        guard VaultGrant.accepts(pin) else { throw VaultFailure.invalid }
+        try await resolveApproval(id: request.approvalId, approve: true)
+    }
+
     func resolveApproval(id: String, approve: Bool) async throws {
         try await pause(0.9)
         approvals[id] = ApprovalRecord(id: id, status: approve ? "approved" : "rejected", executionState: approve ? "running" : nil, resolvedAt: RomeDate.string(.now))
@@ -1084,7 +1089,7 @@ final class DemoBackend: RomeBackend {
                     return .object(fields)
                 }
                 messages[sessionId]?[index].content = json(settled)
-                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message)) }
+                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message, rewritten: true)) }
             }
         }
     }
@@ -2150,10 +2155,10 @@ final class DemoBackend: RomeBackend {
             ], at: at(11, 2), session: routine),
             // The AI tools card was answered on the web: its row says Done.
             parts([.object(["type": .string("interaction_result"), "toolUseId": .string("ai-1"), "output": .object(["connected": .bool(true)])])], at: at(11, 3), session: routine, role: "user"),
-            // A request for vault secrets: approved with the PIN, on the web only.
+            // A request for vault access with a six-digit demo PIN.
             parts([.object([
                 "type": .string("approval_card"), "approvalId": .string("ap-vault"), "actionName": .string(MessagePart.ApprovalPart.vaultApply), "status": .string("pending"),
-                "preview": .object(["kind": .string("secret_access"), "title": .string(demoText("使用保险库里的密钥", "Use a key from the vault")), "summary": .string(demoText("读取出版社后台的账号，查本周的新书目录", "Signs in to the publisher's portal to check this week's new titles")), "fields": .array([
+                "preview": .object(["kind": .string("secret_access"), "names": .array([.string("PUBLISHER_LOGIN")]), "ttlMinutes": .number(15), "title": .string(demoText("使用保险库里的密钥", "Use a key from the vault")), "summary": .string(demoText("读取出版社后台的账号，查本周的新书目录", "Signs in to the publisher's portal to check this week's new titles")), "fields": .array([
                     .object(["label": .string(demoText("密钥", "Key")), "value": .string("PUBLISHER_LOGIN")]),
                     .object(["label": .string(demoText("时长", "For")), "value": .string(demoText("15 分钟", "15 minutes"))]),
                 ])]),

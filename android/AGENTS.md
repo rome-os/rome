@@ -27,7 +27,7 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **The server sends every message list in its final order.** `ChatStore` never sorts: a page is held as it came, an older page goes above, and a live message goes last or replaces the held one with its id (`Transcript.mergeLatest`, `mergeLive`, `prepend`).
 
-**A stored `approval_card` part always says `pending`.** `ApprovalCard` reads `GET /approvals/:id` before it offers Approve and Reject.
+**An `approval_card` message changes as its action runs.** Use its non-pending status on a live edit or a page read. Older instances can leave a settled card marked `pending`, so read `GET /approvals/:id` before offering a decision. For `system:vault_apply`, send the PIN, names and duration to `POST /vault/grants`. Open the dashboard if the preview lacks the scope. Reject needs no PIN.
 
 **A task's question or approval in the Chat comes from its `task_chat` part's `card`, which the server fills on each read.** Only the newest card of a task takes an answer, and `chat_card_settled` makes the chat read its page again.
 
@@ -36,6 +36,10 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 **The task list writes its times as epoch milliseconds, the outputs list as ISO strings.** Read a task row's times with `millisOf`, which takes either; a row that fails to read drops alone, so a wrong type empties the list quietly.
 
 **A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` and its `terminalErrorCode`, `terminalErrorProvider` and `terminalErrorReason`, unless a stored error part of the same turn already says it or a later turn answered. A stored error that a model switch (`quota_switch`) follows draws nothing: the switch's line says it.
+
+**A provider failure card (`provider_failure`) stands for its turn.** The error part written beside it, the turn's failed-trace line and the failed mark on the guardian's message draw nothing; the card, its buttons and its settled line are the server's to decide (`chat/ProviderFailure.kt`). A press goes to `/ai-tools/provider-failures/<messageId>/…` and the card waits for the server to settle it.
+
+**A chat that does not follow the default ends with its hint** (`Row.PinnedHint`, "On ChatGPT · Back to default"). `ChatStore` adds it after the transcript's rows, so a list index still names one row; code that looks for the newest row skips it.
 
 **Android blurs nothing behind a view.** A see-through surface over the chat shows the chat sharp and, under it, its own shadow as a pale box. A control that floats over a page is a `GlassSurface` (`ui/Backdrop.kt`) inside `LocalBackdrop`, with the page a `backdropSource`: the page draws itself into a layer once more, and the control draws that layer blurred inside its shape. Android 11 and older cannot blur a layer, so there the control is opaque.
 

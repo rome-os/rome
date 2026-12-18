@@ -31,7 +31,7 @@ The native iOS app (SwiftUI, iOS 17). It is an Xcode project, not a pnpm workspa
 
 **A task's question or approval in the Chat is drawn from its part's `card`, never from the task chat.** The instance fills `card` into every `task_chat` part that shows one, each time it hands the message out, and `chat_card_settled` replaces it live (`TaskAskCard`). A part with no `card` (an older instance) draws as one quiet "no longer available" line; there is no paging fallback. Whether a card waits is read from the card alone: no `outcome`, not `expired`, not `closed` (`TaskAskCard.waits`); only the task's newest such card takes an answer (`TaskAskMode`). No task list is read for it. A task card's line says only Working or Needs you, from the chat list (`TaskChatsStore`).
 
-**A stored `approval_card` part always says `pending`.** Only `GET /approvals/:id` knows whether it was answered, so a card shows its buttons only after that record arrives.
+**A stored `approval_card` can still say `pending` after a decision on older instances.** Read `GET /approvals/:id` before offering a decision. For `system:vault_apply`, send the PIN, names and duration to `POST /vault/grants`. Open the dashboard if the preview lacks the scope. Reject needs no PIN.
 
 **Pushing a second task chat over the first reuses the same view.** Its `@State` store keeps the first chat. The route destination sets `.id(chatId)`.
 

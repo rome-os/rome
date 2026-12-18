@@ -2,8 +2,8 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.BuildConfig
 import cc.romeos.mobile.net.ApiException
-import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
@@ -11,6 +11,7 @@ import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.VaultGrant
 import cc.romeos.mobile.net.RoutineRef
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -50,6 +51,8 @@ data class ChatState(
     val retryFailures: Int = 0,
     val hasOlder: Boolean = false,
     val loadingOlder: Boolean = false,
+    /** A discarded page frees the list to check again whether it is still near the top. */
+    val olderPageResets: Int = 0,
     /** A turn runs: the composer offers Stop. */
     val running: Boolean = false,
     /** The running turn is writing its reply. */
@@ -68,10 +71,18 @@ data class ChatState(
     val startFailure: String? = null,
     /** What a failed start gave back to the blank page's composer, until the composer took it (`tookBack`). */
     val takenBack: Draft? = null,
+    /** The chat as the server shows it, for whether it follows the default. Null until read. */
+    val chat: ChatSession? = null,
+    /** "Back to default" is on its way. */
+    val followingDefault: Boolean = false,
+    /** Failure cards whose button the server is acting on, by message id: they show "Continuing…". */
+    val failurePending: Set<String> = emptySet(),
+    /** The button that failed on each card, by message id, until the next press. */
+    val failureErrors: Map<String, FailureAction> = emptyMap(),
 )
 
 /** What the notice over a chat says. */
-enum class ChatNotice { StopFailed }
+enum class ChatNotice { StopFailed, FollowDefaultFailed }
 
 /**
  * A file picked for the next message, with its local address for the bubble while it uploads.
@@ -228,6 +239,8 @@ class ChatStore(
     private fun cameIntoView() {
         shown = true
         beginOpen()
+        // A Concierge chat's open reads the chat with its read mark; a task chat reads it here.
+        if (!concierge && !blank) readChat()
         when {
             _state.value.loadError == LoadError.Failed && !_state.value.retrying -> retryLoad()
             // A read under way (the first, or Retry's) answers for the open; failing now, it waits for a retry.
@@ -296,8 +309,12 @@ class ChatStore(
             } catch (_: java.io.IOException) {
                 // Not opened after all: the read below fails as offline.
             }
-            val mark = withTimeoutOrNull(readMarkWait) { runCatching { api.readMark(sessionId) }.getOrNull() }
-            openMark = mark?.let(UnreadAtOpen::second)
+            // The one read of the chat at an open: its read mark, and whether it follows the default.
+            val chat = withTimeoutOrNull(readMarkWait) { runCatching { api.chatSession(sessionId) }.getOrNull() }
+            if (chat != null) publish { it.copy(chat = chat) }
+            // Too slow, or failed: whether the chat follows the default is read once more, so its hint still comes.
+            if (chat == null && _state.value.chat == null) readChat()
+            openMark = chat?.lastSeenActivityAt?.let(UnreadAtOpen::second)
             settleUnread()
         }
     }
@@ -396,7 +413,7 @@ class ChatStore(
         var stalled = 0
         while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
             val before = messages.size
-            loadOlderNow()
+            beginOlder()?.let { loadOlderNow(it) }
             if (messages.size == before) {
                 stalled += 1
                 delay(150)
@@ -481,27 +498,38 @@ class ChatStore(
     }
 
     fun loadOlder() {
-        if (cursor == null || _state.value.loadingOlder) return
-        _state.update { it.copy(loadingOlder = true) }
-        scope.launch { loadOlderNow(started = true) }
+        val before = beginOlder() ?: return
+        scope.launch { loadOlderNow(before) }
     }
 
-    private suspend fun loadOlderNow(started: Boolean = false) {
-        val before = cursor ?: return
-        if (!started) {
-            if (_state.value.loadingOlder) return
-            _state.update { it.copy(loadingOlder = true) }
-        }
+    private fun beginOlder(): String? {
+        val before = cursor ?: return null
+        if (_state.value.loadingOlder) return null
+        _state.update { it.copy(loadingOlder = true) }
+        return before
+    }
+
+    private suspend fun loadOlderNow(before: String) {
+        var applied = false
         try {
             val page = api.messages(sessionId, before = before)
+            // A refresh or a jump to a quote may have moved the start of the history.
+            if (cursor != before) return
             messages = Transcript.prepend(messages, page.messages)
             cursor = page.nextCursor
+            applied = true
+            summarizeUnread()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
-            // Cancelled too (the store stopped): the next read of older pages must not wait on this one.
-            summarizeUnread()
-            publish { it.copy(loadingOlder = false, hasOlder = cursor != null) }
+            val stale = !applied && cursor != before
+            publish {
+                it.copy(
+                    loadingOlder = false,
+                    hasOlder = cursor != null,
+                    olderPageResets = if (stale) it.olderPageResets + 1 else it.olderPageResets,
+                )
+            }
         }
     }
 
@@ -803,6 +831,64 @@ class ChatStore(
         }
     }
 
+    /** Reads whether the chat follows the default. A failed read keeps what shows. */
+    fun readChat() {
+        if (blank) return
+        scope.launch {
+            val chat = runCatching { api.chatSession(sessionId) }.getOrNull() ?: return@launch
+            publish { it.copy(chat = chat) }
+        }
+    }
+
+    /** "Back to default": the chat follows the default from its next turn. A failure says so over the chat, and the hint stays. */
+    fun followDefault() {
+        if (blank || _state.value.followingDefault) return
+        publish { it.copy(followingDefault = true) }
+        scope.launch {
+            try {
+                val chat = api.followDefault(sessionId)
+                publish { it.copy(chat = chat, followingDefault = false) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                publish { it.copy(followingDefault = false) }
+                say(ChatNotice.FollowDefaultFailed)
+            }
+        }
+    }
+
+    /**
+     * Runs a failure card's button on the server (iOS `TranscriptStore.send`), then reads the
+     * chat: the card settles once its turn runs again, and waits at most [failurePendingLimit]
+     * for that before its buttons come back. An option that no longer worked wrote a fresh card in
+     * its place, which the read shows, with no error.
+     */
+    fun pressFailure(action: FailureAction, messageId: String) {
+        if (blank || messageId in _state.value.failurePending) return
+        publish { it.copy(failurePending = it.failurePending + messageId, failureErrors = it.failureErrors - messageId) }
+        scope.launch {
+            val refreshed = try {
+                val change = action.switchBody
+                if (change != null) api.switchProviderFailure(messageId, change) else api.continueProviderFailure(messageId).let { false }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                publish { it.copy(failurePending = it.failurePending - messageId, failureErrors = it.failureErrors + (messageId to action)) }
+                return@launch
+            }
+            // A switch pins this chat, or lets it follow a new default: the chat is read again too.
+            refresh()
+            readChat()
+            if (refreshed) {
+                publish { it.copy(failurePending = it.failurePending - messageId) }
+                return@launch
+            }
+            delay(failurePendingLimit)
+            publish { it.copy(failurePending = it.failurePending - messageId) }
+        }
+    }
+
+    /** How long a pressed card waits for the server to settle it before its buttons come back. */
+    var failurePendingLimit = 60_000L
+
     private var noticeJob: Job? = null
 
     /** Shows `notice` over the chat for a few seconds. */
@@ -836,16 +922,18 @@ class ChatStore(
         }
     }
 
-    /** Approves or rejects, then reads the page again so the card shows the outcome. */
-    suspend fun resolveApproval(id: String, approve: Boolean): Boolean = owned { resolveApprovalNow(id, approve) }
+    private val approvals = mutableMapOf<String, Approval>()
+    private val reconnects = MutableStateFlow(0)
 
-    private suspend fun resolveApprovalNow(id: String, approve: Boolean): Boolean = try {
-        api.resolveApproval(id, approve)
-        refresh()
-        true
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        false
+    internal fun approval(id: String): Approval = approvals.getOrPut(id) {
+        Approval(scope, reconnects, { api.approval(id) }, { api.resolveApproval(id, it) }) {
+            if (!stopped) refresh()
+        }
+    }
+
+    internal fun grantVault(request: VaultGrant, pin: String) {
+        if (!VaultGrant.accepts(pin)) return
+        approval(request.approvalId).grant { api.grantVault(request, pin) }
     }
 
     private val _routineCards = MutableStateFlow(RoutineCards())
@@ -906,9 +994,6 @@ class ChatStore(
         }
     }
 
-    /** Whether an approval is answered; null when the instance cannot say now. */
-    suspend fun approval(id: String): ApprovalRecord? = runCatching { api.approval(id) }.getOrNull()
-
     /** A card's `bind`: a GET in the app's own API, as JSON. */
     suspend fun appRead(appId: String, path: String): JsonElement? =
         runCatching { RomeJson.parseToJsonElement(api.appCall(appId, path)) }.getOrNull()
@@ -936,16 +1021,17 @@ class ChatStore(
         when (event) {
             is LiveEvent.MessageInsert -> if (event.message.sessionId == sessionId) {
                 val held = messages.firstOrNull { it.id == event.message.id }
-                // A live insert leaves the marks out: keep the ones already known.
-                val message = event.message.copy(
-                    reaction = event.message.reaction ?: held?.reaction,
-                    status = event.message.status ?: held?.status,
-                )
+                val message = if (held == null) event.message else event.message.keepingMetadata(held)
+                // The reply chain may hold a message outside the chat's loaded pages.
+                val threadChanged = thread?.receive(message, rewritten = event.rewritten) == true
+                if (event.rewritten && held == null) {
+                    if (threadChanged) publish { it }
+                    return
+                }
                 messages = Transcript.mergeLive(messages, message)
-                thread?.receive(message)
                 val arrived = held == null && !message.isUser && !message.isTrace
                 publish { if (arrived) it.copy(arrivals = it.arrivals + 1) else it }
-                if (!message.isUser) markRead()
+                if (!event.rewritten && !message.isUser) markRead()
             }
             is LiveEvent.Writing -> if (event.sessionId == sessionId) publish { it.copy(writing = event.writing) }
             is LiveEvent.Running -> if (event.sessionId == sessionId) {
@@ -966,7 +1052,12 @@ class ChatStore(
             }
             // The server fills each task card's question or approval when it hands a page out.
             is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
-            LiveEvent.Reconnected -> refresh()
+            // A reconnect may follow a change of the default made elsewhere: whether the chat is pinned is read again too.
+            LiveEvent.Reconnected -> {
+                reconnects.value++
+                refresh()
+                readChat()
+            }
             else -> Unit
         }
     }
@@ -1008,7 +1099,12 @@ class ChatStore(
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
-        _state.update { change(it).copy(rows = rows, unread = unread, thread = threadView(rows)) }
+        _state.update { now ->
+            val next = change(now)
+            // A pinned chat always says so, in its last row, an empty one too.
+            val hint = PinnedHint.of(next.chat)?.let { listOf(Row.PinnedHint(it)) }.orEmpty()
+            next.copy(rows = rows + hint, unread = unread, thread = threadView(rows))
+        }
         // Only a shown chat is kept (never a live message alone over the kept copy), and never by a
         // store that left the screen, whose late read would write over the one that replaced it.
         if (cache != null && !blank && !stopped && _state.value.loaded && messages !== kept) {

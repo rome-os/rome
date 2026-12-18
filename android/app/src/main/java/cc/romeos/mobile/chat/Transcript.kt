@@ -6,6 +6,10 @@ import java.time.ZoneId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+/** A live update can omit the reply chain, reaction or status already known to the chat. */
+internal fun ChatMessage.keepingMetadata(held: ChatMessage): ChatMessage =
+    copy(chatThreadId = chatThreadId ?: held.chatThreadId, reaction = reaction ?: held.reaction, status = status ?: held.status)
+
 /** A message the guardian sent that is not stored yet, or that failed to go out. */
 data class PendingSend(
     val id: String,
@@ -60,8 +64,16 @@ sealed interface Row {
     ) : Row
     /** A failed turn, or an error a turn stored, with the next step the guardian has. */
     data class Error(override val key: String, val error: TurnError) : Row
-    /** A faint centered line: the chat moving to another model. */
-    data class Notice(override val key: String, val switch: ModelSwitch) : Row
+    /** A faint centered line: the chat moving to another model, or a failure card that settled. */
+    data class Notice(override val key: String, val text: Words) : Row
+    /** A turn whose provider could not run: what stopped and the ways forward. `messageId` holds the card. */
+    data class ProviderFailure(override val key: String, val part: ProviderFailurePart, val messageId: String) : Row
+    /** The main Chat's notice of the tasks one provider failure stopped, with their links. */
+    data class ProviderOutage(override val key: String, val part: ProviderOutagePart) : Row
+    /** The chat's last row while it does not follow the default: where it runs, and Back to default. */
+    data class PinnedHint(val hint: cc.romeos.mobile.chat.PinnedHint) : Row {
+        override val key = "pinned-hint"
+    }
     data class WebOnly(override val key: String) : Row
     /**
      * A task's card: its name, live state and a tap into its task chat. `card` is the question
@@ -106,10 +118,15 @@ object Transcript {
         unreadFrom: String? = null,
     ): List<Row> {
         val parsed = messages.map { Part.parse(it.content) }
+        // A provider failure card says why its turn did not run: no failed line, no failed send.
+        val cardedTurns = messages.indices
+            .filter { !messages[it].isTrace && parsed[it].any { p -> p is Part.ProviderFailure } }
+            .mapNotNull { messages[it].turnId }
+            .toSet()
         val storedErrors = messages.indices
             .filter { !messages[it].isTrace && parsed[it].any { p -> p is Part.Error } }
             .mapNotNull { messages[it].turnId }
-            .toSet()
+            .toSet() + cardedTurns
         val guardianTurns = messages.filter { it.isUser && !it.isAutomated }.mapNotNull { it.turnId }.toSet()
         val answers = answers(messages, parsed)
         // Whether a later message of another turn says something a guardian reads: the chat
@@ -156,6 +173,8 @@ object Transcript {
             if (at != null) lastAt = at
             if (message.id == unreadFrom) rows += Row.UnreadDivider
             val quote = parsed[index].firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
+            // A provider failure card takes the place of the error written beside it.
+            val carded = parsed[index].any { it is Part.ProviderFailure }
             var quoted = false
             for ((partIndex, part) in parsed[index].withIndex()) {
                 val key = "${message.id}:$partIndex"
@@ -165,13 +184,30 @@ object Transcript {
                         quoted = true
                         rows += if (message.isUser) {
                             val (text, uploads) = Upload.split(part.text)
-                            Row.UserText(key, message.id, text, uploads, sendState(message.inputState), if (concierge) mark(message) else null, shows)
+                            // A provider failure card says why its turn did not run: no failed send, no ⚠️.
+                            val carded = message.turnId in cardedTurns
+                            val state = if (carded) SendState.Sent else sendState(message.inputState)
+                            Row.UserText(key, message.id, text, uploads, state, if (concierge) mark(message, carded) else null, shows)
                         } else {
                             Row.AgentText(key, message.id, part.text, shows, Position.Single)
                         }
                     }
-                    is Part.Error -> rows += Row.Error(key, part.error)
-                    is Part.Notice -> rows += Row.Notice(key, part.switch)
+                    is Part.Error -> if (!carded) rows += Row.Error(key, part.error)
+                    is Part.Notice -> rows += Row.Notice(key, part.switch.words)
+                    is Part.ProviderFailure -> {
+                        val failure = part.part
+                        val resolved = failure.resolved
+                        when {
+                            failure.drawsNothing -> Unit
+                            resolved != null -> rows += Row.Notice(key, FailureCopy.resolved(resolved))
+                            else -> rows += Row.ProviderFailure(key, failure, message.id)
+                        }
+                    }
+                    is Part.ProviderOutage -> {
+                        val settled = part.part.settled
+                        // The notice's tasks ran again: whether each continued is theirs to say.
+                        rows += if (settled != null) Row.Notice(key, FailureCopy.resolved(settled.copy(continued = false))) else Row.ProviderOutage(key, part.part)
+                    }
                     is Part.TaskChat -> {
                         val latest = latestTaskCard[part.chatId] == key
                         rows += when (part.show) {
@@ -210,7 +246,7 @@ object Transcript {
             when (it) {
                 is Part.Text -> it.text.isNotBlank()
                 is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly -> true
-                is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden -> false
+                is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
             }
         }
 
@@ -284,9 +320,10 @@ object Transcript {
     }
 
     /** The Concierge's mark on a guardian message: a known status wins over its reaction. */
-    fun mark(message: ChatMessage): String? = when (message.status) {
-        "working" -> "👀"
-        "failed" -> "⚠️"
+    fun mark(message: ChatMessage, carded: Boolean = false): String? = when {
+        message.status == "working" -> "👀"
+        // A failure card of its turn says what went wrong: the ⚠️ would say it twice.
+        message.status == "failed" && !carded -> "⚠️"
         else -> message.reaction?.takeIf { it.isNotBlank() }
     }
 

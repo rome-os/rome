@@ -54,6 +54,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -393,6 +394,8 @@ fun ChatScreen(
                     ) {
                         // A new topic chat starts in the working folders, and with the app, picked here.
                         if (store.blank) NewTopicRow(workspace, state.startFailure)
+                        // A pinned chat always says so, an empty one too: its last row, as the transcript would have it.
+                        state.rows.firstNotNullOfOrNull { it as? TranscriptRow.PinnedHint }?.let { PinnedHintLine(it.hint, store, workspace) }
                     }
                     // The gliding rows draw over both lists, clipped to the transcript as the lists are.
                     state.loaded -> SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
@@ -417,6 +420,7 @@ fun ChatScreen(
                             side = side,
                             handoff = handoff,
                             covered = layer != null,
+                            showsHint = footer == null,
                         )
                         layer?.let { view ->
                             ThreadLayer(
@@ -585,15 +589,20 @@ private fun Transcript(
     bottom: Dp = 0.dp,
     /** Its padding on each side, which keeps its rows in the readable column. */
     side: Dp = Layout.PagePadding,
+    /** Whether the pinned-model hint shows: not over an archived chat's bar. */
+    showsHint: Boolean = true,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
-    LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
+    LaunchedEffect(nearTop, state.hasOlder, rows.size, state.olderPageResets) { if (nearTop && state.hasOlder) store.loadOlder() }
     // New rows at the bottom come into view while the list follows the newest row. The list
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
-    val bottomKey = rows.firstOrNull()?.key
-    LaunchedEffect(bottomKey) { if (scroll.following && !covered) list.animateScrollToItem(0) }
+    // The pinned-model hint stays the last row: the newest row above it is what came, and the hint
+    // coming or going is followed too.
+    val bottomKey = rows.firstOrNull { it !is TranscriptRow.PinnedHint }?.key
+    val hinted = rows.firstOrNull() is TranscriptRow.PinnedHint
+    LaunchedEffect(bottomKey, hinted) { if (scroll.following && !covered) list.animateScrollToItem(0) }
     // The rows the chat opens on lay out whole in its first frame, as on iOS. Parsed a few
     // frames later, as rows that come in afterwards are, the replies would first draw empty
     // and short, with more rows squeezed in between, and then grow and push them away.
@@ -616,7 +625,7 @@ private fun Transcript(
             val parseNow = remember { !opening.passed }
             Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
                 CompositionLocalProvider(LocalTranscriptList provides list) {
-                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
+                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow, showsHint = showsHint)
                 }
             }
         }
@@ -645,8 +654,15 @@ private fun TranscriptRowView(
     onQuote: ((String, String?, String) -> Unit)?,
     inLayer: Boolean = false,
     parseNow: Boolean = inLayer,
+    /** Whether the pinned-model hint shows: not in an archived chat, which reads only. */
+    showsHint: Boolean = true,
 ) {
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    fun openOnWeb() {
+        val main = workspace.chats.value.any { it.main && it.id == store.sessionId }
+        openInTab(context, approvalPage(workspace.api.originUrl, store.sessionId, main))
+    }
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
     when (row) {
         is TranscriptRow.Time -> TimeLine(row.at)
@@ -666,11 +682,15 @@ private fun TranscriptRowView(
             parseNow = parseNow,
         )
         is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)
-        is TranscriptRow.Notice -> NoticeLine(row.switch)
+        is TranscriptRow.Notice -> NoticeLine(row.text)
+        is TranscriptRow.ProviderFailure -> Box(card) { ProviderFailureCard(row.part, row.messageId, store, workspace) }
+        is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
+        // An archived chat reads only: no Back to default.
+        is TranscriptRow.PinnedHint -> if (showsHint) PinnedHintLine(row.hint, store, workspace)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web))
-        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) }) }
-        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, onOpen = { workspace.openTask(row.chatId) }) }
-        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store) }
+        is TranscriptRow.TaskCard -> Box(card) { TaskCard(row, sessions[row.chatId], store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.TaskAsk -> Box(card) { TaskAskRow(row, store, ::openOnWeb, onOpen = { workspace.openTask(row.chatId) }) }
+        is TranscriptRow.Approval -> Box(card) { ApprovalCard(row.part, store, ::openOnWeb) }
         is TranscriptRow.Widget -> Box(card) { WidgetRow(row, store) }
         is TranscriptRow.RoutineDraft -> Box(card) { RoutineDraftCard(row.part, store, workspace.api) }
         is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
@@ -680,7 +700,9 @@ private fun TranscriptRowView(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
-    TranscriptRow.UnreadDivider, is TranscriptRow.Notice -> 14.dp
+    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.ProviderOutage -> 14.dp
+    // Its own 48 dp target makes the room above it.
+    is TranscriptRow.PinnedHint -> 0.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

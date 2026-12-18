@@ -69,6 +69,14 @@ object TaskLinks {
         return strictDecode(href.substring(PREFIX.length))?.takeIf { it.isNotEmpty() }
     }
 
+    /** The href of a link to a task chat: its id percent-encoded as UTF-8 after [PREFIX], as iOS's `TaskLink.url` writes it. */
+    fun href(chatId: String): String = PREFIX + buildString {
+        for (byte in chatId.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            if (c.toChar().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-._~" }) append(c.toChar()) else append("%%%02X".format(c))
+        }
+    }
+
     /** The task chats a Markdown text links to. */
     fun ids(text: String): Set<String> {
         if (PREFIX !in text) return emptySet()
@@ -115,7 +123,9 @@ object ChatLinks {
      * on the instance's disk, absolute or `file://`, is the project or memory file it names, else
      * a file the phone cannot open.
      */
-    fun classify(link: String, origin: String?): ChatLink {
+    fun classify(destination: String, origin: String?): ChatLink {
+        // The Markdown renderer keeps the angle brackets in [name](<path>).
+        val link = destination.removeSurrounding("<", ">")
         // The Concierge's link to a task chat is no page: the task chat opens.
         TaskLinks.chatId(link)?.let { return ChatLink.Task(it) }
         val home = origin?.toHttpUrlOrNull()
@@ -200,8 +210,10 @@ object ChatLinks {
                 out.write(hex)
                 i += 3
             } else {
-                out.write(c.toString().toByteArray(Charsets.UTF_8))
-                i += 1
+                // Keep surrogate pairs together when a path mixes Unicode and percent escapes.
+                val end = value.indexOf('%', i + 1).takeIf { it >= 0 } ?: value.length
+                out.write(value.substring(i, end).toByteArray(Charsets.UTF_8))
+                i = end
             }
         }
         return out.toString(Charsets.UTF_8.name())
