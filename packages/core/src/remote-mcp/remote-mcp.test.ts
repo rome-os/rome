@@ -441,7 +441,8 @@ it("checks the issuer and requires an issuer-specific callback when unavailable"
 });
 
 it("surfaces a challenge on the first tool call without replaying it", async () => {
-  const { mcp, add, calls, publicTools, send } = fixture();
+  const { mcp, add, calls, publicTools, send, denyStream } = fixture();
+  denyStream();
   publicTools();
   await add({ kind: "oauth" });
   const server = mcp.list()[0]!;
@@ -589,7 +590,7 @@ it("stops an unauthorized notification GET before the SDK can start a refresh lo
     "code",
     "https://login.example",
   );
-  await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("failed"));
+  await rs.waitFor(() => expect(mcp.list()[0]?.status).toBe("ready"));
   expect(calls.filter((c) => c === "refused")).toHaveLength(1);
   expect(calls.filter((c) => c === "https://login.example")).toHaveLength(1);
   await mcp.remove(server.id);
@@ -666,4 +667,31 @@ it("requests consent for a wider scope without refreshing or replaying", async (
   expect(new URL(next.authorize!).searchParams.get("scope")).toContain("notes:write");
   expect(calls.filter((c) => c === "tools/call")).toHaveLength(1);
   expect(calls.filter((c) => c === "https://login.example")).toHaveLength(1);
+});
+
+it("requires issuer identification before consent for a pre-registered client", async () => {
+  const { add, noIssuer, mcp } = fixture();
+  noIssuer();
+  const response = await add({ kind: "oauth", clientId: "registered" });
+  expect(response.status).toBe(422);
+  expect(await response.json()).toEqual({ error: "issuer_required" });
+  expect(mcp.list()).toEqual([]);
+});
+
+it("returns the browser to a clean outcome page", async () => {
+  for (const ok of [true, false]) {
+    const { add, send, mcp } = fixture();
+    await add({ kind: "oauth", clientId: "registered" });
+    const state = new URL(mcp.list()[0]!.authorize!).searchParams.get("state");
+    const response = await send(
+      "/callback?iss=https://login.example&state=" + state + (ok ? "&code=x" : ""),
+      { headers: { accept: "text/html" } },
+    );
+    expect(response.status).toBe(303);
+    const path = ok ? "/authorized" : "/denied";
+    expect(response.headers.get("location")).toBe("/api/remote-mcp" + path);
+    expect(await (await send(path)).text()).toContain(
+      ok ? "Authorization complete" : "Authorization failed",
+    );
+  }
 });

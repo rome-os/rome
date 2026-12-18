@@ -110,6 +110,8 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 ### Accepted limits
 
+- **The gated remote MCP prototype keeps grants in memory.** Core discards them on restart. The experiment uses a private chat bridge and a separate connection list while we evaluate remote tool discovery. Before wider rollout or persistent storage, move grant ownership and reconnect into Connections and offer chat tools through the Apps action contract.
+
 - **The Slack kind keeps Slack's answer about an account for a few minutes.** Asking Slack for every message of every sender would run into Slack's limits. An account that was made a guest still belongs to the workspace for those minutes.
 - **A message may arrive twice.** A platform can send the same event again, and the repeat has the same id.
 - **A write to a device is lost when the device cannot be reached.** It is not kept for later. The agent says so, and the guardian asks again.
