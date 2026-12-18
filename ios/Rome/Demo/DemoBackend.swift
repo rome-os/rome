@@ -1084,7 +1084,7 @@ final class DemoBackend: RomeBackend {
                     return .object(fields)
                 }
                 messages[sessionId]?[index].content = json(settled)
-                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message)) }
+                if let message = messages[sessionId]?[index] { bus.emit(LiveTopic.chat(sessionId), .messageInsert(message, rewritten: true)) }
             }
         }
     }

@@ -35,6 +35,38 @@ class ThreadFocusTest {
         assertTrue(focus.hasNewer)
     }
 
+    @Test fun editsDuringTheFirstReadOnlyReplaceMessagesInTheWindow() {
+        val anchor = msg("anchor", "a")
+        val older = msg("older", "a").copy(reaction = "👍", status = "working")
+        val focus = ThreadFocus("anchor", "a", "a", "anchor:0", listOf(anchor))
+        focus.receive(msg("absent"), rewritten = true)
+        val revision = msg("older", text = "edited")
+        focus.receive(revision, rewritten = true)
+        focus.receive(msg("new", "a"))
+        val edited = msg("new", text = "updated")
+        focus.receive(edited, rewritten = true)
+        focus.hydrate(ThreadPage(listOf(older, anchor), hasOlder = false, hasNewer = false))
+        assertEquals(listOf(older.copy(content = revision.content), anchor, edited.copy(chatThreadId = "a")), focus.messages)
+        assertFalse(focus.receive(msg("missing"), rewritten = true))
+        assertTrue(focus.receive(msg("older", text = "again"), rewritten = true))
+        assertEquals("a", focus.messages.first().chatThreadId)
+        assertEquals("working", focus.messages.first().status)
+        assertEquals(listOf("older", "anchor", "new"), ids(focus))
+    }
+
+    @Test fun retryKeepsQueuedRepliesButReadsOldEditsAfresh() {
+        val anchor = msg("anchor", "a")
+        val focus = ThreadFocus("anchor", "a", "a", "anchor:0", listOf(anchor))
+        focus.receive(msg("older", text = "stale"), rewritten = true)
+        focus.receive(msg("new", "a"))
+        focus.failed()
+        focus.receive(msg("new", text = "updated"), rewritten = true)
+        focus.retry()
+        val latest = msg("older", "a", text = "latest")
+        focus.hydrate(ThreadPage(listOf(latest, anchor), hasOlder = false, hasNewer = false))
+        assertEquals(listOf(latest, anchor, msg("new", "a", text = "updated")), focus.messages)
+    }
+
     @Test fun aLiveMessageJoinsOnlyWhileTheWindowHoldsTheEnd() {
         val focus = ThreadFocus("b", "a", "a", "b:0", listOf(msg("a", "a"), msg("b", "a")))
         focus.hydrate(ThreadPage(listOf(msg("a", "a"), msg("b", "a")), hasOlder = false, hasNewer = true))

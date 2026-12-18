@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 @Suite struct ThreadFocusTests {
-    private func message(_ id: String, root: String = "root", text: String = "text", role: String = "assistant") -> ChatMessage {
+    private func message(_ id: String, root: String? = "root", text: String = "text", role: String = "assistant") -> ChatMessage {
         ChatMessage(id: id, sessionId: "concierge", role: role, content: text, createdAt: "2026-11-22T10:00:00Z", chatThreadId: root)
     }
 
@@ -180,6 +180,41 @@ import Testing
         for _ in 0..<30 { await Task.yield() }
         #expect(window.transcript.messages.map(\.id) == ["older", "m", "sent"])
         #expect(backend.threadReads.count == 2)
+    }
+
+    @Test func rewritesStayInTheWindowThatHoldsTheMessage() async throws {
+        let backend = FakeBackend()
+        backend.stored = [message("anchor")]
+        var older = message("older")
+        older.reaction = "👍"
+        older.status = "working"
+        backend.threadPages["open"] = ThreadPage(messages: [older, message("anchor")], hasOlder: false, hasNewer: false)
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        defer { store.stop() }
+        for _ in 0..<100 where !store.loaded { try await Task.sleep(for: .milliseconds(10)) }
+        let topic = LiveTopic.chat("concierge")
+        backend.duringThreadFetch = {
+            backend.bus.emit(topic, .messageInsert(self.message("absent", root: nil), rewritten: true))
+            backend.bus.emit(topic, .messageInsert(self.message("older", root: nil, text: "edited"), rewritten: true))
+            backend.bus.emit(topic, .messageInsert(self.message("new")))
+            backend.bus.emit(topic, .messageInsert(self.message("new", root: nil, text: "updated"), rewritten: true))
+        }
+        await store.openThread(from: "anchor", row: "anchor:0", original: "root")
+        let thread = try #require(store.threadFocus?.transcript)
+        #expect(thread.message("older")?.content == "edited")
+        #expect(thread.message("older")?.reaction == "👍")
+        #expect(thread.message("new")?.content == "updated")
+        backend.bus.emit(topic, .messageInsert(message("older", root: nil, text: "again"), rewritten: true))
+        backend.bus.emit(topic, .messageInsert(message("missing", root: nil), rewritten: true))
+        #expect(thread.message("older")?.content == "again")
+        #expect(thread.message("older")?.status == "working")
+        #expect(thread.message("older")?.chatThreadId == "root")
+        #expect(thread.message("new")?.chatThreadId == "root")
+        #expect(store.message("new")?.chatThreadId == "root")
+        #expect(thread.messages.map(\.id) == ["older", "anchor", "new"])
+        #expect(store.messages.map(\.id) == ["anchor", "new"])
+        #expect(store.arrivals == 1)
     }
 
     @Test func memoryIsVisibleBeforeReadAndHydrationKeepsLocalLiveRows() async {
@@ -358,6 +393,7 @@ import Testing
         #expect(focus.initial == .failed)
         focus.receive(message("m", text: "early edit"))
         focus.receive(message("late"))
+        focus.receive(message("late", root: nil, text: "updated"), rewritten: true)
         #expect(focus.transcript.message("m")?.content == "early edit" && focus.transcript.message("late") == nil)
         backend.threadError = nil
         backend.threadPages["open"] = ThreadPage(messages: [message("m", text: "newest")], hasOlder: false, hasNewer: false)
@@ -367,6 +403,8 @@ import Testing
         #expect(focus.transcript.message("m")?.content == "newest")
         // An arrival not drawn before the retry still joins at the newest end.
         #expect(focus.transcript.messages.map(\.id) == ["m", "late"])
+        #expect(focus.transcript.message("late")?.content == "updated")
+        #expect(focus.transcript.message("late")?.chatThreadId == "root")
     }
 
     @Test func shareFromAFocusedRowClosesTheChainAndPicksTheRowsTurn() async {

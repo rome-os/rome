@@ -18,7 +18,7 @@ final class ThreadFocus {
     private(set) var hasNewer: Bool
     private(set) var loading = false
     private(set) var initial: Initial?
-    @ObservationIgnored private var updates: [ChatMessage] = []
+    @ObservationIgnored private var updates: [(message: ChatMessage, rewritten: Bool)] = []
     private var fetchedThrough: String?
     private var reconcilePending = false
     @ObservationIgnored private let backend: RomeBackend
@@ -55,9 +55,12 @@ final class ThreadFocus {
         let split = anchor.flatMap { anchor in held.firstIndex { $0.id == anchor.id } } ?? 0
         var merged = held[..<split].filter { !ids.contains($0.id) } + page.messages + held[split...].filter { !ids.contains($0.id) }
         // Live edits made after this read began win over its older snapshot.
-        for message in updates {
-            if let at = merged.firstIndex(where: { $0.id == message.id }) { merged[at] = message }
-            else if !page.hasNewer { merged.append(message) }
+        for (message, rewritten) in updates {
+            if let at = merged.firstIndex(where: { $0.id == message.id }) {
+                merged[at] = rewritten ? message.keepingMetadata(from: merged[at]) : message
+            } else if !rewritten, !page.hasNewer {
+                merged.append(message)
+            }
         }
         root = page.messages.first(where: { $0.id == self.anchor })?.chatThreadId ?? root
         hasOlder = page.hasOlder
@@ -79,7 +82,7 @@ final class ThreadFocus {
     func retry() {
         initial = .loading
         let shown = Set(transcript.messages.map(\.id))
-        updates.removeAll { shown.contains($0.id) }
+        updates.removeAll { $0.rewritten || shown.contains($0.message.id) }
     }
 
     var reply: ChatMessage? {
@@ -124,23 +127,37 @@ final class ThreadFocus {
         }
     }
 
-    func receive(_ message: ChatMessage) {
+    func receive(_ message: ChatMessage, rewritten: Bool = false) {
         var held = transcript.messages
         let traceOfChain = message.isTrace && message.turnId.map { turn in held.contains { $0.turnId == turn } } == true
-        guard held.contains(where: { $0.id == message.id }) || message.chatThreadId == root || traceOfChain else { return }
-        if initial != nil { remember(message) }
-        if let index = held.firstIndex(where: { $0.id == message.id }) {
+        let index = held.firstIndex { $0.id == message.id }
+        // Rewrites carry no chain ID. The first page tells us which ones belong here.
+        if rewritten, index == nil {
+            if initial != nil { remember(message, rewritten: true) }
+            return
+        }
+        guard index != nil || message.chatThreadId == root || traceOfChain else { return }
+        var message = message
+        if rewritten, let index {
+            message = message.keepingMetadata(from: held[index])
+        }
+        if initial != nil { remember(message, rewritten: rewritten) }
+        if let index {
             held[index] = message
         } else {
-            guard initial == nil, !hasNewer, message.chatThreadId == root || traceOfChain else { return }
+            guard initial == nil, !hasNewer else { return }
             held.append(message)
         }
         transcript.holdThreadMessages(held)
     }
 
-    private func remember(_ message: ChatMessage) {
-        if let at = updates.firstIndex(where: { $0.id == message.id }) { updates[at] = message }
-        else { updates.append(message) }
+    private func remember(_ message: ChatMessage, rewritten: Bool = false) {
+        // A new arrival edited before the page comes back still belongs at the end.
+        if let at = updates.firstIndex(where: { $0.message.id == message.id }) {
+            updates[at].message = rewritten ? message.keepingMetadata(from: updates[at].message) : message
+        } else if !rewritten || initial == .loading {
+            updates.append((message, rewritten))
+        }
     }
 
     func handle(_ event: LiveEvent, sessionId: String) {

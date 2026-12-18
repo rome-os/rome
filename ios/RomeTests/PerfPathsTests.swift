@@ -83,7 +83,7 @@ private func message(_ id: String, role: String = "assistant", _ text: String = 
 
     @Test func aFrameIsReadIntoItsEvent() throws {
         let insert = #"{"type":"event","topic":"chat.session:c","event":"message_insert","data":{"id":"m1","sessionId":"c","role":"assistant","content":"[]","createdAt":"2026-11-13T10:00:00.000Z"}}"#
-        guard case .event("chat.session:c", .messageInsert(let message))? = LiveEventsSocket.frame(insert) else {
+        guard case .event("chat.session:c", .messageInsert(let message, false))? = LiveEventsSocket.frame(insert) else {
             Issue.record("no insert")
             return
         }

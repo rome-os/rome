@@ -20,7 +20,7 @@ import okhttp3.WebSocketListener
 
 /** An event of the dashboard's live-events socket (`/ws/events`) that a chat reads. */
 sealed interface LiveEvent {
-    data class MessageInsert(val message: ChatMessage) : LiveEvent
+    data class MessageInsert(val message: ChatMessage, val rewritten: Boolean = false) : LiveEvent
     /** The turn shows (or stops showing) that it is writing. */
     data class Writing(val sessionId: String, val writing: Boolean) : LiveEvent
     data class Running(val sessionId: String, val running: Boolean) : LiveEvent
@@ -63,7 +63,9 @@ sealed interface LiveFrame {
             }
             val data = frame["data"] as? JsonObject ?: return null
             val event = when (frame.string("event")) {
-                "message_insert" -> runCatching { RomeJson.decodeFromJsonElement<ChatMessage>(data) }.getOrNull()?.let(LiveEvent::MessageInsert)
+                "message_insert" -> runCatching { RomeJson.decodeFromJsonElement<ChatMessage>(data) }.getOrNull()?.let {
+                    LiveEvent.MessageInsert(it, rewritten = data.bool("rewritten") == true)
+                }
                 "message_writing" -> data.string("sessionId")?.let { LiveEvent.Writing(it, data.bool("writing") ?: false) }
                 "session_running" -> {
                     val id = data.string("sessionId")

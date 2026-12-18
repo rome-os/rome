@@ -6,6 +6,10 @@ import java.time.ZoneId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+/** A live update can omit the reply chain, reaction or status already known to the chat. */
+internal fun ChatMessage.keepingMetadata(held: ChatMessage): ChatMessage =
+    copy(chatThreadId = chatThreadId ?: held.chatThreadId, reaction = reaction ?: held.reaction, status = status ?: held.status)
+
 /** A message the guardian sent that is not stored yet, or that failed to go out. */
 data class PendingSend(
     val id: String,

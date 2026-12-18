@@ -534,7 +534,7 @@ private fun Transcript(
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
-    LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
+    LaunchedEffect(nearTop, state.hasOlder, rows.size, state.olderPageResets) { if (nearTop && state.hasOlder) store.loadOlder() }
     // New rows at the bottom come into view while the list follows the newest row. The list
     // keeps its place on the row it showed, so a guardian reading above stays where they are.
     // The pinned-model hint stays the last row: the newest row above it is what came, and the hint

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
+import fixture from "../../../../tests/fixtures/chat-messages.json";
 import type { ChatMessage } from "./chat-types";
 import {
   mergeChatMessage,
@@ -21,6 +22,19 @@ function message(
 const ids = (messages: ChatMessage[]) => messages.map((item) => item.id);
 
 describe("a live message", () => {
+  it("matches the order and arrivals on Android and iOS", () => {
+    let held = fixture.initial.map((id) => message(id));
+    for (const [index, step] of fixture.steps.entries()) {
+      const incoming = message(step.id, undefined, "assistant", `edit ${index}`);
+      held = mergeLiveMessage(held, incoming, step.rewritten ?? false);
+      expect(ids(held)).toEqual(step.ids);
+      expect(held.length - fixture.initial.length).toBe(step.arrivals);
+      if (step.ids.includes(step.id)) {
+        expect(held.find((item) => item.id === step.id)?.content).toBe(incoming.content);
+      }
+    }
+  });
+
   it("goes last, in the order it arrived, whatever time it carries", () => {
     const held = [
       message("a", "2026-01-01T00:00:05.000Z"),

@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.ChatMessage
+import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.ThreadPage
 
 /** How the first read of a reply chain stands: under way, or failed with Retry. Null once it came. */
@@ -46,7 +47,7 @@ class ThreadFocus(
     /** A read after the last confirmed message waits for the read under way. */
     var reconcilePending = false
     /** Live changes while the first read is under way: they win over its older copy. */
-    private val updates = mutableListOf<ChatMessage>()
+    private val updates = mutableListOf<LiveEvent.MessageInsert>()
     private var fetchedThrough: String? = held.lastOrNull { !it.isTrace }?.id
 
     /** The chat's messages of the chain, with their turns' traces, shown before the read comes. */
@@ -66,9 +67,13 @@ class ThreadFocus(
         val shared = page.messages.firstOrNull { !it.isTrace && it.id in heldIds }
         val split = shared?.let { s -> messages.indexOfFirst { it.id == s.id } } ?: 0
         val merged = (messages.subList(0, split).filter { it.id !in ids } + page.messages + messages.subList(split, messages.size).filter { it.id !in ids }).toMutableList()
-        for (message in updates) {
+        for ((message, rewritten) in updates) {
             val at = merged.indexOfFirst { it.id == message.id }
-            if (at >= 0) merged[at] = message else if (!page.hasNewer) merged += message
+            if (at >= 0) {
+                merged[at] = if (rewritten) message.keepingMetadata(merged[at]) else message
+            } else if (!rewritten && !page.hasNewer) {
+                merged += message
+            }
         }
         root = page.messages.firstOrNull { it.id == anchor }?.chatThreadId ?: root
         hasOlder = page.hasOlder
@@ -87,7 +92,7 @@ class ThreadFocus(
     fun retry() {
         read = ThreadRead.Loading
         val shown = messages.map { it.id }.toSet()
-        updates.removeAll { it.id in shown }
+        updates.removeAll { it.rewritten || it.message.id in shown }
     }
 
     /** What a send in the chain answers when no reply is picked: its last message with words in it. */
@@ -119,14 +124,20 @@ class ThreadFocus(
      * A live message: replaces the held copy, or joins the chain's end while the window holds
      * that end. Says whether the window changed.
      */
-    fun receive(message: ChatMessage): Boolean {
+    fun receive(message: ChatMessage, rewritten: Boolean = false): Boolean {
         val traceOfChain = message.isTrace && message.turnId != null && messages.any { it.turnId == message.turnId }
         val index = messages.indexOfFirst { it.id == message.id }
+        // Rewrites carry no chain ID. The first page tells us which ones belong here.
+        if (rewritten && index < 0) {
+            if (read != null) remember(message, rewritten = true)
+            return false
+        }
         if (index < 0 && message.chatThreadId != root && !traceOfChain) return false
-        if (read != null) remember(message)
+        val next = if (rewritten) message.keepingMetadata(messages[index]) else message
+        if (read != null) remember(next, rewritten)
         if (index >= 0) {
-            if (messages[index] == message) return false
-            messages = messages.toMutableList().also { it[index] = message }
+            if (messages[index] == next) return false
+            messages = messages.toMutableList().also { it[index] = next }
             return true
         }
         if (read != null || hasNewer) return false
@@ -134,9 +145,15 @@ class ThreadFocus(
         return true
     }
 
-    private fun remember(message: ChatMessage) {
-        val at = updates.indexOfFirst { it.id == message.id }
-        if (at >= 0) updates[at] = message else updates += message
+    private fun remember(message: ChatMessage, rewritten: Boolean) {
+        // A new arrival edited before the page comes back still belongs at the end.
+        val at = updates.indexOfFirst { it.message.id == message.id }
+        if (at >= 0) {
+            val prior = updates[at]
+            updates[at] = prior.copy(message = if (rewritten) message.keepingMetadata(prior.message) else message)
+        } else if (!rewritten || read == ThreadRead.Loading) {
+            updates += LiveEvent.MessageInsert(message, rewritten)
+        }
     }
 
     /**

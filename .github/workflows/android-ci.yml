@@ -4,19 +4,21 @@ name: Android CI
 # and Android lint. The release build goes through R8, so an R8 error fails a PR
 # rather than a release tag. The app is a Gradle project outside the pnpm
 # workspace, so the main CI never sees it. Both mobile jobs run when the shared
-# chat link examples change.
+# chat examples change.
 
 on:
   pull_request:
     paths:
       - "android/**"
       - "tests/fixtures/chat-links.md"
+      - "tests/fixtures/chat-messages.json"
       - ".github/workflows/android-ci.yml"
   push:
     branches: [main]
     paths:
       - "android/**"
       - "tests/fixtures/chat-links.md"
+      - "tests/fixtures/chat-messages.json"
       - ".github/workflows/android-ci.yml"
   workflow_dispatch:
 
