@@ -5,15 +5,16 @@ Date: 2026-12-17
 
 ## Context
 
-Rome's event bus is in memory and keeps nothing. The connector's outbox marked an event published as soon as `system:publish_event` returned, and a routine's fire runs detached from the publish.
+At the time of this decision, Rome's event bus kept nothing on disk. The connector's outbox marked an event published as soon as `system:publish_event` returned, and a routine's fire runs detached from the publish.
 Mail collection ran as a routine whose action needed an action worker but did not queue for one. On 2026-12-16 a reconnect backlog of 51 mails, and later one mail during normal traffic, found every worker busy. The one retry also failed, the outbox had moved on, and 16 mails never reached `source_records`.
 Collecting mail must not lose an event that reached Rome, whether a worker is free, the provider answers 5xx, or Rome restarts mid-way.
 
 ## Decision
 
-A core consumer that must not lose an event registers with `EventDeliveries` (`packages/core/src/events/deliveries.ts`). `EventService.publish` stores one `event_deliveries` row per consumer that takes the event, in one synchronous transaction, before the bus hands the event to routines and waits. A failed store fails the publish, so the producer publishes again.
-A row stays until its consumer answers taken or rejected. A failure is tried again after 30 s doubling to an hour, `not_yet` holds the row's key without counting a failure, and rows that share a key are delivered one at a time. The answers follow Rome Cloud's relay (`packages/core/src/relay/README.md`).
-Mail is the first consumer, `core:mail`. It stores the mail's metadata before it answers taken.
+Core owns acknowledgments for events that must survive a restart. A consumer registers a named [subscription](../design/events.md) with `Events.subscribe`.
+Before routines and waits receive an event, one transaction stores its payload in `events` and adds one `event_deliveries` row per matching subscription. A failed write fails the publish so the producer can try again.
+A row stays until the handler answers `taken` or `rejected`. A failure or `not_yet` schedules a retry with exponential backoff and jitter, capped at one hour. Each ordering key waits for its oldest pending event.
+Mail uses one subscription per topic, `core:mail:<topic>`. The collector stores the metadata before answering `taken`.
 
 ## Alternatives
 

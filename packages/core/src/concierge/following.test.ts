@@ -2706,24 +2706,29 @@ describe("always-on mail collector", () => {
     s.stop();
   });
 
-  it("keeps reading sources when a mail subscription fails and retries discovery", async () => {
-    const s = setup({ catalog: mailCatalog(), collectMail: () => "r" });
-    const add = rs.spyOn(s.topics, "add").mockImplementation(() => {
+  it("defers catch-up only for the source missing a subscription until discovery succeeds", async () => {
+    const catalog = mailCatalog();
+    const other = structuredClone(catalog.watch[0]!);
+    other.service = "other";
+    const otherTopic = "provider:event:other.mail";
+    other.kinds[0]!.triggers[0]!.eventName = otherTopic;
+    catalog.watch.push(other);
+    const s = setup({ catalog, collectMail: () => "r" });
+    const add = rs.spyOn(s.topics, "add").mockImplementationOnce(() => {
       throw new Error("Events stopped");
     });
+    const ensured = () =>
+      s.calls.filter(([name]) => name === "connector_watch_ensure").map(([, args]) => args.source);
     try {
       await s.following().reconcile();
       expect(add).toHaveBeenCalledWith(MAIL_EVENT);
-      expect(s.settings.get("mailCollectionTopics")).toBeUndefined();
-      expect(
-        s.calls.some(
-          ([name, args]) => name === "connector_watch_ensure" && args.source === "google",
-        ),
-      ).toBe(true);
-      add.mockRestore();
+      expect(s.settings.get("mailCollectionTopics")).toEqual([otherTopic]);
+      expect(ensured()).toEqual(["other"]);
       await s.following().reconcile();
       expect(s.topics.has(MAIL_EVENT)).toBe(true);
+      expect(ensured()).toContain("google");
     } finally {
+      add.mockRestore();
       s.stop();
     }
   });

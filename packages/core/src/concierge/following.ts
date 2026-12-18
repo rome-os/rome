@@ -658,6 +658,12 @@ export function startConciergeFollowing(
             deps.deliveries?.add(trigger.eventName);
             mailTopics.add(trigger.eventName);
           } catch (error) {
+            // A watch can advance its cursor on startup. Keep this source
+            // visible but prevent catch-up until a fresh read subscribes it.
+            if (source.status === "ready") {
+              source.status = "error";
+              source.statusReason = "Mail collection could not subscribe to all events.";
+            }
             log.warn("could not subscribe to mail topic", {
               topic: trigger.eventName,
               error: messageOf(error),
