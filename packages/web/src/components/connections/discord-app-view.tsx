@@ -66,8 +66,9 @@ export async function openDiscordPage(
 
 /**
  * The page of Rome's working Discord bot: one card per server it was added
- * to, each with Remove and whether everyone there can use Rome, then Add to
- * server; then what the connection lets the agent do; last a quiet
+ * to, two to a row where the page is wide, each with Remove and whether
+ * everyone there can use Rome, then Add server, or Add another server once
+ * Rome is in one; then what the connection lets the agent do; last a quiet
  * Disconnect Discord, which ends the whole connection once confirmed.
  * Removing the last server keeps the connection, so direct messages still
  * reach Rome. Adding happens on Discord's own page, in a new tab; the list
