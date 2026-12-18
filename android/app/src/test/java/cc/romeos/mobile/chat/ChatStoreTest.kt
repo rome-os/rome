@@ -713,6 +713,20 @@ class ChatStoreTest {
         assertEquals(CardReply(ok = false, error = "No location was sent."), refused)
     }
 
+    @Test fun aPressAndItsLinkWaitInTheStoreUntilTheCardTakesThem() {
+        answer("/api/chat/widgets/m1/events", json("""{"open":"https://romeos.cc/connect"}"""))
+        val store = store()
+        store.pressCard("m1", "connect", null)
+        // Under way: a second press waits, and the card shows it pressed even if drawn again meanwhile.
+        store.pressCard("m1", "connect", null)
+        assertTrue("m1" in store.cardPresses.value)
+        waitFor { store.cardPresses.value["m1"] != null }
+        assertEquals("https://romeos.cc/connect", store.cardPresses.value["m1"]?.open)
+        assertEquals(1, requests.count { it.method == "POST" })
+        store.cardReplyTaken("m1")
+        assertTrue(store.cardPresses.value.isEmpty())
+    }
+
     @Test fun aCardAnsweredElsewhereIsDone() = runBlocking {
         answer("/api/chat/widgets/m1/events", json("""{"error":"This card was already answered"}""", 400))
         assertTrue(store().cardEvent("m1", "send", null).answered)

@@ -411,7 +411,8 @@ class ChatStore(
     private suspend fun revealUnreadNow(): Boolean? {
         if (unread == null) return null
         var stalled = 0
-        while (unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
+        // A stopped store (another chat opened) reads no further: the reveal outlives only the screen leaving.
+        while (!stopped && unread != null && unread?.firstId == null && cursor != null && stalled < 2) {
             val before = messages.size
             beginOlder()?.let { loadOlderNow(it) }
             if (messages.size == before) {
@@ -907,6 +908,29 @@ class ChatStore(
      * answers the agent for one it does.
      */
     suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = owned { cardEventNow(widgetId, name, context) }
+
+    private val _cardPresses = MutableStateFlow<Map<String, CardReply?>>(emptyMap())
+    /**
+     * Each card's press, by the message that holds the card: under way (null), or core's reply the
+     * card has not taken yet. Kept here, not by the card, so a screen over the chat (Settings) that
+     * takes the card out of composition neither frees its buttons nor drops a link core returned.
+     */
+    val cardPresses: StateFlow<Map<String, CardReply?>> = _cardPresses.asStateFlow()
+
+    /** Presses a card's button; one press at a time per card. */
+    fun pressCard(widgetId: String, name: String, context: JsonObject?) {
+        if (widgetId in _cardPresses.value) return
+        _cardPresses.update { it + (widgetId to null) }
+        scope.launch {
+            val reply = cardEventNow(widgetId, name, context)
+            _cardPresses.update { it + (widgetId to reply) }
+        }
+    }
+
+    /** The card took its press's reply: it can be pressed again. */
+    fun cardReplyTaken(widgetId: String) {
+        _cardPresses.update { if (it[widgetId] != null) it - widgetId else it }
+    }
 
     private suspend fun cardEventNow(widgetId: String, name: String, context: JsonObject?): CardReply = try {
         CardReply.of(api.widgetEvent(widgetId, name, context)).also { refresh() }

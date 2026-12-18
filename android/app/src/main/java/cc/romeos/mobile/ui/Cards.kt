@@ -41,6 +41,7 @@ import cc.romeos.mobile.chat.askTitle
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.widget.WidgetCard
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -144,7 +145,7 @@ private fun TaskAsk(card: JsonObject, store: ChatStore, onWeb: () -> Unit, onOpe
                 Box(Modifier.clickable(onClick = onOpen)) { Line(stringResource(R.string.open_task_to_answer)) }
                 return
             }
-            CardFrame { WidgetCard(ui, emptyMap(), waits = true, onEvent = { n, c -> store.cardEvent(messageId, n, c) }, read = { null }) }
+            CardFrame { StoreWidgetCard(store, messageId, ui, emptyMap(), waits = true, read = { null }) }
         }
         "approval" -> {
             val id = card.s("id") ?: return
@@ -279,14 +280,31 @@ private fun Resolved(title: String, outcome: String, mark: Mark) {
 @Composable
 fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
     CardFrame {
-        WidgetCard(
-            ui = row.part.ui,
-            bind = row.part.bind,
-            waits = row.part.waits,
-            onEvent = { name, context -> store.cardEvent(row.messageId, name, context) },
-            read = { path -> store.appRead(row.part.appId, path) },
-        )
+        StoreWidgetCard(store, row.messageId, row.part.ui, row.part.bind, row.part.waits, read = { path -> store.appRead(row.part.appId, path) })
     }
+}
+
+/** A card whose presses the chat's store makes and keeps, by the message that holds it. */
+@Composable
+private fun StoreWidgetCard(
+    store: ChatStore,
+    messageId: String,
+    ui: JsonObject,
+    bind: Map<String, String>,
+    waits: Boolean,
+    read: suspend (String) -> JsonElement?,
+) {
+    val presses by store.cardPresses.collectAsStateWithLifecycle()
+    WidgetCard(
+        ui = ui,
+        bind = bind,
+        waits = waits,
+        pressing = messageId in presses && presses[messageId] == null,
+        reply = presses[messageId],
+        onEvent = { name, context -> store.pressCard(messageId, name, context) },
+        onReplyTaken = { store.cardReplyTaken(messageId) },
+        read = read,
+    )
 }
 
 /** A question card that was answered or dismissed, folded to one line. */

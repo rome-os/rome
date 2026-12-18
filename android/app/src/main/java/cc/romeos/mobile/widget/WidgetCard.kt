@@ -38,7 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,7 +56,6 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardReply
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -77,7 +75,12 @@ fun WidgetCard(
     ui: JsonObject,
     bind: Map<String, String>,
     waits: Boolean,
-    onEvent: suspend (name: String, context: JsonObject?) -> CardReply,
+    /** A press is under way: the card's controls wait for its reply. */
+    pressing: Boolean,
+    /** Core's reply to the last press, until the card takes it ([onReplyTaken]). */
+    reply: CardReply?,
+    onEvent: (name: String, context: JsonObject?) -> Unit,
+    onReplyTaken: () -> Unit,
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
 ) {
@@ -86,7 +89,6 @@ fun WidgetCard(
     // guardian's half-made answer must be there when it comes back.
     var data by rememberSaveable(ui, stateSaver = WidgetModel.Saver) { mutableStateOf<JsonElement>(model.initialData) }
     var locked by rememberSaveable(ui) { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var reads by remember { mutableIntStateOf(0) }
     LaunchedEffect(ui, reads) {
@@ -95,30 +97,30 @@ fun WidgetCard(
             read(path)?.let { data = WidgetModel.set(data, pointer, it) }
         }
     }
-    val scope = rememberCoroutineScope()
     val open = openLink()
     val failed = stringResource(R.string.card_press_failed)
+    // A reply is taken once, by the card that shows when it comes: back from under a screen too.
+    LaunchedEffect(reply) {
+        val got = reply ?: return@LaunchedEffect
+        onReplyTaken()
+        when {
+            !got.ok -> error = got.error ?: failed
+            // Only an answer ends the card: a link (Connect) leaves it open for its next press.
+            got.answered -> locked = true
+            else -> {
+                got.open?.let(open)
+                if (!waits) reads++
+            }
+        }
+    }
     val context = Draw(
         model = model,
         data = data,
-        enabled = !busy && !locked,
+        enabled = !pressing && reply == null && !locked,
         write = { pointer, value -> data = WidgetModel.set(data, pointer, value) },
         fire = { name, eventContext ->
-            busy = true
             error = null
-            scope.launch {
-                val reply = onEvent(name, eventContext)
-                busy = false
-                when {
-                    !reply.ok -> error = reply.error ?: failed
-                    // Only an answer ends the card: a link (Connect) leaves it open for its next press.
-                    reply.answered -> locked = true
-                    else -> {
-                        reply.open?.let(open)
-                        if (!waits) reads++
-                    }
-                }
-            }
+            onEvent(name, eventContext)
         },
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
