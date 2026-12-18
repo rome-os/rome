@@ -751,8 +751,9 @@ class ChatStore(
 
     private fun markRead() {
         if (readsHeld || blank) return
-        // A Concierge chat is read only while it is open: a page landing after it closed marks nothing.
-        if (concierge && openRead == null) return
+        // A Concierge chat is read only while it is open and its newest page came in: a page landing
+        // after it closed, or a cover lifting before the page, marks nothing.
+        if (concierge && (openRead == null || !openFetched)) return
         // A read before the open's read mark is known would erase it.
         val waiting = openRead
         scope.launch {

@@ -255,7 +255,7 @@ fun RomeUpdatePage(model: AppModel) {
     val waiting = status.isUnderway
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            TopBar(model, status, instanceName = workspace?.name)
+            TopBar(model, status, instanceName = workspace?.name?.collectAsStateWithLifecycle()?.value)
             // The mascot and its words sit a little above the middle of the room between the bar and
             // the button, and scroll rather than reach the button when larger text fills it.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {

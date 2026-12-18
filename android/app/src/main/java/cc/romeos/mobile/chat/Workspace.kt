@@ -31,7 +31,7 @@ import kotlinx.serialization.json.JsonObject
 
 /** One open Rome: its Concierge chats, the chat on screen, and the live socket they share. */
 class Workspace(
-    val name: String,
+    name: String,
     val api: InstanceApi,
     private val scope: CoroutineScope,
     /** Something covers the chats from the start (the Rome's update check): nothing is read until [cover] lifts it. */
@@ -42,6 +42,21 @@ class Workspace(
     private val transcripts: TranscriptCache? = null,
 ) {
     val live = LiveEvents(api, scope)
+
+    private val _name = MutableStateFlow(name)
+    /** The Rome's name: the one kept, until the open has Rome Cloud's. */
+    val name: StateFlow<String> = _name.asStateFlow()
+
+    /** Rome Cloud lists the Rome under this name now. */
+    fun renamed(name: String) {
+        _name.value = name
+    }
+
+    /**
+     * Goes up with each change to the chat list made here (a topic made, archived, restored, deleted,
+     * pinned): a read of the list that left before it is old, and is read again instead.
+     */
+    private var listChanged = 0
 
     private val _voiceInput = MutableStateFlow(false)
     /** Whether this Rome takes dictation: the composer shows its microphone. */
@@ -148,10 +163,12 @@ class Workspace(
 
     /** Reads the chats; opens the main Chat when no chat is on screen. Throws when the instance cannot answer. */
     suspend fun load() {
+        val changed = listChanged
         val chats = api.conciergeChats()
         // Closed while it read (another Rome opened, a sign-out): nothing starts.
         if (closed) return
-        setChats(chats)
+        // A topic made or dropped while it read: the list it brought is old, and is read again.
+        if (changed == listChanged) setChats(chats) else refreshChats()
         loaded = true
         keepLaunch()
         if (_current.value == null) _chats.value.firstOrNull { it.main }?.let { open(it.id) }
@@ -187,7 +204,13 @@ class Workspace(
 
     /** Reads the chat list again; returns the read. */
     fun refreshChats(): Job = scope.launch {
+        val changed = listChanged
         runCatching { api.conciergeChats() }.onSuccess {
+            // A change made here while it read: the list it brought is old, and is read again.
+            if (changed != listChanged) {
+                refreshChats()
+                return@onSuccess
+            }
             setChats(it)
             keepLaunch()
         }
@@ -248,6 +271,7 @@ class Workspace(
         // The chat holds them now; the next blank page starts with none. A failed start keeps them.
         if (folders.isNotEmpty() && _newFolders.value == folders) pickNewFolders(emptyList())
         if (_newApp.value == app) _newApp.value = null
+        listChanged += 1
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
@@ -488,6 +512,7 @@ class Workspace(
     fun pinTopic(chatId: String, pinned: Boolean) {
         scope.launch {
             runCatching { api.pinChat(chatId, pinned) }.onSuccess {
+                listChanged += 1
                 _chats.value = TopicList.repinned(_chats.value, chatId, pinned, java.time.Instant.now().toString())
                 delay(1_000)
                 refreshChats()
@@ -519,6 +544,7 @@ class Workspace(
     /** Restores an archived topic chat to the list, pinned again if it was. Returns whether the server took it. */
     suspend fun restoreTopic(chatId: String, movingFollowsBack: Boolean): Boolean {
         if (runCatching { api.unarchiveChat(chatId, movingFollowsBack) }.isFailure) return false
+        listChanged += 1
         _archived.value = _archived.value.filter { it.id != chatId }
         refreshChats()
         return true
@@ -536,6 +562,7 @@ class Workspace(
 
     /** A topic chat archived or deleted: it leaves the list, and when it is on screen, the main Chat shows. */
     private fun dropTopic(chatId: String) {
+        listChanged += 1
         _chats.value = _chats.value.filter { it.id != chatId }
         // The next launch, offline too, no longer lists it.
         keepLaunch()

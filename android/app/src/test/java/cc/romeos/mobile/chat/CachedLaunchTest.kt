@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
@@ -35,16 +36,26 @@ class CachedLaunchTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val dir: File = Files.createTempDirectory("cached-launch").toFile()
+    /** The Rome's topic chats; a delete takes one out. */
+    private val topics = java.util.concurrent.CopyOnWriteArrayList(listOf("t1"))
+    /** While set, a read of the chat list answers only once it opens, with the list as it stood. */
+    @Volatile private var holdList: java.util.concurrent.CountDownLatch? = null
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 val path = request.url.encodedPath
+                if (path == "/api/concierge/chats" && request.method == "GET") {
+                    // The list as it stands when the request came: a delete after it is not in it.
+                    val listed = topics.toList()
+                    holdList?.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    return json("""{"chats":[{"id":"concierge","main":true}${listed.joinToString("") { """,{"id":"$it","name":"$it"}""" }}]}""")
+                }
+                if (request.method == "DELETE" && path.startsWith("/api/chat/sessions/")) topics.remove(path.substringAfterLast('/'))
                 return when {
                     // No live socket: its retries run on the test's one thread, and nothing stays open.
                     path == "/ws/events" -> json("{}", 404)
-                    path == "/api/concierge/chats" -> json("""{"chats":[{"id":"concierge","main":true},{"id":"t1","name":"Trip"}]}""")
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") && request.method == "GET" -> json("[]")
                     path.endsWith("/turns") -> json("""{"turnId":"t9"}""")
@@ -142,6 +153,35 @@ class CachedLaunchTest {
         delay(400)
         session.open("fresh")
         waitFor { requests.any { it.method == "GET" && it.url.encodedPath == "/api/chat/sessions/concierge" } }
+        space.close()
+    }
+
+    @Test fun theOpenGivesThePreviewRomeCloudsName() = runBlocking {
+        keptFromLastTime()
+        val space = workspace(held())
+        space.restore()
+        assertEquals("Mine", space.name.value)
+        space.renamed("Renamed")
+        assertEquals("Renamed", space.name.value)
+        space.close()
+    }
+
+    @Test fun aTopicDeletedWhileTheListIsReadStaysGone() = runBlocking {
+        keptFromLastTime()
+        val session = held()
+        val space = workspace(session)
+        space.open(space.restore()!!)
+        session.open("fresh")
+        holdList = java.util.concurrent.CountDownLatch(1)
+        val load = launch(kotlinx.coroutines.Dispatchers.Default) { runCatching { space.load() } }
+        waitFor { requests.any { it.method == "GET" && it.url.encodedPath == "/api/concierge/chats" } }
+        // Deleted while the list, read before, is still on its way: the old list does not bring it back.
+        assertTrue(space.deleteTopic("t1", stoppingWork = false))
+        holdList!!.countDown()
+        load.join()
+        waitFor { requests.count { it.method == "GET" && it.url.encodedPath == "/api/concierge/chats" } >= 2 }
+        delay(300)
+        assertEquals(listOf("concierge"), space.chats.value.map { it.id })
         space.close()
     }
 

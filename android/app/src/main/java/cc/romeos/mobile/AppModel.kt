@@ -361,11 +361,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // The Rome opened last moved to another address: what was kept and typed for it (in the
         // preview too, which closes first, so its writes land) goes along, before the sweep.
         val record = lastOpened.record
-        val moved = record?.let { old -> instances.firstOrNull { it.id == old.id && hostOf(it.origin) != hostOf(old.origin) } }
-        if (record != null && moved != null) {
+        val listed = record?.let { old -> instances.firstOrNull { it.id == old.id } }
+        if (record != null && listed != null && hostOf(listed.origin) != hostOf(record.origin)) {
             dropPreview()
-            DraftStore.moveInstance(draftRoot, draftsOf(record), draftsOf(moved))
-            TranscriptCache.moveInstance(transcriptRoot, draftsOf(record), draftsOf(moved))
+            DraftStore.moveInstance(draftRoot, draftsOf(record), draftsOf(listed))
+            TranscriptCache.moveInstance(transcriptRoot, draftsOf(record), draftsOf(listed))
+        }
+        // Gone, stopped, or now only a visitor's: its preview goes before anything is swept, and the
+        // record no longer opens a preview at the next launch (a stopped one stays, as not running).
+        if (record != null && (listed == null || listed.isVisitor || !listed.isRunning)) {
+            dropPreview()
+            lastOpened.record = listed?.takeIf { !it.isVisitor }
         }
         // Drafts of a Rome that is gone go with it.
         val hosts = instances.mapNotNull { hostOf(it.origin) }.toSet()
@@ -389,6 +395,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * over, so a page left from the last Rome never covers this one.
      */
     fun open(instance: CloudInstance, keepUpdate: Boolean = false) {
+        // Another Rome opens: the preview goes now, not after this open, and is never kept by its retries.
+        if (instance.id != previewOf) dropPreview()
         closeWorkspace()
         if (!keepUpdate) romeUpdate.reset()
         local = null
@@ -503,21 +511,29 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val instance = lastOpened.cached() ?: return
         val session = instanceSession(instance, token = "", held = true)
         val workspace = newWorkspace(instance.name, session, draftsOf(instance))
-        val main = workspace.restore()
-        if (main != null) {
-            workspace.open(main)
-            // Only the disk is waited on, so the first frame has the chat's rows.
-            workspace.current.value?.cachedShown()
+        var published = false
+        try {
+            val main = workspace.restore()
+            if (main != null) {
+                workspace.open(main)
+                // Only the disk is waited on, so the first frame has the chat's rows.
+                workspace.current.value?.cachedShown()
+            }
+            // Nothing kept, or the app went past the launch meanwhile (a sign-in callback, a local Rome).
+            if (main == null || _phase.value != Phase.Starting) return
+            // The app left while the disk was read: the preview starts in the background.
+            if (!front.value) workspace.foreground(false)
+            ImageAuth.session = session
+            previewOf = instance.id
+            _preview.value = workspace
+            published = true
+        } finally {
+            // Not shown (nothing kept, too late, or cancelled while the disk was read): nothing of it stays waiting.
+            if (!published) {
+                workspace.close()
+                session.drop()
+            }
         }
-        // Nothing kept, or the app went past the launch meanwhile (a sign-in callback, a local Rome).
-        if (main == null || _phase.value != Phase.Starting) {
-            workspace.close()
-            session.drop()
-            return
-        }
-        ImageAuth.session = session
-        previewOf = instance.id
-        _preview.value = workspace
     }
 
     /**
@@ -528,6 +544,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun dropPreview() {
         val held = _preview.value ?: return
         _preview.value = null
+        previewOf = null
         held.close()
         held.api.session.drop()
         if (ImageAuth.session === held.api.session) ImageAuth.session = null
@@ -557,13 +574,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val held = _preview.value?.takeIf { previewOf == instanceId && it.api.session.origin == session.origin }
         val workspace = if (held != null) {
             held.api.session.open(session.token)
+            // Rome Cloud's name now, in the drawer, Settings and the update page.
+            held.renamed(name)
             held
         } else {
             closeWorkspace()
             dropPreview()
-            ImageAuth.session = session
             newWorkspace(name, session, drafts).also { it.restore() }
         }
+        // Pictures load with the session of the workspace that shows, on either path.
+        ImageAuth.session = workspace.api.session
+        // Made, or kept, while the app is away: it starts in the background, before any read is released.
+        if (!front.value) workspace.foreground(false)
         // The release is checked while Chat loads: a Rome below the app's minimum gets the update
         // page instead of Chat, one only behind gets the drawer's row. A slow check holds the app
         // only briefly: the page covers Chat when the answer comes.
@@ -591,7 +613,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             _phase.value = if (romeUpdate.status.value.isUnderway) Phase.NoRome(Phase.NoRome.Wait.Updating) else Phase.Failed(null)
         } finally {
             if (starting === workspace) starting = null
-            if (!shown) workspace.close()
+            // The preview it was is dropped whole (what it held fails), never left on screen closed.
+            if (!shown) if (workspace === _preview.value) dropPreview() else workspace.close()
         }
     }
 
@@ -650,13 +673,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun closeWorkspace() {
-        starting?.close()
+        val closing = listOfNotNull(starting, (_phase.value as? Phase.Ready)?.workspace)
+        for (workspace in closing) workspace.close()
         starting = null
-        (_phase.value as? Phase.Ready)?.workspace?.close()
-        ImageAuth.session = null
+        // The preview's session stays for its pictures until it goes ([dropPreview]).
+        if (closing.any { it.api.session === ImageAuth.session }) ImageAuth.session = null
     }
 
     override fun onCleared() {
+        dropPreview()
         closeWorkspace()
         update?.close()
     }

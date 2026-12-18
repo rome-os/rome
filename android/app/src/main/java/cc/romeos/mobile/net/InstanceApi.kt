@@ -72,7 +72,11 @@ class InstanceSession(
         opened.completeExceptionally(IOException("The Rome was not opened"))
     }
 
-    /** Holds a request until [open], then signs it again with the session's token. */
+    /**
+     * Holds a request until [open], then signs it again with the session's token: for the callers
+     * that cannot suspend (the live socket, dictation, the terminal, pictures). The API's own calls
+     * wait in [ready] first, holding no thread, so they pass here at once.
+     */
     val gate = Interceptor { chain ->
         if (free) return@Interceptor chain.proceed(chain.request())
         // Throws (an IOException, so the call fails as offline) once the session was dropped.
@@ -128,8 +132,10 @@ class InstanceApi(
         call(path, method, body?.toString()?.toRequestBody(JSON), query)
 
     /** Runs a request with any body, renewing the session once on a 401. Returns the body text. */
-    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String =
-        withContext(Dispatchers.IO) {
+    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap()): String {
+        // A preview's session: the call waits here, holding no thread, and takes the open's token after.
+        session.ready()
+        return withContext(Dispatchers.IO) {
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
@@ -146,6 +152,7 @@ class InstanceApi(
             }
             throw ApiException(401, "session expired")
         }
+    }
 
     suspend fun conciergeChats(): List<ConciergeChat> =
         RomeJson.decodeFromString<ConciergeChatsResponse>(call("/concierge/chats")).chats
@@ -259,12 +266,15 @@ class InstanceApi(
         call("/apps/${seg(appId)}/$path", method, body)
 
     /** The bytes of a file the instance stores, by its `/api/...` link, to send it again. */
-    suspend fun download(link: String): ByteArray = withContext(Dispatchers.IO) {
-        require(link.startsWith("/api/")) { "not an instance file" }
-        val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
-        http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
-            if (!response.isSuccessful) throw ApiException(response.code, "")
-            response.body.bytes()
+    suspend fun download(link: String): ByteArray {
+        session.ready()
+        return withContext(Dispatchers.IO) {
+            require(link.startsWith("/api/")) { "not an instance file" }
+            val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
+            http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
+                if (!response.isSuccessful) throw ApiException(response.code, "")
+                response.body.bytes()
+            }
         }
     }
 
@@ -351,7 +361,12 @@ class InstanceApi(
     }
 
     /** A file of the instance, by its `/api/...` route, written to `file`; false when it is past `limit` bytes. */
-    suspend fun downloadTo(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
+    suspend fun downloadTo(link: String, file: java.io.File, limit: Long): Boolean {
+        session.ready()
+        return downloadToNow(link, file, limit)
+    }
+
+    private suspend fun downloadToNow(link: String, file: java.io.File, limit: Long): Boolean = withContext(Dispatchers.IO) {
         require(link.startsWith("/api/")) { "not an instance file" }
         val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).encodedQuery(link.substringAfter('?', "").ifEmpty { null }).build()
         http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
