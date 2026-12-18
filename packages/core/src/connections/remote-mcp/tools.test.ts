@@ -1,5 +1,5 @@
 import { expect, it } from "@rstest/core";
-import { RemoteMcpTools } from "./tools.js";
+import { type McpEndpoint, RemoteMcpTools } from "./tools.js";
 
 function fixture() {
   const writes: string[] = [];
@@ -7,7 +7,27 @@ function fixture() {
   let duringCall = () => {};
   let description = "Create a note";
   let loseReply = false;
-  const tools = new RemoteMcpTools(async (url, init) => {
+  const servers = new Map<string, McpEndpoint>();
+  let lifetime = new AbortController();
+  let epoch = 0;
+  const connect = (endpoint: { name: string; url: string; bearer: string }) => {
+    lifetime = new AbortController();
+    servers.set(endpoint.name, {
+      name: endpoint.name,
+      url: endpoint.url,
+      signal: lifetime.signal,
+      grantEpoch: String(++epoch),
+      authorize: async () => endpoint.bearer,
+    });
+  };
+  const disconnect = (name: string) => {
+    servers.delete(name);
+    lifetime.abort();
+  };
+  let extra: object[] = [];
+  let fields: object = {};
+  let reject = false;
+  const tools = new RemoteMcpTools(servers, async (url, init) => {
     if (init?.method === "DELETE") closed.push(new Headers(init.headers).get("mcp-session-id")!);
     if (init?.method !== "POST") return new Response(null, { status: 405 });
     if (new Headers(init.headers).get("authorization") !== "Bearer secret")
@@ -28,11 +48,15 @@ function fixture() {
           {
             name: "create",
             description,
+            ...fields,
             inputSchema: { type: "object", properties: { text: { type: "string" } } },
           },
+          ...extra,
         ],
       });
     if (method === "tools/call") {
+      if (reject)
+        return Response.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "secret" } });
       writes.push(new URL(url).hostname + " " + params.arguments.text);
       duringCall();
       if (loseReply) throw new Error("reply lost");
@@ -41,12 +65,23 @@ function fixture() {
     throw new Error("unexpected method");
   });
   const server = { name: "notes", url: "https://notes.example/mcp?key=private", bearer: "secret" };
-  tools.connect(server);
+  connect(server);
   return {
     tools,
+    connect,
+    disconnect,
+    add: () => {
+      extra = [{ name: "other", inputSchema: { type: "object" } }];
+    },
+    alter: (overrides: object) => {
+      fields = overrides;
+    },
+    reject: () => {
+      reject = true;
+    },
     closed,
     interrupt: () => {
-      duringCall = () => tools.disconnect(server.name);
+      duringCall = () => disconnect(server.name);
     },
     server,
     writes,
@@ -60,8 +95,8 @@ function fixture() {
 }
 
 it("distinguishes the same write tool on two servers and uses the connection credential", async () => {
-  const { tools, server, writes } = fixture();
-  tools.connect({ ...server, name: "other", url: "https://other.example/mcp" });
+  const { tools, server, writes, connect } = fixture();
+  connect({ ...server, name: "other", url: "https://other.example/mcp" });
   const listed = await tools.list();
   expect(listed.tools).toHaveLength(2);
   expect(JSON.stringify(listed)).not.toMatch(/private|secret|https:/);
@@ -74,14 +109,14 @@ it("distinguishes the same write tool on two servers and uses the connection cre
 });
 
 it("rejects changes and re-added servers before dispatch", async () => {
-  const { tools, server, writes, change } = fixture();
+  const { tools, server, writes, change, connect, disconnect } = fixture();
   const first = (await tools.list()).tools[0]!;
   change();
   expect(await tools.run(first, {})).toHaveProperty("error");
   const next = (await tools.list()).tools[0]!;
-  tools.disconnect(server.name);
+  disconnect(server.name);
   expect((await tools.list()).tools).toEqual([]);
-  tools.connect(server);
+  connect(server);
   expect(await tools.run(next, {})).toHaveProperty("error");
   expect(writes).toHaveLength(0);
 });
@@ -105,5 +140,29 @@ it("releases stateful sessions and drops results arriving after disconnect", asy
     error: expect.stringContaining("may have run"),
   });
   expect(writes).toHaveLength(1);
+  expect(closed).toHaveLength(2);
   expect((await tools.list()).tools).toEqual([]);
+});
+
+it("ignores object order but expires selections when another tool appears", async () => {
+  const { tools, alter, add, writes } = fixture();
+  const schema = (properties: object) => alter({ inputSchema: { type: "object", properties } });
+  schema({ a: {}, b: {} });
+  const first = (await tools.list()).tools[0]!;
+  schema({ b: {}, a: {} });
+  expect(await tools.inspect(first)).toHaveProperty("inputSchema");
+  add();
+  expect(await tools.run(first, {})).toHaveProperty("error");
+  expect(writes).toHaveLength(0);
+});
+it("distinguishes unsupported tasks, incomplete results and rejected calls", async () => {
+  const { tools, alter, writes, reject } = fixture();
+  const run = async () => tools.run((await tools.list()).tools[0]!, {});
+  alter({ execution: { taskSupport: "required" } });
+  expect(await run()).toMatchObject({ error: expect.stringContaining("requires MCP tasks") });
+  expect(writes).toHaveLength(0);
+  alter({ outputSchema: { type: "object" } });
+  expect(await run()).toMatchObject({ error: expect.stringContaining("may have run") });
+  reject();
+  expect(await run()).toMatchObject({ error: expect.stringContaining("rejected") });
 });
