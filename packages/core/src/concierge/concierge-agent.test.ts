@@ -219,6 +219,33 @@ describe("the Concierge agent", () => {
     );
   });
 
+  it("checks a time it names itself, says so in passing, and tells what it finds once", () => {
+    const open = line("- A loop you open:");
+    expect(open).toContain("names a time or a near event that settles what they asked");
+    expect(open).toContain("and Rome can read the answer then");
+    expect(open).toContain("`defer` with no `chatId` to that time");
+    expect(open).toContain("Say so in passing in that same message");
+    expect(open).toContain("Only within the next 24 hours, and once per question");
+    expect(open).toContain("Never hand them something to watch that you could watch yourself");
+    expect(open).toContain("where this chat's instructions say not to");
+    const wakes = line("- When a check you set this way wakes:");
+    expect(wakes).toContain("stay silent when the guardian already told or asked the outcome");
+    expect(wakes).toContain("tell what you found against what you expected in one `say`");
+    expect(wakes).toContain("say in one line how far the data reaches");
+    expect(wakes).toContain("Never `defer` the same check again");
+    // The rule that silences what it is about to do leaves the check's half-sentence out.
+    expect(section("## What reaches the guardian")).toContain(
+      "- a check you set yourself (see Stop, archive, checks, schedules): in passing, in the message that names its time",
+    );
+    expect(section("## Principles")).toContain(
+      "A time or sign to watch that settles what they asked is no aside",
+    );
+    // A data gap now is read now; a reading named for later is such a check.
+    expect(prompt).toContain(
+      "never through `defer`: that step fills a gap in the data now. A reading you said you would look at later is a check you set yourself",
+    );
+  });
+
   it("tells the Concierge to set replyTo to the message it answers", () => {
     const form = section("## Form");
     expect(form).toContain('`<chat_thread message_id="…"/>`');
