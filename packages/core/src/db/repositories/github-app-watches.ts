@@ -29,7 +29,7 @@ export class GithubAppWatches implements GithubAppWatchStore {
   // Only explicit follow/stop requests need an alias lookup. Renewal uses the primary key.
   resolve(repo: string): GithubAppWatch | undefined {
     return (
-      this.get(repo) ??
+      // A current gateway name takes priority over a reused historical name.
       (this.db
         .select({ value: watchState.value })
         .from(watchState)
@@ -39,7 +39,7 @@ export class GithubAppWatches implements GithubAppWatchStore {
             sql`lower(json_extract(${watchState.value}, '$.gatewayRepo')) = ${keyOf(repo)}`,
           ),
         )
-        .get()?.value as GithubAppWatch | undefined)
+        .get()?.value as GithubAppWatch | undefined) ?? this.get(repo)
     );
   }
 

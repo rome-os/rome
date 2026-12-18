@@ -195,7 +195,9 @@ export function registerGithubAppActions(
       } else {
         options.watches.put({ repo: followedAs, gatewayRepo: canonical });
         // A follow under the new name may have arrived before this renewal.
-        options.watches.remove(canonical);
+        // An older follow with this key may now watch a different repository.
+        const other = options.watches.get(canonical);
+        if (other && !other.gatewayRepo) options.watches.remove(canonical);
       }
       release ??= options.claimMailbox();
     }

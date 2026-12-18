@@ -301,6 +301,20 @@ describe(GITHUB_APP_WATCH_ACTION, () => {
     expect(s.kept()).toEqual([]);
   });
 
+  it("preserves a second repository when GitHub reuses its old name", async () => {
+    const s = setup({ kept: [{ repo: "acme/a", gatewayRepo: "acme/b" }, { repo: "acme/c" }] });
+    s.fetchImpl.mockImplementation(async (_url, init) => {
+      const { repo } = JSON.parse(String(init?.body));
+      return Response.json({ repo: repo === "acme/c" ? "acme/a" : repo });
+    });
+    await s.renew();
+    expect(s.kept()).toHaveLength(2);
+    await s.run({ repo: "acme/a", stop: true });
+    expect(s.kept()).toEqual([{ repo: "acme/a", gatewayRepo: "acme/b" }]);
+    await s.run({ repo: "acme/b", stop: true });
+    expect(s.kept()).toEqual([]);
+  });
+
   it("never sends a watch again that a stop ended during a renewal pass", async () => {
     const kept = ["acme/a", "acme/b"].map((repo) => ({
       repo,
