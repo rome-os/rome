@@ -46,6 +46,8 @@ class MenuAction(
     val icon: ImageVector? = null,
     val destructive: Boolean = false,
     val checked: Boolean = false,
+    /** Off when it cannot be done now, such as a photo when four are picked: shown dimmed. */
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
 
@@ -97,6 +99,7 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         },
         text = { Text(action.label) },
         shape = shape,
+        enabled = action.enabled,
         modifier = if (action.checked) Modifier.semantics { selected = true } else Modifier,
         leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null, tint = tint) } },
         trailingContent = if (action.checked) {

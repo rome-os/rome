@@ -285,6 +285,18 @@ class DraftStore(
             false
         }
 
+    /**
+     * Copies a picture whose own address does not last (pasted, or the camera's shot) to where
+     * the composer and the pending bubble draw it, named by its id as a restored copy is. Its
+     * `file://` address, or null when it could not be written. Called off the main thread.
+     */
+    fun keepShown(id: String, bytes: ByteArray): String? = runCatching {
+        shown.mkdirs()
+        val copy = File(shown, safe(id))
+        copy.writeBytes(bytes)
+        "file://" + copy.absolutePath
+    }.getOrNull()
+
     /** A slot's draft; a restored picture is copied where the composer can draw it. */
     private fun read(slot: File): Draft? {
         val manifest = runCatching { json.decodeFromString(Manifest.serializer(), File(slot, MANIFEST).readText()) }.getOrNull() ?: return null
