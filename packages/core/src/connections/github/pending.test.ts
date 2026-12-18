@@ -7,6 +7,11 @@ import { EventService } from "../../events/event-service.js";
 import { EventCatalog } from "../../event-catalog.js";
 import { resumeGithubEvents, watchGithubRecovery } from "./pending.js";
 
+const warn = rs.hoisted(() => rs.fn());
+rs.mock("../../logger.js", () => ({
+  createLogger: () => ({ warn, error: rs.fn(), info: rs.fn(), debug: rs.fn() }),
+}));
+
 const topic = "provider:event:github.issues";
 let t: ReturnType<typeof createTestDb>;
 let events: Events;
@@ -24,6 +29,7 @@ function state(id: string) {
   );
 }
 beforeEach(() => {
+  warn.mockClear();
   rs.useFakeTimers();
   rs.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   t = createTestDb();
@@ -119,9 +125,16 @@ it("backs off one failure without holding up other IDs and stops at five", async
   install();
   add("broken", 0, "github", 0, 3);
   add("healthy");
-  t.db.run(sql`UPDATE connector__emitted_events SET payload_json='{' WHERE event_id='broken'`);
+  t.db.run(
+    sql`UPDATE connector__emitted_events SET payload_json='private-sample' WHERE event_id='broken'`,
+  );
   stop = resumeGithubEvents(t.db, service, () => true);
   await rs.advanceTimersByTimeAsync(0);
+  expect(warn).toHaveBeenCalledWith(
+    "GitHub event not published",
+    expect.objectContaining({ error: "invalid_json" }),
+  );
+  expect(JSON.stringify(warn.mock.calls)).not.toContain("private-sample");
   expect(state("broken")).toMatchObject({ publish_attempts: 4, next_attempt_at: now() + 3840 });
   expect(state("healthy")).toMatchObject({ published_at: now() });
   await rs.advanceTimersByTimeAsync(3840000);
@@ -245,4 +258,25 @@ it("notices a live worker shortening a lease to a retry before the event expires
   expect(state("short")).toMatchObject({ published_at: null });
   await rs.advanceTimersByTimeAsync(60000);
   expect(state("short")).toMatchObject({ published_at: expect.any(Number), publish_attempts: 1 });
+});
+
+it("ignores an activation callback captured before shutdown", async () => {
+  install();
+  add("after-stop");
+  let enabled = false;
+  let refresh!: () => void;
+  stop = watchGithubRecovery(
+    t.db,
+    service,
+    () => enabled,
+    (callback) => {
+      refresh = callback;
+      return () => {};
+    },
+  );
+  stop();
+  enabled = true;
+  refresh();
+  await rs.advanceTimersByTimeAsync(10);
+  expect(state("after-stop")).toMatchObject({ published_at: null });
 });

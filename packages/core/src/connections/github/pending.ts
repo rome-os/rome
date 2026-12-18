@@ -21,7 +21,9 @@ export function watchGithubRecovery(
   subscribe: (refresh: () => void) => () => void,
 ) {
   let stop: (() => void) | undefined;
+  let disposed = false;
   function refresh() {
+    if (disposed) return;
     if (enabled()) {
       // A catalog refresh can leave the same installation enabled.
       stop ??= resumeGithubEvents(db, service, enabled);
@@ -33,6 +35,7 @@ export function watchGithubRecovery(
   const unsubscribe = subscribe(refresh);
   refresh();
   return () => {
+    disposed = true;
     unsubscribe();
     stop?.();
   };
@@ -146,7 +149,12 @@ function deliver(db: DrizzleDb, service: Publisher, id: string, now: number) {
       tx.run(
         sql`UPDATE connector__emitted_events SET publish_attempts=${failures},next_attempt_at=${retry} WHERE event_id=${id}`,
       );
-      log.warn("GitHub event not published", { id, failures, retry, error: String(error) });
+      log.warn("GitHub event not published", {
+        id,
+        failures,
+        retry,
+        error: error instanceof SyntaxError ? "invalid_json" : error.code,
+      });
       return retry;
     }
     tx.run(
