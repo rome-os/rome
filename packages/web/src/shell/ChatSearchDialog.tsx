@@ -7,11 +7,11 @@ import {
   Folder,
   Hash,
   ListTodo,
+  MessageCircle,
   MessageSquare,
   Plus,
   SearchX,
   SendHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
@@ -389,7 +389,7 @@ const ChatResultRow = memo(function ChatResultRow({
           : null;
   const KindIcon =
     kind === "main"
-      ? Sparkles
+      ? MessageCircle
       : kind === "task"
         ? ListTodo
         : kind === "topic"

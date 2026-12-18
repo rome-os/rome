@@ -130,7 +130,7 @@ struct DrawerView: View {
                 // shows as a topic chat's, and not while it is the open chat,
                 // as on the web.
                 DrawerItem(title: "Chat", selected: section == .chat, unread: section == .chat ? 0 : workspace.topics.mainUnread, action: { onSection(.chat) }) {
-                    Image(systemName: "house")
+                    Image(systemName: "bubble.left")
                 }
                 // A dashboard admin has the whole dashboard, Apps and New app included.
                 DrawerItem(title: "Apps", selected: section == .apps, action: { onSection(.apps) }) {
