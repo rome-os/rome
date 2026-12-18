@@ -279,6 +279,21 @@ describe("ChangedFilesDialog", () => {
     ).toBe(true);
   });
 
+  it("gives Cancel at least the pressed Undo's whole width, so a second click cancels", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/sync/changes")
+        ? Response.json({ files: [{ path: "a.ts", change: "modified" }] })
+        : Response.json({}, { status: 404 })) as typeof fetch);
+    rs.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(85);
+
+    render(<ChangedFilesDialog path="apps" open onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo all" }));
+    expect(screen.getByRole("button", { name: "Cancel" }).style.minWidth).toBe("85px");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo a.ts" }));
+    expect(screen.getByRole("button", { name: "Cancel" }).style.minWidth).toBe("85px");
+  });
+
   it("clears the previous file list when loading a different project", async () => {
     let secondFetchStarted = false;
     let resolveSecondFetch: ((response: Response) => void) | undefined;

@@ -319,7 +319,12 @@ export function OAuthConnectionSection({
         confirm(
           {
             title: t("channels.disconnectConfirmTitle", { name: accountLine }),
-            description: t("channels.disconnectConfirmBodyAccess"),
+            // A mailbox's collected mail is deleted with the connection, and
+            // connecting again does not bring it back.
+            description:
+              card.service === "google" || card.service === "microsoft"
+                ? t("channels.disconnectConfirmBodyMail")
+                : t("channels.disconnectConfirmBodyAccess"),
             confirmLabel: t("common.disconnect"),
           },
           () => void handleDisconnect(),

@@ -72,7 +72,11 @@ export function ChangedFilesDialog({
   // The Undo waiting for its confirmation: every change, or one file's. Undo
   // discards edits for good, so it asks in place first; this is already a
   // dialog, and no dialog opens from one. It lasts one opening of one folder.
-  const [asking, setAsking] = useState<{ all: true } | { path: string } | null>(null);
+  // `width` is the pressed Undo's: Cancel takes at least its whole place, so
+  // a second click anywhere on it cancels and never discards.
+  const [asking, setAsking] = useState<
+    (({ all: true } | { path: string }) & { width: number }) | null
+  >(null);
   const [selectedFile, setSelectedFile] = useState<ChangedFile | null>(null);
   const [diff, setDiff] = useState<ChangeDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -276,6 +280,7 @@ export function ChangedFilesDialog({
                         type="button"
                         variant="outline"
                         size="xs"
+                        style={{ minWidth: asking.width }}
                         onClick={() => setAsking(null)}
                       >
                         Cancel
@@ -304,7 +309,9 @@ export function ChangedFilesDialog({
                       size="xs"
                       disabled={restoringPath !== null || restoringAll}
                       aria-label={restoringAll ? "Undoing all changes" : undefined}
-                      onClick={() => setAsking({ all: true })}
+                      onClick={(event) =>
+                        setAsking({ all: true, width: event.currentTarget.offsetWidth })
+                      }
                     >
                       {restoringAll ? (
                         <Spinner size="xs" label="Undoing all changes" />
@@ -377,6 +384,7 @@ export function ChangedFilesDialog({
                                 type="button"
                                 variant="outline"
                                 size="xs"
+                                style={{ minWidth: asking.width }}
                                 onClick={() => setAsking(null)}
                               >
                                 Cancel
@@ -395,7 +403,12 @@ export function ChangedFilesDialog({
                                   ? `Undoing changes to ${file.path}`
                                   : `Undo ${file.path}`
                               }
-                              onClick={() => setAsking({ path: file.path })}
+                              onClick={(event) =>
+                                setAsking({
+                                  path: file.path,
+                                  width: event.currentTarget.offsetWidth,
+                                })
+                              }
                             >
                               {restoringPath === file.path ? (
                                 <Spinner size="xs" label={`Undoing changes to ${file.path}`} />

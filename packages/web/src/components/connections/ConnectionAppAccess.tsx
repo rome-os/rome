@@ -918,8 +918,10 @@ function AppDetailDialog({
 
   const busy = change.isPending;
   // Revoke all waits for a second press: the app loses every grant at once.
-  // This is already a dialog, and no dialog opens from one.
-  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  // This is already a dialog, and no dialog opens from one. Held as the
+  // pressed button's width: Cancel takes at least its whole place, so a
+  // second click anywhere on it cancels.
+  const [confirmingRevoke, setConfirmingRevoke] = useState<number | null>(null);
   const revokeNoteId = useId();
   const canGrant = app.isEnabled && identity.actState === "available";
   const showToolbar =
@@ -1015,7 +1017,7 @@ function AppDetailDialog({
                   </DropdownMenu>
                 )}
                 {appPolicies.length > 0 &&
-                  (confirmingRevoke ? (
+                  (confirmingRevoke !== null ? (
                     // Cancel takes Revoke all's place, so a double click cancels.
                     <>
                       <Button
@@ -1025,7 +1027,7 @@ function AppDetailDialog({
                         disabled={busy}
                         aria-describedby={revokeNoteId}
                         onClick={() => {
-                          setConfirmingRevoke(false);
+                          setConfirmingRevoke(null);
                           change.mutate(appPolicies.map((policy) => ({ revoke: policy })));
                         }}
                       >
@@ -1035,7 +1037,8 @@ function AppDetailDialog({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => setConfirmingRevoke(false)}
+                        style={{ minWidth: confirmingRevoke }}
+                        onClick={() => setConfirmingRevoke(null)}
                       >
                         {t("cancel")}
                       </Button>
@@ -1047,13 +1050,13 @@ function AppDetailDialog({
                       variant="ghost"
                       className="text-destructive-fg hover:text-destructive-fg"
                       disabled={busy}
-                      onClick={() => setConfirmingRevoke(true)}
+                      onClick={(event) => setConfirmingRevoke(event.currentTarget.offsetWidth)}
                     >
                       {t("revokeAll")}
                     </Button>
                   ))}
               </div>
-              {confirmingRevoke && (
+              {confirmingRevoke !== null && (
                 <p id={revokeNoteId} className="basis-full text-aux text-destructive-fg">
                   {t("revokeAllBody", { app: app.displayName })}
                 </p>

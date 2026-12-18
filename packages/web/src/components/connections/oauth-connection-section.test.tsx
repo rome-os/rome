@@ -434,6 +434,19 @@ describe("OAuthConnectionSection", () => {
     );
   });
 
+  it("warns that a mailbox's collected mail is deleted when Gmail or Outlook disconnects", () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response("{}", { status: 200 }),
+    );
+    const github = githubCard("authorized", {
+      display: { displayName: "Ada Lovelace", handle: null, email: null, avatarUrl: null },
+    });
+    renderSection({ ...github, service: "google" });
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("dialog", { name: "Disconnect Ada Lovelace?" });
+    expect(within(dialog).getByText(/does not come back when you connect again/)).toBeTruthy();
+  });
+
   it("Reconnect force-starts the setup and hands off to a fresh broker redirect", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
