@@ -56,6 +56,14 @@ export class SpeakerMessages {
     );
   }
 
+  /** The key the message the platform calls `platformMessageId` has where
+   *  session `sessionId` stands, as a reply quotes it, or null when the
+   *  session stands in no chat. */
+  keyInSession(sessionId: string, platformMessageId: string): string | null {
+    const speaker = this.deps.speakers.speakerOf(sessionId);
+    return speaker ? this.keyIn(speaker, platformMessageId) : null;
+  }
+
   /** The message said in session `sessionId`'s chat, in any of its threads,
    *  whose platform id is `platformMessageId`, or null when Rome holds none
    *  or the session stands in no chat. */

@@ -1471,6 +1471,13 @@ describe("Concierge tools", () => {
         messageKey: "800000000000000012",
       });
       await new Promise((resolve) => setTimeout(resolve, 20));
+      const statusOf = async (key: string) =>
+        (await s.service.deps.tasks.messageStatusesOf(chatId, [key])).get(key);
+      // The running turn's work shows on its own message only.
+      s.service.messageStatus.toolCalled(chatId, "c-before", "web_search", "b1");
+      await s.service.messageStatus.toolCalled(chatId, "c-before", "web_search", "b2");
+      await rs.waitFor(async () => expect(await statusOf("800000000000000011")).toBe("working"));
+      expect(await statusOf("800000000000000012")).toBeUndefined();
       await s.finish({
         turnId: "c-before",
         agentName: CONCIERGE_AGENT_ID,

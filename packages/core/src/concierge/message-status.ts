@@ -63,6 +63,11 @@ interface TurnCalls {
 export class MessageStatusTracker {
   /** The chats with a message a running turn took. */
   private readonly open = new Set<string>();
+  /**
+   * The chats on a connection, where each message has a turn of its own,
+   * queued behind the running one: a turn's work shows only on its messages.
+   */
+  private readonly ownTurns = new Set<string>();
   /** Per chat, the messages that joined a turn after it called a tool. */
   private readonly joined = new Map<string, Set<string>>();
   /**
@@ -90,9 +95,10 @@ export class MessageStatusTracker {
     chatId: string,
     messageKey: string,
     turnId: string,
-    { joined = false }: { joined?: boolean } = {},
+    { joined = false, ownTurn = false }: { joined?: boolean; ownTurn?: boolean } = {},
   ): void {
     this.open.add(chatId);
+    if (ownTurn) this.ownTurns.add(chatId);
     this.callsOf(chatId, turnId);
     if (!joined) return;
     const keys = this.joined.get(chatId) ?? new Set<string>();
@@ -196,7 +202,11 @@ export class MessageStatusTracker {
   // show none of their own.
   private async ranLong(chatId: string): Promise<void> {
     if (await this.repo.anyInheritedWorking(chatId)) return;
-    await this.repo.markWorking(chatId, { except: [...(this.joined.get(chatId) ?? [])] });
+    const turnId = this.ownTurns.has(chatId) ? this.calls.get(chatId)?.turnId : undefined;
+    await this.repo.markWorking(chatId, {
+      except: [...(this.joined.get(chatId) ?? [])],
+      ...(turnId ? { turnId } : {}),
+    });
   }
 
   // The status only shows how the work stands, so failing to write it never

@@ -750,12 +750,12 @@ export class ConciergeTasksRepository {
    * The open messages of Concierge chat `chatId` show working from now: a
    * working tool its turn called ran half a second, or it made a second one.
    * A message the turn reacted
-   * to is left out, and so are those of `except`. Answers the ones that
-   * changed.
+   * to is left out, and so are those of `except`. With `turnId`, only the
+   * messages that turn took show it. Answers the ones that changed.
    */
   async markWorking(
     chatId: string,
-    options: { except?: readonly string[] } = {},
+    options: { except?: readonly string[]; turnId?: string } = {},
     now = new Date(),
   ): Promise<MessageTarget[]> {
     const changed = await this.db
@@ -764,6 +764,8 @@ export class ConciergeTasksRepository {
       .where(
         and(
           eq(conciergeMessageTurns.chatId, chatId),
+          // Given, only the messages that turn took.
+          options.turnId ? eq(conciergeMessageTurns.turnId, options.turnId) : undefined,
           isNull(conciergeMessageTurns.answeredAt),
           isNull(conciergeMessageTurns.workingAt),
           eq(conciergeMessageTurns.reacted, false),

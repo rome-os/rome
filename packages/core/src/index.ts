@@ -1712,8 +1712,11 @@ async function main() {
       );
       if (removed) await removed;
     },
+    // The status names the message by the platform's id; a reply quotes it
+    // by its key where the chat's speaker stands.
     say: async (chat, messageKey, text) => {
-      await sayAsConcierge(chat, { text, replyTo: messageKey });
+      const replyTo = chatsWired.speakerMessages.keyInSession(chat.id, messageKey) ?? undefined;
+      await sayAsConcierge(chat, { text, ...(replyTo ? { replyTo } : {}) });
     },
   });
   concierge.onMessageStatus((event) => {
