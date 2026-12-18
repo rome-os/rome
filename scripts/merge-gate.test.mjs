@@ -357,6 +357,12 @@ test("the recheck finds ruleset runs through the repository run list", () => {
   ];
   assert.equal(invoke(linked).trim(), "ruleset");
   assert.equal(invoke(linked).trim(), "ruleset");
+  for (const suffix of ["@experimental.yml", "@refs/heads/other", "@main.yml"]) {
+    assert.equal(invoke([{ ...rule, id: 3, path: rule.path + suffix }]).trim(), "");
+  }
+  for (const suffix of ["@main", "@refs/heads/main"]) {
+    assert.equal(invoke([{ ...rule, id: 3, path: rule.path + suffix }]).trim(), "ruleset");
+  }
   assert.equal(invoke([run], "ordinary", "completed").trim(), "ordinary");
   assert.equal(invoke(linked, "ordinary", "completed").trim(), "ordinary");
   assert.match(recheck, /group: >-[^]*?matrix\.gate/);
@@ -716,6 +722,8 @@ test("only request native squash auto-merge for the owner's required gate", () =
     [runData, "check_suite_id", 42],
     [runData, "display_title", "Merge gate #2"],
     [runData, "head_sha", "other"],
+    [runData, "path", ".github/workflows/merge-gate.yml@experimental.yml"],
+    [runData, "path", ".github/workflows/merge-gate.yml@refs/heads/other"],
     [runData, "pull_requests", []],
     [runData, "workflow_id", 457616143],
     [gate.checkSuite.workflowRun.file, "repositoryName", "other/rome"],

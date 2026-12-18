@@ -108,7 +108,9 @@ jobs:
               [.[].workflow_runs[] | select(
                 .event == "pull_request" and .head_sha == $sha and
                 .repository.id == 1343438200 and .head_repository.id == 1343438200 and
-                (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
+                (.path == ".github/workflows/merge-gate.yml" or
+                 .path == ".github/workflows/merge-gate.yml@main" or
+                 .path == ".github/workflows/merge-gate.yml@refs/heads/main") and
                 .display_title == "Merge gate #\($number)" and
                 any(.pull_requests[]; .number == $number))]
               | map(select((.workflow_id == 457616143) == ($kind == "ordinary")))

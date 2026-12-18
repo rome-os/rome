@@ -74,7 +74,9 @@ run=$(gh api "repos/rome-os/rome/actions/runs/$run_id")
 if ! jq -e --argjson gate "$gate" --argjson number "$1" '
   .event == "pull_request" and .head_sha == $gate.sha and .id == $gate.run and
   .workflow_id == $gate.workflow and .check_suite_id == $gate.suite and
-  (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
+  (.path == ".github/workflows/merge-gate.yml" or
+   .path == ".github/workflows/merge-gate.yml@main" or
+   .path == ".github/workflows/merge-gate.yml@refs/heads/main") and
   .display_title == "Merge gate #\($number)" and
   any(.pull_requests[]; .number == $number and .base.ref == "main")
 ' <<<"$run" >/dev/null; then

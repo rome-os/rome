@@ -343,7 +343,7 @@ export function pendingForHead(runs, pr, events = []) {
   for (const run of runs) {
     if (!matchesHead(run, pr)) continue;
     const path = run.path.replace(/^\.github\/workflows\//, "");
-    const name = /\.ya?ml$/.test(path) ? path : path.replace(/@.*$/, "");
+    const name = path.replace(/@(?:refs\/heads\/)?main$/, "");
     if (name === "merge-gate.yml" || name === "merge-gate-recheck.yml") continue;
     required.delete(name);
     // Run numbers are comparable only within one workflow.
