@@ -52,7 +52,7 @@ const deps = (extra: Partial<WatchSourceDeps> = {}): WatchSourceDeps => ({
     { toolkit: "notion", status: "EXPIRED" },
     { toolkit: "stripe", status: "ACTIVE" },
   ],
-  composioAccount: async (service) => (service === "stripe" ? "Acme Inc" : "me@example.com"),
+  composioAccount: async () => "me@example.com",
   composioWebhookTarget: async () => "ours",
   // Unknown unless a case says otherwise, so no kind is flagged.
   composioActiveTriggers: async () => Promise.reject(new Error("not read in this case")),
@@ -103,7 +103,6 @@ describe("listWatchSources", () => {
       ["googlecalendar", "ready", "me@example.com"],
       ["linear", "ready", "me@example.com"],
       ["notion", "not_connected", undefined],
-      ["stripe", "ready", "Acme Inc"],
       // Rome's own Google and Outlook connections are read through core, which this case has not.
       ["google", "not_connected", undefined],
       ["microsoft", "not_connected", undefined],
@@ -162,7 +161,6 @@ describe("listWatchSources", () => {
       ["googlecalendar", "error"],
       ["linear", "error"],
       ["notion", "not_connected"],
-      ["stripe", "error"],
       ["google", "not_connected"],
       ["microsoft", "not_connected"],
     ]);

@@ -11,6 +11,7 @@ import type {
   Json,
   Normalized,
   WatchAdapter,
+  WaitAdapter,
   WatchEnv,
   Watchable,
   WatchTrigger,
@@ -94,16 +95,31 @@ export interface ComposioAdapterParts {
   ): Promise<Normalized> | Normalized;
 }
 
+/** A wait arms the exact trigger it names. It needs no account profile or event summary. */
+export function composioWait(service: ComposioToolkit, triggers: readonly ComposioTriggerSpec[]) {
+  const byEvent = new Map(triggers.map((spec) => [eventNameOf(fromComposio(spec)), spec]));
+  const adapter: WaitAdapter = {
+    source: service.toolkit,
+    catalog: { label: service.label },
+    events: [...byEvent.keys()],
+    async ensureEvent(env, { eventName, dryRun }) {
+      const spec = byEvent.get(eventName);
+      if (!spec) return { ok: false, error: `${service.label} does not deliver ${eventName}.` };
+      return env.composio.ensureTriggers(service, [spec], dryRun);
+    },
+  };
+  return { adapter, byEvent };
+}
+
 /** A Composio source's adapter: its toolkit is its source, and it follows the connected account. */
 export function composioAdapter(parts: ComposioAdapterParts): WatchAdapter {
   const { catalog } = parts;
   const service: ComposioToolkit = { toolkit: catalog.source, label: catalog.label };
-  const byEvent = new Map(parts.triggers.map((spec) => [eventNameOf(fromComposio(spec)), spec]));
+  const { adapter, byEvent } = composioWait(service, parts.triggers);
   const prefix = `${PROVIDER_EVENT_PREFIX}${catalog.source}.`;
   return {
-    source: catalog.source,
+    ...adapter,
     catalog,
-    events: [...byEvent.keys()],
     viaComposioWebhook: true,
     async connected(env) {
       if (!(await env.composio.signedIn().catch(() => false))) return false;
@@ -143,11 +159,6 @@ export function composioAdapter(parts: ComposioAdapterParts): WatchAdapter {
         return { ok: false, error: `None of these kinds can be followed on ${catalog.label}.` };
       }
       return env.composio.ensureTriggers(service, specs, dryRun);
-    },
-    async ensureEvent(env, { eventName, dryRun }) {
-      const spec = byEvent.get(eventName);
-      if (!spec) return { ok: false, error: `${catalog.label} does not deliver ${eventName}.` };
-      return env.composio.ensureTriggers(service, [spec], dryRun);
     },
     async normalize(env, { eventName, payload, account, kinds }) {
       if (!eventName.startsWith(prefix)) return null;
