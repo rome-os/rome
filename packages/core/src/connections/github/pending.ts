@@ -4,6 +4,7 @@
 import { sql } from "drizzle-orm";
 import type { DrizzleDb } from "../../db/index.js";
 import type { EventService } from "../../events/event-service.js";
+import { EventsError } from "../../events/events.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("github-pending");
@@ -11,9 +12,35 @@ const log = createLogger("github-pending");
 const owed = sql`provider='github' AND published_at IS NULL AND publish_attempts<5`;
 type Pending = { id: string; due: number | null };
 
+type Publisher = Pick<EventService, "keep" | "observe">;
+
+export function watchGithubRecovery(
+  db: DrizzleDb,
+  service: Publisher,
+  enabled: () => boolean,
+  subscribe: (refresh: () => void) => () => void,
+) {
+  let stop: (() => void) | undefined;
+  function refresh() {
+    if (enabled()) {
+      // A catalog refresh can leave the same installation enabled.
+      stop ??= resumeGithubEvents(db, service, enabled);
+    } else {
+      stop?.();
+      stop = undefined;
+    }
+  }
+  const unsubscribe = subscribe(refresh);
+  refresh();
+  return () => {
+    unsubscribe();
+    stop?.();
+  };
+}
+
 export function resumeGithubEvents(
   db: DrizzleDb,
-  service: Pick<EventService, "publishNow">,
+  service: Publisher,
   enabled: () => boolean,
 ): () => void {
   let timer: NodeJS.Timeout | undefined;
@@ -77,13 +104,8 @@ export function resumeGithubEvents(
   return stop;
 }
 
-function deliver(
-  db: DrizzleDb,
-  service: Pick<EventService, "publishNow">,
-  id: string,
-  now: number,
-) {
-  return db.transaction((tx) => {
+function deliver(db: DrizzleDb, service: Publisher, id: string, now: number) {
+  const result = db.transaction((tx) => {
     // An ordinary drain may already have claimed or finished this ID.
     const row = tx.get<{
       topic: string;
@@ -98,16 +120,21 @@ function deliver(
     if (!row) return;
     if (row.next_attempt_at && row.next_attempt_at > now) return row.next_attempt_at;
     const expired = Date.now() - row.received_at * 1000 > 86_400_000;
+    let kept;
     try {
-      if (expired) throw new Error("expired");
-      if (!row.topic.startsWith("provider:event:github.")) throw new Error("wrong GitHub topic");
-      service.publishNow({
+      if (expired) throw new EventsError("invalid_event", "expired");
+      if (!row.topic.startsWith("provider:event:github."))
+        throw new EventsError("invalid_name", "wrong GitHub topic");
+      const event = {
         name: row.topic,
         id,
         source: "connector",
         payload: JSON.parse(row.payload_json),
-      });
+      };
+      if (service.keep(event) === "kept") kept = event;
     } catch (error) {
+      // Storage interruptions roll back the transaction without spending an attempt.
+      if (!(error instanceof SyntaxError || error instanceof EventsError)) throw error;
       const failures = expired ? 5 : row.publish_attempts + 1;
       const retry = failures < 5 ? now + 60 * 4 ** (failures - 1) : null;
       tx.run(
@@ -119,5 +146,11 @@ function deliver(
     tx.run(
       sql`UPDATE connector__emitted_events SET published_at=${now},next_attempt_at=NULL WHERE event_id=${id}`,
     );
+    return kept;
   });
+  if (result && typeof result === "object") {
+    service.observe(result);
+    return;
+  }
+  return result;
 }

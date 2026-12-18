@@ -31,7 +31,7 @@ function payloadOf(body: Uint8Array): Record<string, unknown> {
 
 export function githubWebhook(
   db: DrizzleDb,
-  events: Pick<EventService, "publishNow">,
+  events: Pick<EventService, "keep" | "observe">,
   ready: () => boolean,
 ) {
   return (request: RomeAppApiRequest): Response | undefined => {
@@ -54,22 +54,24 @@ export function githubWebhook(
     const eventType = type.toLowerCase();
     const name = "provider:event:github." + eventType;
     const payload = payloadOf(body);
+    const event = { name, id, source: "connector", payload };
     try {
       const deduped = db.transaction((tx) => {
         // Keep GET /events and the existing global delivery ID check until W18.
         // No worker can claim a history row. A pending row keeps its original payload.
         const at = Math.floor(Date.now() / 1000);
         const inserted = tx.run(sql`INSERT INTO connector__emitted_events
- (event_id, topic, provider, event_type, received_at, payload_json, published_at)
- VALUES (${id}, ${name}, 'github', ${eventType}, ${at}, ${JSON.stringify(payload)}, ${at})
- ON CONFLICT(event_id) DO NOTHING`);
+          (event_id, topic, provider, event_type, received_at, payload_json, published_at)
+          VALUES (${id}, ${name}, 'github', ${eventType}, ${at}, ${JSON.stringify(payload)}, ${at})
+          ON CONFLICT(event_id) DO NOTHING`);
         if (!inserted.changes) return true;
         tx.run(sql`DELETE FROM connector__emitted_events
- WHERE event_id IN (SELECT event_id FROM connector__emitted_events
- ORDER BY received_at DESC LIMIT -1 OFFSET 500)
- AND (published_at IS NOT NULL OR publish_attempts>=5)`);
-        return events.publishNow({ name, id, source: "connector", payload }) === "repeat";
+          WHERE event_id IN (SELECT event_id FROM connector__emitted_events
+          ORDER BY received_at DESC LIMIT -1 OFFSET 500)
+          AND (published_at IS NOT NULL OR publish_attempts>=5)`);
+        return events.keep(event) === "repeat";
       });
+      if (!deduped) events.observe(event);
       return Response.json({ ok: true, deduped });
     } catch (error) {
       if (error instanceof EventsError) return new Response(null, { status: 400 });
