@@ -2,15 +2,15 @@ import { remoteClient, remoteTransport } from "./guard.js";
 import { readCatalog } from "./catalog.js";
 import { expect, it, rs, afterEach } from "@rstest/core";
 
-afterEach(() => {
-  rs.restoreAllMocks();
-});
+afterEach(rs.restoreAllMocks);
+const event = (m: object) => "data: " + JSON.stringify(m) + "\n\n";
+const headers = { "content-type": "text/event-stream" };
 const endpoint = new URL("https://tools.example/mcp");
 const reply = (id: number, result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
 async function discover(
   list: (id: number, cursor?: string) => Response,
-  controller = new AbortController(),
   selected?: string,
+  signal = new AbortController().signal,
 ) {
   const client = remoteClient();
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
@@ -23,7 +23,7 @@ async function discover(
     const protocolVersion = params.protocolVersion;
     return reply(id, { protocolVersion, capabilities: { tools: {} }, serverInfo });
   });
-  const { signal } = controller;
+
   try {
     await client.connect(remoteTransport(endpoint));
     await readCatalog(client, signal, selected);
@@ -48,8 +48,7 @@ for (const events of [true, false]) {
             { jsonrpc, id: mode === "id" ? "0" + id : id, result: { tools } },
           ];
           if (!events) return Response.json(batch);
-          const body = batch.map((m) => "data: " + JSON.stringify(m) + "\n\n").join("");
-          return new Response(body, { headers: { "content-type": "text/event-stream" } });
+          return new Response(batch.map(event).join(""), { headers });
         }),
       ).rejects.toThrow();
     });
@@ -58,38 +57,33 @@ for (const events of [true, false]) {
 it("cancels an in-flight SDK page and its HTTP body", async () => {
   const controller = new AbortController();
   const cancel = rs.fn();
-  const pending = discover(() => {
-    setTimeout(() => controller.abort(), 10);
-    return new Response(new ReadableStream({ cancel }), {
-      headers: { "content-type": "text/event-stream" },
-    });
-  }, controller);
+  const pending = discover(
+    () => {
+      setTimeout(() => controller.abort(), 10);
+      return new Response(new ReadableStream({ cancel }), { headers });
+    },
+    undefined,
+    controller.signal,
+  );
   await expect(pending).rejects.toThrow();
   await rs.waitFor(() => expect(cancel).toHaveBeenCalled());
 });
 
 it("restores the selected validator on page one and rejects a changed reread", async () => {
-  const tool = (name: string, type: string) => ({
-    name,
-    inputSchema: { type: "object" },
-    outputSchema: {
-      $id: "http://json-schema.org/draft-07/schema#",
-      type: "object",
-      properties: { id: { type } },
-    },
-  });
+  const inputSchema = { type: "object" };
+  const $id = "http://json-schema.org/draft-07/schema#";
+  function tool(name: string, type: string) {
+    const outputSchema = { $id, type: "object", properties: { id: { type } } };
+    return { name, inputSchema, outputSchema };
+  }
   const run = (change = false) => {
     let reads = 0;
-    return discover(
-      (id, cursor) => {
-        const type = change && reads++ ? "string" : "number";
-        const tools = [tool("one", "string"), tool("two", type), tool("unused", "invalid")];
-        const result = cursor ? { tools: [] } : { tools, nextCursor: "more" };
-        return reply(id, result);
-      },
-      undefined,
-      "two",
-    );
+    return discover((id, cursor) => {
+      const type = change && reads++ ? "string" : "number";
+      const tools = [tool("one", "string"), tool("two", type), tool("unused", "invalid")];
+      const result = cursor ? { tools: [] } : { tools, nextCursor: "more" };
+      return reply(id, result);
+    }, "two");
   };
   await expect(run()).rejects.toThrow("Structured content");
   await expect(run(true)).rejects.toThrow("MCP tool changed");
@@ -100,10 +94,11 @@ it("isolates unsafe schemas and validates 2020-12 keywords", async () => {
     const inputSchema = { type: "object" };
     const outputSchema = { type: "object", ...schema };
     const tools = [{ name: "x", inputSchema, outputSchema }];
-    return discover((id) => reply(id, { tools }), undefined, selected);
+    return discover((id) => reply(id, { tools }), selected);
   };
   for (const schema of [
     { $ref: "#" },
+    { items: { type: "object" }, uniqueItems: true },
     { $async: true },
     { patternProperties: {} },
     { properties: { x: { pattern: "x" } } },
@@ -113,14 +108,15 @@ it("isolates unsafe schemas and validates 2020-12 keywords", async () => {
     await call(schema);
     await expect(call(schema, "x")).rejects.toThrow(/schema/);
   }
-  const properties = { patternProperties: { type: "object", readOnly: true } };
+  const properties = {
+    patternProperties: { type: "object", readOnly: true },
+    date: { type: "string", format: "date", pattern: "x" },
+  };
   await call({ properties, "x-fastmcp-wrap-result": true }, "x");
-  await expect(
-    call(
-      { $schema: "https://json-schema.org/draft/2020-12/schema", unevaluatedProperties: false },
-      "x",
-    ),
-  ).rejects.toThrow("Structured content");
+  const $schema = "https://json-schema.org/draft/2020-12/schema";
+  await expect(call({ $schema, unevaluatedProperties: false }, "x")).rejects.toThrow(
+    "Structured content",
+  );
 });
 it("caps pagination and detects duplicates even after an empty cursor", async () => {
   const tool = { name: "one", inputSchema: { type: "object" } };
@@ -128,4 +124,26 @@ it("caps pagination and detects duplicates even after an empty cursor", async ()
   await expect(page([tool])).rejects.toThrow("Duplicate");
   await expect(page([])).rejects.toThrow("Cannot attach");
   await expect(page(Array(129).fill(tool))).rejects.toThrow("too large");
+});
+
+it("releases completed streams before the next page", async () => {
+  let cancelled = 0;
+  await discover((id) => {
+    expect(cancelled).toBe(id - 1);
+    const result = { tools: [], nextCursor: id < 6 ? "more" : undefined };
+    const data = Buffer.from(event({ jsonrpc: "2.0", id, result }));
+    const start = (c: ReadableStreamDefaultController) => c.enqueue(data);
+    const stream = new ReadableStream({
+      start,
+      cancel: () => {
+        cancelled++;
+      },
+    });
+    return new Response(stream, { headers });
+  });
+});
+it("rejects ambiguous media types", async () => {
+  const headers = { "content-type": "application/json, text/event-stream" };
+  const body = event({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
+  await expect(discover(() => new Response(body, { headers }))).rejects.toThrow();
 });

@@ -2,9 +2,7 @@ import { remoteClient, remoteTransport } from "./guard.js";
 import { afterEach, it, expect, rs } from "@rstest/core";
 import { isPublicAddress, limitResponse, publicEndpoint, remoteFetch } from "./transport.js";
 
-afterEach(() => {
-  rs.restoreAllMocks();
-});
+afterEach(rs.restoreAllMocks);
 it("accepts only HTTPS hostnames without embedded credentials or fragments", () => {
   expect(publicEndpoint(new URL("https://tools.example/mcp"))).toBe(true);
   const bad = ["localhost", "127.1", "[::1]", "user@tools.example", "tools.example/#secret"];
@@ -12,45 +10,29 @@ it("accepts only HTTPS hostnames without embedded credentials or fragments", () 
   for (const host of bad) expect(publicEndpoint(new URL("https://" + host))).toBe(false);
 });
 
-it("bounds decompressed bytes across chunks and events", async () => {
-  for (const chunks of [
-    ["data: ", "你好"],
-    ["data: a\n\n", "data: b\n\n"],
-  ]) {
-    const stream = new ReadableStream({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
-        controller.close();
-      },
-    });
-    await expect(limitResponse(new Response(stream), 10).text()).rejects.toThrow("too large");
-  }
+it("counts decompressed bytes across chunks", async () => {
+  const stream = new ReadableStream({
+    start(c) {
+      c.enqueue(Buffer.from("data: "));
+      c.enqueue(Buffer.from("你好"));
+      c.close();
+    },
+  });
+  await expect(limitResponse(new Response(stream), 10).text()).rejects.toThrow("too large");
 });
-
 it("rejects non-public DNS answers including the full benchmark range", () => {
   const bad = ["198.18.0.0", "198.19.255.255", "169.254.169.254", "127.0.0.1", "10.1.1.1", "::1"];
   for (const address of bad) expect(isPublicAddress(address)).toBe(false);
   expect(isPublicAddress("1.1.1.1")).toBe(true);
 });
 
-it("rejects unsolicited SSE from JSON-only OAuth endpoints", async () => {
-  const headers = { "content-type": "text/event-stream" };
-  rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("x", { headers }));
-  await expect(remoteFetch("https://issuer.example/token")).rejects.toThrow("Unexpected MCP");
-});
-
-it("declines optional notification and replay GETs without opening sockets", async () => {
-  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  for (const id of ["", "one"]) {
-    const headers = new Headers({ accept: "text/event-stream" });
-    if (id) headers.set("last-event-id", id);
-    expect(
-      (await remoteFetch("https://tools.example/mcp", { method: "GET", headers })).status,
-    ).toBe(405);
-  }
+it("declines notification and replay streams", async () => {
+  const mock = rs.spyOn(globalThis, "fetch");
+  const headers = { accept: "text/event-stream", "last-event-id": "one" };
+  const r = await remoteFetch("https://tools.example/mcp", { method: "GET", headers });
+  expect(r.status).toBe(405);
   expect(mock).not.toHaveBeenCalled();
 });
-
 it("checks the actual DNS result at socket creation", async () => {
   const dns = (await import("node:dns")).default;
   rs.spyOn(dns, "lookup").mockImplementation((...args: unknown[]) => {

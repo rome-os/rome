@@ -1,5 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { remoteFetch } from "./transport.js";
+import { remoteFetch, exchange } from "./transport.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StreamableHTTPClientTransport,
@@ -22,17 +21,18 @@ export function prepare(schema: object) {
     throw new Error("Unsupported MCP output schema");
   };
   if (Buffer.byteLength(JSON.stringify(schema)) > 32768) invalid();
+  const children = ["items", "additionalProperties", "unevaluatedProperties", "if", "then", "else"];
   function check(node: unknown) {
     if (!node || typeof node !== "object") return;
     for (const [key, value] of Object.entries(node)) {
-      if (key.startsWith("x-")) Reflect.deleteProperty(node, key);
+      if (key.startsWith("x-") || (key === "pattern" && "format" in node))
+        Reflect.deleteProperty(node, key);
       else if (key === "properties") Object.values(value ?? {}).forEach(check);
-      else if (["items", "additionalProperties", "unevaluatedProperties"].includes(key))
-        check(value);
+      else if (children.includes(key)) check(value);
       else if (["anyOf", "oneOf", "allOf", "prefixItems"].includes(key) && Array.isArray(value))
         value.forEach(check);
       else if (
-        !/^(type|description|title|\$comment|readOnly|writeOnly|deprecated|uniqueItems|default|examples|enum|const|required|minimum|maximum|minLength|maxLength|minItems|maxItems|format|multipleOf|exclusiveMinimum|exclusiveMaximum|minProperties|maxProperties)$/.test(
+        !/^(type|description|title|\$comment|readOnly|writeOnly|deprecated|default|examples|enum|const|required|minimum|maximum|minLength|maxLength|minItems|maxItems|format|multipleOf|exclusiveMinimum|exclusiveMaximum|minProperties|maxProperties)$/.test(
           key,
         )
       )
@@ -41,12 +41,10 @@ export function prepare(schema: object) {
   }
   const { $id: _id, $schema, ...body } = structuredClone(schema) as JsonSchemaType;
   check(body);
-  const dialect = String($schema ?? "https://json-schema.org/draft/2020-12/schema").replace(
-    /#$/,
-    "",
-  );
+  const standard = "https://json-schema.org/draft/2020-12/schema";
+  const dialect = String($schema ?? standard).replace(/#$/, "");
   const Engine =
-    dialect === "https://json-schema.org/draft/2020-12/schema"
+    dialect === standard
       ? Ajv2020
       : /^https?:\/\/json-schema.org\/draft-07\/schema$/.test(dialect)
         ? Ajv
@@ -82,10 +80,9 @@ export function remoteTransport(
     },
   });
   // One transport covers discovery and at most one call. Both share the same budgets.
-  const origin = new AsyncLocalStorage<unknown>();
   const send = transport.send.bind(transport);
   transport.send = (m, opts) =>
-    origin.run(isJSONRPCRequest(m) ? m.id : undefined, () => send(m, opts));
+    exchange.run({ id: isJSONRPCRequest(m) ? m.id : undefined }, () => send(m, opts));
   let requests = 4;
   let entries = 32000;
   function bounded(value: unknown, depth = 0): boolean {
@@ -99,15 +96,17 @@ export function remoteTransport(
   }
   // The SDK calls this hook after decoding and before request dispatch or schema validation.
   transport.onmessage = (message) => {
+    const response = isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message);
+    const active = exchange.getStore();
     if (
       (isJSONRPCRequest(message) && --requests < 0) ||
-      ((isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
-        message.id !== origin.getStore()) ||
+      (response && message.id !== active?.id) ||
       !bounded(message)
     ) {
       void transport.close();
       throw new Error("Invalid or oversized MCP exchange");
     }
+    if (response) active?.finish?.();
   };
   return transport;
 }

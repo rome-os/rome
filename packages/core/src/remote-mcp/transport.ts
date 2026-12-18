@@ -1,9 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { withTracingSuppressed } from "../telemetry.js";
 import dns from "node:dns";
 import { isIP } from "node:net";
 import { Agent } from "undici";
 import ipaddr from "ipaddr.js";
 
+export const exchange = new AsyncLocalStorage<{ id: unknown; finish?: () => void }>();
 export function publicEndpoint(url: URL) {
   return (
     url.protocol === "https:" &&
@@ -43,17 +45,11 @@ const dispatcher = new Agent({
 export async function remoteFetch(input: string | URL, init?: RequestInit) {
   if (!publicEndpoint(new URL(input))) throw new Error("Expected a public HTTPS endpoint");
   const acceptsEvents = new Headers(init?.headers).get("accept")?.includes("text/event-stream");
-  // The SDK reconnects even after a size violation. This client discovers
-  // tools on demand and never subscribes to notifications or replays.
+  // Discovery runs on demand without notification or replay streams.
   if (init?.method === "GET" && acceptsEvents) return new Response(null, { status: 405 });
   const timeout = AbortSignal.timeout(30000);
   const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-  const options: RequestInit & { dispatcher: Agent } = {
-    ...init,
-    dispatcher,
-    redirect: "error",
-    signal,
-  };
+  const options = { ...init, dispatcher, redirect: "error" as const, signal };
   // Signed URLs may contain credentials.
   const response = await withTracingSuppressed(() => fetch(input, options));
   const media = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -72,10 +68,15 @@ export function limitResponse(
   if (!response.body) return response;
   const headers = new Headers(response.headers);
   const type = headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  if (type) headers.set("content-type", type);
+  const valid = type === "text/event-stream" || type === "application/json";
+  headers.set("content-type", valid ? type : "application/octet-stream");
   let lines = 512;
   const stream = response.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
+      start(c) {
+        const active = exchange.getStore();
+        if (active && type === "text/event-stream") active.finish = () => c.terminate();
+      },
       transform(chunk, controller) {
         remaining -= chunk.byteLength;
         if (remaining < 0) throw new Error("MCP response too large");
