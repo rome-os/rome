@@ -113,7 +113,7 @@ export const voiceTermsSettingSchema = z.object({
 });
 export type VoiceTermsSetting = z.infer<typeof voiceTermsSettingSchema>;
 
-/** Sets `send`, or with `create`, makes the file with the list off only if there is none. */
+/** Sets `send`, or with `create`, makes the file with the list on only if there is none. */
 export const voiceTermsSettingUpdateSchema = z.union([
   z.object({ send: z.boolean() }),
   z.object({ create: z.literal(true) }),

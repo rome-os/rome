@@ -60,7 +60,7 @@ export function VoiceTermsRow() {
   const pending = mutation.isPending ? mutation.variables : undefined;
   const send = pending && "send" in pending ? pending.send : query.data?.send;
   // The file must exist before Memory can open it, so Edit creates it with the
-  // list off. One another tab made meanwhile keeps its setting.
+  // list on. One another tab made meanwhile keeps its setting.
   const edit = () => {
     if (query.data?.exists) navigate(TERMS_FILE_ROUTE);
     else mutation.mutate({ create: true }, { onSuccess: () => navigate(TERMS_FILE_ROUTE) });

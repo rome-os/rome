@@ -174,25 +174,27 @@ describe("voice terms send guard", () => {
   });
 
   it.each([
-    "on",
-    "true",
-    "YES",
-    '\"on\"',
-  ])("refuses creating an opted-in file with send %s", async (send) => {
+    vocabulary("off"),
+    vocabulary("false"),
+    vocabulary("NO"),
+    vocabulary('\"off\"'),
+    "# Voice terms\n## Learned\n",
+    "---\n---\n## Learned\n",
+  ])("refuses creating a file that is off or has no send value", async (content) => {
     const path = join(memory, "voice-terms.md");
-    expect(
-      await createWrite(config, deps()).execute({ path, content: vocabulary(send) }),
-    ).toMatchObject({ status: "error" });
+    expect(await createWrite(config, deps()).execute({ path, content })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("send: on"),
+    });
     expect(() => readFileSync(path)).toThrow();
   });
 
   it.each([
-    vocabulary("off"),
-    vocabulary("false"),
-    vocabulary("NO"),
-    "# Voice terms\n## Learned\n",
-    "---\n---\n## Learned\n",
-  ])("allows creation without send or with an explicit off value", async (content) => {
+    vocabulary("on"),
+    vocabulary("true"),
+    vocabulary("YES"),
+    vocabulary('\"on\"'),
+  ])("allows creation with send on", async (content) => {
     const path = join(memory, "voice-terms.md");
     expect(await createWrite(config, deps()).execute({ path, content })).toMatchObject({
       status: "ok",
@@ -245,7 +247,7 @@ describe("voice terms send guard", () => {
     const path = join(alias, "voice-terms.md");
     const aliasDeps = { memoryDir: alias } as unknown as AppActionRuntimeDeps<MemoryFileDeps>;
     expect(
-      await createWrite(config, aliasDeps).execute({ path, content: vocabulary("on") }),
+      await createWrite(config, aliasDeps).execute({ path, content: vocabulary("off") }),
     ).toMatchObject({ status: "error" });
     expect(() => readFileSync(join(memory, "voice-terms.md"))).toThrow();
   });
