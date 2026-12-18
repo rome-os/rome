@@ -65,7 +65,7 @@ it("runs core:github_app_watch from a worker in main, where the GitHub connectio
     { find: () => [] },
     {
       gatewayUrl: "https://github.gateway.test",
-      watches: { get: async () => [], set: async () => {} },
+      watches: { keys: () => [], get: () => undefined, put: () => {}, remove: () => {} },
     },
   );
   const worker = peers(

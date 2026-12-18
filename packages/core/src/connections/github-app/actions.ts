@@ -13,7 +13,7 @@ import { readGithubAccessTokenFile } from "../oauth/provider-token-files.js";
 import type { ConnectionRegistry } from "../registry.js";
 
 export const GITHUB_APP_WATCH_ACTION = "core:github_app_watch";
-/** The setting that keeps the watches to renew. */
+/** Reserve the old settings key so the API cannot expose a pre-upgrade secret. */
 export const GITHUB_APP_WATCHES_KEY = "githubAppWatches";
 
 const log = createLogger("github-app-watch");
@@ -50,8 +50,10 @@ export interface GithubAppWatch {
 
 /** Where the watches are kept, so they can be renewed: the gateway keeps one for a day. */
 export interface GithubAppWatchStore {
-  get(): Promise<GithubAppWatch[]>;
-  set(watches: GithubAppWatch[]): Promise<void>;
+  keys(): string[];
+  get(repo: string): GithubAppWatch | undefined;
+  put(watch: GithubAppWatch): void;
+  remove(repo: string): void;
 }
 
 /** How often the watches are sent again: four times within the gateway's one-day lease. */
@@ -108,8 +110,6 @@ const WATCH_CONFIG = {
   reliability: "high",
   sideEffects: "write",
 } as const;
-
-const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
  * Register `core:github_app_watch`, and return `renew`, which sends every kept
@@ -180,19 +180,13 @@ export function registerGithubAppActions(
     return { status: "ok", data: body ?? {} };
   }
 
-  // Starts, stops and renewals take turns: each reads the whole list and
-  // writes it back, so two at once would lose one, and a renewal must never
-  // send a watch a stop has just ended. Core runs in one process.
+  // Serialize gateway calls so a renewal cannot undo a concurrent stop.
   let queue: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
     const next = queue.then(task);
     queue = next.catch(() => undefined);
     return next;
   };
-  const edit = async (fn: (watches: GithubAppWatch[]) => GithubAppWatch[]) =>
-    options.watches.set(fn(await options.watches.get()));
-  const without = (repo: string) => (watches: GithubAppWatch[]) =>
-    watches.filter((w) => !sameRepo(w.repo, repo));
 
   actions.register({
     config: WATCH_CONFIG,
@@ -209,7 +203,7 @@ export function registerGithubAppActions(
           const gone =
             result.status === "ok" ||
             (result.status === "error" && result.error.startsWith("github_app_not_connected:"));
-          if (gone) await edit(without(repo));
+          if (gone) options.watches.remove(repo);
           return result;
         });
       }
@@ -223,7 +217,7 @@ export function registerGithubAppActions(
             depositUrl,
             depositSecret,
           };
-          await edit((watches) => [...without(watch.repo)(watches), watch]);
+          options.watches.put(watch);
         }
         return result;
       });
@@ -232,10 +226,10 @@ export function registerGithubAppActions(
 
   return {
     async renew() {
-      for (const listed of await options.watches.get()) {
+      for (const repo of options.watches.keys()) {
         await inTurn(async () => {
           // Only while still kept: a stop may have ended it since the list was read.
-          const watch = (await options.watches.get()).find((w) => sameRepo(w.repo, listed.repo));
+          const watch = options.watches.get(repo);
           if (!watch) return;
           const result = await call({ kind: "watch", ...watch });
           if (result.status === "error" && !result.error.startsWith("github_app_not_connected:"))
