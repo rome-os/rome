@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { withTracingSuppressed } from "../telemetry.js";
 import { lookup } from "node:dns";
 import { isIP } from "node:net";
@@ -39,11 +40,18 @@ const dispatcher = new Agent({
   },
 });
 
+// The SDK passes a transport-wide signal to fetch, even for a single page.
+export const operationSignal = new AsyncLocalStorage<AbortSignal>();
+
 export async function remoteFetch(input: string | URL, init?: RequestInit) {
   if (!publicEndpoint(new URL(input))) throw new Error("Expected a public HTTPS endpoint");
+  const acceptsEvents = new Headers(init?.headers)
+    .get("accept")
+    ?.split(",")
+    .some((value) => value.trim().toLowerCase() === "text/event-stream");
   const stream =
-    init?.method === "GET" &&
-    new Headers(init.headers).get("accept")?.includes("text/event-stream");
+    init?.method === "GET" && acceptsEvents && !new Headers(init.headers).has("last-event-id");
+  const operation = operationSignal.getStore();
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), 30000);
   timer.unref();
@@ -52,24 +60,43 @@ export async function remoteFetch(input: string | URL, init?: RequestInit) {
       ...init,
       dispatcher,
       redirect: "error",
-      signal: init?.signal ? AbortSignal.any([deadline.signal, init.signal]) : deadline.signal,
+      signal: AbortSignal.any([
+        deadline.signal,
+        ...(init?.signal ? [init.signal] : []),
+        ...(operation ? [operation] : []),
+      ]),
     };
     // Even the path can contain a signed credential. Suppress Undici URL attributes.
     const response = await withTracingSuppressed(() => fetch(input, options));
-    // The SDK sets the total deadline for streamed calls. Bound idle
-    // time between chunks, allowing progress to keep a POST alive.
-    // OAuth and ordinary JSON requests retain the hard deadline.
+    // Only the negotiated notification GET can outlive the connection's
+    // request timeout. POST streams have both idle and absolute bounds.
     if (
       response.ok &&
       response.body &&
       response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ===
         "text/event-stream"
     ) {
+      if (!acceptsEvents) {
+        deadline.abort();
+        void response.body.cancel().catch(() => {});
+        throw new Error("Unexpected MCP event stream");
+      }
+      if (stream) {
+        clearTimeout(timer);
+        return limitResponse(response, undefined, true, undefined, options.signal);
+      }
+      // Keep the initial header deadline, then allow at most one minute
+      // of progress on the response even if the caller never cancels.
       clearTimeout(timer);
-      if (stream) return limitResponse(response, undefined, true);
-      return limitResponse(response, undefined, false, 30000);
+      return limitResponse(
+        response,
+        undefined,
+        true,
+        30000,
+        AbortSignal.any([options.signal!, AbortSignal.timeout(60000)]),
+      );
     }
-    return limitResponse(response);
+    return limitResponse(response, undefined, false, undefined, options.signal);
   } catch (error) {
     clearTimeout(timer);
     throw error;
@@ -82,6 +109,7 @@ export function limitResponse(
   limit = 2 * 1024 * 1024,
   events = false,
   idleMs?: number,
+  signal?: AbortSignal | null,
 ): Response {
   if (!response.body) return response;
   let remaining = limit;
@@ -114,7 +142,9 @@ export function limitResponse(
   });
   // pipeTo propagates failures to the readable side, including idle aborts.
   void response.body
-    .pipeTo(transform.writable, { signal: idle.signal })
+    .pipeTo(transform.writable, {
+      signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
+    })
     .finally(() => clearTimeout(timer))
     .catch(() => {});
   return new Response(transform.readable, {

@@ -43,3 +43,56 @@ it("cancels an in-flight page", async () => {
   controller.abort(new Error("stopped"));
   await expect(pending).rejects.toThrow("stopped");
 });
+
+it("stops the HTTP body when discovery is cancelled through the SDK", async () => {
+  const { StreamableHTTPClientTransport } = await import(
+    "@modelcontextprotocol/sdk/client/streamableHttp.js"
+  );
+  const { remoteFetch } = await import("./transport.js");
+  const client = new Client({ name: "test", version: "1" });
+  const cancelled = rs.fn();
+  const controller = new AbortController();
+  const fetchMock = rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    if (init?.method !== "POST") return new Response(null, { status: 405 });
+    const { id, method, params } = JSON.parse(String(init.body));
+    if (method === "initialize")
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "test", version: "1" },
+        },
+      });
+    if (method !== "tools/list") return new Response(null, { status: 202 });
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(": ping\n\n"));
+        },
+        cancel: cancelled,
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("https://tools.example/mcp"), {
+        fetch: remoteFetch,
+      }),
+    );
+    const pending = readCatalog(client, controller.signal);
+    await rs.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([, init]) => String(init?.body).includes("tools/list")),
+      ).toBe(true),
+    );
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await rs.waitFor(() => expect(cancelled).toHaveBeenCalled());
+  } finally {
+    await client.close();
+    fetchMock.mockRestore();
+  }
+});

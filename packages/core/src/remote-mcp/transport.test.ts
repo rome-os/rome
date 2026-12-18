@@ -1,5 +1,5 @@
-import { it, expect } from "@rstest/core";
-import { isPublicAddress, limitResponse, publicEndpoint } from "./transport.js";
+import { it, expect, rs } from "@rstest/core";
+import { isPublicAddress, limitResponse, publicEndpoint, remoteFetch } from "./transport.js";
 
 it("accepts only HTTPS hostnames without embedded credentials or fragments", () => {
   expect(publicEndpoint(new URL("https://tools.example/mcp"))).toBe(true);
@@ -63,4 +63,24 @@ it("rejects non-public DNS answers including the full benchmark range", () => {
 it("cancels a stalled streamed call", async () => {
   const response = limitResponse(new Response(new ReadableStream()), 100, false, 10);
   await expect(response.text()).rejects.toThrow();
+});
+
+it("rejects unsolicited SSE from JSON-only OAuth endpoints", async () => {
+  const cancelled = rs.fn();
+  const mock = rs.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(new ReadableStream({ cancel: cancelled }), {
+      headers: { "content-type": "text/event-stream" },
+    }),
+  );
+  try {
+    await expect(
+      remoteFetch("https://issuer.example/token", {
+        method: "POST",
+        headers: { accept: "application/json" },
+      }),
+    ).rejects.toThrow("Unexpected MCP event stream");
+    expect(cancelled).toHaveBeenCalled();
+  } finally {
+    mock.mockRestore();
+  }
 });

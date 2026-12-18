@@ -1,3 +1,4 @@
+import { operationSignal } from "./transport.js";
 import { z } from "zod";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ListToolsResultSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
@@ -16,13 +17,22 @@ export async function readCatalog(client: Client, signal: AbortSignal) {
     const pageAbort = new AbortController();
     const cancel = () => pageAbort.abort(signal.reason);
     signal.addEventListener("abort", cancel);
+    const network = new AbortController();
     let raw: unknown;
     try {
-      raw = await client.request({ method: "tools/list", params: { cursor } }, z.unknown(), {
-        timeout: 15000,
-        signal: pageAbort.signal,
-      });
+      raw = await operationSignal.run(network.signal, () =>
+        client.request({ method: "tools/list", params: { cursor } }, z.unknown(), {
+          timeout: 15000,
+          signal: pageAbort.signal,
+        }),
+      );
+    } catch (error) {
+      // A rejected send can leave a handler installed in SDK 1.29.
+      network.abort();
+      if (!pageAbort.signal.aborted) pageAbort.abort();
+      throw error;
     } finally {
+      network.abort();
       signal.removeEventListener("abort", cancel);
     }
     signal.throwIfAborted();
