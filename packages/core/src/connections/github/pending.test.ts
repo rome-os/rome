@@ -5,12 +5,13 @@ import { createTestDb } from "../../test/db.js";
 import { Events } from "../../events/events.js";
 import { EventService } from "../../events/event-service.js";
 import { EventCatalog } from "../../event-catalog.js";
-import { resumeGithubEvents } from "./pending.js";
+import { resumeGithubEvents, watchGithubRecovery } from "./pending.js";
 
 const topic = "provider:event:github.issues";
 let t: ReturnType<typeof createTestDb>;
 let events: Events;
 let service: EventService;
+let catalog: EventCatalog;
 let stop: () => void;
 const now = () => Math.floor(Date.now() / 1000);
 function add(id: string, delay = 0, provider = "github", age = 0, attempts = 0) {
@@ -27,7 +28,8 @@ beforeEach(() => {
   rs.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   t = createTestDb();
   events = new Events(t.db);
-  service = new EventService(events, new EventCatalog());
+  catalog = new EventCatalog();
+  service = new EventService(events, catalog);
   stop = () => {};
 });
 afterEach(() => {
@@ -154,9 +156,11 @@ it("rolls back the event if recording publication fails and only delivers the re
   await rs.advanceTimersByTimeAsync(100);
   expect(heard).toEqual([]);
   expect(state("rollback")).toMatchObject({ published_at: null });
+  expect(catalog.get(topic)).toBeUndefined();
   t.db.run(sql`DROP TRIGGER fail_mark`);
   await rs.advanceTimersByTimeAsync(1000);
   expect(heard).toEqual(["rollback"]);
+  expect(catalog.get(topic)).toBeDefined();
   expect(state("rollback")).toMatchObject({ published_at: now() });
 });
 
@@ -168,4 +172,37 @@ it("checks that Connector is still enabled when a lease expires", async () => {
   enabled = false;
   await rs.advanceTimersByTimeAsync(60001);
   expect(state("disabled")).toMatchObject({ published_at: null });
+});
+
+it("retries an interrupted Events insert without spending the last delivery attempt", async () => {
+  install();
+  add("valid", 0, "github", 0, 4);
+  t.db.run(sql`CREATE TRIGGER fail_event BEFORE INSERT ON events
+ BEGIN SELECT RAISE(ABORT,'interrupted'); END`);
+  stop = resumeGithubEvents(t.db, service, () => true);
+  await rs.advanceTimersByTimeAsync(100);
+  expect(state("valid")).toMatchObject({ publish_attempts: 4, published_at: null });
+  t.db.run(sql`DROP TRIGGER fail_event`);
+  await rs.advanceTimersByTimeAsync(1000);
+  expect(state("valid")).toMatchObject({ publish_attempts: 4, published_at: now() });
+});
+it("ignores a refresh while active and takes another snapshot on reactivation", async () => {
+  install();
+  let enabled = true;
+  let refresh!: () => void;
+  const active = () => enabled;
+  stop = watchGithubRecovery(t.db, service, active, (callback) => {
+    refresh = callback;
+    return () => {};
+  });
+  add("new");
+  refresh();
+  await rs.advanceTimersByTimeAsync(10);
+  expect(state("new")).toMatchObject({ published_at: null });
+  enabled = false;
+  refresh();
+  enabled = true;
+  refresh();
+  await rs.advanceTimersByTimeAsync(10);
+  expect(state("new")).toMatchObject({ published_at: now() });
 });

@@ -372,7 +372,7 @@ import { stopActiveConversationTurn } from "./core/chat-stop.js";
 import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
-import { resumeGithubEvents } from "./connections/github/pending.js";
+import { watchGithubRecovery } from "./connections/github/pending.js";
 import { EventService } from "./events/event-service.js";
 import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { EventDeliveriesRepository } from "./db/repositories/event-deliveries.js";
@@ -3521,17 +3521,15 @@ async function main() {
 
   // Snapshot only after the listeners exist. An earlier publish consumes the
   // delivery ID even if its routine hasn't started yet.
-  let stopGithubRecovery: (() => void) | undefined;
-  const recoverGithub = () => {
-    stopGithubRecovery?.();
-    stopGithubRecovery = resumeGithubEvents(db, eventService, () =>
-      isResolvedApp(appCatalog.get("connector")),
-    );
-  };
-  const unsubscribeGithubRecovery = appCatalog.onSettled(function githubRecovery(event) {
-    if (event.appId === "connector") recoverGithub();
-  });
-  recoverGithub();
+  const stopGithubRecovery = watchGithubRecovery(
+    db,
+    eventService,
+    () => isResolvedApp(appCatalog.get("connector")),
+    (refresh) =>
+      appCatalog.onSettled(function githubRecovery(event) {
+        if (event.appId === "connector") refresh();
+      }),
+  );
 
   favorDispatchRunner.start();
 
@@ -3827,8 +3825,7 @@ async function main() {
       () => shutdownLog.info("relay drainer stopped"),
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
-    unsubscribeGithubRecovery();
-    stopGithubRecovery?.();
+    stopGithubRecovery();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();

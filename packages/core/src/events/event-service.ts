@@ -39,20 +39,22 @@ export class EventService implements EventPublisher, EventCatalogReader {
     payload?: Record<string, unknown>;
     id?: string;
   }): Promise<{ accepted: true }> {
-    this.publishNow(event);
+    if (this.keep(event) === "kept") this.observe(event);
     return { accepted: true };
   }
 
   /** Joins the caller's SQLite transaction when a connection records its progress. */
-  publishNow(event: Parameters<EventService["publish"]>[0]): "kept" | "repeat" {
+  keep(event: Parameters<EventService["publish"]>[0]): "kept" | "repeat" {
     const payload = event.payload ?? {};
-    const result = this.events.publish(event.name, {
+    return this.events.publish(event.name, {
       id: event.id,
       publisher: event.source,
       data: payload,
     });
-    // A repeat reaches nobody, so its data says nothing about the type.
-    if (result === "repeat") return result;
+  }
+
+  /** Only a committed, first publication provides a sample of the type. */
+  observe(event: Parameters<EventService["publish"]>[0]): void {
     // A producer declares a watchable event type by emitting it: record it so
     // routine creation can discover what's subscribable. A namespace collision
     // (two sources claiming one type) must not break the publish — log and move
@@ -71,7 +73,6 @@ export class EventService implements EventPublisher, EventCatalogReader {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    return result;
   }
 
   /** Observed and declared types together. An observed type keeps its
