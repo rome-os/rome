@@ -59,7 +59,8 @@ struct InteractionRow: View {
                 error: store.approvalErrors[part.approvalId],
                 resolvedAt: RomeDate.parse(store.approvals[part.approvalId]?.resolvedAt ?? store.approvals[part.approvalId]?.updatedAt),
                 canResolve: !isVisitor,
-                chatId: store.sessionId
+                chatId: store.sessionId,
+                onGrant: { try await store.grantVault($0, pin: $1) }
             ) { approve in
                 store.resolve(part.approvalId, approve: approve)
             }

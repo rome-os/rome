@@ -186,7 +186,7 @@ struct TaskAskCard: Hashable, Sendable {
         let part = MessagePart.approval(.object(json), id: approval.id)
         // Without a preview of its own the card is titled by what it asks.
         if part.title == nil, !approval.title.isEmpty {
-            return .init(approvalId: part.approvalId, actionName: part.actionName, title: approval.title, summary: part.summary, fields: part.fields, storedStatus: nil)
+            return .init(approvalId: part.approvalId, actionName: part.actionName, title: approval.title, summary: part.summary, fields: part.fields, storedStatus: nil, vault: part.vault)
         }
         return part
     }

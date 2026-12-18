@@ -185,7 +185,7 @@ struct SheetCloseButton: View {
 /// screen; once answered it folds into one line.
 struct ApprovalCardView: View {
     let part: MessagePart.ApprovalPart
-    /// Nil until the server's record arrives: stored cards always say pending.
+    /// A pending approval on an older instance needs a record before it can take a decision.
     let status: ApprovalStatus?
     let submitting: Bool?
     let error: String?
@@ -196,9 +196,11 @@ struct ApprovalCardView: View {
     var settled = false
     /// How it ended, in the line above a settled card's title.
     var settledLabel: String? = nil
-    /// The chat the card is in, which a vault request opens on the dashboard.
+    /// The chat to open on the dashboard if a vault preview lacks its scope.
     var chatId: String? = nil
+    var onGrant: ((VaultGrant, String) async throws -> Void)? = nil
     let onResolve: (Bool) -> Void
+    @State private var enteringPIN = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.openInstancePage) private var openInstancePage
@@ -335,8 +337,7 @@ struct ApprovalCardView: View {
             }
             if settled {
                 EmptyView()
-            } else if canResolve, part.needsPIN {
-                // The PIN goes to the dashboard only: buttons here would fail.
+            } else if canResolve, part.needsPIN && (part.vault == nil || onGrant == nil) {
                 pinOnTheWeb
             } else if canResolve {
                 // Sized to their words at the card's foot: Approve the one
@@ -358,12 +359,14 @@ struct ApprovalCardView: View {
                         .contentShape(Capsule())
                     }
                     .opacity(submitting == true ? 0.45 : 1)
-                    Button { onResolve(true) } label: {
+                    Button {
+                        if part.needsPIN { enteringPIN = true } else { onResolve(true) }
+                    } label: {
                         Group {
                             if submitting == true {
                                 Spinner(size: 16, lineWidth: 2.2, color: .white, trackOpacity: 0.35)
                             } else {
-                                Text("Approve")
+                                if part.needsPIN { Text("Enter PIN") } else { Text("Approve") }
                             }
                         }
                         .romeFont(CardScale.actionFont, .medium)
@@ -388,12 +391,19 @@ struct ApprovalCardView: View {
         .cardPadding()
         .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.bigCardRadius, style: .continuous))
         .hairline(radius: Metrics.bigCardRadius)
+        .sheet(isPresented: $enteringPIN) {
+            if let request = part.vault, let onGrant {
+                VaultPINSheet(request: request, reason: part.summary, grant: onGrant)
+                    .id(request)
+                    .presentationDetents([.height(430), .large])
+                    .presentationBackground(Palette.sheet)
+                    .presentationDragIndicator(.visible)
+            }
+        }
         .padding(.top, 4)
     }
 
-    /// A vault request's foot: why it is approved on the dashboard, and the
-    /// way there, to this chat, where the card takes the PIN. Reject needs
-    /// no PIN, so it stays here.
+    /// An older preview can lack the names or duration needed to approve safely here.
     private var pinOnTheWeb: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("This needs your vault PIN. Approve it on the web.")
