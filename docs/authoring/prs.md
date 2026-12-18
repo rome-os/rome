@@ -119,6 +119,8 @@ One-way only for the old email-only records, which a revert does not restore. Th
 
 ## Merging
 
+The `merge-gate` trial covers only PRs opened by `zhangfand`. Other authors can ignore the gate labels on their existing PRs. The rules below describe the trial.
+
 GitHub merges a PR, not the agent that wrote it. Once `main` requires CI and the `merge-gate` check, a PR with auto-merge turned on merges when both are green. Until then the check only reports, and each owner merges their own PRs. The gate starts from "do not merge", so that a PR nobody looked at cannot reach `main` by default.
 
 A person judges the direction of a PR, and the review bot judges its code. So the gate keeps two states apart.
