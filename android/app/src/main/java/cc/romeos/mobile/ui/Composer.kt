@@ -93,6 +93,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import cc.romeos.mobile.R
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cc.romeos.mobile.chat.ChatStore
@@ -177,7 +178,7 @@ fun Composer(
         restore(DraftStore.combined(listOf(taken, Draft(text, picked, replyTo))))
         store.tookBack()
     }
-    var notice by remember { mutableStateOf<Int?>(null) }
+    var notice by kept::notice
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
     var dictationBase by remember { mutableStateOf("") }
@@ -196,22 +197,30 @@ fun Composer(
 
     val notices = LocalNotices.current
     val resources = LocalResources.current
-    val tell: (Int) -> Unit = { text -> scope.launch { notices.showSnackbar(resources.getString(text)) } }
     // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
+    // Both wait in the model, so a read that ends while a screen covers the chat still says so.
     val added: (ComposerFiles.Outcome) -> Unit = { outcome ->
-        outcome.refused?.let { notice = it }
-        if (outcome.dropped > 0) tell(R.string.photo_limit)
+        outcome.refused?.let { kept.notice = it }
+        if (outcome.dropped > 0) kept.told = R.string.photo_limit
     }
+    LaunchedEffect(kept.told) {
+        val text = kept.told ?: return@LaunchedEffect
+        kept.told = null
+        notices.showSnackbar(resources.getString(text))
+    }
+    // A file's read runs in the model's scope, so a screen over the chat does not cancel it.
+    val reads = kept.viewModelScope
+    val app = context.applicationContext
     // One file's bytes. `keep`: its address does not last (a paste, the camera's shot), so a
     // picture is drawn from a copy where the drafts keep theirs.
     suspend fun load(uri: Uri, photo: Boolean, keep: Boolean): Picked {
-        val got = withContext(Dispatchers.IO) { read(context, uri, photo) }
+        val got = withContext(Dispatchers.IO) { read(app, uri, photo) }
         val file = (got as? Picked.Ok)?.file ?: return got
         val copy = if (keep) workspace.drafts?.keepShown(file.id, file.file.bytes) else null
         return if (copy != null) Picked.Ok(PickedFile(file.file, copy, file.id)) else got
     }
     val add: (List<Uri>, Boolean) -> Unit = { uris, photos ->
-        files.add(scope, uris, photos, read = { load(it, photos, keep = false) }, onDone = added)
+        files.add(reads, uris, photos, read = { load(it, photos, keep = false) }, onDone = added)
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, false) }
@@ -226,7 +235,7 @@ fun Composer(
             null
         } else {
             files.add(
-                scope,
+                reads,
                 listOf(cameraUri(context, file)),
                 photos = true,
                 read = { uri ->
@@ -257,7 +266,7 @@ fun Composer(
             true
         }
         if (texts.isNotEmpty()) field.edit { pasteAtSelection(texts.joinToString("\n")) }
-        files.add(scope, uris, photos = true, read = { load(it, photo = true, keep = true) }, onDone = added)
+        files.add(reads, uris, photos = true, read = { load(it, photo = true, keep = true) }, onDone = added)
         rest
     }
 
@@ -295,7 +304,7 @@ fun Composer(
         } catch (_: ActivityNotFoundException) {
             shot = null
             file.delete()
-            tell(R.string.camera_unavailable)
+            kept.told = R.string.camera_unavailable
         }
     }
 
@@ -720,6 +729,10 @@ class ComposerModel : ViewModel() {
     var unsentTaken by mutableStateOf(false)
     var sentAt by mutableStateOf<Long?>(null)
     var autofocused = false
+    /** Why a file could not go, shown in the field. */
+    var notice by mutableStateOf<Int?>(null)
+    /** A Snackbar a read left to show. */
+    var told by mutableStateOf<Int?>(null)
 }
 
 /**

@@ -446,26 +446,32 @@ fun ChatScreen(
                 if (state.loaded && layer == null) {
                     BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + 8.dp))
                     TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), chatTopPx)
+                    // The pill's jump is kept by the screen until the list has moved: a screen over the chat
+                    // (Settings) that cut it short leaves it to finish when the chat shows again.
+                    LaunchedEffect(kept.unreadJump) {
+                        if (!kept.unreadJump) return@LaunchedEffect
+                        when (store.revealUnread()) {
+                            true -> {
+                                scroll.follow(false)
+                                UnreadLine.reveal(list, UnreadLine.index(store.state.value), chatTopPx, with(density) { 8.dp.roundToPx() })
+                                kept.unreadJump = false
+                            }
+                            false -> {
+                                kept.unreadJump = false
+                                unreadNotFound = true
+                                delay(2_500)
+                                unreadNotFound = false
+                            }
+                            null -> kept.unreadJump = false
+                        }
+                    }
                     UnreadPillButton(
                         store = store,
                         unread = state.unread,
                         notFound = unreadNotFound,
                         onTap = {
                             store.unreadPill.tapped()
-                            scope.launch {
-                                when (store.revealUnread()) {
-                                    true -> {
-                                        scroll.follow(false)
-                                        UnreadLine.reveal(list, UnreadLine.index(store.state.value), chatTopPx, with(density) { 8.dp.roundToPx() })
-                                    }
-                                    false -> {
-                                        unreadNotFound = true
-                                        delay(2_500)
-                                        unreadNotFound = false
-                                    }
-                                    null -> Unit
-                                }
-                            }
+                            kept.unreadJump = true
                         },
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = chatTop + 4.dp, end = side),
                     )
@@ -538,6 +544,9 @@ fun ChatScreen(
 /** What a chat's screen keeps while it is on the back stack but out of composition. */
 class ChatScreenModel : ViewModel() {
     var replyTo by mutableStateOf<Quote?>(null)
+
+    /** The unread pill was tapped and the list has not reached the line yet. */
+    var unreadJump by mutableStateOf(false)
 
     private var chain: ChainPlace? = null
 
