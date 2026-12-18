@@ -3,6 +3,7 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.VaultFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -61,7 +62,11 @@ private fun decisionFailure(error: Exception): ApprovalDecision {
     }
 }
 
-internal data class ApprovalView(val status: ApprovalStatus? = null, val decision: ApprovalDecision = ApprovalDecision.Idle)
+internal data class ApprovalView(
+    val status: ApprovalStatus? = null,
+    val decision: ApprovalDecision = ApprovalDecision.Idle,
+    val vaultFailure: VaultFailure? = null,
+)
 
 /** Shared by every copy of one approval in the chat and its reply chain. */
 internal class Approval(
@@ -110,19 +115,37 @@ internal class Approval(
         return true
     }
 
-    fun resolve(approve: Boolean) {
+    fun resolve(approve: Boolean) = submit(approve, vault = false) { send(approve) }
+
+    fun clearVaultFailure() {
+        current.value = current.value.copy(vaultFailure = null)
+    }
+
+    /** The grant itself answers the approval. Never follow it with a separate approve request. */
+    fun grant(action: suspend () -> Unit) = submit(approve = true, vault = true, action)
+
+    private fun submit(approve: Boolean, vault: Boolean, action: suspend () -> Unit) {
         val before = current.value
         if (before.status != null && before.status != ApprovalStatus.Pending) return
         if (before.decision == ApprovalDecision.Sending || before.decision == ApprovalDecision.AlreadyAnswered) return
-        current.value = before.copy(decision = ApprovalDecision.Sending)
+        current.value = ApprovalView(before.status, ApprovalDecision.Sending)
         scope.launch {
             try {
-                send(approve)
+                action()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                val error = decisionFailure(e)
                 if (current.value.decision != ApprovalDecision.Sending) return@launch
-                current.value = before.copy(decision = error)
+                if (vault) {
+                    val problem = VaultFailure.from(e)
+                    current.value = ApprovalView(before.status, vaultFailure = problem)
+                    if (problem == VaultFailure.Stale) {
+                        refresh()
+                        readOnce()
+                    }
+                    return@launch
+                }
+                val error = decisionFailure(e)
+                current.value = ApprovalView(before.status, error)
                 if (error != ApprovalDecision.AlreadyAnswered) return@launch
             }
             if (current.value.decision == ApprovalDecision.Sending) {

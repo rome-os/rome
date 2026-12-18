@@ -288,6 +288,16 @@ class InstanceApi(
 
     suspend fun approval(id: String): ApprovalRecord = RomeJson.decodeFromString(call("/approvals/${seg(id)}"))
 
+    suspend fun grantVault(request: VaultGrant, pin: String) {
+        require(VaultGrant.accepts(pin))
+        call("/vault/grants", "POST", JsonObject(mapOf(
+            "approvalId" to JsonPrimitive(request.approvalId),
+            "names" to JsonArray(request.names.map { JsonPrimitive(it) }),
+            "ttlMinutes" to JsonPrimitive(request.ttlMinutes),
+            "pin" to JsonPrimitive(pin),
+        )))
+    }
+
     suspend fun resolveApproval(id: String, approve: Boolean) {
         call("/approvals/${seg(id)}/${if (approve) "approve" else "reject"}", "POST")
     }

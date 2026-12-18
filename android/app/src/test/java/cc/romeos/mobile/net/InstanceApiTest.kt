@@ -24,6 +24,24 @@ class InstanceApiTest {
 
     private fun ok(body: String = "{}") = MockResponse.Builder().code(200).body(body).build()
 
+    @Test fun vaultGrantSendsTheExactScopeAndPinInOneAuthenticatedPost() = runTest {
+        val grant = requireNotNull(VaultGrant.from("ap", RomeJson.decodeFromString<JsonObject>(
+            """{"kind":"secret_access","names":["Z","A"],"ttlMinutes":15}""",
+        )))
+        val client = api()
+        assertTrue(runCatching { client.grantVault(grant, "12345") }.exceptionOrNull() is IllegalArgumentException)
+        server.enqueue(ok("""{"ok":true}"""))
+        client.grantVault(grant, "012345")
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/vault/grants", request.url.encodedPath)
+        assertEquals("rome_session=tok", request.headers["Cookie"])
+        assertEquals("http://127.0.0.1:${server.port}", request.headers["Origin"])
+        assertEquals(RomeJson.parseToJsonElement("""{"approvalId":"ap","names":["Z","A"],"ttlMinutes":15,"pin":"012345"}"""),
+            RomeJson.parseToJsonElement(request.body!!.utf8()))
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun everyRequestCarriesTheCookieAndTheInstancesOrigin() = runTest {
         server.enqueue(ok("""{"turnId":"t"}"""))
         api().send("c1", "hi", "in-1", replyTo = "m0")

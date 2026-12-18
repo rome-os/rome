@@ -22,6 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -172,7 +175,22 @@ fun ApprovalCard(part: ApprovalPart, store: ChatStore, onWeb: () -> Unit, forwar
             Text(stringResource(R.string.loading_approval), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ApprovalStatus.Pending -> CardFrame {
-            ApprovalButtons(part, view.decision, onWeb, approval::resolve)
+            val request = part.vault
+            var enteringPin by remember(approval, request) { mutableStateOf(false) }
+            ApprovalButtons(part, view.decision, onWeb, onResolve = { approve ->
+                if (approve && request != null) {
+                    approval.clearVaultFailure()
+                    enteringPin = true
+                } else {
+                    approval.resolve(approve)
+                }
+            })
+            if (enteringPin && request != null) {
+                VaultPinDialog(request, part.summary, view.decision == ApprovalDecision.Sending, view.vaultFailure,
+                    close = { enteringPin = false },
+                    submit = { store.grantVault(request, it) },
+                )
+            }
         }
         else -> {
             val (text, mark) = when (status) {
@@ -191,7 +209,7 @@ fun ApprovalCard(part: ApprovalPart, store: ChatStore, onWeb: () -> Unit, forwar
 @Composable
 private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWeb: () -> Unit, onResolve: (Boolean) -> Unit) {
     val busy = decision == ApprovalDecision.Sending
-    val needsPin = part.needsPin || decision == ApprovalDecision.NeedsPin
+    val needsWeb = part.vault == null && (part.needsPin || decision == ApprovalDecision.NeedsPin)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.approval), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text(part.title, style = MaterialTheme.typography.titleMedium)
@@ -206,7 +224,7 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
             Text(stringResource(R.string.approval_answered), style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        if (needsPin) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall)
+        if (needsWeb) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall)
         val error = when (decision) {
             ApprovalDecision.Forbidden -> R.string.approval_forbidden
             ApprovalDecision.Failed -> R.string.approval_failed
@@ -215,10 +233,12 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
         if (error != null) Text(stringResource(error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             OutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
-            if (needsPin) {
+            if (needsWeb) {
                 Button(onClick = onWeb, enabled = !busy) { Text(stringResource(R.string.approval_open_web)) }
             } else {
-                Button(onClick = { onResolve(true) }, enabled = !busy) { Text(stringResource(R.string.approve)) }
+                Button(onClick = { onResolve(true) }, enabled = !busy) {
+                    Text(stringResource(if (part.vault != null) R.string.vault_enter else R.string.approve))
+                }
             }
         }
     }
