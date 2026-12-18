@@ -304,6 +304,10 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               if (Date.now() - lastRead > SERVERS_RECHECK_MS) void readBindings();
               return bound === false ? [ADD_TO_SERVER] : [];
             },
+            // Right after connecting, until the Worker first says where the
+            // bot is bound, so clients read again soon rather than show it
+            // working for a whole refresh.
+            checking: () => bound === null && reading,
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).
             typing: { show: (chatId) => adapter.showTyping(chatId) },

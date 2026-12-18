@@ -377,34 +377,26 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.phases["slack"] == .failed("Slack is not set up on this Rome"))
     }
 
-    /// A kind the instance says only the web finishes is sent there: its
-    /// connect and an account's reconnect start no setup here, and its
+    /// A kind the instance marks as connected on the web or a computer
+    /// reads where; a value this app does not know reads as no mark, and the
     /// dashboard page is the kind's or the account's own.
-    @Test func aKindFinishedOnTheWebStartsNothingHere() async {
+    @Test func readsWhereAKindIsConnected() async {
         let backend = FakeBackend()
         backend.origin = URL(string: "https://rome.example.com")
-        let onTheWeb: JSONValue = .object(["start": .string("/api/connections/telegram/start"), "finishesOn": .string("web")])
-        var bot = account("t-1", "@rome_bot", broken)
-        if case .object(var fields) = bot {
-            fields["reconnect"] = onTheWeb
-            bot = .object(fields)
-        }
-        backend.replies["/api/connections"] = [list(
-            kind("telegram", "Telegram bot", connect: onTheWeb, accounts: [bot]),
-            kind("whatsapp", "WhatsApp", connect: .object(["start": .string("/api/connections/whatsapp/start"), "finishesOn": .string("computer")])),
-            // A value this app does not know starts the setup as before.
-            kind("slack_app", "Slack", connect: .object(["start": .string("/api/connections/slack_app/start"), "finishesOn": .string("desk")])),
-        )]
+        let start: (String) -> JSONValue = { .object(["start": .string("/api/connections/\($0)/start")]) }
+        var telegram = kind("telegram", "Telegram bot", connect: start("telegram"))
+        var whatsapp = kind("whatsapp", "WhatsApp", connect: start("whatsapp"))
+        var slack = kind("slack_app", "Slack", connect: start("slack_app"))
+        if case .object(var fields) = telegram { fields["finishesOn"] = .string("web"); telegram = .object(fields) }
+        if case .object(var fields) = whatsapp { fields["finishesOn"] = .string("computer"); whatsapp = .object(fields) }
+        if case .object(var fields) = slack { fields["finishesOn"] = .string("desk"); slack = .object(fields) }
+        backend.replies["/api/connections"] = [list(telegram, whatsapp, slack)]
         let store = store(backend)
         await store.load()
-        #expect(store.kind("whatsapp")?.connect == .onAComputer)
+        #expect(store.kind("telegram")?.managedElsewhere == .web)
+        #expect(store.kind("whatsapp")?.managedElsewhere == .computer)
         #expect(store.kind("slack_app")?.managedElsewhere == nil)
-        #expect(store.kind("telegram")?.accounts.first?.reconnect == .onTheWeb)
-        #expect(store.kind("slack_app")?.connect == .start("/api/connections/slack_app/start"))
-        store.start(store.kind("whatsapp")?.connect, for: "whatsapp")
-        store.start(store.kind("telegram")?.accounts.first?.reconnect, for: "telegram#t-1")
-        #expect(store.phases.isEmpty)
-        #expect(backend.connectCalls.filter { $0.method == "POST" }.isEmpty)
+        #expect(store.kind("telegram")?.connect == .start("/api/connections/telegram/start"))
         #expect(store.webPage("whatsapp")?.absoluteString == "https://rome.example.com/settings/connections/whatsapp")
         #expect(store.webPage("t-1")?.absoluteString == "https://rome.example.com/settings/connections/t-1")
     }

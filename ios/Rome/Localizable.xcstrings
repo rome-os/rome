@@ -10332,16 +10332,6 @@
           }
         }
       }
-    },
-    "Manage it on a computer: open Settings → Connections on the web." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在电脑上打开网页版的「设置 → 连接」管理。"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

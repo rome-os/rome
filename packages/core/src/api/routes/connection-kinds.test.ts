@@ -146,48 +146,26 @@ describe("kindEntries", () => {
     });
   });
 
-  it("says on a kind's connect and an account's reconnect that only the web finishes them", () => {
-    const onTheWeb = {
-      ...noExcludes,
-      finishesOn: (kind: string) => (kind === "telegram" ? ("web" as const) : undefined),
-    };
-    const [telegram, gmail] = kindEntries(
-      [
-        account("telegram", "t1", broken, { severalAccounts: true }),
-        account("google", "g1", broken),
-      ],
-      onTheWeb,
-    );
-    expect(telegram!.connect).toEqual({
-      start: "/api/connections/telegram/start",
-      finishesOn: "web",
-    });
-    expect(telegram!.accounts[0]!.reconnect).toEqual({
-      start: "/api/connections/t1/start",
-      finishesOn: "web",
-    });
-    expect(gmail!.accounts[0]!.reconnect).toEqual({ start: "/api/connections/g1/start" });
-    const [whatsapp] = kindEntries([view("whatsapp")], {
-      ...noExcludes,
-      finishesOn: () => "computer" as const,
-    });
-    expect(whatsapp!.connect).toEqual({
-      start: "/api/connections/whatsapp/start",
-      finishesOn: "computer",
-    });
-  });
-
-  it("says where a kind's accounts are managed, with no connect left to mark", () => {
+  it("says where a kind is connected and managed when not every client can", () => {
     const rules = {
       ...noExcludes,
-      finishesOn: (kind: string) => (kind === "line" ? ("web" as const) : undefined),
+      finishesOn: (kind: string) =>
+        kind === "line"
+          ? ("web" as const)
+          : kind === "whatsapp"
+            ? ("computer" as const)
+            : undefined,
     };
-    const [line, gmail] = kindEntries(
-      [account("line", "l1", working), account("google", "g1", working)],
+    const [line, whatsapp, gmail] = kindEntries(
+      [account("line", "l1", broken), view("whatsapp"), account("google", "g1", working)],
       rules,
     );
+    // Kept on a kind with no connect left to mark, and not on its starts.
     expect(line!.connect).toBeNull();
     expect(line!.finishesOn).toBe("web");
+    expect(line!.accounts[0]!.reconnect).toEqual({ start: "/api/connections/l1/start" });
+    expect(whatsapp!.finishesOn).toBe("computer");
+    expect(whatsapp!.connect).toEqual({ start: "/api/connections/whatsapp/start" });
     expect(gmail).not.toHaveProperty("finishesOn");
   });
 

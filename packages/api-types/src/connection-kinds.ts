@@ -51,12 +51,8 @@ export type ConnectionStatus =
  *  as for a QR code the phone's own app must scan. */
 export type FinishesOn = "web" | "computer";
 
-/** How a client starts connecting: POST `start`, or why this Rome cannot.
- *  `finishesOn` says where it is finished, so a client that cannot finish it,
- *  as the iOS app, starts nothing: it opens the dashboard for `"web"`, and
- *  tells the guardian to use a computer for `"computer"`. A client meets a
- *  value it does not know as no mark. */
-export type ConnectStart = { start: string; finishesOn?: FinishesOn } | { unavailable: string };
+/** How a client starts connecting: POST `start`, or why this Rome cannot. */
+export type ConnectStart = { start: string } | { unavailable: string };
 
 /** What a kind of connection lets the agent do, as its page says it, in the
  *  reader's language: the request's `Accept-Language`, else the guardian's
@@ -107,9 +103,10 @@ export interface KindEntry {
   /** Another kind that reaches the same account, offered under this one. */
   otherWays?: KindEntry[];
   /** Where accounts of the kind are connected and managed when not every
-   *  client can, as on its `connect`: a client that cannot finish it, as the
-   *  iOS app, neither connects nor disconnects one, and sends the guardian
-   *  there. Absent, any client does both. */
+   *  client can: a client that cannot finish connecting one, as the iOS app,
+   *  neither connects, reconnects nor disconnects one itself, and sends the
+   *  guardian to the dashboard. A client meets a value it does not know as
+   *  no mark. Absent, any client does all of it. */
   finishesOn?: FinishesOn;
   accounts: AccountEntry[];
   /** What a connection of the kind lets the agent do; absent for a kind

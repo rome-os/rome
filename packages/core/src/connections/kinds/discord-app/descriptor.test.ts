@@ -281,6 +281,38 @@ describe("Rome's Discord bot connection", () => {
     }
   });
 
+  it("is being checked until the Worker first says where it is bound", async () => {
+    const kit = {
+      connectionId: "conn-1",
+      persist: async () => {},
+      registerMailboxReader: () => () => {},
+      registerIngress: () => () => {},
+    } as unknown as RuntimeKit;
+    let answer: (value: { servers: never[]; users: never[] }) => void = () => {};
+    const bindings = rs.fn(
+      () => new Promise<{ servers: never[]; users: never[] }>((resolve) => (answer = resolve)),
+    );
+    const talker = createDiscordAppDescriptor({
+      cloud: cloud({ bindings }),
+      depositUrl: async () => null,
+      ...people,
+    }).capabilities.talker?.build(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      kit,
+    ) as Talker;
+    expect(talker.checking?.()).toBe(false);
+    talker.start(
+      () => Promise.resolve(),
+      () => {},
+    );
+    await rs.waitFor(() => expect(bindings).toHaveBeenCalledTimes(1));
+    expect(talker.checking?.()).toBe(true);
+    answer({ servers: [], users: [] });
+    await rs.waitFor(() => expect(talker.checking?.()).toBe(false));
+    expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]);
+    await talker.stop();
+  });
+
   it("never faults the grant from a status read the Worker refuses", async () => {
     const kit = {
       connectionId: "conn-1",

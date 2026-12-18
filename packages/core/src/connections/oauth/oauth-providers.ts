@@ -1,3 +1,4 @@
+import type { FinishesOn } from "@rome/api-types/connection-kinds";
 import type { ConnectionIntro, ConnectionSuggestion } from "@rome/api-types/connection-suggestions";
 import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
 import { GMAIL_INTRO, GMAIL_SUGGESTION } from "../gmail/suggestion.js";
@@ -25,7 +26,7 @@ export interface OAuthProviderDescriptor {
   intro?: ConnectionIntro;
   /** Where connecting it is finished when not every client can
    *  (`ConnectionDescriptor.finishesOn`). */
-  finishesOn?: "web" | "computer";
+  finishesOn?: FinishesOn;
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {

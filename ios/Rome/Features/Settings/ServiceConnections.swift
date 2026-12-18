@@ -509,22 +509,24 @@ struct KindRow: View {
     private var addable: Bool {
         if let status = kind.status, status != .working { return true }
         if !kind.accounts.isEmpty { return true }
-        switch kind.connect {
-        case .start, .onTheWeb, .onAComputer: return true
-        case .unavailable, nil: return false
-        }
+        if case .start = kind.connect { return true }
+        return false
+    }
+
+    /// Where a kind with no account is connected, when not here.
+    private var elsewhere: ConnectionKind.Elsewhere? {
+        guard kind.accounts.isEmpty, case .start = kind.connect else { return nil }
+        return kind.managedElsewhere
     }
 
     /// Nothing to show here yet, and only the dashboard connects it.
-    private var onTheWeb: Bool { kind.accounts.isEmpty && kind.connect == .onTheWeb }
+    private var onTheWeb: Bool { elsewhere == .web }
 
-    /// Where a kind with no account is connected, when not here.
     private var note: String? {
-        guard kind.accounts.isEmpty else { return nil }
-        switch kind.connect {
-        case .onTheWeb: return String(localized: "On the web")
-        case .onAComputer: return String(localized: "On a computer")
-        default: return nil
+        switch elsewhere {
+        case .web: return String(localized: "On the web")
+        case .computer: return String(localized: "On a computer")
+        case nil: return nil
         }
     }
 
@@ -627,6 +629,11 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
+        // A kind that leaves the list once its last account goes, as one
+        // disconnected on the dashboard's page over this one: back to it.
+        .onChange(of: store.kind(kindId) == nil) { wasGone, isGone in
+            if !wasGone, isGone, store.kinds != nil, store.afterDisconnect[key] == nil { dismiss() }
+        }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await store.load() }
@@ -705,7 +712,16 @@ struct ServiceConnectionScreen: View {
             case .needsSetup(let settings) where !settings.isEmpty:
                 NeededSettingsGroup(settings: settings, web: store.webPage(account.id))
             case .broken where managedElsewhere == nil:
-                action(account.reconnect, title: "Reconnect", webTitle: "Reconnect on the web", target: account.id, phaseKey: phaseKey)
+                action(account.reconnect, title: "Reconnect", webTitle: "Reconnect on the web", managedElsewhere: nil, target: account.id, phaseKey: phaseKey)
+            case .broken:
+                // Why this Rome cannot reconnect it, wherever it is managed.
+                if case .unavailable(let reason) = account.reconnect {
+                    Text(verbatim: reason)
+                        .romeFont(15)
+                        .foregroundStyle(Palette.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                }
             case .unknown:
                 Text("See what it needs in Settings → Connections on the web.")
                     .romeFont(15)
@@ -715,23 +731,32 @@ struct ServiceConnectionScreen: View {
             default:
                 EmptyView()
             }
-            // What this app cannot connect, it does not disconnect either:
-            // the account is reconnected and disconnected where it was made.
-            switch managedElsewhere {
-            case .web:
-                PrimaryButton(title: account.status == .broken ? "Reconnect on the web" : "Manage on the web") {
+            // What this app cannot connect, it does not reconnect or
+            // disconnect either: the dashboard's page does, which opens here.
+            // A kind connected on a computer is still managed there on a
+            // phone; only its reconnect needs the computer.
+            if let managedElsewhere {
+                let reconnects = account.status == .broken && managedElsewhere == .web && Self.starts(account.reconnect)
+                if account.status == .broken, managedElsewhere == .computer, Self.starts(account.reconnect) {
+                    Text("Do this on a computer: open Settings → Connections on the web.")
+                        .romeFont(15)
+                        .foregroundStyle(Palette.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                }
+                PrimaryButton(title: reconnects ? "Reconnect on the web" : "Manage on the web") {
                     if let web = store.webPage(account.id) { openInstancePage(web) }
                 }
-            case .computer:
-                Text("Manage it on a computer: open Settings → Connections on the web.")
-                    .romeFont(15)
-                    .foregroundStyle(Palette.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-            case nil:
+            } else {
                 disconnectButton(account, phaseKey: phaseKey)
             }
         }
+    }
+
+    /// Whether `action` is a setup to start, not why one cannot.
+    private static func starts(_ action: ConnectAction?) -> Bool {
+        if case .start = action { return true }
+        return false
     }
 
     /// Disconnect, with why it failed under it.
@@ -792,6 +817,7 @@ struct ServiceConnectionScreen: View {
                 kind.connect,
                 title: kind.accounts.isEmpty ? "Connect" : "Add another account",
                 webTitle: kind.accounts.isEmpty ? "Connect on the web" : "Add another account on the web",
+                managedElsewhere: kind.managedElsewhere,
                 target: kind.kind,
                 phaseKey: kind.kind
             )
@@ -803,22 +829,22 @@ struct ServiceConnectionScreen: View {
     /// an account; one only a computer finishes, as a line saying so; or why
     /// this Rome cannot start it.
     @ViewBuilder
-    private func action(_ action: ConnectAction?, title: LocalizedStringKey, webTitle: LocalizedStringKey, target: String, phaseKey: String) -> some View {
+    private func action(_ action: ConnectAction?, title: LocalizedStringKey, webTitle: LocalizedStringKey, managedElsewhere: ConnectionKind.Elsewhere?, target: String, phaseKey: String) -> some View {
         let phase = store.phases[phaseKey]
         VStack(alignment: .leading, spacing: 12) {
             switch action {
-            case .start:
-                PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
-            case .onTheWeb:
+            case .start where managedElsewhere == .web:
                 PrimaryButton(title: webTitle) {
                     if let web = store.webPage(target) { openInstancePage(web) }
                 }
-            case .onAComputer:
+            case .start where managedElsewhere == .computer:
                 Text("Do this on a computer: open Settings → Connections on the web.")
                     .romeFont(15)
                     .foregroundStyle(Palette.sub)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+            case .start:
+                PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
             case .unavailable(let reason):
                 Text(verbatim: reason)
                     .romeFont(15)

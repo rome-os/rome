@@ -446,6 +446,10 @@ export interface Talker extends TalkFeatures {
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
   neededSettings?(): NeededSetting[];
+  /** True while the talker's first read of its settings on the platform has
+   *  not answered, so `neededSettings` may change within seconds and the
+   *  account is marked as being checked. Absent means never. */
+  checking?(): boolean;
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */
@@ -565,8 +569,8 @@ export interface ConnectionDescriptor {
    *  form or Rome's browser, or an account of use only after a step on the
    *  dashboard's page; `"computer"` when the dashboard must be on a device
    *  apart from the phone, as a QR code the phone's own app scans. The
-   *  Connections list says so on the kind's `connect` and an account's
-   *  `reconnect`, so the iOS app starts no setup it cannot finish. Absent,
+   *  Connections list says so on the kind, so the iOS app neither starts a
+   *  setup it cannot finish nor disconnects what it cannot connect. Absent,
    *  any client finishes it. Vocabulary: docs/design/connections.md. */
   finishesOn?: FinishesOn;
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
