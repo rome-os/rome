@@ -25,6 +25,10 @@ class ChatLinksTest {
             val expected = example.substringBefore('\n').removeSurrounding("<!-- ", " -->")
             val source = example.substringAfter('\n')
             val content = LinkTargets.prepare(source)
+            if (expected == "unchanged" || expected.startsWith("prepare ")) {
+                assertEquals(source, if (expected == "unchanged") source else expected.removePrefix("prepare "), content)
+                continue
+            }
             val links = mutableListOf<String>()
             fun visit(node: ASTNode) {
                 if (node.type == MarkdownElementTypes.INLINE_LINK) {
@@ -33,7 +37,7 @@ class ChatLinksTest {
                     links += when (val result = link(href)) {
                         is ChatLink.File -> result.file.link
                         ChatLink.UnopenableFile -> "blocked"
-                        ChatLink.Other -> "external"
+                        ChatLink.Other -> if (href.startsWith("https://") || href.startsWith("http://")) "external" else "system $href"
                         else -> "unexpected $href"
                     }
                 } else {
@@ -46,6 +50,22 @@ class ChatLinksTest {
         }
     }
 
+    @Test fun aSpacedPathKeepsTheLabelAndSurroundingText() {
+        val content = LinkTargets.prepare("Open [the plan](/projects/my report.md).")
+        val parser = MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
+        val paragraph = parser.buildMarkdownTreeFromString(content as CharSequence).children.single()
+        val inline = paragraph.children.single { it.type == MarkdownElementTypes.INLINE_LINK }
+        val label = inline.children.single { it.type == MarkdownElementTypes.LINK_TEXT }
+        assertEquals("Open ", content.substring(0, inline.startOffset))
+        assertEquals("[the plan]", label.getTextInNode(content).toString())
+        assertEquals(".", content.substring(inline.endOffset))
+        val target = inline.children.single { it.type == MarkdownElementTypes.LINK_DESTINATION }
+        assertEquals(
+            file("/api/projects/asset?path=projects/my%20report.md", "my report.md", "projects/my report.md"),
+            link(target.getTextInNode(content).toString()),
+        )
+    }
+
     @Test fun preparingLinksPreservesCodeAndTitles() {
         val example = "[file](<https://me.romeos.cc/projects/a.md>)"
         for (marker in listOf("`", "``", "```", "~~~")) {
@@ -53,6 +73,8 @@ class ChatLinksTest {
             assertEquals(code, LinkTargets.prepare(code))
         }
         assertEquals("[file](https://me.romeos.cc/projects/a.md)", LinkTargets.prepare(example))
+        val fence = "```kotlin\nval marker = \"```\"\n[file](/projects/a b.md)\n````"
+        assertEquals("$fence\n[file](</projects/a b.md>)", LinkTargets.prepare("$fence\n[file](/projects/a b.md)"))
         val title = "[file](/projects/a.md \"Click ) here\")"
         assertEquals(title, LinkTargets.prepare(title))
         assertEquals("[incomplete](<https://me.romeos.cc/a>", LinkTargets.prepare("[incomplete](<https://me.romeos.cc/a>"))

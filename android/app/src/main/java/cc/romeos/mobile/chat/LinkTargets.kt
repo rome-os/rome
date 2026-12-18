@@ -6,7 +6,7 @@ package cc.romeos.mobile.chat
  * parser a single destination in both cases, leaving the message itself untouched.
  */
 internal object LinkTargets {
-    private val absolute = Regex("""(?:https?://|file:/)""", RegexOption.IGNORE_CASE)
+    private val absolute = Regex("""(?:https?://|file:/|mailto:|tel:)""", RegexOption.IGNORE_CASE)
     private val title = Regex(""" (?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)) *$""")
 
     fun prepare(text: String): String {
@@ -62,7 +62,11 @@ internal object LinkTargets {
                 text.startsWith("](", i) -> return null
                 c == '(' -> depth++
                 c == ')' && depth > 0 -> depth--
-                c == ')' -> return title.find(text.substring(start, i))?.let { start + it.range.first } ?: i
+                c == ')' -> {
+                    var end = title.find(text.substring(start, i))?.let { start + it.range.first } ?: i
+                    while (end > start && text[end - 1].isWhitespace()) end--
+                    return end
+                }
                 (c == '"' || c == '\'') && text[i - 1].isWhitespace() -> {
                     i = text.indexOfAny(charArrayOf(c, '\n', '\r'), i + 1)
                     if (i < 0 || text[i] != c) return null
@@ -77,6 +81,16 @@ internal object LinkTargets {
         var end = start + 1
         while (text.getOrNull(end) == text[start]) end++
         val marker = text.substring(start, end)
+        if (marker.length >= 3) {
+            val prefix = text.substring(text.lastIndexOf('\n', start) + 1, start)
+            val next = text.indexOfAny(charArrayOf('`', '\n'), end)
+            val inline = marker.first() == '`' && text.getOrNull(next) == '`'
+            if (prefix.isBlank() && !inline) {
+                // A marker in a line of code cannot close a fence.
+                val closing = Regex("""(?m)^ {0,3}${marker.first()}{${marker.length},}[ \t]*\r?$""")
+                return closing.find(text, end)?.let { it.range.last + 1 } ?: text.length
+            }
+        }
         val close = text.indexOf(marker, end)
         return if (close >= 0) close + marker.length else if (marker.length >= 3) text.length else end
     }

@@ -129,3 +129,76 @@ Just text with (parentheses) and /projects/a/b.md.
 
 <!-- /api/projects/asset?path=projects/a/v1%20%28draft%29.md -->
 [nested](/projects/a/v1 (draft).md 'First version')
+
+<!-- /api/projects/asset?path=projects/a.md -->
+[doc](/projects/a.md )
+
+<!-- /api/projects/asset?path=projects/a.md -->
+[doc](/projects/a.md   "Plan")
+
+<!-- /api/projects/asset?path=projects/a%20b.md -->
+[doc](/projects/a b.md   "Plan")
+
+<!-- /api/projects/asset?path=projects/a%20b.md -->
+[doc](/projects/a b.md )
+
+<!-- prepare [f](</projects/my report.md>) -->
+[f](/projects/my report.md)
+
+<!-- prepare see [f](</a b.md> "Plan") now -->
+see [f](/a b.md "Plan") now
+
+<!-- prepare [f](</a b.md> 'Plan') -->
+[f](/a b.md 'Plan')
+
+<!-- prepare [f](</a b.md> (Plan)) -->
+[f](/a b.md (Plan))
+
+<!-- unchanged -->
+[f](/a.md 'Plan')
+
+<!-- prepare [f](</my report(final).pdf>) -->
+[f](/my report(final).pdf)
+
+<!-- prepare [f](</a b.md> "Click ) here") -->
+[f](/a b.md "Click ) here")
+
+<!-- prepare ![p](</x/my pic.png>) -->
+![p](/x/my pic.png)
+
+<!-- unchanged -->
+Run `[f](/a b.md)` first
+
+<!-- unchanged -->
+``x ` [f](/a b.md)``
+
+<!-- unchanged -->
+[f](</a b.md>)
+
+<!-- unchanged -->
+[f](/projects/a.md "Click ) here")
+
+<!-- unchanged -->
+[f](/projects/a.md 'it ( is')
+
+<!-- unchanged -->
+[f](/a.md) and [g](https://example.com/q?a=1)
+
+<!-- unchanged -->
+[f](/a b.md
+next)
+
+<!-- unchanged -->
+no link (a b)
+
+<!-- unchanged -->
+\](/a b)
+
+<!-- prepare `code` then [f](</a b.md>) -->
+`code` then [f](/a b.md)
+
+<!-- system mailto:hello@example.com -->
+[mail](<mailto:hello@example.com>)
+
+<!-- system tel:+15550100 -->
+[phone](<tel:+15550100>)
