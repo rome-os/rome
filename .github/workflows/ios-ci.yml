@@ -293,9 +293,11 @@ jobs:
             echo "::error::Expected one UI test run file, found ${#plans[@]}."
             exit 1
           fi
+          # Xcode can still be discovering devices after simctl reports a boot.
           xcodebuild test-without-building \
             -xctestrun "${plans[0]}" \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination-timeout 180 \
             -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult" \
             "${extra[@]}"
       # Rule 1: the field shows listening within 0.5 s of the start action. The app marks each
