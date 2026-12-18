@@ -137,7 +137,7 @@ describe("subscribeGithubWebhook", () => {
       client,
       relayDepositUrl: RELAY_URL,
       legacyInstanceUrl: LEGACY_URL,
-      requestedEvents: ["pull_request"],
+      requestedEvents: ["release"],
       secret: "secret",
     });
 
@@ -145,10 +145,62 @@ describe("subscribeGithubWebhook", () => {
       hookId: 1,
       migrated: true,
       deletedDuplicates: 2,
-      events: ["push", "pull_request"],
+      events: ["push", "issues", "pull_request", "release"],
     });
+    expect(client.calls[1].input?.events).toEqual(result.events);
     expect(client.calls.map((c) => c.op)).toEqual(["list", "update", "delete", "delete"]);
     expect(client.calls.slice(2).map((c) => c.hookId)).toEqual([2, 3]);
+  });
+
+  it("keeps a wildcard on a duplicate relay without adopting unrelated hooks", async () => {
+    const client = makeClient([
+      hook(1, RELAY_URL),
+      hook(2, RELAY_URL, ["*"]),
+      hook(3, "https://other.example/hook"),
+    ]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: null,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["*"]);
+    expect(client.calls[1].input?.events).toEqual(["*"]);
+    expect(client.calls.slice(2)).toEqual([{ op: "delete", hookId: 2 }]);
+  });
+
+  it("leaves inactive duplicates and foreign hooks out of the active event set", async () => {
+    const client = makeClient([
+      hook(1, RELAY_URL),
+      { ...hook(2, LEGACY_URL, ["*"]), active: false },
+      hook(3, "https://other.example/hook", ["issues"]),
+    ]);
+    const result = await subscribeGithubWebhook({
+      client,
+      relayDepositUrl: RELAY_URL,
+      legacyInstanceUrl: LEGACY_URL,
+      requestedEvents: ["release"],
+      secret: "secret",
+    });
+    expect(result.events).toEqual(["push", "release"]);
+  });
+
+  it("keeps both routes if GitHub rejects a mixed migration", async () => {
+    const client = makeClient([hook(1, RELAY_URL), hook(2, LEGACY_URL, ["issues"])]);
+    client.updateHook = async () => {
+      throw Object.assign(new Error("refused"), { status: 422 });
+    };
+    await expect(
+      subscribeGithubWebhook({
+        client,
+        relayDepositUrl: RELAY_URL,
+        legacyInstanceUrl: LEGACY_URL,
+        requestedEvents: ["release"],
+        secret: "secret",
+      }),
+    ).rejects.toThrow("refused");
+    expect(client.calls).toEqual([{ op: "list" }]);
   });
 
   it("falls back to delete-then-create for non-retryable legacy update failures", async () => {
