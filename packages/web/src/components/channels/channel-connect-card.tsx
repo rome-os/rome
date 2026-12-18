@@ -16,9 +16,8 @@ import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connectio
 import { revokeConnectionGrant } from "@/lib/connections-api";
 import { startPath } from "@rome/api-types/connection-kind-entries";
 import { reservePageTab } from "@/lib/external-page";
-import { openDiscordPage } from "@/components/connections/discord-servers-section";
-import { DiscordAppView } from "@/components/connections/discord-app-view";
-import { SlackCommunityTrust } from "@/components/connections/community-trust";
+import { DiscordAppView, openDiscordPage } from "@/components/connections/discord-app-view";
+import { SlackAppView } from "@/components/connections/slack-app-view";
 
 // Every Talk channel connects through the setup: the card
 // is a thin frame around `useSetup` (drives `/api/connections/:id/grants/:name/
@@ -64,6 +63,17 @@ function FeishuPresenting(props: SetupRenderProps) {
 
 // ── Config ──────────────────────────────────────────────────────────────────
 
+/** What a channel's own connected view gets from the card. */
+export interface ConnectedViewProps {
+  slot: ConnectionSlot;
+  /** What the connection lets the agent do, as every connection says it. */
+  intro: ReactNode;
+  /** Disconnects the whole connection at once: the view asks first, in its
+   *  own words. */
+  disconnect: () => void;
+  disconnecting: boolean;
+}
+
 export interface ChannelConnectConfig {
   /** Setup service id — addresses the setup (`useSetup`/`SetupRenderer`) and,
    *  by default, the brand badge and copy namespace. */
@@ -77,15 +87,10 @@ export interface ChannelConnectConfig {
   /** Disconnect-failed fallback copy key; defaults to
    *  `channels.disconnectFailedFallback`. */
   disconnectFailedKey?: string;
-  /** What the card shows under a working connection, such as the servers
-   *  Rome's Discord bot was added to, in place of the card's header. It puts
-   *  its own Disconnect where it fits. */
-  connectedSection?: ComponentType<{ onDisconnect: () => void; disconnecting: boolean }>;
-  /** What the card shows under a working connection's header, for a card
-   *  with no `connectedSection`, such as the Slack workspace's switch. */
-  connectedBelow?: ComponentType<{ slot: ConnectionSlot }>;
-  /** The one line an unconnected card shows in place of its bullets, for a
-   *  card with a `connectedSection`, which shows no bullets either. */
+  /** What a working connection shows in place of the card, such as one
+   *  card per Slack workspace or Discord server Rome is in. */
+  connectedView?: ComponentType<ConnectedViewProps>;
+  /** The one line an unconnected card shows in place of its bullets. */
   blurbKey?: string;
   /** Copy key of the connect button; defaults to `common.connect`. */
   connectLabelKey?: string;
@@ -142,12 +147,12 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   },
   slack_app: {
     service: "slack_app",
-    connectedBelow: SlackCommunityTrust,
+    connectedView: SlackAppView,
   },
   discord_app: {
     service: "discord_app",
     identityFallbackKey: "common:appName",
-    connectedSection: DiscordAppView,
+    connectedView: DiscordAppView,
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
     pageAfterConnect: {
@@ -308,9 +313,6 @@ export function ChannelConnectCard({
     ? (slot.identity ?? (config.identityFallbackKey ? t(config.identityFallbackKey) : null))
     : null;
 
-  // The connected view supplies its own Disconnect action.
-  const ownView = Boolean(config.connectedSection) && connected && !broken;
-
   const setupRenderer = activeSetup ? (
     <SetupRenderer
       state={activeSetup}
@@ -323,6 +325,53 @@ export function ChannelConnectCard({
     />
   ) : null;
 
+  const confirmDialog = (
+    <RomeConfirmDialog
+      open={confirming}
+      destructive
+      title={
+        slot.identity
+          ? t("channels.disconnectConfirmTitle", { name: slot.identity })
+          : t("channels.disconnectConfirmTitleUnnamed")
+      }
+      description={
+        slot.link ? t("channels.disconnectConfirmBody") : t("channels.disconnectConfirmBodyAccess")
+      }
+      confirmLabel={t("common.disconnect")}
+      confirmDisabled={disconnecting}
+      onCancel={() => setConfirming(false)}
+      onConfirm={() => {
+        setConfirming(false);
+        void handleDisconnect();
+      }}
+    />
+  );
+
+  // A working connection of a kind with its own view, such as one card per
+  // Slack workspace or Discord server, draws that view in place of the card,
+  // with what the connection lets the agent do in it.
+  if (config.connectedView && connected && !broken) {
+    return (
+      <div className="space-y-4">
+        {error && <p className="text-aux text-destructive-fg">{error}</p>}
+        <config.connectedView
+          slot={slot}
+          intro={
+            <ConnectionSlotCard
+              service={config.service}
+              slot={slot}
+              state="connected"
+              role={role}
+              headerless
+            />
+          }
+          disconnect={() => void handleDisconnect()}
+          disconnecting={disconnecting}
+        />
+      </div>
+    );
+  }
+
   return (
     <ConnectionSlotCard
       service={config.service}
@@ -332,46 +381,16 @@ export function ChannelConnectCard({
       icon={config.icon ?? <ConnectionBrandBadge connection={config.service} />}
       identityTitle={identityTitle}
       connectedSubtitle={connectionIdentitySubtitle(slot.display, identityTitle)}
-      action={ownView ? undefined : disconnectAction}
-      plain={Boolean(config.connectedSection)}
-      headerless={ownView}
+      action={disconnectAction}
+      plain={Boolean(config.blurbKey) && !connected}
     >
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
-      <RomeConfirmDialog
-        open={confirming}
-        destructive
-        title={
-          slot.identity
-            ? t("channels.disconnectConfirmTitle", { name: slot.identity })
-            : t("channels.disconnectConfirmTitleUnnamed")
-        }
-        description={
-          slot.link
-            ? t("channels.disconnectConfirmBody")
-            : t("channels.disconnectConfirmBodyAccess")
-        }
-        confirmLabel={t("common.disconnect")}
-        confirmDisabled={disconnecting}
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => {
-          setConfirming(false);
-          void handleDisconnect();
-        }}
-      />
+      {confirmDialog}
 
       {broken && setup.error && !activeSetup ? (
         <p className="text-aux text-destructive-fg">{setup.error}</p>
       ) : null}
-      {connected && !(broken && activeSetup) ? (
-        config.connectedSection && !broken ? (
-          <config.connectedSection
-            onDisconnect={() => setConfirming(true)}
-            disconnecting={disconnecting}
-          />
-        ) : config.connectedBelow && !broken ? (
-          <config.connectedBelow slot={slot} />
-        ) : null
-      ) : setupRenderer ? (
+      {connected && !(broken && activeSetup) ? null : setupRenderer ? (
         <SlotCeremonyFrame>{setupRenderer}</SlotCeremonyFrame>
       ) : (
         <div

@@ -683,6 +683,13 @@
       "botTokenLabel": "Bot token",
       "botTokenPlaceholder": "Bot token from @BotFather"
     },
+    "slackApp": {
+      "remove": "Remove",
+      "removing": "Removing…",
+      "removeNamed": "Remove {{name}}",
+      "removeConfirmTitle": "Remove Rome from {{name}}?",
+      "removeConfirmBody": "This disconnects Slack. Rome stops answering in this workspace, direct messages included. If you add Rome again, it starts with no chats."
+    },
     "discordApp": {
       "link": "Link Discord",
       "blurb": "Talk to Rome on Discord",
@@ -694,15 +701,13 @@
       "loadFailed": "Couldn't load your servers.",
       "addFailed": "Couldn't open Discord. Try again.",
       "removeFailed": "Couldn't remove {{name}}. Try again.",
-      "howTo": "@Rome in a channel.",
-      "yourAccount": "Your account",
-      "yourAccountHint": "Connect yours to message Rome directly.",
-      "servers": "Servers",
       "empty": "Add Rome to a server to @mention it in channels.",
-      "manage": "More",
-      "disconnect": "Disconnect Discord",
+      "removeNamed": "Remove {{name}}",
       "removeTitle": "Remove Rome from {{name}}?",
-      "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again."
+      "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
+      "disconnect": "Disconnect Discord",
+      "disconnectConfirmTitle": "Disconnect Discord?",
+      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect it again, it starts with no chats."
     },
     "community": {
       "trust": {

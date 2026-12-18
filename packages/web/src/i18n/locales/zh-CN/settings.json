@@ -683,6 +683,13 @@
       "botTokenLabel": "机器人 Token",
       "botTokenPlaceholder": "来自 @BotFather 的机器人 Token"
     },
+    "slackApp": {
+      "remove": "移除",
+      "removing": "正在移除…",
+      "removeNamed": "移除 {{name}}",
+      "removeConfirmTitle": "从 {{name}} 移除 Rome？",
+      "removeConfirmBody": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。再次添加 Rome 时，它会从零开始，不带之前的聊天。"
+    },
     "discordApp": {
       "link": "链接 Discord",
       "blurb": "在 Discord 里找 Rome",
@@ -694,15 +701,13 @@
       "loadFailed": "无法加载你的服务器。",
       "addFailed": "无法打开 Discord，请重试。",
       "removeFailed": "无法移除 {{name}}，请重试。",
-      "howTo": "在频道中 @Rome。",
-      "yourAccount": "你的账号",
-      "yourAccountHint": "连接你的账号后，就能直接私信 Rome。",
-      "servers": "服务器",
       "empty": "加到服务器后，就能在频道里 @Rome。",
-      "manage": "更多",
-      "disconnect": "断开 Discord",
+      "removeNamed": "移除 {{name}}",
       "removeTitle": "从 {{name}} 移除 Rome？",
-      "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。"
+      "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。",
+      "disconnect": "断开 Discord",
+      "disconnectConfirmTitle": "要断开 Discord 吗？",
+      "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。"
     },
     "community": {
       "trust": {

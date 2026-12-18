@@ -511,13 +511,25 @@
     "zhCN": "所有可见频道都已绑定 — 请在上方编辑现有行进行修改。",
     "zhTW": "所有可見頻道都已綁定 — 請在上方編輯現有項目以修改。"
   },
+  "settings:channels.discordApp.disconnectConfirmBody": {
+    "zhCN": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接时，它会从零开始，不带之前的聊天。",
+    "zhTW": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線時，它會從零開始，不帶之前的聊天。"
+  },
+  "settings:channels.discordApp.disconnectConfirmTitle": {
+    "zhCN": "要断开 Discord 吗？",
+    "zhTW": "要中斷 Discord 連線嗎？"
+  },
   "settings:channels.discordApp.disconnect": {
     "zhCN": "断开 Discord",
-    "zhTW": "中斷連線： Discord"
+    "zhTW": "中斷 Discord 連線"
   },
   "settings:channels.restartNeededFallback": {
     "zhCN": "后端不可达 — 需要重启以应用更改",
     "zhTW": "無法連線至後端 — 需要重新啟動以套用變更"
+  },
+  "settings:channels.slackApp.removeConfirmBody": {
+    "zhCN": "这会断开 Slack。Rome 不再在这个工作区里回复，私信也一样。再次添加 Rome 时，它会从零开始，不带之前的聊天。",
+    "zhTW": "這會中斷 Slack 連線。Rome 不再在這個工作區裡回覆，私訊也一樣。再次新增 Rome 時，它會從零開始，不帶之前的聊天。"
   },
   "settings:channels.telegram.codeShownEarlier": {
     "zhCN": "首次连接时已显示验证码。请断开后重新连接以生成新验证码。",

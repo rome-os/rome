@@ -1,9 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useTeamSlack } from "@/components/team-slack";
 import { Switch } from "@/components/ui/switch";
-import type { ConnectionSlot } from "@/lib/connection-cards";
 import { fetchJson } from "@/lib/fetch-json";
 
 // Whether everyone in a community Rome is in can use Rome there: one switch
@@ -76,24 +74,5 @@ export function CommunityTrustSwitch({
         onCheckedChange={(trust) => void change(trust)}
       />
     </div>
-  );
-}
-
-/** The switch on a Slack connection's page, for the workspace its account is
- *  in. Nothing while Rome Cloud names no installation for that workspace. */
-export function SlackCommunityTrust({ slot }: { slot: ConnectionSlot }) {
-  const { data, dataUpdatedAt, refetch } = useTeamSlack();
-  const workspace = data?.workspaces.find(
-    (each) => slot.account && each.accountId === slot.account.id,
-  );
-  if (!workspace?.installationId) return null;
-  return (
-    <CommunityTrustSwitch
-      community="workspace"
-      installationId={workspace.installationId}
-      trusted={workspace.trusted}
-      readAt={dataUpdatedAt}
-      onChanged={refetch}
-    />
   );
 }

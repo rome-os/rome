@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
-import { DiscordServersSection } from "@/components/connections/discord-servers-section";
+import { DiscordAppView } from "@/components/connections/discord-app-view";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import { statusOfState } from "@/test/connection-state";
 
@@ -61,6 +61,27 @@ const discordServers = (trusted: Set<string>) => ({
   users: [],
 });
 
+/** Rome's Discord page with its servers, as a working connection shows it. */
+const renderServers = () =>
+  render(
+    <DiscordAppView
+      slot={{
+        key: "bot",
+        connectionId: "discord-app-1",
+        grant: "bot",
+        state: "working",
+        status: statusOfState("working"),
+        identity: null,
+        display: null,
+        activeSetupCid: null,
+        link: null,
+      }}
+      intro={null}
+      disconnect={() => {}}
+      disconnecting={false}
+    />,
+  );
+
 const switchOf = async (name: string) => {
   const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
   return within(tile).queryByRole("switch", { name: TRUST_SERVER });
@@ -71,7 +92,7 @@ describe("the switch on each Discord server", () => {
     const { trusted, calls } = server({
       "/api/connections/discord-app/servers": discordServers,
     });
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -97,7 +118,7 @@ describe("the switch on each Discord server", () => {
         return discordServers(each);
       },
     });
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -123,7 +144,7 @@ describe("the switch on each Discord server", () => {
       if (refuseNext && init?.method === "DELETE") throw new Error("Rome is unreachable");
       return answer(input, init);
     }) as typeof fetch);
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -148,7 +169,7 @@ describe("the switch on each Discord server", () => {
       null,
       held,
     );
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -164,7 +185,7 @@ describe("the switch on each Discord server", () => {
 
   it("offers no switch on a server whose installation Rome Cloud did not name", async () => {
     server({ "/api/connections/discord-app/servers": discordServers });
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    renderServers();
 
     expect(await switchOf("Old Hikes")).toBeNull();
   });
@@ -174,7 +195,7 @@ describe("the switch on each Discord server", () => {
       { "/api/connections/discord-app/servers": discordServers },
       "Rome can't tell which communities it is in right now. Try again later.",
     );
-    render(<DiscordServersSection onDisconnect={() => {}} disconnecting={false} />);
+    renderServers();
 
     const toggle = (await switchOf("Ray's Lab"))!;
     fireEvent.click(toggle);
@@ -234,6 +255,21 @@ describe("the switch on a Slack connection's page", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     expect([...trusted]).toEqual(["inst-T2"]);
+  });
+
+  it("removes the workspace as a Discord server is removed, disconnecting Slack once confirmed", async () => {
+    const { calls } = server({ "/api/connections/slack-app/team": workspaces });
+    slackPage("T2/UB");
+
+    const card = (await screen.findByText("T2")).closest("[data-slot=card]") as HTMLElement;
+    expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Remove T2" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Remove Rome from T2?")).toBeTruthy();
+    expect(within(dialog).getByText(/This disconnects Slack/)).toBeTruthy();
+    expect(calls).not.toContain("DELETE /api/connections/slack-app-1/grants/bot");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls).toContain("DELETE /api/connections/slack-app-1/grants/bot"));
   });
 
   it("offers no switch while no workspace Rome Cloud lists is the connection's", async () => {

@@ -83,8 +83,8 @@ export interface ConnectionSlotCardProps {
   action?: ReactNode;
   /** Leaves the copy title and bullets out, for a card whose own body says it. */
   plain?: boolean;
-  /** Leaves the header out, for a connected view whose pane header already
-   *  names the account. */
+  /** Leaves the header out, so the card says only what the connection lets
+   *  the agent do, for a connected view that names its accounts itself. */
   headerless?: boolean;
   /** The service-specific connect ceremony (controls + inline instructions). */
   children?: ReactNode;

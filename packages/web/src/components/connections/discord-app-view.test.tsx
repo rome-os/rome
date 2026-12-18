@@ -5,9 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import i18n from "@/i18n";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { SoleSlotScope } from "@/components/connection-slot-card";
-import { DetailPane } from "@/components/connections/detail-pane";
-import { DiscordServersSection } from "@/components/connections/discord-servers-section";
-import type { TeamDiscord } from "@/components/team-discord";
+import { DiscordAppView } from "@/components/connections/discord-app-view";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import { statusOfState } from "@/test/connection-state";
 
@@ -46,16 +44,34 @@ function answering(handlers: Record<string, () => Response>) {
   return calls;
 }
 
-const section = (onDisconnect = () => {}) =>
-  render(<DiscordServersSection onDisconnect={onDisconnect} disconnecting={false} />);
+const section = (disconnect = () => {}) =>
+  render(
+    <DiscordAppView
+      slot={{
+        key: "bot",
+        connectionId: "discord-app-1",
+        grant: "bot",
+        state: "working",
+        status: statusOfState("working"),
+        identity: null,
+        display: null,
+        activeSetupCid: null,
+        link: null,
+      }}
+      intro={<p>What it lets the agent do</p>}
+      disconnect={disconnect}
+      disconnecting={false}
+    />,
+  );
 
-const TEAM: TeamDiscord = {
-  on: true,
-  you: null,
-  directHere: null,
-  guardian: null,
-  members: {},
-};
+/** The card of the server named `name`. */
+async function cardOf(name: string) {
+  return (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
+}
+
+/** Whether `first` comes before `then` on the page. */
+const before = (first: Node, then: Node) =>
+  (first.compareDocumentPosition(then) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 function officialApp(state: ConnectionSlot["state"], identity: string | null) {
   const slot: ConnectionSlot = {
@@ -68,6 +84,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
     display: null,
     activeSetupCid: null,
     link: null,
+    about: { lines: ["Answer your @mentions in your servers"] },
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -84,43 +101,26 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
   );
 }
 
-/** Opens the "…" menu of the tile named `name`. */
-async function openMenuOf(name: string) {
-  const tile = (await screen.findByText(name)).closest("[data-slot=card]") as HTMLElement;
-  const trigger = within(tile).getByRole("button", { name: "More" });
-  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
-  return screen.findByRole("menu");
-}
-
 describe("the servers Rome's Discord bot was added to", () => {
-  it("names no account above the servers, then shows the person's own Discord account", async () => {
-    answering({
+  it("draws one card per server and Add to server, then what it lets the agent do, and Disconnect Discord last", async () => {
+    const calls = answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
-      "GET /api/connections/discord-app/team": () => Response.json(TEAM),
     });
     officialApp("working", "Rome Assistant");
 
-    expect(await screen.findByText("Ray's Lab")).toBeTruthy();
-    expect(screen.queryByText("Official app")).toBeNull();
+    const card = await cardOf("Ray's Lab");
+    expect(within(card).getByRole("button", { name: "Remove Ray's Lab" })).toBeTruthy();
+    // No card for the bot itself: each server is one.
     expect(screen.queryByText("Rome Assistant")).toBeNull();
-    expect(await screen.findByText("Your account")).toBeTruthy();
-    expect(screen.getByText("Connect yours to message Rome directly.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect Discord" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Connect more platforms/ })).toBeNull();
-  });
-
-  it("drops the hint once the person's own account is connected", async () => {
-    answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
-      "GET /api/connections/discord-app/team": () =>
-        Response.json({ ...TEAM, you: { userId: "7", name: "Mei", avatarUrl: null } }),
-    });
-    officialApp("working", null);
-
-    expect(await screen.findByText("Mei")).toBeTruthy();
-    expect(screen.getByText("Your account")).toBeTruthy();
-    expect(screen.queryByText("Connect yours to message Rome directly.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Disconnect your account" })).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add to server" });
+    const intro = screen.getByText("This connection lets your agent");
+    expect(before(card, add)).toBe(true);
+    expect(before(add, intro)).toBe(true);
+    // Ending the whole connection is always there, last.
+    const disconnect = screen.getByRole("button", { name: "Disconnect Discord" });
+    expect(before(intro, disconnect)).toBe(true);
+    expect(screen.queryByText("Your account")).toBeNull();
+    expect(calls).not.toContain("GET /api/connections/discord-app/team");
   });
 
   it("shows both actions when the connection is broken", () => {
@@ -135,28 +135,19 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(calls).not.toContain("GET /api/connections/discord-app/servers");
   });
 
-  it("lists servers, with how to reach Rome under the heading", async () => {
-    answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
-    });
-    section();
-    expect(await screen.findByText("Ray's Lab")).toBeTruthy();
-    expect(screen.getByText("@Rome in a channel.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
-  });
-
-  it("removes a server from its menu and reads the list again", async () => {
+  it("removes a server once the guardian confirms, and reads the list again", async () => {
     const calls = answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
       "DELETE /api/connections/discord-app/servers/5": () =>
         Response.json({ removed: true, left: true }),
     });
     section();
-    const menu = await openMenuOf("Ray's Lab");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove" }));
-    // Removing asks first, and nothing goes before the answer.
-    const dialog = await screen.findByRole("dialog", { name: "Remove Rome from Ray's Lab?" });
+    fireEvent.click(
+      within(await cardOf("Ray's Lab")).getByRole("button", { name: "Remove Ray's Lab" }),
+    );
     expect(calls).not.toContain("DELETE /api/connections/discord-app/servers/5");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Remove Rome from Ray's Lab?")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(calls.filter((call) => call.startsWith("GET")).length).toBeGreaterThan(1),
@@ -164,30 +155,32 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(calls).toContain("DELETE /api/connections/discord-app/servers/5");
   });
 
-  it("disconnects Discord from the menu at the end of the pane's header", async () => {
+  it("keeps the connection with no server left, offering Add to server and Disconnect Discord", async () => {
+    answering({
+      "GET /api/connections/discord-app/servers": () => Response.json({ servers: [], users: [] }),
+    });
+    const disconnect = rs.fn();
+    section(disconnect);
+    expect(await screen.findByText(/Add Rome to a server to @mention it/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it("disconnects Discord only once the guardian confirms that the bot leaves every server", async () => {
     answering({
       "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
     });
-    const onDisconnect = rs.fn();
-    render(
-      <DetailPane
-        label="Discord"
-        backLabel="Connections"
-        onClose={() => {}}
-        mark={null}
-        status={null}
-      >
-        <DiscordServersSection onDisconnect={onDisconnect} disconnecting={false} />
-      </DetailPane>,
-    );
-    await screen.findByText("Ray's Lab");
-    const header = screen.getByRole("heading", { name: "Discord" }).parentElement
-      ?.parentElement as HTMLElement;
-    const trigger = within(header).getByRole("button", { name: "More" });
-    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
-    const menu = await screen.findByRole("menu");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Disconnect Discord" }));
-    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    const disconnect = rs.fn();
+    section(disconnect);
+    await cardOf("Ray's Lab");
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Discord" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Disconnect Discord?")).toBeTruthy();
+    expect(within(dialog).getByText(/leaves all of its Discord servers/)).toBeTruthy();
+    expect(within(dialog).getByText(/direct messages to it on Discord stop too/)).toBeTruthy();
+    expect(disconnect).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
   it("says when the list cannot be read, with a way to try again", async () => {
@@ -197,6 +190,7 @@ describe("the servers Rome's Discord bot was added to", () => {
     section();
     expect(await screen.findByText("Couldn't load your servers.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect Discord" })).toBeTruthy();
   });
 
   it("opens Discord's page for Add to server in a new tab", async () => {
