@@ -1,4 +1,5 @@
 // @rstest-environment jsdom
+import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import {
@@ -71,9 +72,11 @@ const read = (label: string) => screen.getByLabelText(label, { hidden: true }).t
 
 function renderApp(path: string) {
   render(
-    <MemoryRouter initialEntries={[path]}>
-      <App />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

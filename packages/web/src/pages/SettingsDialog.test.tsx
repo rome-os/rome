@@ -1,4 +1,5 @@
 // @rstest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { type ReactNode, useEffect, useState } from "react";
@@ -58,9 +59,11 @@ function renderDialog(
   body: ReactNode = <p>Section</p>,
 ) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Harness body={body} />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[path]}>
+        <Harness body={body} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -189,10 +192,12 @@ describe("SettingsDialog", () => {
       return <p>Section</p>;
     }
     render(
-      <MemoryRouter initialEntries={["/apps"]}>
-        <Toaster />
-        <Harness body={<RaiseToast />} />
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/apps"]}>
+          <Toaster />
+          <Harness body={<RaiseToast />} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     act(() => navigateTo("/settings/general"));
     const action = await screen.findByRole("button", { name: "Retry" });
@@ -204,4 +209,20 @@ describe("SettingsDialog", () => {
     expect(retry).toHaveBeenCalledTimes(1);
     expect(location()).toBe("/settings/general");
   });
+});
+
+it("hides MCP and redirects a denied deep link", async () => {
+  rs.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ enabled: false }));
+  renderDialog("/settings/mcp");
+  expect(screen.queryByText("Section")).toBeNull();
+  await screen.findByText("/settings/general");
+  expect(document.querySelector('a[href="/settings/mcp"]')).toBeNull();
+});
+
+it("opens MCP only after a positive server decision", async () => {
+  rs.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ enabled: true }));
+  renderDialog("/settings/mcp");
+  await screen.findByText("Section");
+  expect(location()).toBe("/settings/mcp");
+  expect(document.querySelector('a[href="/settings/mcp"]')).not.toBeNull();
 });

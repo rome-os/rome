@@ -97,6 +97,7 @@ import {
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
+import { RemoteMcpPanel } from "@/components/remote-mcp-panel";
 import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
 import { RelayOwnerFailuresList, type RelayOwnerFailures } from "@/components/relay-owner-failures";
@@ -139,6 +140,7 @@ export const TABS = [
   "General",
   "Team",
   "Connections",
+  "MCP",
   "Devices",
   "This Mac",
   "Favors",
@@ -271,6 +273,11 @@ export default function SettingsPage() {
       ) : (
         <>
           {activeTab === "General" && <GeneralSection />}
+          {activeTab === "MCP" && (
+            <Measure>
+              <RemoteMcpPanel />
+            </Measure>
+          )}
           {activeTab === "Team" && (
             <Measure>
               <TeamSection />
