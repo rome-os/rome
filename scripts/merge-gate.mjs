@@ -326,7 +326,13 @@ export function passedForHead(runs, pr) {
   return latest?.status === "completed" && latest.conclusion === "success";
 }
 
-export function pendingForHead(runs, pr) {
+export function pendingForHead(runs, pr, events = []) {
+  // GitHub rewrites old run links to show the current base. Keep the names
+  // of checks that ran, but accept only results newer than the retarget.
+  const change = events.findLast((event) => event.event === "base_ref_changed");
+  const recent = change
+    ? runs.filter((run) => Date.parse(run.created_at) > Date.parse(change.created_at))
+    : runs;
   const checks = new Set(["ci.yml", "pr-title.yml"]);
   const pathOf = (run) => run.path.split("@", 1)[0];
   for (const run of runs) {
@@ -337,13 +343,13 @@ export function pendingForHead(runs, pr) {
   return [...checks].filter(
     (name) =>
       !passedForHead(
-        runs.filter((run) => pathOf(run) === `.github/workflows/${name}`),
+        recent.filter((run) => pathOf(run) === `.github/workflows/${name}`),
         pr,
       ),
   );
 }
 
-export async function pendingChecks(pr, read = github) {
+export async function pendingChecks(pr, read = github, events = []) {
   const runs = [];
   // GitHub caps a filtered workflow search at 1,000 results.
   for (let page = 1; page <= 10; page++) {
@@ -351,7 +357,7 @@ export async function pendingChecks(pr, read = github) {
       `/actions/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100&page=${page}`,
     );
     runs.push(...workflow_runs);
-    if (runs.length === total_count) return pendingForHead(runs, pr);
+    if (runs.length === total_count) return pendingForHead(runs, pr, events);
     if (workflow_runs.length < 100) break;
   }
   return ["complete workflow history (push a new commit)"];
@@ -360,20 +366,22 @@ export async function pendingChecks(pr, read = github) {
 // Refresh permissions and the verdict after CI, then check for CI restarts.
 // The final read compares review records without another round of permission
 // lookups. GitHub cannot read both services in one transaction.
-export async function judgeAfterChecks(readVerdict, readPending, readReviews) {
+export async function judgeAfterChecks(readVerdict, readPending, readSnapshot) {
   const first = await readVerdict();
   if (first.verdict !== "merge") return { ...first, pending: [] };
-  const pending = await readPending();
+  const pending = await readPending(first.events);
   if (pending.length) return { ...first, pending };
   const current = await readVerdict();
   if (current.verdict !== "merge") return { ...current, pending: [] };
-  const latest = await readPending();
+  const latest = await readPending(current.events);
   if (latest.length) return { ...current, pending: latest };
-  if (!isDeepStrictEqual(current.reviews, await readReviews())) {
+  if (
+    !isDeepStrictEqual({ reviews: current.reviews, events: current.events }, await readSnapshot())
+  ) {
     return {
       verdict: "wait",
       hold: false,
-      reasons: ["received a review change during the CI check"],
+      reasons: ["changed during the CI check"],
       pending: [],
     };
   }
@@ -396,25 +404,33 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  const released = pr.labels.some((l) => l.name === RELEASED);
   const files = await everyPage(`/pulls/${number}/files`);
-  const readReviews = () => everyPage(`/pulls/${number}/reviews`);
-  const readVerdict = async () => {
+  const readSnapshot = async () => {
     const [reviews, events] = await Promise.all([
-      readReviews(),
-      released ? everyPage(`/issues/${number}/events`) : [],
+      everyPage(`/pulls/${number}/reviews`),
+      everyPage(`/issues/${number}/events`),
     ]);
+    return {
+      reviews,
+      events: events.filter(
+        (e) =>
+          e.event === "base_ref_changed" || e.label?.name === HELD || e.label?.name === RELEASED,
+      ),
+    };
+  };
+  const readVerdict = async () => {
+    const { reviews, events } = await readSnapshot();
     const releasedBy = standingRelease(events);
     const writers = await writersAmong(
       [pr.user.login, ...reviews.map((r) => r.user.login), ...(releasedBy ? [releasedBy] : [])],
       (login) => github(`/collaborators/${login}/permission`),
     );
-    return { ...judge({ pr, files, reviews, writers, releasedBy }), reviews };
+    return { ...judge({ pr, files, reviews, writers, releasedBy }), reviews, events };
   };
   const { verdict, hold, reasons, pending } = await judgeAfterChecks(
     readVerdict,
-    () => pendingChecks(pr),
-    readReviews,
+    (events) => pendingChecks(pr, github, events),
+    readSnapshot,
   );
   // The files and reviews were read after the PR. A push or a new base in
   // between would mix two revisions into one judgement.

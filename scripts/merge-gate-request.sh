@@ -75,6 +75,7 @@ if ! jq -e --argjson gate "$gate" --argjson number "$1" '
   .event == "pull_request" and .head_sha == $gate.sha and .id == $gate.run and
   .workflow_id == $gate.workflow and .check_suite_id == $gate.suite and
   (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
+  .display_title == "Merge gate #\($number)" and
   any(.pull_requests[]; .number == $number and .base.ref == "main")
 ' <<<"$run" >/dev/null; then
   echo "No request. The ruleset run does not match this PR and commit."

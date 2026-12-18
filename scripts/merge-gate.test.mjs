@@ -298,6 +298,7 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     head_repository: { id: 1343438200 },
     head_sha: HEAD,
     pull_requests: [{ number: 8 }],
+    display_title: "Merge gate #8",
     workflow_id: 457616143,
     run_number: 1,
     id: 1,
@@ -343,12 +344,20 @@ test("the recheck finds ruleset runs through the repository run list", () => {
     rule,
     { ...rule, id: 3, run_number: 2 },
     { ...rule, id: 4, run_number: 3, pull_requests: [{ number: 9 }] },
+    {
+      ...rule,
+      id: 5,
+      run_number: 4,
+      display_title: "Merge gate #9",
+      pull_requests: [{ number: 8 }, { number: 9 }],
+    },
   ];
   assert.equal(invoke(linked).trim(), "ruleset");
   assert.equal(invoke(linked).trim(), "ruleset");
   assert.equal(invoke([run]).trim(), "ordinary");
   assert.throws(() => invoke(null));
   assert.match(recheck, /github\.event\.changes\.title/);
+  assert.doesNotMatch(recheck, /workflow_run.name == 'PR title'/);
 });
 
 test("CI and title results belong to the latest run for this PR and head", () => {
@@ -388,7 +397,7 @@ test("stable approvals and green CI allow a merge", async () => {
   const result = await judgeAfterChecks(
     async () => ({ ...judged({}), reviews: APPROVED }),
     async () => [],
-    async () => structuredClone(APPROVED),
+    async () => ({ reviews: structuredClone(APPROVED), events: undefined }),
   );
   assert.equal(result.verdict, "merge");
   assert.deepEqual(result.pending, []);
@@ -417,7 +426,7 @@ test("a dismissal during the last CI request invalidates the review snapshot", a
       if (++reads === 2) current = [];
       return [];
     },
-    async () => current,
+    async () => ({ reviews: current, events: undefined }),
   );
   assert.equal(result.verdict, "wait");
 });
@@ -435,6 +444,18 @@ test("wait for path-filtered workflows only when they ran for this PR", () => {
   });
   const base = [run("ci.yml"), run("pr-title.yml")];
   assert.deepEqual(pendingForHead(base, pull), []);
+  const retargeted = [{ event: "base_ref_changed", created_at: "2026-12-18T09:36:02Z" }];
+  const after = base.map((r) => ({ ...r, created_at: "2026-12-18T09:37:00Z" }));
+  const old = { ...run("host-helper.yml"), created_at: "2026-12-18T08:08:26Z" };
+  assert.deepEqual(pendingForHead([...after, old], pull, retargeted), ["host-helper.yml"]);
+  assert.deepEqual(
+    pendingForHead(
+      [...after, old, { ...old, run_number: 5, created_at: "2026-12-18T09:37:01Z" }],
+      pull,
+      retargeted,
+    ),
+    [],
+  );
   assert.deepEqual(
     pendingForHead(
       [
@@ -485,7 +506,7 @@ test("a dismissal during either CI read prevents a green gate", async () => {
         if (++reads === dismissAt) reviews = [{ ...APPROVED[0], state: "DISMISSED" }];
         return [];
       },
-      async () => reviews,
+      async () => ({ reviews, events: undefined }),
     );
     assert.equal(result.verdict, "wait");
   }
@@ -583,6 +604,7 @@ test("only request native squash auto-merge for the owner's required gate", () =
   const contexts = { pageInfo: { hasNextPage: false }, nodes: [ordinary, gate] };
   const runData = {
     id: 33,
+    display_title: "Merge gate #1",
     workflow_id: 999,
     check_suite_id: 22,
     path: ".github/workflows/merge-gate.yml",
@@ -659,6 +681,7 @@ test("only request native squash auto-merge for the owner's required gate", () =
     [repository, "autoMergeAllowed", false],
     [contexts, "nodes", [ordinary]],
     [runData, "check_suite_id", 42],
+    [runData, "display_title", "Merge gate #2"],
     [runData, "head_sha", "other"],
     [runData, "pull_requests", []],
     [runData, "workflow_id", 457616143],

@@ -29,7 +29,7 @@ permissions:
 jobs:
   recheck:
     # Base and title edits matter immediately. Title checks also finish on body edits,
-    # and each completion counts toward GitHub's limit of 50 re-runs.
+    # and each start and completion counts toward GitHub's limit of 50 re-runs.
     if: >-
       github.event.pull_request.user.login == 'zhangfand' && github.event.pull_request.head.repo.full_name == 'rome-os/rome' &&
       (github.event_name == 'pull_request_review'
@@ -39,7 +39,6 @@ jobs:
       || github.event.label.name == 'needs-human'
       || github.event.label.name == 'human-approved')
       || github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number
-      && !(github.event.workflow_run.name == 'PR title' && github.event.action == 'in_progress')
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +77,7 @@ jobs:
                 .event == "pull_request" and .head_sha == $sha and
                 .repository.id == 1343438200 and .head_repository.id == 1343438200 and
                 (.path | split("@")[0]) == ".github/workflows/merge-gate.yml" and
+                .display_title == "Merge gate #\($number)" and
                 any(.pull_requests[]; .number == $number))]
               | if any(.[]; .workflow_id != 457616143) then map(select(.workflow_id != 457616143)) else . end
               | group_by(.workflow_id)[] | max_by(.run_number) | .id')
