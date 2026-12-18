@@ -1231,6 +1231,26 @@ describe("unattended chats", () => {
     expect(h.pushes).toHaveLength(1);
   });
 
+  it("ends a limit by its own provider's reset time, not another provider's card in the same chat", async () => {
+    const reports: ModelAccountReports = {
+      anthropic: reportOf("usage_limit_reached", {}, past()),
+      openai: reportOf("usage_limit_reached"),
+    };
+    const h = harness(tasks(), reports, { defaultProvider: "anthropic" });
+    await h.fail("a", quota);
+    // The same task then stops on ChatGPT, whose limit resets later.
+    await h.fail("a", { ...quota, provider: "openai", message: "ChatGPT usage limit reached" });
+    reports.anthropic = reportOf("available");
+    await h.accountChanged("anthropic");
+    const notices = [...h.messages.values()]
+      .filter((message) => message.chatId === "main")
+      .flatMap((message) => message.parts as ProviderOutagePart[]);
+    expect(notices.map((part) => [part.provider, part.resolved?.by])).toEqual([
+      ["anthropic", "recovered"],
+      ["openai", undefined],
+    ]);
+  });
+
   it("keeps a limit with no known reset time until its cards settle, as on a key billed per use", async () => {
     const h = harness(tasks(), {
       anthropic: reportOf("available", { usageLimited: false }),

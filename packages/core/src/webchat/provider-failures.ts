@@ -1002,6 +1002,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       const outages = await readOutages();
       const cards = await readCards();
       const inOutage = (outage: ProviderOutage, card: OpenProviderCard) =>
+        card.part.provider === outage.provider &&
+        card.part.reason === outage.reason &&
         outage.chats.some((chat) => chat.chatId === card.chatId);
       const untilOf = (card: OpenProviderCard) => card.part.until;
       const resetAt = (outage: ProviderOutage) =>

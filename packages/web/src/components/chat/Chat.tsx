@@ -1706,9 +1706,6 @@ export function Chat({
   const handleMessageInsert = useCallback(
     (sid: string, message: ChatMessage, rewritten: boolean) => {
       if (message.sessionId !== sid) return;
-      // A message rewritten in history not loaded yet shows when its page does.
-      const held = messagesRef.current.get(sid) ?? [];
-      if (rewritten && !held.some((one) => one.id === message.id)) return;
       // A provider failure card says why the turn stopped and what to do, so
       // the composer's error banner would only repeat it.
       if (message.content.includes('"provider_failure"')) {

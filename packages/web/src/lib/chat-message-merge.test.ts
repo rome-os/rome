@@ -73,6 +73,17 @@ describe("a live message rewritten in place", () => {
     expect(mergeLiveMessage(held, message("a"), true)).toBe(held);
   });
 
+  it("replaces a message whose insert came just before it, before any render", () => {
+    const inserted = mergeLiveMessage(held, message("d"), false);
+    const rewritten = mergeLiveMessage(
+      inserted,
+      message("d", "2026-01-01T00:00:00.000Z", "assistant", "[2]"),
+      true,
+    );
+    expect(ids(rewritten)).toEqual(["b", "c", "d"]);
+    expect(rewritten.at(-1)?.content).toBe("[2]");
+  });
+
   it("goes last when it is a new message, whatever time it carries", () => {
     expect(ids(mergeLiveMessage(held, message("a"), false))).toEqual(["b", "c", "a"]);
   });
