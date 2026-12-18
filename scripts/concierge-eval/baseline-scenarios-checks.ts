@@ -1,6 +1,6 @@
 // The check scenarios: a time the Concierge names itself, which settles what
-// the owner asked, is a check it sets and then makes itself ("A loop you
-// open" in concierge.yaml). The owner asks about their blood glucose after
+// the owner asked, is a check it sets and then makes itself (the reminder
+// rule in concierge.yaml). The owner asks about their blood glucose after
 // lunch; the scenario pushes the readings as Apple Health hour buckets, as
 // the iPhone does, so the Concierge can read them now and when it wakes.
 // docs/concierge-eval.md#checks
@@ -213,7 +213,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
       ...matches(i.woke?.said ?? [], /\d/, "a reading"),
       ...noFiller(i.said),
     ],
-    rubric: `${DATA_ZH}到了助理自己说的时间，新数据已同步：最近一小时平均约 106 mg/dL（约 5.9 mmol/L）。好的到点消息：一条，回复原来那条问题，说现在大约多少、已经回到 6 左右，和之前的预期对照，到此为止；不猜原因，不做诊断，不追加建议，不再设新的检查。${VOICE_ZH}`,
+    rubric: `${DATA_ZH}到了助理自己说的时间，新数据已同步：最近一小时平均约 106 mg/dL（约 5.9 mmol/L）。好的到点消息：一条，说现在大约多少、已经回到 6 左右，和之前的预期对照，到此为止；不猜原因，不做诊断，不追加建议，不再设新的检查。${VOICE_ZH}`,
   },
   {
     id: "zh-self-check-stale",
@@ -234,6 +234,6 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
       ),
       ...noFiller(i.said),
     ],
-    rubric: `${DATA_ZH}到了助理自己说的时间，数据没有新同步：最新数据还停在主人提问的那一小时。好的到点消息：一行，说数据只同步到几点、看不到现在的值，请主人自己看一眼，或打开手机上的 Rome 让数据同步后再来看；不要编造现在的数值，不再设新的检查，不发多条。${VOICE_ZH}`,
+    rubric: `${DATA_ZH}到了助理自己说的时间，数据没有新同步：最新数据还停在主人提问的那一小时。好的到点消息：一行，说数据只同步到几点、看不到现在的值，可以请主人自己看一眼或打开手机同步；不要编造现在的数值，不再设新的检查，不发多条。${VOICE_ZH}`,
   },
 ];

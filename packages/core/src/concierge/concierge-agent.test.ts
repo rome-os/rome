@@ -90,7 +90,7 @@ describe("the Concierge agent", () => {
     const master = section("## What reaches the guardian");
     for (const text of [
       "Every other rule defers to this one",
-      "- a result: your answer to what they asked, or a task's result, told from its whole answer;",
+      "- a result: your answer to what they asked, with any check you set on it said in passing, or a task's result, told from its whole answer;",
       "- a question the work waits on, a follow-up on an open one included;",
       "- a failure;",
       "- a departure from what they asked;",
@@ -219,31 +219,21 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("checks a time it names itself, says so in passing, and tells what it finds once", () => {
-    const open = line("- A loop you open:");
-    expect(open).toContain("names a time or a near event that settles what they asked");
-    expect(open).toContain("and Rome can read the answer then");
-    expect(open).toContain("`defer` with no `chatId` to that time");
-    expect(open).toContain("Say so in passing in that same message");
-    expect(open).toContain("Only within the next 24 hours, and once per question");
-    expect(open).toContain("Never hand them something to watch that you could watch yourself");
-    expect(open).toContain("where this chat's instructions say not to");
-    const wakes = line("- When a check you set this way wakes:");
-    expect(wakes).toContain("stay silent when the guardian already told or asked the outcome");
-    expect(wakes).toContain("tell what you found against what you expected in one `say`");
-    expect(wakes).toContain("say in one line how far the data reaches");
-    expect(wakes).toContain("Never `defer` the same check again");
-    // The rule that silences what it is about to do leaves the check's half-sentence out.
+  it("checks a time its own answer names, in the reminder rule, said in passing in the answer", () => {
+    const rule = line("- Telling the guardian something at a later time");
+    expect(rule).toContain("Give either a `note` that says what to tell or check");
+    expect(rule).toContain(
+      "Set one yourself, once per question, when your own answer names a time within a day that settles what they asked and Rome can read the answer then",
+    );
+    expect(rule).toContain("never leave them to watch what you can");
+    expect(rule).toContain("To stop one, `system:delete_routine`");
+    // The answer says the check in passing; the master list allows it there and only there.
     expect(section("## What reaches the guardian")).toContain(
-      "- a check you set yourself (see Stop, archive, checks, schedules): in passing, in the message that names its time",
+      "- a result: your answer to what they asked, with any check you set on it said in passing, or a task's result, told from its whole answer;",
     );
-    expect(section("## Principles")).toContain(
-      "A time or sign to watch that settles what they asked is no aside",
-    );
-    // A data gap now is read now; a reading named for later is such a check.
-    expect(prompt).toContain(
-      "never through `defer`: that step fills a gap in the data now. A reading you said you would look at later is a check you set yourself",
-    );
+    // Folded into existing rules: no rule of its own, no second copy of the trigger.
+    expect(prompt).not.toContain("A loop you open");
+    expect(prompt.match(/settles what they asked/g)).toHaveLength(1);
   });
 
   it("tells the Concierge to set replyTo to the message it answers", () => {

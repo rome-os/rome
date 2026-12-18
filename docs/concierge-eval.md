@@ -107,7 +107,7 @@ Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's
 
 ### Checks
 
-The `checks` row measures the loops the Concierge opens: a time it names itself, which settles what the owner asked, is a check it sets and makes itself (["A loop you open"](../packages/core/agents/concierge.yaml)). Before the owner asks about their blood glucose after lunch, each scenario pushes four hour buckets of it, from before lunch to the hour they ask in, through `POST /api/personal-data/ingest` as the iPhone does, so the Concierge can read them.
+The `checks` row measures the loops the Concierge opens: a time its own answer names, which settles what the owner asked, is a check it sets and makes itself (the reminder rule in [`concierge.yaml`](../packages/core/agents/concierge.yaml)). Before the owner asks about their blood glucose after lunch, each scenario pushes four hour buckets of it, from before lunch to the hour they ask in, through `POST /api/personal-data/ingest` as the iPhone does, so the Concierge can read them.
 
 | Scenario | The owner | Checked |
 |---|---|---|
