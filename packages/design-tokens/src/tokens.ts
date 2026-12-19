@@ -189,6 +189,8 @@ export class Tokens {
     if (seen.includes(path)) throw new Error(`Alias cycle: ${[...seen, path].join(" → ")}`);
     const ref = refOf(token.value);
     const own = token.ext.alpha ?? 1;
+    if (typeof own !== "number" || !(own >= 0 && own <= 1))
+      throw new Error(`${path} has alpha ${String(own)}; an alpha runs from 0 to 1`);
     if (ref) {
       const target = this.color(ref, [...seen, path]);
       const alpha = target.alpha * own;

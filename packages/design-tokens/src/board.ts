@@ -217,7 +217,7 @@ export function tokenBoard(tokens: Tokens, web: Record<Mode, WebTokens>, a: Asse
   const boards: Board[] = [];
   const modes: Mode[] = ["light", "dark"];
   for (const mode of modes) {
-    const screens = new WebScreens(web[mode], a);
+    const screens = new WebScreens(web[mode], a, mode);
     const bg = css(web[mode].colors.background as Rgba);
     const fg = css(web[mode].colors.foreground as Rgba);
     boards.push({

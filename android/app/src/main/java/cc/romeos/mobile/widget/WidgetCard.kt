@@ -2,6 +2,7 @@ package cc.romeos.mobile.widget
 
 import android.content.Intent
 import cc.romeos.mobile.ui.RomeOutlinedButton
+import cc.romeos.mobile.ui.LocalRomeColors
 import cc.romeos.mobile.ui.RomeTextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -281,7 +282,7 @@ private class Draw(
                     val color = when (p.s("highlight")) {
                         "accent" -> MaterialTheme.colorScheme.primary
                         "warning" -> toneColor("warning")
-                        else -> MaterialTheme.colorScheme.outlineVariant
+                        else -> LocalRomeColors.current.chartBar
                     }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                         Text(WidgetModel.display(JsonPrimitive(values[i])).orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 1)

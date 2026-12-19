@@ -10,10 +10,12 @@ export type WebTokens = { colors: Colors; shadows: Record<string, string> };
 export class WebScreens {
   private readonly t: WebTokens;
   private readonly a: Assets;
+  private readonly dark: boolean;
 
-  constructor(tokens: WebTokens, assets: Assets) {
+  constructor(tokens: WebTokens, assets: Assets, mode: "light" | "dark" = "light") {
     this.t = tokens;
     this.a = assets;
+    this.dark = mode === "dark";
   }
 
   private c(name: string): string {
@@ -40,14 +42,15 @@ export class WebScreens {
     const row = (icon: Icon, text: string, opts: { unread?: number; dot?: boolean } = {}) => {
       const on = text === selected;
       const style = on
-        ? `background:${this.c("surface")};box-shadow:${this.shadow(4)};outline:1px solid ${css({ ...(this.t.colors.border ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.7 })}`
+        ? // The sidebar's ACTIVE_CLASS: a card, lifted to `surface-hover` in the dark.
+          `background:${this.c(this.dark ? "surface-hover" : "surface")};box-shadow:${this.shadow(4)};outline:1px solid ${css({ ...(this.t.colors.border ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.7 })}`
         : "";
       const badge = opts.unread
         ? `<span style="margin-left:auto;min-width:18px;height:18px;border-radius:9px;padding:0 5px;font-size:11px;font-weight:600;display:grid;place-items:center;background:${this.c("unread")};color:${this.c("unread-foreground")}">${opts.unread}</span>`
         : opts.dot
           ? `<span style="margin-left:auto;width:8px;height:8px;border-radius:4px;background:${this.c("info")}"></span>`
           : "";
-      return `<div style="display:flex;align-items:center;gap:12px;height:36px;padding:0 12px;border-radius:12px;${style}"><span style="color:${on ? this.c("primary") : this.c("foreground")}">${this.icon(icon)}</span><span>${text}</span>${badge}</div>`;
+      return `<div style="display:flex;align-items:center;gap:12px;height:36px;padding:0 12px;border-radius:12px;${style}"><span style="color:${on ? this.c("primary-text") : this.c("foreground")}">${this.icon(icon)}</span><span>${text}</span>${badge}</div>`;
     };
     return `<div style="display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:99px;background:${this.c("surface-muted")};color:${this.c("muted-foreground")};margin-bottom:8px">${this.icon("search")}<span>Search</span><span style="margin-left:auto;font-size:12px;border:1px solid ${this.c("border")};border-radius:6px;padding:0 5px">⌘K</span></div>
 ${row("home", "Chat")}${row("folder", "Projects")}${row("checklist", "Tasks", { dot: true })}${row("settings", "Settings")}

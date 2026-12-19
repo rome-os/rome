@@ -32,6 +32,19 @@ describe("the token source", () => {
     assert.equal(c.alpha, 0.5);
   });
 
+  it("refuses an alpha outside 0 to 1", () => {
+    const t = new Tokens({
+      x: {
+        $type: "color",
+        a: {
+          $value: { colorSpace: "srgb", components: [0, 0, 0], hex: "#000000" },
+          $extensions: { "cc.romeos": { alpha: 30 } },
+        },
+      },
+    });
+    assert.throws(() => t.color("x.a"), /alpha/);
+  });
+
   it("refuses an alias cycle", () => {
     const t = new Tokens({ x: { $type: "color", a: { $value: "{x.b}" }, b: { $value: "{x.a}" } } });
     assert.throws(() => t.color("x.a"), /cycle/);
