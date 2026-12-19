@@ -97,9 +97,6 @@ extension Palette {
     static let primaryText = dynamic(0xB0421A, 0xF4A268)
     /// A destructive action or an error (web `destructive`).
     static let destructive = dynamic(0xE80010, 0xFF6056)
-    /// A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than
-    /// `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`).
-    static let destructiveText = dynamic(0xE80010, 0xFFAC9F)
     /// The drawer's unread counts: the web sidebar's one red, the same in light and dark, with
     /// white numerals.
     static let unread = dynamic(0xE80010, 0xE80010)

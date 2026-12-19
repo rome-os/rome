@@ -41,7 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -219,14 +218,14 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             onDismissRequest = { confirmSignOut = false },
             title = { Text(stringResource(R.string.sign_out_question)) },
             confirmButton = {
-                TextButton(onClick = {
+                RomeTextButton(onClick = {
                     confirmSignOut = false
                     TopicFold.removeAll(context)
                     workspace.closeSettings()
                     app.signOut()
                 }) { Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { RomeTextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -505,7 +504,7 @@ private fun InstancesPage(workspace: Workspace, app: AppModel) {
             }
             failed -> {
                 FormFooter(stringResource(R.string.instances_load_failed))
-                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
+                RomeTextButton(onClick = { attempt++ }) { Text(stringResource(R.string.try_again)) }
             }
             else -> FormSection { repeat(3) { at -> if (at > 0) FormDivider(); SkeletonRow() } }
         }

@@ -19,7 +19,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -88,7 +87,7 @@ fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession, onClose
                         if (saving) {
                             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(horizontal = 20.dp).size(20.dp))
                         } else {
-                            TextButton(onClick = save, enabled = canSave) { Text(stringResource(R.string.save)) }
+                            RomeTextButton(onClick = save, enabled = canSave) { Text(stringResource(R.string.save)) }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),

@@ -1,6 +1,8 @@
 package cc.romeos.mobile.widget
 
 import android.content.Intent
+import cc.romeos.mobile.ui.RomeOutlinedButton
+import cc.romeos.mobile.ui.RomeTextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,12 +28,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -381,8 +381,8 @@ private class Draw(
         val label = @Composable { c.s("child")?.let { Component(it, scope) } }
         when (c.s("variant")) {
             "primary" -> Button(onClick = press, enabled = ok) { label() }
-            "borderless" -> TextButton(onClick = press, enabled = ok) { label() }
-            else -> OutlinedButton(onClick = press, enabled = ok) { label() }
+            "borderless" -> RomeTextButton(onClick = press, enabled = ok) { label() }
+            else -> RomeOutlinedButton(onClick = press, enabled = ok) { label() }
         }
     }
 

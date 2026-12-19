@@ -34,7 +34,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -177,7 +176,7 @@ private fun Instances(phase: Phase.Choosing, onOpen: (cc.romeos.mobile.net.Cloud
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.choose_a_rome)) },
-                actions = { TextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) } },
+                actions = { RomeTextButton(onClick = onSignOut) { Text(stringResource(R.string.sign_out)) } },
             )
         },
     ) { padding ->

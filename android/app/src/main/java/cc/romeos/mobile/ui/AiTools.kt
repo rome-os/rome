@@ -28,9 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -300,14 +298,14 @@ private fun DefaultDialog(dialog: AiDefaultDialog, onDismiss: () -> Unit, onChoi
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 dialog.choices.forEach { choice ->
-                    TextButton(onClick = { onChoice(choice) }) {
+                    RomeTextButton(onClick = { onChoice(choice) }) {
                         Text(
                             choiceLabel(dialog.subject, choice),
                             color = if (choice == AiDefaultDialog.Choice.OnlyDestructive) MaterialTheme.colorScheme.error else Color.Unspecified,
                         )
                     }
                 }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
             }
         },
     )
@@ -405,7 +403,7 @@ internal fun ClaudeLoginPage(workspace: Workspace) {
                 Spacer(Modifier.height(8.dp))
                 Step(1, stringResource(R.string.claude_step_open))
                 Spacer(Modifier.height(12.dp))
-                OutlinedButton(
+                RomeOutlinedButton(
                     onClick = { url?.let { openInTab(context, it) } },
                     enabled = url != null,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -535,7 +533,7 @@ private fun WideButton(text: String, primary: Boolean, enabled: Boolean = true, 
     if (primary) {
         Button(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text) }
     } else {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text) }
+        RomeOutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text) }
     }
 }
 

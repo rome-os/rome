@@ -31,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -310,7 +309,7 @@ internal fun SheetBar(title: String, onBack: (() -> Unit)? = null, onCancel: (()
         Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterStart) {
             when {
                 onBack != null -> IconButton(onClick = onBack) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                onCancel != null -> TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+                onCancel != null -> RomeTextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
             }
         }
         Text(
@@ -420,7 +419,7 @@ private fun NameDialog(title: String, label: String, onDismiss: () -> Unit, onCr
                 modifier = Modifier.focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { create() }, enabled = name.isNotBlank()) { Text(stringResource(R.string.action_create)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        confirmButton = { RomeTextButton(onClick = { create() }, enabled = name.isNotBlank()) { Text(stringResource(R.string.action_create)) } },
+        dismissButton = { RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

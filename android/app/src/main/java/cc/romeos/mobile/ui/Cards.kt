@@ -16,7 +16,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -223,7 +222,7 @@ private fun ApprovalButtons(part: ApprovalPart, decision: ApprovalDecision, onWe
         }
         if (error != null) Text(stringResource(error), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            OutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
+            RomeOutlinedButton(onClick = { onResolve(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
             if (needsWeb) {
                 Button(onClick = onWeb, enabled = !busy) { Text(stringResource(R.string.approval_open_web)) }
             } else {

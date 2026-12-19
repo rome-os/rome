@@ -25,7 +25,6 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,7 +80,7 @@ fun UpdateSheet(updater: AppUpdater) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            TextButton(onClick = { openInTab(context, updater.page(offer)) }) { Text(stringResource(R.string.update_whats_new)) }
+            RomeTextButton(onClick = { openInTab(context, updater.page(offer)) }) { Text(stringResource(R.string.update_whats_new)) }
             Spacer(Modifier.height(12.dp))
             AnimatedContent(
                 targetState = state,
@@ -104,7 +103,7 @@ fun UpdateSheet(updater: AppUpdater) {
                                 stringResource(R.string.update_downloading)
                             }
                             Status(line)
-                            TextButton(onClick = updater::cancel) { Text(stringResource(R.string.action_cancel)) }
+                            RomeTextButton(onClick = updater::cancel) { Text(stringResource(R.string.action_cancel)) }
                         }
                         is UpdateState.Installing -> {
                             Progress(null)
@@ -144,7 +143,7 @@ private fun Actions(primary: String, onPrimary: () -> Unit, onLater: () -> Unit)
     ) {
         Text(primary, style = MaterialTheme.typography.titleMedium)
     }
-    TextButton(onClick = onLater) { Text(stringResource(R.string.update_later)) }
+    RomeTextButton(onClick = onLater) { Text(stringResource(R.string.update_later)) }
 }
 
 /** `fraction` null while the size or the end is not known. */

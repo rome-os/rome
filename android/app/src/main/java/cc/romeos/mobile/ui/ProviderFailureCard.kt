@@ -33,7 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -285,12 +284,12 @@ private fun SwitchConfirm(action: FailureAction, onDismiss: () -> Unit, onConfir
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 if (credits) {
-                    TextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch)) }
+                    RomeTextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch)) }
                 } else {
-                    TextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch_this_chat)) }
-                    TextButton(onClick = { onConfirm(FailureAction.SwitchAndMakeDefault(provider)) }) { Text(stringResource(R.string.failure_switch_all)) }
+                    RomeTextButton(onClick = { onConfirm(action) }) { Text(stringResource(R.string.failure_switch_this_chat)) }
+                    RomeTextButton(onClick = { onConfirm(FailureAction.SwitchAndMakeDefault(provider)) }) { Text(stringResource(R.string.failure_switch_all)) }
                 }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                RomeTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
             }
         },
     )
@@ -379,12 +378,12 @@ fun PinnedHintLine(hint: PinnedHint, store: ChatStore, workspace: Workspace) {
             title = { Text(stringResource(R.string.pinned_back_question)) },
             text = { Text(wordsText(PinnedHint.confirm(state.chat, ai.defaultProvider))) },
             confirmButton = {
-                TextButton(onClick = {
+                RomeTextButton(onClick = {
                     asking = false
                     store.followDefault()
                 }) { Text(stringResource(R.string.pinned_back_to_default)) }
             },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.action_cancel)) } },
+            dismissButton = { RomeTextButton(onClick = { asking = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

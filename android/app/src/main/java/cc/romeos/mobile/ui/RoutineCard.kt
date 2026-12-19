@@ -22,7 +22,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -157,7 +156,7 @@ fun RoutineDraftCard(part: RoutineDraftPart, store: ChatStore, api: InstanceApi)
                 val routineId = status?.routineId
                 if (routineId != null) {
                     // Pausing or deleting it stays on the dashboard.
-                    TextButton(
+                    RomeTextButton(
                         onClick = { openInTab(context, routinePage(api, routineId)) },
                         contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
                     ) {

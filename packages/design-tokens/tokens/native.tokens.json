@@ -222,7 +222,8 @@
       },
       "destructive-text": {
         "$value": "{ember.red.400}",
-        "$description": "A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`)."
+        "$description": "A destructive label on a menu or a sheet, such as Delete. In dark a step lighter than `destructive`, which reads under 4.5:1 on a menu (web `destructive-fg`).",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "unread": {
         "$value": "{ember.red.400}",
@@ -495,7 +496,10 @@
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "destructive": { "$value": "{ember.red.300}" },
-      "destructive-text": { "$value": "{ember.red.250}" },
+      "destructive-text": {
+        "$value": "{ember.red.250}",
+        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+      },
       "unread": { "$value": "{ember.red.400}" },
       "danger-soft": {
         "$value": "{ember.red.300}",

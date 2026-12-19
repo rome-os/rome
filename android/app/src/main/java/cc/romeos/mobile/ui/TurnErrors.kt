@@ -20,7 +20,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +65,7 @@ fun TurnErrorCard(error: TurnError, onSeeUsage: () -> Unit) {
                     Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (error.offersUsage) {
-                    TextButton(onClick = onSeeUsage, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    RomeTextButton(onClick = onSeeUsage, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Text(stringResource(R.string.see_usage), style = MaterialTheme.typography.labelLarge)
                     }
                 }
