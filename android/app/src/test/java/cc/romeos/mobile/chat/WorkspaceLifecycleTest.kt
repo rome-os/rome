@@ -5,6 +5,7 @@ import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.upload
 import java.io.File
 import java.nio.file.Files
@@ -106,6 +107,25 @@ class WorkspaceLifecycleTest {
         Workspace("Mine", InstanceApi(session), scope, covered = covered, transcripts = transcripts, front = front)
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
+
+    @Test fun anOutgoingTaskCannotOverwriteItsAttachmentOnlyDraft() = runBlocking {
+        val drafts = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+        val space = Workspace("Mine", InstanceApi(session()), scope, drafts = drafts)
+        space.openTask("task-1")
+        val task = space.task.value!!
+        val file = drafts.workingFile()!!.apply { writeText("notes") }
+        task.attachments.picked = listOf(PickedFile(OutgoingFile("a.txt", "text/plain", file), ""))
+        task.saveDraft(Draft("", task.attachments.picked))
+        space.closeTask()
+        // The outgoing composer is still in the exit animation.
+        task.saveDraft(Draft("", emptyList()))
+        drafts.flush()
+        assertFalse(file.exists())
+        space.openTask("task-1")
+        val reopened = drafts.live(space.task.value!!.sessionId)!!
+        assertEquals("notes", reopened.files.single().file.content.readText())
+        space.close()
+    }
 
     private fun leaveWhileCreatingChat(code: Int): DraftStore {
         firstSendCode = code

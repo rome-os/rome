@@ -55,7 +55,7 @@ internal class ComposerFiles(
     val photoRoom: Int get() = limit - photos(picked) - preparingPhotos
 
     /** How a read ended: the first reason a file could not go, and how many photos did not fit. */
-    class Outcome(val refused: Int?, val dropped: Int)
+    class Outcome(val refused: Int?, val dropped: Int, val added: List<PickedFile> = emptyList())
 
     /**
      * Reads [items] into [picked] on [scope]. Photos go only as many as fit: their slots are held
@@ -83,7 +83,7 @@ internal class ComposerFiles(
             val fits = if (photos) ok.take((limit - photos(picked) - (preparingPhotos - taken.size)).coerceAtLeast(0)) else ok
             discard(ok.drop(fits.size))
             picked = picked + fits
-            onDone(Outcome(got.firstNotNullOfOrNull { (it as? Picked.Refused)?.why }, cut + ok.size - fits.size))
+            onDone(Outcome(got.firstNotNullOfOrNull { (it as? Picked.Refused)?.why }, cut + ok.size - fits.size, fits))
         }
         // However it ends, cancelled before it started too, the slots come back.
         job.invokeOnCompletion { hold(photos, -taken.size) }

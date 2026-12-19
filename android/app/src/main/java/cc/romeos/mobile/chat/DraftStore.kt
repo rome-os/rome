@@ -3,6 +3,7 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -21,6 +22,13 @@ import kotlinx.serialization.json.Json
 data class Draft(val text: String, val files: List<PickedFile>, val replyTo: Quote? = null) {
     /** Nothing worth keeping: no text and no file. */
     val isEmpty: Boolean get() = text.isBlank() && files.isEmpty()
+
+    /** Picks retained across recreation belong to this draft, including its reply target. */
+    fun withEdits(composer: Draft): Draft {
+        val ids = files.map { it.id }.toSet()
+        val edits = composer.copy(files = composer.files.filterNot { it.id in ids })
+        return if (edits.isEmpty) this else DraftStore.combined(listOf(this, edits))
+    }
 }
 
 /** A chat's unsent messages, merged oldest first, and the slots they came from (`slots` also names ones that got through). */
@@ -67,10 +75,20 @@ class DraftStore(
     // Reading
 
     /** The chat's draft as the composer left it: the unwritten save, else the live slot. Needs nothing from the server. */
-    suspend fun live(chat: String, held: Set<String> = emptySet()): Draft? {
-        pending[chat]?.let { draft -> return draft.copy(files = draft.files.filterNot { it.id in held }) }
-        val folder = folder(chat)
-        return value(null) { read(File(folder, LIVE), held) }
+    suspend fun live(chat: String, held: List<PickedFile> = emptyList()): Draft? {
+        pending[chat]?.let { return it }
+        return restore { copies -> read(File(folder(chat), LIVE), copies, held.associateBy { it.id }) }
+    }
+
+    /** The caller owns the new files only once the whole read returns, including the hop back to the UI. */
+    private suspend fun <T> restore(load: (MutableList<File>) -> T?): T? {
+        val copies = mutableListOf<File>()
+        try {
+            return value(null) { load(copies) }
+        } catch (e: Exception) {
+            diskScope.launch { copies.forEach { it.delete() } }
+            throw e
+        }
     }
 
     /**
@@ -83,12 +101,12 @@ class DraftStore(
         val going = unsettled.map(::safe).toSet()
         val stored = sent.map(::safe).toSet()
         val folder = folder(chat)
-        return value(null) {
+        return restore { copies ->
             val slots = (folder.listFiles() ?: emptyArray())
                 .filter { it.name.startsWith(SENDING) && it.name.removePrefix(SENDING) !in going }
                 .sortedBy { File(it, MANIFEST).lastModified() }
-            if (slots.isEmpty()) return@value null
-            val drafts = slots.filter { it.name.removePrefix(SENDING) !in stored }.mapNotNull { read(it) }
+            if (slots.isEmpty()) return@restore null
+            val drafts = slots.filter { it.name.removePrefix(SENDING) !in stored }.mapNotNull { read(it, copies) }
             Unsent(merged(drafts).copy(replyTo = replyOf(drafts)), slots.map { it.name })
         }
     }
@@ -111,6 +129,7 @@ class DraftStore(
             if (restKept && liveKept) for (slot in slots) File(folder, slot).deleteRecursively()
             removeIfEmpty(folder)
         }
+        discard(rest)
         return fitted
     }
 
@@ -188,7 +207,12 @@ class DraftStore(
         val folder = folder(chat)
         onDisk {
             val live = File(folder, LIVE)
-            val merged = combined(listOfNotNull(draft, typed ?: read(live)))
+            val previous = typed ?: try {
+                read(live)
+            } catch (_: IOException) {
+                return@onDisk
+            }
+            val merged = combined(listOfNotNull(draft, previous))
             if (write(live, merged)) for (id in inputIds) File(folder, SENDING + safe(id)).deleteRecursively()
         }
     }
@@ -231,7 +255,8 @@ class DraftStore(
      */
     fun close() {
         writeNow()
-        onDisk { working.deleteRecursively() }
+        // Uploads can outlive a workspace switch. Their completion removes the last files.
+        onDisk { removeIfEmpty(working) }
         closed.set(true)
     }
 
@@ -271,7 +296,6 @@ class DraftStore(
         try {
             slot.mkdirs()
             val wanted = draft.files.map { safe(it.id) }.toSet()
-            slot.listFiles()?.filter { it.name != MANIFEST && it.name !in wanted }?.forEach { it.delete() }
             for (picked in draft.files) {
                 val file = File(slot, safe(picked.id))
                 if (!file.exists()) atomically(file) { picked.file.content.copyTo(it, overwrite = true) }
@@ -282,6 +306,7 @@ class DraftStore(
                 reply = draft.replyTo?.let { ReplyEntry(it.messageId, it.author, it.name, it.text) },
             )
             atomically(File(slot, MANIFEST)) { it.writeText(json.encodeToString(Manifest.serializer(), manifest)) }
+            slot.listFiles()?.filter { it.name != MANIFEST && it.name !in wanted }?.forEach { it.delete() }
             true
         } catch (_: Exception) {
             false
@@ -304,21 +329,33 @@ class DraftStore(
     /** Queued after any writes that still need the files. */
     fun discard(files: List<PickedFile>) {
         if (files.isEmpty()) return
-        onDisk {
+        // Deletion stays safe after close: the directory belongs to this store alone.
+        diskScope.launch {
             for (picked in files) if (picked.file.content.parentFile == working) picked.file.content.delete()
+            if (closed.get()) removeIfEmpty(working)
         }
     }
 
-    private fun read(slot: File, held: Set<String> = emptySet()): Draft? {
-        val manifest = runCatching { json.decodeFromString(Manifest.serializer(), File(slot, MANIFEST).readText()) }.getOrNull() ?: return null
-        val files = manifest.files.mapNotNull { entry ->
-            if (entry.id in held) return@mapNotNull null
-            val file = File(slot, safe(entry.id))
-            if (!file.isFile) return@mapNotNull null
-            val copy = File(working, UUID.randomUUID().toString())
-            runCatching { file.copyTo(copy) }.onFailure { copy.delete() }.getOrNull() ?: return@mapNotNull null
-            val address = if (Upload(entry.name, "").isImage) "file://" + copy.absolutePath else ""
-            PickedFile(OutgoingFile(entry.name, entry.mimeType, copy), address, id = entry.id)
+    private fun read(slot: File, copies: MutableList<File>? = null, held: Map<String, PickedFile> = emptyMap()): Draft? {
+        val metadata = File(slot, MANIFEST)
+        if (!metadata.exists()) return null
+        val manifest = try {
+            json.decodeFromString(Manifest.serializer(), metadata.readText())
+        } catch (e: IllegalArgumentException) {
+            throw IOException("Cannot read draft", e)
+        }
+        val files = manifest.files.map { entry ->
+            held[entry.id]?.let { return@map it }
+            val source = File(slot, safe(entry.id))
+            if (!source.isFile) throw IOException("Missing draft attachment")
+            // takeBack merges slots on disk and never gives those files to the UI.
+            val file = if (copies == null) source else {
+                val copy = File(working, UUID.randomUUID().toString())
+                copies.add(copy)
+                source.copyTo(copy)
+            }
+            val address = if (Upload(entry.name, "").isImage) "file://" + file.absolutePath else ""
+            PickedFile(OutgoingFile(entry.name, entry.mimeType, file), address, id = entry.id)
         }
         val reply = manifest.reply?.let { Quote(it.messageId, it.author, it.name, it.text) }
         return Draft(manifest.text, files, reply)

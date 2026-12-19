@@ -733,6 +733,9 @@ class ChatStoreTest {
         val drafts = drafts()
         val store = store(drafts)
         val gate = CompletableDeferred<Unit>()
+        val first = PickedFile(dir.upload("first.txt", "text/plain", byteArrayOf(1)), "")
+        store.attachments.picked = listOf(first)
+        store.saveDraft(Draft("", listOf(first)))
         val job = store.pick(listOf("notes.pdf"), photos = false) {
             gate.await()
             Picked.Ok(PickedFile(dir.upload(it, "application/pdf", byteArrayOf(9)), ""))
@@ -741,7 +744,7 @@ class ChatStoreTest {
         gate.complete(Unit)
         job.join()
         assertNull(drafts.open("other"))
-        assertEquals("notes.pdf", drafts.open("c1")!!.files.single().file.name)
+        assertEquals(listOf("first.txt", "notes.pdf"), drafts.open("c1")!!.files.map { it.file.name })
     }
 
     @Test fun aFailedSendLeavesAnExistingTurnRunning() {
@@ -779,6 +782,24 @@ class ChatStoreTest {
         val bubble = store.state.value.rows.filterIsInstance<Row.UserText>().single()
         assertEquals(SendState.Sent, bubble.state)
         assertFalse(store.state.value.running)
+    }
+
+    @Test fun aRestoredAttachmentOnlyReplySendsItsTargetOnce() = runBlocking {
+        val drafts = drafts()
+        val store = store(drafts)
+        val photo = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
+        store.attachments.picked = listOf(photo)
+        store.saveDraft(Draft("", store.attachments.picked, Quote("original-id", "agent", null, "Where?")))
+        drafts.flush()
+
+        val held = store.attachments.picked
+        val restored = drafts.live("c1", held)!!.withEdits(Draft("", held))
+        store.send(restored.text, restored.files, restored.replyTo)
+        waitFor { sends().isNotEmpty() }
+        val body = sends().single().body!!.utf8()
+        assertTrue(body.contains("name=\"replyToMessageId\""))
+        assertTrue(body.contains("original-id"))
+        assertEquals(1, body.lines().count { it.contains("filename=\"photo.jpg\"") })
     }
 
     @Test fun aFailedSendGoesAgainWhole() {

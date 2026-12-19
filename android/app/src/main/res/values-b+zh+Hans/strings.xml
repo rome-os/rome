@@ -166,6 +166,7 @@
     <string name="add_photos">添加照片</string>
     <string name="files">文件</string>
     <string name="remove">移除</string>
+    <string name="draft_restore_failed">无法恢复草稿，点此重试</string>
     <string name="attachments_too_large">附件总大小不能超过 90 MB，请移除部分附件后再发送。</string>
     <string name="too_large">太大，无法发送</string>
     <string name="image">图片</string>

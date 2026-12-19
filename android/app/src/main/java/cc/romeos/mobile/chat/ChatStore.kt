@@ -155,12 +155,16 @@ class ChatStore(
 
     internal val attachments = ComposerFiles(discard = { drafts?.discard(it) })
 
+    /** The outgoing composer can still recompose during the task's exit animation. */
+    internal fun saveDraft(draft: Draft) {
+        if (!stopped) drafts?.save(sessionId, draft)
+    }
+
     /** Reads outlive an activity recreation. A chat left during the read keeps the files in its own draft. */
     internal fun <T> pick(items: List<T>, photos: Boolean, read: suspend (T) -> Picked): Job? =
         attachments.add(scope, items, photos, read) { outcome ->
             if (stopped) {
-                drafts?.keepPicked(sessionId, attachments.picked)
-                attachments.picked = emptyList()
+                drafts?.keepPicked(sessionId, outcome.added)
             } else {
                 attachments.outcome = outcome
             }
@@ -178,7 +182,8 @@ class ChatStore(
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
     private var refreshing: Job? = null
     private var refreshAgain = false
-    private var stopped = false
+    internal var stopped = false
+        private set
     /** The reply chain in focus. A read for a chain closed since is dropped. */
     private var thread: ThreadFocus? = null
     /** The blank page's chat being made; the sends meanwhile go to it too. */
@@ -308,7 +313,6 @@ class ChatStore(
         // Queue the final draft write before releasing the files it uses.
         drafts?.writeNow()
         drafts?.discard(attachments.picked)
-        attachments.picked = emptyList()
         for (send in pending) {
             if (send.state == SendState.Failed) drafts?.release(send.id)
             if (send.state != SendState.Sending) drafts?.discard(pendingFiles[send.id].orEmpty())

@@ -53,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -106,6 +107,7 @@ import cc.romeos.mobile.voice.VoiceStop
 import cc.romeos.mobile.voice.VoiceWire
 import coil3.compose.AsyncImage
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -164,7 +166,10 @@ fun Composer(
         picked = draft.files
         onRestoreReply(draft.replyTo)
     }
-    ComposerDraft(workspace.drafts, store, loaded, text, picked, replyTo, restore)
+    var restoreFailed by remember(store) { mutableStateOf(false) }
+    val draftReady = rememberDraftReady(workspace.drafts, store, loaded, Draft(text, picked, replyTo), restoreFailed, restore) {
+        restoreFailed = true
+    }
     // A blank page's first message that could not start its chat comes back, before anything typed since.
     val takenBack = store.state.collectAsStateWithLifecycle().value.takenBack
     LaunchedEffect(takenBack) {
@@ -310,7 +315,7 @@ fun Composer(
     val voiceInput by workspace.voiceInput.collectAsStateWithLifecycle()
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
-    val canSend = hasDraft && !files.preparing && !files.tooLarge
+    val canSend = draftReady && hasDraft && !files.preparing && !files.tooLarge
     val listening = dictation != null
     val holds = SendPlace.holds(hasDraft, running, listening)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
@@ -342,7 +347,7 @@ fun Composer(
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
     val rows = focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null
     val send = send@{
-        if (files.preparing || files.tooLarge) return@send
+        if (!draftReady || store.stopped || files.preparing || files.tooLarge) return@send
         dictation?.cancel()
         store.send(text, picked, replyTo)
         sentAt = SystemClock.uptimeMillis()
@@ -360,6 +365,11 @@ fun Composer(
         // Glass over the chat, which scrolls on under it (Backdrop.kt).
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
+                if (restoreFailed) {
+                    TextButton(onClick = { restoreFailed = false }) {
+                        Text(stringResource(R.string.draft_restore_failed))
+                    }
+                }
                 (if (files.tooLarge) R.string.attachments_too_large else notice)?.let {
                     Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
                 }
@@ -664,37 +674,54 @@ private fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (PickedF
  * empty composer never writes over it.
  */
 @Composable
-private fun ComposerDraft(
+private fun rememberDraftReady(
     drafts: DraftStore?,
     store: ChatStore,
     loaded: Boolean,
-    text: String,
-    picked: List<PickedFile>,
-    replyTo: Quote?,
+    draft: Draft,
+    failed: Boolean,
     onRestore: (Draft) -> Unit,
-) {
-    if (drafts == null) return
+    onFailure: () -> Unit,
+): Boolean {
+    if (drafts == null) return true
     val chat = store.sessionId
-    var restored by remember(chat) { mutableStateOf(false) }
-    var unsentTaken by remember(chat) { mutableStateOf(false) }
-    val composer by rememberUpdatedState(Draft(text, picked, replyTo))
-    LaunchedEffect(chat) {
-        // The ChatStore still holds its picks across activity recreation.
-        val draft = drafts.live(chat, composer.files.map { it.id }.toSet())
-        if (draft != null) onRestore(if (composer.isEmpty) draft else DraftStore.combined(listOf(draft, composer)))
-        restored = true
+    var restored by remember(store) { mutableStateOf(false) }
+    var unsentTaken by remember(store) { mutableStateOf(false) }
+    val composer by rememberUpdatedState(draft)
+    LaunchedEffect(store, restored, restored && loaded, failed) {
+        if (failed || store.stopped) return@LaunchedEffect
+        try {
+            if (!restored) {
+                val held = composer.files
+                val live = drafts.live(chat, held)
+                if (store.stopped) {
+                    drafts.discard(live?.files.orEmpty().filterNot { it in held })
+                    return@LaunchedEffect
+                }
+                if (live != null) onRestore(live.withEdits(composer))
+                restored = true
+            } else if (loaded && !unsentTaken) {
+                val unsent = drafts.unsent(chat, store.sentIds)
+                if (unsent != null) {
+                    if (store.stopped) {
+                        drafts.discard(unsent.draft.files)
+                        return@LaunchedEffect
+                    }
+                    val merged = DraftStore.combined(listOf(composer, unsent.draft))
+                    onRestore(drafts.adopt(chat, merged, unsent.slots))
+                }
+                unsentTaken = true
+            }
+        } catch (_: IOException) {
+            onFailure()
+        }
     }
-    LaunchedEffect(chat, restored, loaded) {
-        if (!restored || !loaded || unsentTaken) return@LaunchedEffect
-        val unsent = drafts.unsent(chat, store.sentIds)
-        if (unsent != null) onRestore(drafts.adopt(chat, DraftStore.combined(listOf(composer, unsent.draft)), unsent.slots))
-        unsentTaken = true
+    val ready = restored && !failed && (!loaded || unsentTaken)
+    LaunchedEffect(store, ready, draft) {
+        if (ready) store.saveDraft(draft)
     }
-    LaunchedEffect(chat, restored, text, picked, replyTo) {
-        if (restored) drafts.save(chat, Draft(text, picked, replyTo))
-    }
-    // Leaving the chat writes its draft at once.
-    DisposableEffect(chat) { onDispose { drafts.writeNow() } }
+    DisposableEffect(store) { onDispose { drafts.writeNow() } }
+    return ready
 }
 
 /**

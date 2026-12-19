@@ -4,6 +4,7 @@ import cc.romeos.mobile.net.AccountIdentity
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.WorkingFolder
 import java.io.File
 import java.nio.file.Files
@@ -108,14 +109,18 @@ class NewTopicStartTest {
         space.load()
         space.newChat()
         val blank = space.current.value!!
-        blank.send("Hello")
+        val file = space.drafts!!.workingFile()!!.apply { writeText("attachment body") }
+        blank.send("Hello", listOf(PickedFile(OutgoingFile("notes.txt", "text/plain", file), "")))
         waitFor { starts().size == 1 }
-        // Another Rome opens, or the guardian signs out, before the server answers.
         space.close()
+        // Wait for all disk work queued by close before the new chat takes the send.
+        drafts().flush()
+        assertTrue(file.exists())
         holdStart!!.countDown()
         // The message still goes to its new chat, but nothing opens it: no live topic, no retries.
         waitFor { sendsTo("topic-1").isNotEmpty() }
-        delay(300)
+        assertTrue(sendsTo("topic-1").single().body!!.utf8().contains("attachment body"))
+        waitFor { !file.exists() }
         assertTrue(space.current.value === blank)
     }
 
