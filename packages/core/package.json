@@ -50,6 +50,7 @@
     "@composio/client": "0.1.0-alpha.73",
     "@hono/node-server": "^1.19.14",
     "@larksuiteoapi/node-sdk": "^1.68.0",
+    "@modelcontextprotocol/sdk": "1.29.0",
     "@mozilla/readability": "^0.6.0",
     "@oclif/core": "^4.11.3",
     "@openai/codex": "0.177.4",
