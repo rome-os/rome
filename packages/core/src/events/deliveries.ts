@@ -24,8 +24,14 @@ export function retryDelayMs(attempts: number, random = Math.random): number {
   return Math.min(HOUR, Math.round(base * (0.8 + 0.4 * random())));
 }
 
+type Attachment = {
+  handle: Handler;
+  limit: number;
+  batch?: { seqs: number[]; saved: Promise<void> };
+};
+
 export class Subscription {
-  private attached?: { handle: Handler; limit: number };
+  private attached?: Attachment;
   private readonly running = new Map<number, Promise<void>>();
   private readonly warned = new Set<number>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -115,7 +121,27 @@ export class Subscription {
     if (!this.stopped) this.later(30_000);
   }
 
-  private async deliver(token: { handle: Handler }, seq: number, attempts: number) {
+  private finish(seqs: number[]) {
+    this.repo.finish(this.name, seqs, this.stopDeadline);
+    for (const seq of seqs) this.warned.delete(seq);
+  }
+
+  // Share a commit only among answers ready before the next microtask.
+  // Each delivery keeps its slot until that commit succeeds.
+  private finishTogether(token: Attachment, seq: number) {
+    if (!token.batch) {
+      const seqs: number[] = [];
+      const saved = Promise.resolve().then(() => {
+        token.batch = undefined;
+        if (this.attached === token) this.finish(seqs);
+      });
+      token.batch = { seqs, saved };
+    }
+    token.batch.seqs.push(seq);
+    return token.batch.saved;
+  }
+
+  private async deliver(token: Attachment, seq: number, attempts: number) {
     const generation = this.retries;
     const fields = { subscription: this.name, topic: this.topic, seq };
     const slow = setTimeout(
@@ -153,18 +179,22 @@ export class Subscription {
         : null;
     // Keep the slot while SQLite is busy. Calling the
     // handler again could repeat an external effect it already completed.
+    let batch = this.running.size > 1;
     let wait = 100;
     while (this.attached === token && performance.now() < this.stopDeadline) {
       try {
         if (retryAt) {
           const at = generation === this.retries ? retryAt : new Date(this.now());
           this.repo.retry(this.name, seq, attempts + 1, at, error, this.stopDeadline);
+        } else if (batch) {
+          await this.finishTogether(token, seq);
         } else {
-          this.repo.finish(this.name, seq, this.stopDeadline);
-          this.warned.delete(seq);
+          this.finish([seq]);
         }
         return;
       } catch (cause) {
+        // A single bad row must not block the other answers on retry.
+        batch = false;
         log.warn("could not save event answer, will retry", { ...fields, error: messageOf(cause) });
         const remaining = this.stopDeadline - performance.now();
         if (remaining <= 0) return;

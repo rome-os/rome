@@ -9,7 +9,7 @@ enum LiveEvent: Sendable {
     /// `chat.session:<id>`): `exact` while `writing`, or `simulated`.
     case messageWriting(sessionId: String, turnId: String, mode: WritingMode, writing: Bool)
     /// A message was stored in a chat (`chat.session:<id>`).
-    case messageInsert(ChatMessage)
+    case messageInsert(ChatMessage, rewritten: Bool = false)
     /// The Concierge's reaction on a guardian message changed (`message_reaction`).
     /// Nil: it has none now.
     case reaction(sessionId: String, messageId: String, reaction: String?)
@@ -367,7 +367,10 @@ final class LiveEventsSocket: LiveEventSource {
         // A message is decoded from the text itself, not encoded
         // from its JSON value and decoded again.
         let event: LiveEvent? = switch name {
-        case "message_insert": (try? JSONDecoder().decode(Envelope<ChatMessage>.self, from: data)).map { .messageInsert($0.data) }
+        case "message_insert":
+            (try? JSONDecoder().decode(Envelope<ChatMessage>.self, from: data)).map {
+                .messageInsert($0.data, rewritten: frame["data"]?["rewritten"]?.bool == true)
+            }
         default: decode(name: name, data: frame["data"])
         }
         return event.map { .event(topic: topic, $0) }
@@ -399,7 +402,7 @@ final class LiveEventsSocket: LiveEventSource {
             return .outputsChanged(chatId: id)
         case "message_insert":
             guard let message = data.decoded(ChatMessage.self) else { return nil }
-            return .messageInsert(message)
+            return .messageInsert(message, rewritten: data["rewritten"]?.bool == true)
         case "message_reaction":
             guard let id = data["sessionId"]?.string, let message = data["messageId"]?.string else { return nil }
             return .reaction(sessionId: id, messageId: message, reaction: data["reaction"]?.string)

@@ -1,6 +1,7 @@
 package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.RomeJson
+import cc.romeos.mobile.net.VaultGrant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,8 +38,9 @@ data class ApprovalPart(
     val title: String,
     val summary: String?,
     val fields: List<Pair<String, String>>,
-    /** Set by Rome when a task's wait ran out (`rome:task-ended`) or its task stopped (`rome:task-stopped`). */
-    val resolvedBy: String?,
+    val status: ApprovalStatus? = null,
+    val needsPin: Boolean = false,
+    val vault: VaultGrant? = null,
 )
 
 /**
@@ -160,12 +162,15 @@ sealed interface Part {
                         ?.let { fields += "operations" to it.joinToString(", ") }
                 }
             }
+            val needsPin = value.str("actionName") == "system:vault_apply"
             return ApprovalPart(
                 approvalId = id,
                 title = title?.takeIf { it.isNotBlank() } ?: actionTitle(value.str("actionName")),
-                summary = summary,
+                summary = if (needsPin) preview?.str("reason") ?: summary else summary,
                 fields = fields,
-                resolvedBy = value.str("resolvedBy"),
+                status = ApprovalStatus.shown(value.str("status"), value.str("resolvedBy")),
+                needsPin = needsPin,
+                vault = if (needsPin) VaultGrant.from(id, preview) else null,
             )
         }
 

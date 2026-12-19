@@ -39,6 +39,24 @@ final class OriginRecorder: URLProtocol, @unchecked Sendable {
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "rome_session=t" })
     }
 
+    @MainActor
+    @Test func aVaultGrantUsesOneAuthenticatedPost() async throws {
+        OriginRecorder.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OriginRecorder.self]
+        let client = APIClient(origin: URL(string: "https://rome.example")!, token: { "t" }, configuration: configuration)
+        let grant = try #require(VaultGrant(id: "ap", preview: .object([
+            "kind": .string("secret_access"), "name": .string("KEY"), "ttlMinutes": .number(15),
+        ])))
+        try await LiveBackend(client: client).grantVault(grant, pin: "012345")
+        #expect(OriginRecorder.requests.count == 1)
+        let request = try #require(OriginRecorder.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.absoluteString == "https://rome.example/api/vault/grants")
+        #expect(request.value(forHTTPHeaderField: "Origin") == "https://rome.example")
+        #expect(request.value(forHTTPHeaderField: "Cookie") == "rome_session=t")
+    }
+
     /// The Connections list reads through `exchange`, and the instance writes
     /// what each connection does in the language the request names: the
     /// app's (tests run in English), whatever the phone's.
