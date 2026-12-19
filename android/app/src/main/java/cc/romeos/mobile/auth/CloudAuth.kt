@@ -279,6 +279,7 @@ class CloudAuth(
         when (status) {
             in 200..299 -> return text
             401 -> {
+                generation++
                 store.set(KEY_CREDENTIAL, null)
                 throw AuthException(AuthError.CloudUnauthorized)
             }

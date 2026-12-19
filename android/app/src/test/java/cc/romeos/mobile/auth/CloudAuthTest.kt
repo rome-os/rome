@@ -141,6 +141,30 @@ class CloudAuthTest {
         assertFalse(auth().hasCredential)
     }
 
+    @Test fun cloudExpiryCancelsARenewalBeforeTheNextSignIn() = runBlocking {
+        signedIn()
+        val auth = auth()
+        val target = CloudInstance(id = "a", name = "Mine", origin = instanceOrigin, status = "running")
+        val renewal = async(start = CoroutineStart.UNDISPATCHED) { auth.session(target, forceRefresh = true) }
+        try {
+            requireNotNull(instance.takeRequest(5, TimeUnit.SECONDS))
+            cloud.enqueue(MockResponse.Builder().code(401).build())
+            try {
+                auth.listInstances()
+                fail()
+            } catch (e: AuthException) {
+                assertEquals(AuthError.CloudUnauthorized, e.error)
+            }
+            auth.beginSignIn(LoginProvider.Google)
+        } finally {
+            instance.enqueue(json("""{"authorization_request":{"client_id":"rome-instance","state":"st"},"origin":"$instanceOrigin"}"""))
+        }
+        renewal.join()
+        assertTrue(renewal.isCancelled)
+        assertTrue(store.get("cloud.pendingSignIn") != null)
+        assertEquals(1, cloud.requestCount)
+    }
+
     @Test fun aLateUnauthorizedReplyCannotClearTheNewAccount() = runBlocking {
         val auth = auth()
         signedIn()
