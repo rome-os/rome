@@ -136,7 +136,7 @@ private fun LinkRow(link: ChatShareLink, onShare: () -> Unit, onCopy: () -> Unit
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(LocalRomeColors.current.primarySoft),
         ) {
             Icon(RomeIcons.Link, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
         }

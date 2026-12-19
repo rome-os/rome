@@ -481,7 +481,7 @@ private fun AccountRow(name: String, host: String, onClick: () -> Unit) {
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(LocalRomeColors.current.primarySoft),
             ) {
                 Text(name.trim().take(1).uppercase(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
             }

@@ -292,7 +292,7 @@ private fun AccountCard(name: String, line: String, onClick: () -> Unit) {
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = Modifier.size(44.dp).clip(CircleShape).background(LocalRomeColors.current.primarySoft),
         ) {
             Text(name.trim().take(1).uppercase(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
         }

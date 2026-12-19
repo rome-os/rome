@@ -223,7 +223,7 @@ private fun AccountRow(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(LocalRomeColors.current.primarySoft).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }

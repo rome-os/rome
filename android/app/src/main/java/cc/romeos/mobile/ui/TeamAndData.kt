@@ -133,7 +133,7 @@ private fun MemberRow(member: TeamMember, removing: Boolean, busy: Boolean, onRe
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = Modifier.size(32.dp).clip(CircleShape).background(LocalRomeColors.current.primarySoft),
         ) {
             Text(member.email.take(1).uppercase(), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
         }

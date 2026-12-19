@@ -70,7 +70,10 @@ ${row("tag", "Trip planning")}${row("tag", "Weekly report", { unread: 3 })}${row
   ) {
     const style = {
       primary: `background:${this.c("primary")};color:${this.c("primary-foreground")};border:1px solid transparent`,
-      outline: `background:${this.c("background")};color:${this.c("foreground")};border:1px solid ${this.c("border")}`,
+      // The kit's outline Button: the page and a hairline in light; in dark the field edge, and its fill at 30%.
+      outline: this.dark
+        ? `background:${css({ ...(this.t.colors.input ?? { r: 0, g: 0, b: 0, a: 1 }), a: 0.3 })};color:${this.c("foreground")};border:1px solid ${this.c("input")}`
+        : `background:${this.c("background")};color:${this.c("foreground")};border:1px solid ${this.c("border")}`,
       ghost: `color:${this.c("foreground")};border:1px solid transparent`,
       secondary: `background:${this.c("secondary")};color:${this.c("secondary-foreground")};border:1px solid transparent`,
       // The kit's destructive Button: a 10% tint in light, 20% in dark, where its label is `destructive-fg`.
