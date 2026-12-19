@@ -87,7 +87,7 @@ fun GlassSurface(
     content: @Composable () -> Unit,
 ) {
     val backdrop = LocalBackdrop.current
-    val veil = surfaceColors().glass.copy(alpha = 0.6f)
+    val veil = surfaceColors().glass
     Surface(
         shape = shape,
         color = if (backdrop == null) veil.compositeOver(MaterialTheme.colorScheme.background) else Color.Transparent,

@@ -436,6 +436,8 @@ internal fun ClaudeLoginPage(workspace: Workspace) {
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
+                            focusedLabelColor = MaterialTheme.colorScheme.tertiary,
+                            cursorColor = MaterialTheme.colorScheme.tertiary,
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )

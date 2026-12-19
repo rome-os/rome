@@ -158,6 +158,8 @@ internal fun FormField(
             unfocusedIndicatorColor = clear,
             disabledIndicatorColor = clear,
             disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedLabelColor = MaterialTheme.colorScheme.tertiary,
+            cursorColor = MaterialTheme.colorScheme.tertiary,
         ),
         modifier = modifier.fillMaxWidth(),
     )

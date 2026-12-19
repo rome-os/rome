@@ -22,6 +22,8 @@ private fun scheme(c: RomeColors, dark: Boolean): ColorScheme {
     val opaque = { color: Color -> color.compositeOver(c.canvas) }
     return base.copy(
         primary = c.primary,
+        // Tonal elevation tints toward Rome's fill, not Material's baseline purple.
+        surfaceTint = c.primary,
         onPrimary = c.onPrimary,
         primaryContainer = c.primaryContainer,
         onPrimaryContainer = c.onPrimaryContainer,

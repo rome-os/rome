@@ -35,6 +35,8 @@ export const TEXT_PAIRS: [string, string, number][] = [
   // Material's `outline`: a field's or an outlined button's border.
   ["outline", "bg", 3],
   ["on-primary", "primary", 4.5],
+  // The dictation stop square on its recording fill.
+  ["on-primary-container", "primary-container", 3],
   ["warning-text", "warn-soft", 4.5],
   ["running-text", "running-soft", 4.5],
   ["destructive", "danger-soft", 3],

@@ -454,7 +454,7 @@ fun Composer(
                                 fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             ) {
                                 if (listening) {
-                                    Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
+                                    Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.onPrimaryContainer, RoundedCornerShape(3.dp)))
                                 } else {
                                     Icon(RomeIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                                 }
