@@ -222,8 +222,7 @@
       },
       "destructive-text": {
         "$value": "{ember.red.500}",
-        "$description": "A destructive or failure label on a menu, a sheet or a red tint, such as Delete or a load failure: a step past `destructive` in each mode, which reads under 4.5:1 there (web `destructive-fg`).",
-        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
+        "$description": "A destructive or failure label on a menu, a sheet or a red tint, such as Delete or a load failure: a step past `destructive` in each mode, which reads under 4.5:1 there (web `destructive-fg`)."
       },
       "unread": {
         "$value": "{ember.red.400}",
@@ -496,10 +495,7 @@
         "$extensions": { "cc.romeos": { "platforms": ["android"] } }
       },
       "destructive": { "$value": "{ember.red.300}" },
-      "destructive-text": {
-        "$value": "{ember.red.250}",
-        "$extensions": { "cc.romeos": { "platforms": ["android"] } }
-      },
+      "destructive-text": { "$value": "{ember.red.250}" },
       "unread": { "$value": "{ember.red.400}" },
       "danger-soft": {
         "$value": "{ember.red.300}",

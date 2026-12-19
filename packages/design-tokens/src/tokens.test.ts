@@ -134,6 +134,8 @@ describe("the apps' marks on a tint", () => {
   // A foreground on a translucent fill, laid over the surface it sits on, not the page.
   const layered: [Platform, string, string, string, number][] = [
     ["android", "destructive-text", "danger-soft", "elevated", 4.5],
+    ["ios", "destructive-text", "danger-soft", "elevated", 4.5],
+    ["ios", "destructive-text", "danger-soft", "sheet", 4.5],
     ["ios", "primary-text", "fill", "elevated", 3],
   ];
   for (const mode of ["light", "dark"] as const) {

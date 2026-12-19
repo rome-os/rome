@@ -363,7 +363,7 @@ private struct LoginProblem: View {
             AlertGlyph(size: 15)
             Text(verbatim: text).romeFont(14, .medium).fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(Palette.destructive)
+        .foregroundStyle(Palette.destructiveText)
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
