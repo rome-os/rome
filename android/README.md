@@ -54,6 +54,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n cc.romeos.mobile.dev/cc.romeos.mobile.MainActivity
 ```
 
+To check the task chat composer and Back in a reply chain, install the debug APK on a dedicated English phone emulator with the software keyboard enabled. Run `ANDROID_SERIAL=emulator-5554 python3 Tools/test_chat_navigation.py` from `android/` with the emulator's serial from `adb devices`. The tests restart Rome Dev against a local test server. Run them with gesture navigation and again with three buttons.
+
 ## A local Rome
 
 Debug builds open a Rome with a local test guardian instead of Rome Cloud, as the iOS app's `ROME_LOCAL_*` variables do. Android resolves `*.localhost` to the phone itself, so forward the `pnpm dev:all` port to the host and pass the stack's origin. Debug builds allow plain HTTP to `localhost` names only; release builds allow HTTPS only.

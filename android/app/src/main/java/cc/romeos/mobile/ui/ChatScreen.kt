@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -225,6 +228,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         ChatScreen(
                                             store = current,
                                             workspace = workspace,
+                                            drawerOpen = drawer.isOpen,
                                             header = { modifier, onCloseThread ->
                                                 FloatingChatHeader(
                                                     name = agentDisplayName(agentName),
@@ -298,6 +302,7 @@ private fun chatTitle(chat: ConciergeChat): String = when {
 fun ChatScreen(
     store: ChatStore,
     workspace: Workspace,
+    drawerOpen: Boolean = false,
     title: @Composable () -> Unit = {},
     navigation: @Composable () -> Unit = {},
     /**
@@ -336,7 +341,7 @@ fun ChatScreen(
     // header's close, the composer's placeholder and the chat's own controls follow it.
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
-    BackHandler(enabled = thread != null) { store.closeThread() }
+    BackHandler(enabled = thread != null && !drawerOpen) { store.closeThread() }
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -490,7 +495,11 @@ fun ChatScreen(
         key(target) { ReportSheet(target, send = { note -> store.sendReport(target, note) }, onDismiss = store::endReport) }
     }
     if (header == null) {
-        Scaffold(topBar = { TopAppBar(title = title, navigationIcon = navigation) }) { padding ->
+        Scaffold(
+            topBar = { TopAppBar(title = title, navigationIcon = navigation) },
+            // The chat body and composer already account for the keyboard and navigation bar.
+            contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
+        ) { padding ->
             body(Modifier.fillMaxSize().padding(padding), 0.dp)
         }
         return
