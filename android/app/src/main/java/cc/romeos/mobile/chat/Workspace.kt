@@ -244,7 +244,7 @@ class Workspace(
     }
 
     private fun readVoiceInput() {
-        // A reconnect can arrive while an offline request is still failing.
+        // Coalesce reconnects during a read. Even a successful answer may predate the reconnect.
         if (voiceRead?.isActive == true) {
             retryVoiceRead = true
             return
@@ -257,7 +257,6 @@ class Workspace(
                 if (available != null) {
                     _voiceInput.value = available
                     keepLaunch()
-                    return@launch
                 }
             } while (retryVoiceRead)
         }

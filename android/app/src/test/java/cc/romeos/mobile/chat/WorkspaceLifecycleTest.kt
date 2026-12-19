@@ -134,6 +134,22 @@ class WorkspaceLifecycleTest {
 
     private fun session(held: Boolean = false) = InstanceSession("http://127.0.0.1:${server.port}", "tok", held = held, renew = { null })
 
+    @Test fun reconnectRefreshesVoiceAfterAnOlderSuccessfulRead() = runBlocking {
+        val space = workspace()
+        val first = CountDownLatch(1)
+        holdVoice = first
+        voiceReply = json("""{"available":false}""")
+        scope.launch { space.load() }.join()
+        waitFor { count("/api/voice-input") == 1 }
+        voiceReply = json("""{"available":true}""")
+        scope.launch { repeat(2) { space.live.resume() } }.join()
+        assertEquals(1, count("/api/voice-input"))
+        first.countDown()
+        waitFor { space.voiceInput.value }
+        assertEquals(2, count("/api/voice-input"))
+        space.close()
+    }
+
     @Test fun foregroundRecoversVoiceAfterAnOfflineLaunchAndOnlyAnExplicitFalseHidesIt() = runBlocking {
         val space = workspace()
         voiceReply = json("{}", 503)
