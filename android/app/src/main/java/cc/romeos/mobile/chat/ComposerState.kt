@@ -27,15 +27,17 @@ internal class ComposerState(
     var text: String
         get() = textField.text.toString()
         set(value) {
-            if (value != text) textField.setTextAndPlaceCursorAtEnd(value)
+            if (canEdit && value != text) textField.setTextAndPlaceCursorAtEnd(value)
         }
     var replyTo by mutableStateOf<Quote?>(null)
     val files = ComposerFiles(discard = { drafts?.discard(it) })
     val draft get() = Draft(text, files.picked, replyTo)
 
     private var opened = false
-    /** Last snapshot handed to the draft store. Until the live read succeeds, nothing may overwrite it. */
-    private var saved: Draft? = null
+    private var saved = Draft("", emptyList())
+    /** Edits are safe once the live draft is readable, even while interrupted sends wait for the server. */
+    var canEdit by mutableStateOf(drafts == null)
+        private set
     private var failure by mutableStateOf<DraftStore.ReadFailure?>(null)
     val failed get() = failure != null
     var ready by mutableStateOf(drafts == null)
@@ -61,10 +63,13 @@ internal class ComposerState(
                 return@launch
             }
             try {
-                if (saved == null) {
+                if (!canEdit) {
                     val live = store.live(chat.sessionId)
-                    if (live != null) takeBack(live)
-                    saved = live ?: Draft("", emptyList())
+                    canEdit = true
+                    if (live != null) {
+                        replace(live)
+                        saved = live
+                    }
                     scope.launch { snapshotFlow { draft }.collect(::save) }
                 }
                 // The live draft works offline. Only the server's first page can confirm a send.
@@ -85,7 +90,7 @@ internal class ComposerState(
     }
 
     private fun save(value: Draft) {
-        if (saved == null || value == saved) return
+        if (!canEdit || value == saved) return
         drafts?.save(chat.sessionId, value)
         saved = value
     }
@@ -96,13 +101,15 @@ internal class ComposerState(
     }
 
     private fun replace(value: Draft) {
-        text = value.text
+        if (text != value.text) textField.setTextAndPlaceCursorAtEnd(value.text)
         files.picked = value.files
         replyTo = value.replyTo
     }
 
-    fun <T> pick(items: List<T>, photos: Boolean, read: suspend (T) -> Picked): Job? =
-        files.add(scope, items, photos, read) { files.outcome = it }
+    fun <T> pick(items: List<T>, photos: Boolean, read: suspend (T) -> Picked): Job? {
+        if (!canEdit || !scope.isActive) return null
+        return files.add(scope, items, photos, read) { files.outcome = it }
+    }
 
     val canSend get() = ready && !files.preparing && !files.tooLarge && !draft.isEmpty
 

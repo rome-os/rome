@@ -602,14 +602,14 @@ private fun TranscriptRowView(
         is TranscriptRow.Time -> TimeLine(row.at)
         is TranscriptRow.UserText -> UserBubble(
             row = row,
-            canReply = store.concierge,
+            canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onSendAgain = { store.retry(row.key) },
         )
         is TranscriptRow.AgentText -> AgentBubble(
             row,
-            canReply = store.concierge,
+            canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onReport = { store.beginReport(row.messageId, row.text) },

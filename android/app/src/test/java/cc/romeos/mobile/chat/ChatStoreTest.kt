@@ -838,17 +838,29 @@ class ChatStoreTest {
         drafts.flush()
         val folder = File(dir, "Drafts/rome/c1")
         assertTrue(File(folder, "live/" + file.id).delete())
+        val first = store(drafts)
+        first.composer.open()
+        waitFor { first.composer.failed }
+        assertFalse(first.composer.canEdit)
+        first.composer.text = "dictated words"
+        assertTrue(first.composer.text.isEmpty())
+        assertNull(first.composer.pick(listOf("a.jpg"), photos = true) { error("must not read") })
+        assertFalse(first.composer.send())
+        first.stop()
+        drafts.flush()
+        assertTrue(File(folder, "live/draft.json").readText().contains("keep me"))
+
         val chat = store(drafts)
         val composer = chat.composer
         composer.open()
         waitFor { composer.failed }
-        composer.text = "new message"
-        assertFalse(composer.send())
         composer.retry()
         waitFor { composer.failed }
-        assertTrue(File(folder, "live/draft.json").readText().contains("keep me"))
+        assertFalse(composer.canEdit)
         composer.retry(setAside = true)
         waitFor { composer.ready }
+        assertTrue(composer.canEdit)
+        composer.text = "new message"
         assertTrue(composer.send())
         waitFor { sends().isNotEmpty() }
         assertTrue(sends().single().body!!.utf8().contains("new message"))
@@ -872,12 +884,67 @@ class ChatStoreTest {
         val composer = chat.composer
         composer.open()
         waitFor { composer.failed }
+        assertTrue(composer.canEdit)
         assertEquals("editing", composer.text)
         composer.retry(setAside = true)
         waitFor { composer.ready }
         assertEquals("editing\n\ntwo", composer.text)
         chat.stop()
         assertEquals("editing\n\ntwo", drafts.open("c1")!!.text)
+    }
+
+    @Test fun retryingTheLiveDraftReenablesEditsAndPicks() = runBlocking {
+        val drafts = drafts()
+        val file = PickedFile(dir.upload("a.jpg", "image/jpeg", byteArrayOf(7)), "")
+        drafts.save("c1", Draft("saved", listOf(file)))
+        drafts.flush()
+        val missing = File(dir, "Drafts/rome/c1/live/" + file.id)
+        assertTrue(missing.delete())
+        val chat = store(drafts)
+        val editor = chat.composer
+        editor.open()
+        waitFor { editor.failed }
+        assertFalse(editor.canEdit)
+        missing.writeBytes(byteArrayOf(7))
+        editor.retry()
+        waitFor { editor.ready }
+        assertEquals("saved", editor.text)
+        assertTrue(editor.canEdit)
+        editor.text = "changed"
+        editor.pick(listOf("b.jpg"), photos = true) {
+            Picked.Ok(PickedFile(dir.upload(it, "image/jpeg", byteArrayOf(8)), ""))
+        }!!.join()
+        chat.stop()
+        val reopened = drafts.live("c1")!!
+        assertEquals("changed", reopened.text)
+        assertEquals(listOf("a.jpg", "b.jpg"), reopened.files.map { it.file.name })
+    }
+
+    @Test fun pendingAndFailedPhotosCarryThePickedOriginalForSharing() {
+        val gate = CountDownLatch(1)
+        holdNextSend = gate
+        answer("/api/chat/sessions/c1/turns", json("{}", 503))
+        val chat = store()
+        val file = dir.upload("photo.jpg", "image/jpeg", byteArrayOf(3, 2, 1))
+        val address = "file://" + file.content.absolutePath
+        fun checkPhoto(state: SendState) {
+            waitFor { chat.state.value.rows.any { it is Row.UserText && it.state == state } }
+            val row = chat.state.value.rows.filterIsInstance<Row.UserText>().single()
+            val picture = row.uploads.single().picture(address)
+            assertTrue(picture.picked === file)
+            assertTrue(picture.picked!!.content.readBytes().contentEquals(byteArrayOf(3, 2, 1)))
+            // The same address in a message cannot provide a local original.
+            assertNull(Upload("photo.jpg", address).picture(address).picked)
+            assertNull(Pictures.ofMarkdown("![photo]($address)", "Image").single().picked)
+        }
+        try {
+            chat.send("look", listOf(PickedFile(file, address)))
+            checkPhoto(SendState.Sending)
+        } finally {
+            gate.countDown()
+        }
+        checkPhoto(SendState.Failed)
+        chat.stop()
     }
 
     @Test fun aFailedSendGoesAgainWhole() {

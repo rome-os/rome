@@ -559,7 +559,7 @@ class ChatStore(
         val trimmed = text.trim()
         if (trimmed.isEmpty() && files.isEmpty()) return
         val reply = replyTo ?: thread?.reply?.let(::quoteOf)
-        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = reply), files, fromComposer = true)
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri, picked = it.file) }, replyTo = reply), files, fromComposer = true)
     }
 
     /** A message as a reply quotes it: its first words, by who said them. */

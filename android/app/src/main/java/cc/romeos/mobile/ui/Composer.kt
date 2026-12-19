@@ -146,6 +146,7 @@ fun Composer(
     val scope = rememberCoroutineScope()
     val composer = store.composer
     LaunchedEffect(composer) { composer.open() }
+    val canEdit = composer.canEdit
     val field = composer.textField
     var text by composer::text
     val files = composer.files
@@ -225,7 +226,7 @@ fun Composer(
     // photos, as on iOS; text that comes with them is pasted as usual, the text of a picture's
     // own clip item too.
     val receiver = ReceiveContentListener { content ->
-        if (!content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
+        if (!canEdit || !content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
         val uris = mutableListOf<Uri>()
         val texts = mutableListOf<CharSequence>()
         val rest = content.consume { item ->
@@ -239,7 +240,8 @@ fun Composer(
         rest
     }
 
-    val startDictation = {
+    val startDictation = start@{
+        if (!composer.canEdit) return@start
         notice = null
         dictationBase = text
         val session = Dictation(
@@ -280,8 +282,8 @@ fun Composer(
     var focused by remember { mutableStateOf(false) }
     // A new chat's blank page is for typing: the field takes the keyboard once the drawer has closed, as on iOS.
     val focus = remember { FocusRequester() }
-    LaunchedEffect(store) {
-        if (!store.blank) return@LaunchedEffect
+    LaunchedEffect(store, canEdit) {
+        if (!store.blank || !canEdit) return@LaunchedEffect
         delay(350)
         runCatching { focus.requestFocus() }
     }
@@ -356,6 +358,7 @@ fun Composer(
                     val trailing by animateDpAsState(if (rows) 18.dp else compactTrailing, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "trailing")
                     BasicTextField(
                         state = field,
+                        enabled = canEdit,
                         textStyle = textStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (expanded) EXPANDED_LINES else FOLDED_LINES),
@@ -387,11 +390,11 @@ fun Composer(
                             .contentReceiver(receiver),
                     )
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
-                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment)) {
+                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit) {
                             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
                         RomeMenu(
-                            expanded = menu,
+                            expanded = canEdit && menu,
                             onDismiss = { menu = false },
                             actions = listOf(
                                 MenuAction(stringResource(R.string.take_photo), RomeIcons.Camera, enabled = hasCamera && files.photoRoom > 0, onClick = takePhoto),
@@ -434,6 +437,7 @@ fun Composer(
                                 // Folded, Send's place can have just left from under the finger:
                                 // the second tap of a double tap on it lands here.
                                 onClick = { if (placeRoom) press() else tapPlace(SendPlace.Control.Listen, press) },
+                                enabled = canEdit,
                                 label = stringResource(if (listening) R.string.stop_voice_input else R.string.start_voice_input),
                                 fill = if (listening) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             ) {
@@ -461,7 +465,6 @@ fun Composer(
                                         label = stringResource(R.string.stop),
                                         fill = MaterialTheme.colorScheme.onSurface,
                                         enabled = !stopping,
-                                        modifier = Modifier.alpha(if (stopping) 0.5f else 1f),
                                     ) {
                                         Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp)))
                                     }
@@ -470,7 +473,6 @@ fun Composer(
                                         label = stringResource(R.string.send),
                                         fill = MaterialTheme.colorScheme.primary,
                                         enabled = canSend,
-                                        modifier = Modifier.alpha(if (canSend) 1f else 0.5f),
                                     ) {
                                         Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                                     }
@@ -549,6 +551,7 @@ private fun ComposerButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(36.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(CircleShape)
             .background(fill)
             .clickable(enabled = enabled, onClick = onClick)

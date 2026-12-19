@@ -549,11 +549,15 @@ private object PictureFiles {
         val download = File(dir, "download")
         val address = Pictures.address(picture.link, origin, null)
         val declared: String?
-        // A file on the phone only when it is a diagram the app drew; any other link a reply holds is refused.
-        val ownFile = address.startsWith("file:") && android.net.Uri.parse(address).path?.let { DiagramRenderer.owns(context, File(it)) } == true
-        if (address.startsWith("file:") && !ownFile) throw java.io.IOException("not a diagram")
-        if (address.startsWith("content:") || ownFile) {
+        val picked = picture.picked
+        if (picked != null) {
+            declared = picked.mimeType
+            if (!copy(picked.content.inputStream(), download)) return@withContext null
+        } else if (address.startsWith("content:") || address.startsWith("file:")) {
             val uri = android.net.Uri.parse(address)
+            if (address.startsWith("file:") && uri.path?.let { DiagramRenderer.owns(context, File(it)) } != true) {
+                throw java.io.IOException("not a diagram")
+            }
             declared = context.contentResolver.getType(uri)
             val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("unreadable")
             if (!copy(input, download)) return@withContext null
