@@ -135,7 +135,7 @@ ${this.icon("add")}<span style="flex:1;color:${this.col(this.os === "android" ? 
   private transcript() {
     const link = `<span style="color:${this.col("primary-text")};text-decoration:underline">the timetable</span>`;
     return `<div style="position:absolute;top:${this.top() + 120}px;left:16px;right:16px;display:flex;flex-direction:column;gap:10px">
-<div style="text-align:center;font-size:12px;color:${this.col("faint")}">Today 08:12</div>
+<div style="text-align:center;font-size:12px;color:${this.col("sub")}">Today 08:12</div>
 ${this.bubble("Can you plan Saturday in Kyoto? Trains in the morning, back by 9.", true)}
 ${this.bubble(`The 9:20 train fits; ${link} has a later one too. Then Fushimi Inari before the crowds and lunch near Nishiki Market.`)}
 ${this.bubble(`I put it in <span style="background:${this.col("task-chip")};border-radius:6px;padding:1px 6px">Trip planning</span> and will book once you approve.`)}
