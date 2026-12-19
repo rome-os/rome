@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.3](https://github.com/rome-os/rome/compare/app-web-sdk-v0.4.2...app-web-sdk-v0.4.3) (2026-12-19)
+
+
+### Features
+
+* **ui:** add primary-text, the primary color for text ([#3378](https://github.com/rome-os/rome/issues/3378)) ([0e70b04](https://github.com/rome-os/rome/commit/0e70b047b4adc2be186f9579ec51aaa7efe0a6e4))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * peerDependencies
+    * @rome-os/ui bumped from ^0.3.0 to ^0.3.15
+
 ## [0.4.2](https://github.com/rome-os/rome/compare/app-web-sdk-v0.4.1...app-web-sdk-v0.4.2) (2026-11-27)
 
 
