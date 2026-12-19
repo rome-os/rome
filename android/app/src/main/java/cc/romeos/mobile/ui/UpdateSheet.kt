@@ -60,7 +60,7 @@ fun UpdateSheet(updater: AppUpdater) {
     if (!open || offer == null) return
     val context = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = updater::dismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = updater::dismiss, sheetState = sheet, containerColor = LocalRomeColors.current.sheet) {
         // Scrolls when the screen is short (landscape, split screen, large text), so the answers stay reachable.
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
