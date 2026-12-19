@@ -424,6 +424,16 @@ button.rome-upgrade-row:hover {
   background-color: color-mix(in oklab, black 12%, transparent);
 }
 
+/* A table's wrapper and header tint themselves with the ink too, so on the
+   primary fill they take shades of black as well. */
+.rome-bubble-on-primary .rome-markdown [data-streamdown="table-wrapper"] > :has(> table) {
+  background: color-mix(in oklab, black 4%, transparent);
+}
+
+.rome-bubble-on-primary .rome-markdown [data-streamdown="table-wrapper"] thead {
+  background: color-mix(in oklab, black 8%, transparent);
+}
+
 /* A fenced block inside the sent bubble keeps the page's light `--surface` for
    its card (the remap above leaves `--surface` and the Streamdown frame's
    tokens alone), so the remapped white ink reads near-white on that card: the
